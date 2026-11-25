@@ -15,6 +15,7 @@ namespace vdpref {
 static inline int iabs(int v) { return v < 0 ? -v : v; }
 static inline int sgn(int v) { return v < 0 ? -1 : 1; }
 static int g_gmode = 0, g_tmode = 0, g_vmode = 0;     // the calibration choices of the frame being drawn
+static u32 gwide(u32 g);
 
 s32 Vdp1Ref::coord(const u8 *c, int off) const
 {
@@ -122,7 +123,7 @@ void Vdp1Ref::command(const u8 *c)
         stats.drawn++;
         s32 x[4], y[4];
         for (int i = 0; i < 4; i++) { x[i] = coord(c, 0x0C + 4 * i) + loc_x; y[i] = coord(c, 0x0E + 4 * i) + loc_y; }
-        auto g = [&](int i) { return (u32)gouraud[i]; };
+        auto g = [&](int i) { return g_gmode >= 4 ? gwide(gouraud[i]) : (u32)gouraud[i]; };
         if (cmd == 6) line(x[0], y[0], x[1], y[1], 0, false, g(0), g(1), false);
         else
             for (int i = 0; i < 4; i++) line(x[i], y[i], x[(i + 1) & 3], y[(i + 1) & 3], 0, false, g(i), g((i + 1) & 3), false);
@@ -150,7 +151,7 @@ bool Vdp1Ref::texel(int u, int v, u16 &out, bool &end) const
     if (ctrl & 0x20) v = tex_h - 1 - v;
     u32 base = (u32)srca * 8;
     int mode = (pmod >> 3) & 7;
-    bool spd = pmod & 0x40, ecd = pmod & 0x80;
+    bool spd = pmod & 0x40, ecd = (pmod & 0x80) || (opt.hss_ec == 2 && (pmod & 0x1000));
     end = false;
     switch (mode) {
     case 0: case 1: {
@@ -220,9 +221,10 @@ void Vdp1Ref::plot(s32 x, s32 y, u16 c, u32 g)
 void Vdp1Ref::normal_sprite(s32 x, s32 y)
 {
     for (int v = 0; v < tex_h; v++) {
+        int ecs = 0;     // end codes met on this row: the second one ends it (measured)
         for (int u = 0; u < tex_w; u++) {
             u16 col; bool end;
-            if (!texel(u, v, col, end)) { if (end) break; continue; }
+            if (!texel(u, v, col, end)) { if (end && ++ecs >= 2) break; continue; }
             plot(x + u, y + v, col, 0);
         }
     }
@@ -232,9 +234,34 @@ void Vdp1Ref::normal_sprite(s32 x, s32 y)
 
 static int idiv_floor(long long a, long long b) { long long q = a / b; if ((a % b) && ((a < 0) != (b < 0))) q--; return (int)q; }
 
+// Gouraud values travel as three 10-bit channels with 5 fraction bits (modes 4 and 5: the edges' values keep their
+// fractions into the lines) or as 5:5:5 (the other modes)
+static u32 gwide(u32 g) { u32 o = 0; for (int k = 0; k < 3; k++) o |= ((g >> (5 * k)) & 31) << (10 * k + 5); return o; }
+static u32 gnarrow(u32 g, bool round)
+{
+    u32 o = 0;
+    for (int k = 0; k < 3; k++) {
+        int v = (int)((g >> (10 * k)) & 1023);
+        v = round ? (v + 16) >> 5 : v >> 5;
+        o |= (u32)std::min(v, 31) << (5 * k);
+    }
+    return o;
+}
+static u32 glerp_wide(u32 a, u32 b, int i, int n)
+{
+    if (n <= 0) return a;
+    u32 out = 0;
+    for (int k = 0; k < 3; k++) {
+        int ca = (a >> (10 * k)) & 1023, cb = (b >> (10 * k)) & 1023, d = cb - ca;
+        out |= (u32)(ca + idiv_floor(2LL * d * i + n, 2LL * n)) << (10 * k);
+    }
+    return out;
+}
+
 // one channel-wise interpolation of two 5:5:5 Gouraud values
 static u32 glerp(u32 a, u32 b, int i, int n)
 {
+    if (g_gmode >= 4) return glerp_wide(a, b, i, n);
     if (n <= 0) return a;
     u32 out = 0;
     for (int sh = 0; sh < 15; sh += 5) {
@@ -276,30 +303,43 @@ void Vdp1Ref::line(s32 x0, s32 y0, s32 x1, s32 y1, int v, bool aa, u32 g0, u32 g
     s32 x = x0, y = y0;
     bool xmaj = adx >= ady;
     int err = xmaj ? -adx : -ady;
+    // the gap-filling dot of a diagonal step: along the minor axis first or the major one, per direction class
+    // (major axis, x sign, y sign; aa_mask bit set: minor axis first)
+    bool aa_minor = (opt.aa_mask >> ((xmaj ? 4 : 0) | (sx > 0 ? 2 : 0) | (sy > 0 ? 1 : 0))) & 1;
+    int ecs = 0, last_u = -1;      // end codes met on this line; the second one ends it (measured on normal sprites)
     for (int i = 0; i <= n; i++) {
         u16 col = colr;
         u32 g = glerp(g0, g1, i, n);
+        if (g_gmode >= 4) g = gnarrow(g, g_gmode == 4);
         bool draw = true;
         if (tl) {
             bool end;
-            cur_u = tstep(i, n, tex_w);
-            if ((pmod & 0x1000) && opt.hss_mode && (opt.hss_mode == 3 || n + 1 < tex_w)) cur_u = (cur_u & ~1) | eos;
+            int ii = ((opt.flip_mode & 1) && (ctrl & 0x10)) ? n - i : i;     // flip_mode 1: a flipped line steps from its far end
+            cur_u = tstep(ii, n, tex_w);
+            if ((pmod & 0x1000) && opt.hss_mode && (opt.hss_mode == 3 || opt.hss_mode == 7 || n + 1 + opt.hss_thr < tex_w)) {
+                if (opt.hss_mode >= 5) cur_u = 2 * tstep(ii, n, tex_w / 2) | eos;   // the even (or odd) texels as a half-width texture
+                else if (opt.hss_mode == 4 && (ctrl & 0x10)) cur_u = tex_w - 1 - (((tex_w - 1 - cur_u) & ~1) | eos);
+                else cur_u = (cur_u & ~1) | eos;
+            }
+            if ((opt.flip_mode & 1) && (ctrl & 0x10)) cur_u = tex_w - 1 - cur_u;
             cur_v = v; cur_dot = i; cur_dots = n;
             draw = texel(cur_u, v, col, end);
+            if (end && !(opt.hss_ec == 1 && (pmod & 0x1000)) && (opt.ec_mode == 0 || cur_u != last_u) && ++ecs >= 2 && opt.ec_mode != 2) break;
+            last_u = cur_u;
         }
         if (draw) plot(x, y, col, g);
         if (i == n) break;
         if (xmaj) {
             err += 2 * ady;
             if (err >= 0) {
-                if (aa && draw) { if (opt.aa_mode) plot(x, y + sy, col, g); else plot(x + sx, y, col, g); }
+                if (aa && draw) { if (aa_minor) plot(x, y + sy, col, g); else plot(x + sx, y, col, g); }
                 y += sy; err -= 2 * adx;
             }
             x += sx;
         } else {
             err += 2 * adx;
             if (err >= 0) {
-                if (aa && draw) { if (opt.aa_mode) plot(x + sx, y, col, g); else plot(x, y + sy, col, g); }
+                if (aa && draw) { if (aa_minor) plot(x + sx, y, col, g); else plot(x, y + sy, col, g); }
                 x += sx; err -= 2 * ady;
             }
             y += sy;
@@ -328,9 +368,14 @@ void Vdp1Ref::quad(s32 xa, s32 ya, s32 xb, s32 yb, s32 xc, s32 yc, s32 xd, s32 y
     };
     for (int i = 0; i <= n; i++) {
         s32 lx = at(xa, xd, i), ly = at(ya, yd, i), rx = at(xb, xc, i), ry = at(yb, yc, i);
-        int v = textured ? tstep(i, n, tex_h, g_vmode) : 0;
-        if (textured && (pmod & 0x1000) && opt.hss_mode >= 2 && (opt.hss_mode == 3 || n + 1 < tex_h)) v = (v & ~1) | eos;
-        u32 gl = glerp(gouraud[0], gouraud[3], i, n), gr = glerp(gouraud[1], gouraud[2], i, n);
+        int iv = ((opt.flip_mode & 2) && (ctrl & 0x20)) ? n - i : i;
+        int v = textured ? tstep(iv, n, tex_h, g_vmode) : 0;
+        if (textured && (opt.flip_mode & 2) && (ctrl & 0x20)) v = tex_h - 1 - v;
+        if (textured && (pmod & 0x1000) && opt.hss_mode == 6 && n + 1 < tex_h) v = 2 * tstep(i, n, tex_h / 2, g_vmode) | eos;
+        else if (textured && (pmod & 0x1000) && opt.hss_mode >= 2 && opt.hss_mode <= 3 && (opt.hss_mode == 3 || n + 1 < tex_h)) v = (v & ~1) | eos;
+        u32 ga = gouraud[0], gb = gouraud[1], gc = gouraud[2], gd = gouraud[3];
+        if (g_gmode >= 4) { ga = gwide(ga); gb = gwide(gb); gc = gwide(gc); gd = gwide(gd); }
+        u32 gl = glerp(ga, gd, i, n), gr = glerp(gb, gc, i, n);
         cur_line = i; cur_lines = n;
         line(lx, ly, rx, ry, v, opt.line_aa, gl, gr, textured);
     }

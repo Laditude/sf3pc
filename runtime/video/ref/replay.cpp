@@ -63,7 +63,7 @@ int main(int argc, char **argv)
     bool quiet = false, header = false;
     std::string dump_fb;
     bool cmdstats = false;
-    bool fb_other = false, pick_vram = false;
+    bool fb_other = false, pick_vram = false, pick_fb = false;
     std::vector<int> owner;
     for (int i = 2; i < argc; i++) {
         std::string a = argv[i];
@@ -72,6 +72,12 @@ int main(int argc, char **argv)
         else if (a == "--no-rbg0") v2.opt.rbg0 = false;
         else if (a == "--fb-other") fb_other = true;
         else if (a == "--pick-vram") pick_vram = true;
+        else if (a == "--pick-fb") pick_fb = true;
+        else if (a == "--hss-ec" && i + 1 < argc) v1.opt.hss_ec = atoi(argv[++i]);
+        else if (a == "--flip" && i + 1 < argc) v1.opt.flip_mode = atoi(argv[++i]);
+        else if (a == "--hss-thr" && i + 1 < argc) v1.opt.hss_thr = atoi(argv[++i]);
+        else if (a == "--aa-mask" && i + 1 < argc) v1.opt.aa_mask = (int)strtol(argv[++i], nullptr, 0);
+        else if (a == "--ec" && i + 1 < argc) v1.opt.ec_mode = atoi(argv[++i]);
         else if (a == "--line-y-rel") v2.opt.line_y_absolute = false;
         else if (a == "--ratio1") v2.opt.ratio_top_weight = 1;
         else if (a == "--no-aa") v1.opt.line_aa = false;
@@ -83,7 +89,6 @@ int main(int argc, char **argv)
         else if (a == "--cmdstats") cmdstats = true;
         else if (a == "--hss" && i + 1 < argc) v1.opt.hss_mode = atoi(argv[++i]);
         else if (a == "--texv" && i + 1 < argc) v1.opt.texv_mode = atoi(argv[++i]);
-        else if (a == "--aa" && i + 1 < argc) v1.opt.aa_mode = atoi(argv[++i]);
         else if (a == "--debug-cmd" && i + 1 < argc) v1.debug_cmd = (u32)strtoul(argv[++i], nullptr, 16);
         else if (a == "--dump-fb" && i + 1 < argc) dump_fb = argv[++i];
         else if (a == "--probe" && i + 1 < argc) { sscanf(argv[++i], "%d,%d", &v2.opt.probe_x, &v2.opt.probe_y); }
@@ -100,6 +105,23 @@ int main(int argc, char **argv)
     std::string err;
     if (!load_snapshot(argv[1], s, err)) { fprintf(stderr, "%s: %s\n", argv[1], err.c_str()); return 1; }
     if (fb_other) s.fb_draw ^= 1;
+    // --pick-fb: which of the emulator's two buffers the reference frame shows (VDP2 composed over each)
+    int fb_pick = -1;
+    if (pick_fb && !s.vdp1_fb.empty() && s.ref_w > 0) {
+        long best = -1;
+        int pw, ph;
+        Vdp2Ref::frame_size(s, pw, ph);
+        for (int k = 0; k < 2; k++) {
+            std::vector<u16> e(512 * 256);
+            for (int i = 0; i < 512 * 256; i++) e[i] = be16(&s.vdp1_fb[(size_t)k * 0x40000 + 2 * i]);
+            std::vector<u8> pic;
+            Vdp2Ref t;
+            t.compose(s, e.data(), pic);
+            Cmp c = compare(pic, pw, ph, s.ref_rgb, s.ref_w, s.ref_h, nullptr);
+            if (best < 0 || c.diff < best) { best = c.diff; fb_pick = k; }
+        }
+        s.display_override = fb_pick;
+    }
     if (header) printf("name,w,h,ref_w,ref_h,vdp1_diff,vdp1_area,vdp2_diff,vdp2_near,full_diff,full_near,area,commands,vram_lag\n");
 
     std::vector<u16> fb(512 * 256);

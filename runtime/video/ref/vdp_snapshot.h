@@ -35,10 +35,12 @@ struct VdpSnapshot {
     std::map<std::string, std::string> meta;
 
     u16 reg(u32 off) const { return (u16)(vdp2_regs[off & 0x1FE] << 8 | vdp2_regs[(off & 0x1FE) + 1]); }
-    // the buffer on screen in the next frame, from the emulator's copy (empty when the snapshot has none). Measured:
-    // with FBCR's change bits clear (one-cycle mode: VDP1 changes buffers by itself at each frame) the buffer the
-    // state names as the drawing one is shown next; with manual change it is the other one
-    int display_index() const { return (v1.fbcr & 3) == 0 ? fb_draw : fb_draw ^ 1; }
+    // the buffer on screen in the next frame, from the emulator's copy (empty when the snapshot has none): the one
+    // the state does not draw into, unless display_override says otherwise. In one-cycle mode (FBCR change bits clear,
+    // VDP1 changes buffers by itself) the emulator sometimes shows the other one next (measured), so the replay
+    // decides between the two against the reference frame (--pick-fb)
+    int display_override = -1;
+    int display_index() const { return display_override >= 0 ? display_override : fb_draw ^ 1; }
     const u8 *display_fb() const { return vdp1_fb.empty() ? nullptr : &vdp1_fb[(size_t)display_index() * 0x40000]; }
 };
 
