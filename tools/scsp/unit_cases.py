@@ -1,0 +1,310 @@
+"""Unit cases for the SCSP model: our own waveforms (sine, ramp, DC, 8-bit) written into sound RAM and played note by
+note with chosen registers, one feature at a time (level, pan, pitch, loops, envelope rates, key scaling, LFO, FM),
+each note alone with silence around it, so the comparison can measure each note.
+
+    python -I tools/scsp/unit_cases.py STATE [--only NAME,...]
+
+STATE: any Beetle state of the game (its sound RAM is kept; the waveforms go to 0x50000-0x5FFFF, a tone bank the
+cases don't use). Writes Work/sf3pc/scsp/cases/u_<name>/ for each case (see scsp_case.py), and notes.json there:
+per note its start, key-off and end sample and the registers that differ.
+"""
+import os, sys, math, json, struct, argparse
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import scsp_case as K
+
+WAVE_AT = 0x50000
+SIN64 = WAVE_AT                  # 16-bit sine, 64 samples a cycle, 3 copies (FM margin), loop = the middle one
+SIN1K = WAVE_AT + 0x400          # 16-bit sine, 1024 samples a cycle (FM's reference length), 3 copies
+RAMP = WAVE_AT + 0x2000          # 16-bit rising ramp, 256 samples, -32768..32512 (loop modes and interpolation)
+DC = WAVE_AT + 0x2400            # 16-bit constant 0x4000, 256 samples (envelopes, levels, AM: the output is the gain)
+SIN8 = WAVE_AT + 0x2800          # 8-bit sine, 64 samples
+NOISE = WAVE_AT + 0x2900         # 16-bit noise, 4096 samples (a deterministic generator of ours)
+DCT = WAVE_AT + 0x8000           # 16-bit constants, 16 blocks of 16 samples: DC_VALUES
+DC_VALUES = [32767, 16384, 8192, 4096, 1024, 256, 64, 16, 4, 1, 0, -1, -4, -256, -16384, -32768]
+
+
+def waves():
+    out = bytearray(0x10000)
+    def put16(at, vals):
+        for i, v in enumerate(vals): struct.pack_into('>h', out, at - WAVE_AT + 2 * i, max(-32768, min(32767, v)))
+    s64 = [int(round(32000 * math.sin(2 * math.pi * i / 64))) for i in range(64)]
+    put16(SIN64, s64 * 3)
+    s1k = [int(round(32000 * math.sin(2 * math.pi * i / 1024))) for i in range(1024)]
+    put16(SIN1K, s1k * 3)
+    put16(RAMP, [-32768 + 256 * i for i in range(256)])
+    put16(DC, [0x4000] * 256)
+    for i in range(64): out[SIN8 - WAVE_AT + i] = int(round(120 * math.sin(2 * math.pi * i / 64))) & 0xFF
+    x = 12345
+    vals = []
+    for i in range(4096):
+        x = (x * 1103515245 + 12345) & 0x7FFFFFFF
+        vals.append((x >> 15) - 32768 >> 1)
+    put16(NOISE, vals)
+    for k, v in enumerate(DC_VALUES): put16(DCT + 32 * k, [v] * 16)
+    return bytes(out)
+
+
+def slot_regs(sa, lsa, lea, pcm8=0, loop=1, ar=31, d1r=0, d2r=0, rr=31, dl=0, krs=15, hold=0, lpslnk=0, tl=0,
+              oct_=0, fns=0, lfore=0, lfof=0, plfows=0, plfos=0, alfows=0, alfos=0, disdl=7, dipan=0, mdl=0,
+              mdxsl=0, mdysl=0, sbctl=0, ssctl=0, sdir=0, stwinh=0, isel=0, imxl=0):
+    return {
+        0x00: (sbctl & 3) << 9 | (ssctl & 3) << 7 | (loop & 3) << 5 | (pcm8 & 1) << 4 | (sa >> 16) & 15,
+        0x02: sa & 0xFFFF, 0x04: lsa & 0xFFFF, 0x06: lea & 0xFFFF,
+        0x08: (d2r & 31) << 11 | (d1r & 31) << 6 | (hold & 1) << 5 | (ar & 31),
+        0x0A: (lpslnk & 1) << 14 | (krs & 15) << 10 | (dl & 31) << 5 | (rr & 31),
+        0x0C: (stwinh & 1) << 9 | (sdir & 1) << 8 | (tl & 255),
+        0x0E: (mdl & 15) << 12 | (mdxsl & 63) << 6 | (mdysl & 63),
+        0x10: (oct_ & 15) << 11 | (fns & 0x3FF),
+        0x12: (lfore & 1) << 15 | (lfof & 31) << 10 | (plfows & 3) << 8 | (plfos & 7) << 5 | (alfows & 3) << 3 | (alfos & 7),
+        0x14: (isel & 15) << 3 | (imxl & 7),
+        0x16: (disdl & 7) << 13 | (dipan & 31) << 8,
+    }
+
+
+class Builder:
+    """notes one after another: each sets its slots' registers, keys them on, keys off after `hold` samples, and
+    leaves `gap` samples after that"""
+    def __init__(self):
+        self.t = (len(K.init_writes(bytes(0x1000))) + 1) * K.GAP + K.INIT_WAIT
+        self.timed, self.notes = [], []
+
+    def note(self, slots, hold, gap, label, **info):
+        """slots: {slot: regs dict}; the first listed is the note's own (the others: its modulators)"""
+        t = self.t
+        for s, r in slots.items():
+            for off in sorted(r):
+                if off == 0: continue
+                self.timed.append((t, s * 0x20 + off, 2, r[off])); t += K.GAP
+        for s, r in slots.items():
+            self.timed.append((t, s * 0x20, 2, r[0] | 0x0800)); t += K.GAP
+        first = next(iter(slots))
+        # the key-on: KYONEX (it acts on every slot by its KYONB) in the note's own slot's word
+        self.timed.append((t, first * 0x20, 2, slots[first][0] | 0x1800))
+        on = t
+        t += hold
+        for s, r in slots.items():
+            self.timed.append((t, s * 0x20, 2, r[0])); t += K.GAP
+        self.timed.append((t, first * 0x20, 2, slots[first][0] | 0x1000))
+        off = t
+        t += gap
+        self.notes.append(dict(label=label, on=on, off=off, end=t, slot=first, **info))
+        self.t = t
+
+    def write(self, addr, value):
+        self.timed.append((self.t, addr, 2, value)); self.t += K.GAP
+
+
+CASES = {}
+
+
+def case(f):
+    CASES[f.__name__] = f
+    return f
+
+
+@case
+def level(b):
+    """TL steps, DISDL steps, pan both ways, MVOL left at the state's: a DC wave, so the output is the gain"""
+    for tl in (0, 1, 2, 4, 8, 16, 32, 64, 128):
+        b.note({1: slot_regs(DC, 0, 256, tl=tl)}, 4410, 2205, f'TL={tl}', tl=tl)
+    for sdl in range(1, 8):
+        b.note({1: slot_regs(DC, 0, 256, disdl=sdl)}, 4410, 2205, f'DISDL={sdl}', disdl=sdl)
+    for pan in list(range(0, 16)) + list(range(16, 32)):
+        b.note({1: slot_regs(DC, 0, 256, dipan=pan)}, 2205, 2205, f'DIPAN={pan:02X}', dipan=pan)
+    b.note({1: slot_regs(DC, 0, 256, sdir=1)}, 4410, 2205, 'SDIR=1')
+
+
+@case
+def gain(b, regs=None):
+    """the output's gain: MVOL 15..0, constant samples through the level path and SDIR's bypass, every TL"""
+    m4 = 0x200
+    for mv in range(15, -1, -1):
+        b.write(0x400, m4 | mv)
+        b.note({1: slot_regs(DC, 0, 256)}, 1102, 1102, f'MVOL={mv}', mvol=mv)
+    b.write(0x400, m4 | 15)
+    for k, v in enumerate(DC_VALUES):
+        b.note({1: slot_regs(DCT + 32 * k, 0, 16)}, 882, 882, f'DC {v}', dc=v)
+        b.note({1: slot_regs(DCT + 32 * k, 0, 16, sdir=1)}, 882, 882, f'DC {v} SDIR', dc=v, sdir=1)
+    for tl in range(256):
+        b.note({1: slot_regs(DCT, 0, 16, tl=tl)}, 441, 441, f'TL={tl}', tl=tl)
+
+
+@case
+def pitch(b):
+    """OCT and FNS: a 64-sample sine at octaves -3..+3 and FNS steps"""
+    for o in (-3, -2, -1, 0, 1, 2, 3):
+        b.note({1: slot_regs(SIN64, 64, 128, oct_=o & 15)}, 8820, 2205, f'OCT={o}', oct=o)
+    for fns in (1, 61, 194, 512, 800, 1023):
+        b.note({1: slot_regs(SIN64, 64, 128, fns=fns)}, 8820, 2205, f'FNS={fns}', fns=fns)
+    b.note({1: slot_regs(SIN64, 64, 128, oct_=7)}, 4410, 2205, 'OCT=7')
+    b.note({1: slot_regs(SIN8, 0, 64, pcm8=1)}, 8820, 2205, '8-bit sine')
+    b.note({1: slot_regs(SIN8, 0, 64, pcm8=1, sbctl=1)}, 4410, 2205, '8-bit SBCTL=1')
+    b.note({1: slot_regs(SIN8, 0, 64, pcm8=1, sbctl=2)}, 4410, 2205, '8-bit SBCTL=2')
+    b.note({1: slot_regs(RAMP, 0, 256, fns=300, oct_=15)}, 8820, 2205, 'ramp, interpolation')
+
+
+@case
+def loops(b):
+    """loop off and the three loop modes on a ramp, at two speeds"""
+    for lp in (0, 1, 2, 3):
+        for o in (0, 1):
+            b.note({1: slot_regs(RAMP, 64, 200, loop=lp, oct_=o)}, 4410, 1102, f'LPCTL={lp} OCT={o}', loop=lp)
+    b.note({1: slot_regs(RAMP, 0, 256, loop=0, fns=0x200, oct_=15)}, 4410, 1102, 'loop off, slow')
+
+
+@case
+def envelope(b):
+    """attack, decay 1 and 2, decay level, release rates on the DC wave; EGHOLD; LPSLNK"""
+    for ar in (31, 28, 24, 20, 16, 12, 10):
+        b.note({1: slot_regs(DC, 0, 256, ar=ar)}, 22050, 2205, f'AR={ar}', ar=ar)
+    for d1r in (31, 28, 24, 20, 16, 12, 8):
+        b.note({1: slot_regs(DC, 0, 256, d1r=d1r, dl=31)}, 22050, 2205, f'D1R={d1r}', d1r=d1r)
+    for dl in (4, 8, 16, 24):
+        b.note({1: slot_regs(DC, 0, 256, d1r=20, dl=dl, d2r=10)}, 22050, 2205, f'DL={dl} D2R=10', dl=dl)
+    for rr in (31, 26, 22, 18, 14, 10):
+        b.note({1: slot_regs(DC, 0, 256, rr=rr)}, 4410, 44100 if rr < 14 else 13230, f'RR={rr}', rr=rr)
+    b.note({1: slot_regs(DC, 0, 256, ar=14, hold=1, d1r=20, dl=31)}, 22050, 2205, 'EGHOLD AR=14', eghold=1)
+    b.note({1: slot_regs(RAMP, 128, 256, ar=31, lpslnk=1, d1r=22, dl=31, fns=0, oct_=12)}, 22050, 2205, 'LPSLNK')
+
+
+@case
+def oddrates(b):
+    """the rates between the multiples of 4 (odd register values, and key scaling's +1 and +3), fast and slow, for
+    attack, decay and release, on the DC wave"""
+    for d1r in (30, 29, 27, 26, 25, 23, 22, 21, 19, 17, 15, 13, 11):
+        b.note({1: slot_regs(DC, 0, 256, d1r=d1r, dl=31)}, 11025, 1102, f'D1R={d1r}', d1r=d1r)
+    for o, fns in ((0, 512), (1, 0), (1, 512), (-1, 512)):
+        b.note({1: slot_regs(DC, 0, 256, d1r=14, dl=31, krs=0, oct_=o & 15, fns=fns)}, 11025, 1102,
+               f'D1R=14 KRS=0 OCT={o} FNS={fns}')
+    for ar in (30, 29, 27, 26, 25, 23, 22, 21, 19, 17, 15, 13):
+        b.note({1: slot_regs(DC, 0, 256, ar=ar)}, 11025, 1102, f'AR={ar}', ar=ar)
+    for rr in (30, 29, 27, 25, 23, 21, 19, 17):
+        b.note({1: slot_regs(DC, 0, 256, rr=rr)}, 2205, 11025, f'RR={rr}', rr=rr)
+    for d1r in (6, 4, 2, 1):
+        b.note({1: slot_regs(DC, 0, 256, d1r=d1r, dl=31)}, 30000, 1102, f'D1R={d1r}', d1r=d1r)
+
+
+@case
+def keyscale(b):
+    """key rate scaling: one decay rate at KRS 0, 4, 8, 14 and off, at octaves -2..2"""
+    for krs in (15, 0, 4, 8, 14):
+        for o in (-2, 0, 2):
+            for fns in (0, 0x200):
+                b.note({1: slot_regs(SIN64, 64, 128, d1r=16, dl=31, krs=krs, oct_=o & 15, fns=fns)}, 13230, 1102,
+                       f'KRS={krs} OCT={o} FNS={fns}', krs=krs)
+
+
+@case
+def lfo(b):
+    """amplitude LFO (DC wave) and pitch LFO (sine) by wave and depth, two speeds"""
+    for ws in (0, 1, 2):
+        for s in (7, 4, 1):
+            for f in (0x10, 0x18):
+                b.note({1: slot_regs(DC, 0, 256, lfof=f, alfows=ws, alfos=s)}, 22050, 1102, f'ALFO ws={ws} s={s} f={f}')
+    for ws in (0, 1, 2):
+        for s in (7, 5, 3, 1):
+            for f in (0x10, 0x18):
+                b.note({1: slot_regs(SIN64, 64, 128, lfof=f, plfows=ws, plfos=s)}, 22050, 1102,
+                       f'PLFO ws={ws} s={s} f={f}')
+
+
+@case
+def plfo2(b):
+    """the pitch LFO measured on the ramp (its read point can be read back from the output): every wave and depth"""
+    for ws in (0, 1, 2):
+        for sv in range(1, 8):
+            b.note({1: slot_regs(RAMP, 0, 256, lfof=20, plfows=ws, plfos=sv)}, 9216 + 200, 1102, f'PLFO ws={ws} s={sv}')
+    for o, fns in ((2, 0), (-2, 0), (0, 700)):
+        b.note({1: slot_regs(RAMP, 0, 256, lfof=20, plfows=0, plfos=7, oct_=o & 15, fns=fns)}, 9416, 1102,
+               f'PLFO ws=0 s=7 OCT={o} FNS={fns}')
+
+
+@case
+def fm2(b):
+    """FM measured on the ramp: a modulator holding a constant offsets the carrier's read point; constants, MDL, the
+    two inputs and their generations"""
+    for k in (0, 1, 3, 14, 15):           # DC_VALUES: 32767, 16384, 4096, -16384, -32768
+        for mdl in (5, 8, 10, 12, 15):
+            mod = slot_regs(DCT + 32 * k, 0, 16, disdl=0)
+            car = slot_regs(RAMP, 0, 256, mdl=mdl, mdxsl=0x1F, mdysl=0x1F, fns=0, oct_=12)
+            b.note({1: mod, 2: car}, 2205, 441, f'FM dc={DC_VALUES[k]} MDL={mdl}')
+    for xs, ys in ((0x1F, 0x00), (0x3F, 0x3F), (0x1F, 0x3F), (0x1E, 0x1E)):
+        mod = slot_regs(DCT + 32 * 1, 0, 16, disdl=0)
+        car = slot_regs(RAMP, 0, 256, mdl=10, mdxsl=xs, mdysl=ys, fns=0, oct_=12)
+        b.note({1: mod, 2: car}, 2205, 441, f'FM X={xs:02X} Y={ys:02X}')
+    for gap in (2, 5, 6, 7):              # how far ahead a modulator's output of the same sample is seen
+        m = 10 - gap
+        mod = slot_regs(SIN64, 64, 128, disdl=0)
+        car = slot_regs(RAMP, 0, 256, mdl=9, mdxsl=(m - 10) & 0x1F, mdysl=(m - 10) & 0x1F, oct_=12)
+        b.note({m: mod, 10: car}, 2205, 441, f'FM modulator {gap} slots ahead')
+
+
+@case
+def latch(b):
+    """registers written while a note plays: which take effect at once and which wait for the next key-on (the ramp
+    shows the read point)"""
+    def mid(label, changes, hold=2205):
+        r = slot_regs(RAMP, 0, 256)
+        t0 = b.t
+        b.note({1: r}, hold * 2, 1102, label)
+        # the changes go in at the middle of the note: the builder's writes for this note are moved after
+        on = b.notes[-1]['on']
+        for k, (off, v) in enumerate(changes):
+            b.timed.append((on + hold + 2 * k, 0x20 + off, 2, v))
+        b.timed.sort(key=lambda x: x[0])
+    mid('SA to DC', [(0x00, (slot_regs(DC, 0, 256)[0])), (0x02, DC & 0xFFFF)])
+    mid('SA low word only', [(0x02, (RAMP + 0x40) & 0xFFFF)])
+    mid('LEA 256 to 128', [(0x06, 128)])
+    mid('LSA 0 to 100', [(0x04, 100)])
+    mid('PCM8B on', [(0x00, slot_regs(RAMP, 0, 256, pcm8=1)[0])])
+    mid('LPCTL to alternating', [(0x00, slot_regs(RAMP, 0, 256, loop=3)[0])])
+    mid('LPCTL off', [(0x00, slot_regs(RAMP, 0, 256, loop=0)[0])])
+
+
+@case
+def fm(b):
+    """modulation: slot 2 modulated by slot 1 (both 1K sines) at MDL 5..11, both inputs, newest and previous
+    generation; slot 3 fed back on itself"""
+    for mdl in (6, 8, 9, 10, 11):
+        for gen in (0x1F, 0x3F):
+            mod = slot_regs(SIN1K, 1024, 2048, oct_=2, disdl=0)
+            car = slot_regs(SIN1K, 1024, 2048, oct_=1, mdl=mdl, mdxsl=gen, mdysl=gen)
+            b.note({1: mod, 2: car}, 13230, 2205, f'FM MDL={mdl} gen={gen:02X}', mdl=mdl)
+    for mdl in (6, 8, 10):
+        b.note({3: slot_regs(SIN1K, 1024, 2048, oct_=1, mdl=mdl, mdxsl=0x20, mdysl=0x00)}, 13230, 2205,
+               f'feedback MDL={mdl}', mdl=mdl)
+
+
+@case
+def polyphony(b):
+    """several slots together: 8 sines at different pitches, pans and levels, staggered"""
+    slots = {}
+    for i in range(8):
+        slots[4 + i] = slot_regs(SIN64, 64, 128, oct_=(i % 3) - 1 & 15, fns=97 * i, tl=8 * i, dipan=(3 * i) & 31,
+                                 ar=31 - i, d1r=8 + i, dl=20)
+    b.note(slots, 44100, 4410, '8 slots')
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('state'); ap.add_argument('--only')
+    a = ap.parse_args()
+    blob = K.state_blob(a.state)
+    ram, regs = K.state_sound(blob)
+    ram = bytearray(ram)
+    ram[WAVE_AT:WAVE_AT + 0x10000] = waves()
+    names = a.only.split(',') if a.only else list(CASES)
+    for name in names:
+        b = Builder()
+        CASES[name](b)
+        timed = [(i + 1, ad, n, v) for i, (ad, n, v) in enumerate(K.init_writes(regs))] + b.timed
+        recs = K.spread(timed, 1)
+        d = K.write_case('u_' + name, os.path.abspath(a.state), bytes(ram), regs, recs, b.t,
+                         {'kind': 'unit', 'doc': CASES[name].__doc__, 'counter': K.state_counter(blob)})
+        json.dump(b.notes, open(os.path.join(d, 'notes.json'), 'w'), indent=1)
+        print(f'u_{name}: {len(b.notes)} notes, {b.t / K.RATE:.1f} s, {len(recs)} writes -> {d}')
+
+
+if __name__ == '__main__':
+    main()

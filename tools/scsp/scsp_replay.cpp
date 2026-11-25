@@ -1,0 +1,130 @@
+// SF3PC: a test case's register writes replayed into the SCSP model (tools/scsp/scsp_case.py says what a case holds).
+//
+//     scsp_replay CASE_DIR [--solo]
+//
+// Sound RAM and the registers start as the case's ram.bin and regs.bin (through the platform's memory layer, as the
+// runtime has it); record k of timeline.bin is applied before sample t_k is made. Writes CASE_DIR/model.wav (44.1 kHz
+// stereo 16-bit) and CASE_DIR/model_keys.csv (every key-on and key-off: sample, slot, on). --solo also writes
+// CASE_DIR/model_slots.bin: per sample, the 32 slots' outputs (s16), for per-note measures.
+#include "scsp.h"
+#include "sat.h"
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+using namespace scsp;
+
+static std::vector<unsigned char> slurp(const std::string &p)
+{
+    FILE *f = fopen(p.c_str(), "rb");
+    if (!f) { fprintf(stderr, "cannot read %s\n", p.c_str()); exit(1); }
+    std::vector<unsigned char> d;
+    unsigned char buf[65536];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) d.insert(d.end(), buf, buf + n);
+    fclose(f);
+    return d;
+}
+
+static void put32(FILE *f, uint32_t v) { fwrite(&v, 4, 1, f); }
+static void put16(FILE *f, uint16_t v) { fwrite(&v, 2, 1, f); }
+
+static void write_wav(const std::string &p, const std::vector<int16_t> &pcm)
+{
+    FILE *f = fopen(p.c_str(), "wb");
+    if (!f) { fprintf(stderr, "cannot write %s\n", p.c_str()); exit(1); }
+    uint32_t bytes = (uint32_t)(pcm.size() * 2);
+    fwrite("RIFF", 1, 4, f); put32(f, 36 + bytes); fwrite("WAVEfmt ", 1, 8, f);
+    put32(f, 16); put16(f, 1); put16(f, 2); put32(f, 44100); put32(f, 44100 * 4); put16(f, 4); put16(f, 16);
+    fwrite("data", 1, 4, f); put32(f, bytes);
+    fwrite(pcm.data(), 2, pcm.size(), f);
+    fclose(f);
+}
+
+struct KeyLog { FILE *f; u64 base; };
+static void on_key(void *ctx, int slot, bool on, u64 sample)
+{
+    KeyLog *k = (KeyLog *)ctx;
+    fprintf(k->f, "%llu,%d,%d\n", (unsigned long long)(sample - k->base), slot, on ? 1 : 0);
+}
+
+int main(int argc, char **argv)
+{
+    if (argc < 2) { fprintf(stderr, "usage: scsp_replay CASE_DIR [--solo]\n"); return 2; }
+    std::string dir = argv[1];
+    bool solo = argc > 2 && !strcmp(argv[2], "--solo");
+    char why[256];
+    if (!mem_init(why, sizeof why)) { fprintf(stderr, "memory: %s\n", why); return 1; }
+
+    std::vector<unsigned char> ram = slurp(dir + "/ram.bin"), regs = slurp(dir + "/regs.bin"),
+                               tl = slurp(dir + "/timeline.bin"), meta = slurp(dir + "/meta.json");
+    Config cfg;
+    for (size_t i = 0; i + 1 < ram.size(); i += 2) wr16(cfg.sound_ram + (u32)i, (u16)(ram[i] << 8 | ram[i + 1]));
+    // the length: meta.json's "length"
+    std::string m(meta.begin(), meta.end());
+    size_t k = m.find("\"length\"");
+    if (k == std::string::npos) { fprintf(stderr, "meta.json has no length\n"); return 1; }
+    uint64_t length = strtoull(m.c_str() + m.find(':', k) + 1, nullptr, 10) + 2048;
+
+    Scsp chip(cfg);
+    // the reference's sample counter at the case's start (meta "counter"), so the envelope's slow steps fall alike
+    size_t kc = m.find("\"counter\"");
+    // plus meta "counter_delta" (tools/scsp/fit_counter.py fits it per case: the reference's envelope count is not the
+    // state's GlobalCounter plus a constant across states; 709 fitted the unit cases' state, the default);
+    // SCSP_COUNTER_DELTA overrides both
+    long long delta = 709;
+    size_t kd = m.find("\"counter_delta\"");
+    if (kd != std::string::npos) delta = atoll(m.c_str() + m.find(':', kd) + 1);
+    if (getenv("SCSP_COUNTER_DELTA")) delta = atoll(getenv("SCSP_COUNTER_DELTA"));
+    if (kc != std::string::npos) chip.set_samples(strtoull(m.c_str() + m.find(':', kc) + 1, nullptr, 10) + delta);
+    // the registers as the case starts: stored as they are (no key events, no side effects)
+    u16 *rf = chip.regs();
+    for (int i = 0; i < 0x400; i += 2) rf[i >> 1] = (u16)(regs[i] << 8 | regs[i + 1]) & (((i & 0x1F) == 0) ? 0xEFFF : 0xFFFF);
+    rf[0x200] = (u16)(regs[0x400] << 8 | regs[0x401]);
+    rf[0x201] = (u16)(regs[0x402] << 8 | regs[0x403]);
+
+    KeyLog kl{fopen((dir + "/model_keys.csv").c_str(), "w"), chip.samples()};
+    fprintf(kl.f, "sample,slot,on\n");
+    chip.on_key = on_key;
+    chip.on_key_ctx = &kl;
+    FILE *sf = solo ? fopen((dir + "/model_slots.bin").c_str(), "wb") : nullptr;
+
+    // SCSP_TRACE=SAMPLE,COUNT,SLOT: print a slot's state from that sample on (debugging)
+    long long tr_at = -1, tr_n = 0; int tr_slot = 1;
+    if (getenv("SCSP_TRACE")) sscanf(getenv("SCSP_TRACE"), "%lld,%lld,%d", &tr_at, &tr_n, &tr_slot);
+    std::vector<int16_t> pcm;
+    pcm.reserve((size_t)length * 2);
+    size_t ri = 0, nrec = tl.size() / 8;
+    for (uint64_t t = 0; t < length; t++) {
+        while (ri < nrec) {
+            const unsigned char *p = &tl[ri * 8];
+            uint32_t rt = p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24;
+            if (rt > t) break;
+            uint16_t a = (uint16_t)(p[4] | p[5] << 8), v = (uint16_t)(p[6] | p[7] << 8);
+            if (a & 0x1000) chip.write8(a & 0xFFF, (u8)v);
+            else chip.write16(a & 0xFFF, v);
+            ri++;
+        }
+        s16 l, r;
+        chip.step(l, r);
+        pcm.push_back(l);
+        pcm.push_back(r);
+        if (tr_at >= 0 && (long long)t >= tr_at && (long long)t < tr_at + tr_n) {
+            Scsp::SlotView sv = chip.slot_view(tr_slot);
+            printf("t %llu slot %d pos %u eg %X phase %d active %d out %d -> %d %d\n", (unsigned long long)t, tr_slot,
+                   sv.pos, sv.level, sv.phase, sv.active, chip.slot_out(tr_slot), l, r);
+        }
+        if (sf) {
+            s16 o[32];
+            for (int s = 0; s < 32; s++) o[s] = chip.slot_out(s);
+            fwrite(o, 2, 32, sf);
+        }
+    }
+    fclose(kl.f);
+    if (sf) fclose(sf);
+    write_wav(dir + "/model.wav", pcm);
+    printf("%llu samples, %zu writes\n", (unsigned long long)length, ri);
+    return 0;
+}
