@@ -1,15 +1,15 @@
-"""Builds the native PC version's P0 spike (docs/PC_NATIVE.md): sf3pc.exe, from the game's C (1ST, X001, X002) and the
-platform layer in pc/src.
+"""Builds the native PC version's P0 spike (docs/PC_NATIVE.md): sf3pc.exe, from the game's C (1ST, X001, X002; read from
+the SF3Sync checkout named by SF3SYNC_ROOT) and the platform layer in p0/src.
 
-    python -I pc/build.py [--out DIR] [--clean]
+    python -I p0/build.py [--out DIR] [--clean]
 
 Steps (output in DIR, default Work/pc_build):
 1. **Sources.** decomp/include and the three modules' C copied to DIR/src. The game's C is used as it is; one change
    is made to the copies, because clang refuses it before any code exists: the register name "pr" in the clobber list
    of 1ST's DSP-interrupt wrapper (0x060103EC; GCC's SH name for the return register).
 2. **IR.** clang (i686) writes each module's unoptimised IR (-O2 -Xclang -disable-llvm-passes, -fno-strict-aliasing
-   -fwrapv as the Saturn build, pc/src/prelude.h included first).
-3. **Rewrite.** pc/tools/ir_be.py: big-endian loads and stores through the register check, calls by address through
+   -fwrapv as the Saturn build, p0/src/prelude.h included first).
+3. **Rewrite.** p0/tools/ir_be.py: big-endian loads and stores through the register check, calls by address through
    the dispatcher, the status register, the entry probes, the module's dispatch table (the counts in DIR/ir_stats.txt).
 4. **Objects.** clang -O2 compiles each rewritten module; clang++ -O2 the platform layer (C++17).
 5. **Link.** lld: a 32-bit large-address-aware program with its image at 0x10000000 and no relocation
@@ -17,10 +17,13 @@ Steps (output in DIR, default Work/pc_build):
 """
 import os, re, sys, shutil, argparse, subprocess
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
-WORK = os.environ.get('SF3_WORK', os.path.normpath(os.path.join(ROOT, '..', '..', 'Work')))
-LLVM = os.path.normpath(os.path.join(ROOT, '..', '..', 'Toolchain', 'llvm-mingw-20261117',
-                                     'llvm-mingw-20261117-ucrt-x86_64', 'bin'))
+REPO = os.path.dirname(HERE)                 # SF3PC
+# The game's C is not in this repository: SF3SYNC_ROOT names the SF3Sync checkout (the folder holding decomp/).
+ROOT = os.path.normpath(os.environ.get('SF3SYNC_ROOT', os.path.join(REPO, '..', 'SF3Sync', 'sf3sync')))
+PROJECT = os.path.normpath(os.path.join(ROOT, '..', '..'))   # the project folder holding Work/ and Toolchain/
+WORK = os.environ.get('SF3_WORK', os.path.join(PROJECT, 'Work'))
+LLVM = os.path.normpath(os.environ.get('SF3PC_LLVM', os.path.join(
+    PROJECT, 'Toolchain', 'llvm-mingw-20261117', 'llvm-mingw-20261117-ucrt-x86_64', 'bin')))
 CC = os.path.join(LLVM, 'i686-w64-mingw32-clang.exe')
 CXX = os.path.join(LLVM, 'i686-w64-mingw32-clang++.exe')
 MODULES = [('1ST', '1st.c'), ('X001', 'x001.c'), ('X002', 'x002.c')]
