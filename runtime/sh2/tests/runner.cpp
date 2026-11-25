@@ -175,9 +175,11 @@ static void setup(TestBus &bus, const Case &c, const std::vector<std::vector<u8>
     bus.log.clear();
 }
 
+static bool g_cache_writes = false;                    // --cache-writes: sh2emu.py's PURGE_WRITES_RAM = True
+
 static Outcome run_case(const Case &c, TestBus &bus, Memory &mem, const uintptr_t *table) {
     mem.set_memmap(table);
-    mem.set_sh2emu_cache_writes(true);                 // sh2emu.py folds purge / address-array writes
+    mem.set_sh2emu_cache_writes(g_cache_writes);       // off: no-ops, as sh2emu.py now; on: folded (PURGE_WRITES_RAM)
     Cpu cpu(mem, bus, 0);
     for (int i = 0; i < 16; i++) cpu.r[i] = c.regs[i];
     cpu.pc = c.regs[16]; cpu.pr = c.regs[17]; cpu.set_sr(c.regs[18]); cpu.gbr = c.regs[19]; cpu.vbr = c.regs[20];
@@ -200,6 +202,8 @@ static Outcome run_case(const Case &c, TestBus &bus, Memory &mem, const uintptr_
 }
 
 int main(int argc, char **argv) {
+    for (int i = 1; i < argc; i++)                      // --cache-writes anywhere: removed before the positional parse
+        if (!strcmp(argv[i], "--cache-writes")) { g_cache_writes = true; memmove(argv + i, argv + i + 1, (argc - i) * sizeof *argv); argc--; i--; }
     if (argc == 3 && !strcmp(argv[1], "--table")) {
         FILE *f = fopen(argv[2], "w");
         for (u32 op = 0; op < 65536; op++) fprintf(f, "%s\n", Cpu::kind_name(Cpu::kind_of((u16)op)));
@@ -210,7 +214,7 @@ int main(int argc, char **argv) {
     // memory restored before each run), timed; no results written
     int bench = argc == 5 && !strcmp(argv[3], "--bench") ? atoi(argv[4]) : 0;
     if (argc != 3 && !bench) {
-        fprintf(stderr, "usage: sh2_runner CASES RESULTS [--bench N] | --table OUT\n");
+        fprintf(stderr, "usage: sh2_runner [--cache-writes] CASES RESULTS [--bench N] | --table OUT\n");
         return 2;
     }
     Reader in; in.d = slurp(argv[1]);

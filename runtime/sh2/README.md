@@ -24,7 +24,7 @@ copies its choices where the SH-2 manual leaves room or where sh2emu.py differs 
 One deliberate difference (the project's decision, 25 Nov 2026): a write to the cache's purge area (0x40000000-
 0x5FFFFFFF) or address array (0x60000000-0x7FFFFFFF) changes nothing, as on the SH-2, which changes only its cache
 there (SGL's purge routine 0x0600F0B4 writes 0 to `0x40000000 | address`). sh2emu.py folds those writes onto memory;
-`Memory::set_sh2emu_cache_writes(true)` reproduces that, and the differential tests run with it. The platform layer
+`Memory::set_sh2emu_cache_writes(true)` reproduces that (sh2emu.py has `SH2.PURGE_WRITES_RAM`, default False since 26 Nov: no memory change, its hook still sees the write); the differential tests default to no-ops on both sides and take `--cache-writes` for the compat pair. The platform layer
 drops the same writes from the game's C (`p0/src/io.cpp`, tested by `p0/tests/cache_areas.py`). The data array
 (0xC0000000) is memory of its own and goes to the Bus unfolded (the platform's is in io.cpp; each CPU has one).
 

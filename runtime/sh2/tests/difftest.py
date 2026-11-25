@@ -1,6 +1,6 @@
 """Differential test of runtime/sh2 (the C++ SH-2 interpreter) against SF3Sync's tools/sh2emu.py.
 
-    python -I runtime/sh2/tests/difftest.py [--quick] [--families LIST] [--jobs N] [--seed S] [--exe PATH]
+    python -I runtime/sh2/tests/difftest.py [--quick] [--families LIST] [--jobs N] [--seed S] [--exe PATH] [--cache-writes]
 
 Families (default: all):
   table    each of the 65536 opcodes decodes to sh2emu.py's handler (by name), illegal ones alike
@@ -13,8 +13,9 @@ Families (default: all):
   slave    SGL's slave dispatcher (0x060157E4) on each state's command stream, to its idle loop (0x06015824)
 
 Each case runs on sh2emu.py (in-process, unchanged) and on sh2_runner (runtime/sh2/build.py), the latter with
-sh2emu.py's folding of cache purge and address-array writes onto memory (Memory::set_sh2emu_cache_writes; off by default:
-on the PC those writes change nothing, as on the SH-2). Compared: the stop, R0-R15,
+cache purge and address-array writes no-ops on both sides by default (sh2emu.py's PURGE_WRITES_RAM False; its hook still
+sees them, the compared log leaves them out as the C++ never passes them to its Bus); --cache-writes sets PURGE_WRITES_RAM
+and the runner's Memory::set_sh2emu_cache_writes together (folded onto memory). Compared: the stop, R0-R15,
 PC, PR, SR, GBR, VBR, MACH, MACL, the step count, every memory access in order (size, address, value; instruction
 fetches excluded, as the C++ decodes an instruction once), sh2emu.py's sparse memory, and call()'s result. The runner
 also checks a second run with the memory in a table (the platform's fast path) against its first. Game data is read
@@ -72,6 +73,7 @@ class Ref(sh2emu.SH2):
         self.log = array('I')
         self.fetching = False
         self.slot_stop = False
+        self.purge_now = False
         self.read_hook = self._rh
         self.write_hook = self._wh
 
@@ -79,7 +81,14 @@ class Ref(sh2emu.SH2):
         if not self.fetching: self.log.extend((n, a, v))
 
     def _wh(self, a, n, v):
-        self.log.extend((0x100 | n, a, v))
+        if not self.purge_now: self.log.extend((0x100 | n, a, v))
+
+    def wr(self, a, n, v):
+        # sh2emu.py's hook still sees a purge / address-array write (it changes no memory unless PURGE_WRITES_RAM); the
+        # C++ interpreter never passes it to its Bus, so the reference leaves it out of the compared log as well
+        self.purge_now = 0x40000000 <= (a & 0xFFFFFFFF) < 0x80000000 and not self.PURGE_WRITES_RAM
+        try: super().wr(a, n, v)
+        finally: self.purge_now = False
 
     def rw(self, a):
         if sys._getframe(1).f_code.co_name == 'step':          # an instruction fetch outside a region
@@ -110,9 +119,14 @@ def _stop_stub(cpu):
 G = {}
 
 
+def CW():
+    return ['--cache-writes'] if os.environ.get('SH2_DIFFTEST_CACHE_WRITES') else []
+
+
 def init():
     if G: return
     ref = Ref()
+    ref.PURGE_WRITES_RAM = bool(os.environ.get('SH2_DIFFTEST_CACHE_WRITES'))   # set by --cache-writes (workers inherit it)
     by_kind = {}
     names = []
     for op in range(65536):
@@ -403,7 +417,7 @@ def work(item):
     rpath = cpath[:-6] + '.results'
     with open(cpath, 'wb') as f: f.write(encode(cases, blobs))
     t0 = time.perf_counter()
-    r = subprocess.run([exe, cpath, rpath], capture_output=True, text=True)
+    r = subprocess.run([exe, *CW(), cpath, rpath], capture_output=True, text=True)
     cpp_wall = time.perf_counter() - t0
     if r.returncode: return {'fam': fam, 'idx': idx, 'error': f'runner failed: {r.stderr.strip()}'}
     got = decode(rpath)
@@ -448,6 +462,8 @@ def check_table(exe):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--quick', action='store_true')
+    ap.add_argument('--cache-writes', action='store_true', help='compat pair: SH2.PURGE_WRITES_RAM = True and the runner flag --cache-writes '
+                    '(purge / address-array writes folded onto memory); default: no-ops on both')
     ap.add_argument('--families', default='table,single,stream,arith,idioms,real,slave')
     ap.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) - 1))
     ap.add_argument('--seed', type=int, default=20261125)
@@ -457,6 +473,7 @@ def main():
     ap.add_argument('--bench', type=int, metavar='N', help='instead: time the slave dispatcher on N states (warm)')
     ap.add_argument('--bench-vram', action='store_true', help='--bench with VDP1/VDP2 VRAM as table memory')
     a = ap.parse_args()
+    if a.cache_writes: os.environ['SH2_DIFFTEST_CACHE_WRITES'] = '1'
     fams = a.families.split(',')
     q = a.quick
     rng = random.Random(a.seed)
