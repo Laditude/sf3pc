@@ -31,6 +31,8 @@ bool load_snapshot(const char *path, VdpSnapshot &s, std::string &err)
         std::vector<u8> v(b, b + len);
         if (tag == "V1RM") s.vdp1_vram = v;
         else if (tag == "V1FB") s.vdp1_fb = v;
+        else if (tag == "V1Rm") s.vdp1_vram_alt[0] = v;
+        else if (tag == "V1Rp") s.vdp1_vram_alt[1] = v;
         else if (tag == "V2RM") s.vdp2_vram = v;
         else if (tag == "V2CR") s.cram = v;
         else if (tag == "V2RG") s.vdp2_regs = v;

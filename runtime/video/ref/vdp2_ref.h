@@ -12,6 +12,7 @@ struct Vdp2Options {
     int ratio_top_weight = 0;   // 0: top gets (32 - r)/32... measured choice, see vdp2_ref.cpp
     bool rbg0 = true;           // false: the rotation screen stays transparent (the stub of round 1)
     int probe_x = -1, probe_y = -1;   // print the layers at one pixel (stderr)
+    bool line_y_absolute = true;      // vertical line scroll: the table gives the line's offset from the register value
 };
 
 class Vdp2Ref {

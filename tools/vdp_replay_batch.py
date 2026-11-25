@@ -44,7 +44,7 @@ def main():
             continue
         v = r.stdout.strip().split(',')
         keys = ['name', 'w', 'h', 'ref_w', 'ref_h', 'vdp1_diff', 'vdp1_area', 'vdp2_diff', 'vdp2_near', 'full_diff',
-                'full_near', 'area', 'commands']
+                'full_near', 'area', 'commands', 'vram_lag']
         row = dict(zip(keys, v)); row['note'] = note
         rows.append(row)
         print(name, 'vdp1', row['vdp1_diff'], 'vdp2', row['vdp2_diff'], 'full', row['full_diff'], '/', row['area'])
@@ -52,12 +52,12 @@ def main():
         w = csv.DictWriter(fo, fieldnames=sorted({k for r in rows for k in r}))
         w.writeheader(); w.writerows(rows)
     pct = lambda d, n: '-' if int(d) < 0 else f'{100.0 * (1 - int(d) / max(1, int(n))):.2f}'
-    md = ['| state | what | VDP1 dots equal % | VDP2 alone equal % | full frame equal % | within 8 levels % | commands |',
-          '|---|---|---|---|---|---|---|']
+    md = ['| state | what | VDP1 dots equal % | VDP2 alone equal % | full frame equal % | within 8 levels % | commands | VRAM lag |',
+          '|---|---|---|---|---|---|---|---|']
     for r in rows:
         if 'error' in r: md.append(f"| {r['name']} | {r['note']} | {r['error']} | | | | |"); continue
         md.append(f"| {r['name']} | {r['note']} | {pct(r['vdp1_diff'], r['vdp1_area'])} | {pct(r['vdp2_diff'], r['area'])} | "
-                  f"{pct(r['full_diff'], r['area'])} | {pct(r['full_near'], r['area'])} | {r['commands']} |")
+                  f"{pct(r['full_diff'], r['area'])} | {pct(r['full_near'], r['area'])} | {r['commands']} | {r.get('vram_lag', '')} |")
     open(os.path.join(a.out, 'results.md'), 'w', encoding='utf-8').write('\n'.join(md) + '\n')
 
 

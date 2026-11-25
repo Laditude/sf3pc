@@ -23,6 +23,7 @@ struct Vdp1Regs {
 
 struct VdpSnapshot {
     std::vector<u8> vdp1_vram;      // 512 KB
+    std::vector<u8> vdp1_vram_alt[2];   // optional (replay only): VDP1 VRAM a frame earlier and a frame later
     std::vector<u8> vdp1_fb;        // optional: two 256 KB framebuffers (512 x 256 x 16 bit) as the emulator left them
     std::vector<u8> vdp2_vram;      // 512 KB
     std::vector<u8> cram;           // 4 KB
@@ -34,8 +35,11 @@ struct VdpSnapshot {
     std::map<std::string, std::string> meta;
 
     u16 reg(u32 off) const { return (u16)(vdp2_regs[off & 0x1FE] << 8 | vdp2_regs[(off & 0x1FE) + 1]); }
-    // the buffer on screen, from the emulator's copy (empty when the snapshot has none)
-    const u8 *display_fb() const { return vdp1_fb.empty() ? nullptr : &vdp1_fb[(size_t)(fb_draw ^ 1) * 0x40000]; }
+    // the buffer on screen in the next frame, from the emulator's copy (empty when the snapshot has none). Measured:
+    // with FBCR's change bits clear (one-cycle mode: VDP1 changes buffers by itself at each frame) the buffer the
+    // state names as the drawing one is shown next; with manual change it is the other one
+    int display_index() const { return (v1.fbcr & 3) == 0 ? fb_draw : fb_draw ^ 1; }
+    const u8 *display_fb() const { return vdp1_fb.empty() ? nullptr : &vdp1_fb[(size_t)display_index() * 0x40000]; }
 };
 
 bool load_snapshot(const char *path, VdpSnapshot &out, std::string &err);

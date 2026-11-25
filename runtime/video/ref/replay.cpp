@@ -63,12 +63,16 @@ int main(int argc, char **argv)
     bool quiet = false, header = false;
     std::string dump_fb;
     bool cmdstats = false;
+    bool fb_other = false, pick_vram = false;
     std::vector<int> owner;
     for (int i = 2; i < argc; i++) {
         std::string a = argv[i];
         if (a == "--out" && i + 1 < argc) out = argv[++i];
         else if (a == "--name" && i + 1 < argc) name = argv[++i];
         else if (a == "--no-rbg0") v2.opt.rbg0 = false;
+        else if (a == "--fb-other") fb_other = true;
+        else if (a == "--pick-vram") pick_vram = true;
+        else if (a == "--line-y-rel") v2.opt.line_y_absolute = false;
         else if (a == "--ratio1") v2.opt.ratio_top_weight = 1;
         else if (a == "--no-aa") v1.opt.line_aa = false;
         else if (a == "--coord-bits" && i + 1 < argc) v1.opt.coord_bits = atoi(argv[++i]);
@@ -95,13 +99,34 @@ int main(int argc, char **argv)
     VdpSnapshot s;
     std::string err;
     if (!load_snapshot(argv[1], s, err)) { fprintf(stderr, "%s: %s\n", argv[1], err.c_str()); return 1; }
-    if (header) printf("name,w,h,ref_w,ref_h,vdp1_diff,vdp1_area,vdp2_diff,vdp2_near,full_diff,full_near,area,commands\n");
+    if (fb_other) s.fb_draw ^= 1;
+    if (header) printf("name,w,h,ref_w,ref_h,vdp1_diff,vdp1_area,vdp2_diff,vdp2_near,full_diff,full_near,area,commands,vram_lag\n");
 
     std::vector<u16> fb(512 * 256);
-    if (cmdstats) v1.owner = &owner;
-    v1.draw_frame(s, fb.data());
     int w, h;
     Vdp2Ref::frame_size(s, w, h);
+    // the VDP1 VRAM that drew the buffer on screen: the snapshot's, or (--pick-vram) whichever of it and its
+    // neighbours' (a frame earlier or later) reproduces the emulator's buffer best; the game rewrites lists and
+    // textures while VDP1 draws, so one state's VRAM is not always the one drawn from
+    int lag = 0;
+    if (pick_vram && s.display_fb()) {
+        long best = -1;
+        std::vector<u8> base = s.vdp1_vram;
+        const u8 *dfb = s.display_fb();
+        for (int k = -1; k <= 1; k++) {
+            const std::vector<u8> &cand = k == 0 ? base : s.vdp1_vram_alt[k < 0 ? 0 : 1];
+            if (cand.size() != 0x80000) continue;
+            s.vdp1_vram = cand;
+            v1.draw_frame(s, fb.data());
+            long d = 0;
+            for (int y = 0; y < std::min(h, 256); y++)
+                for (int x = 0; x < std::min(w, 512); x++) d += fb[y * 512 + x] != be16(dfb + 2 * (y * 512 + x));
+            if (best < 0 || d < best) { best = d; lag = k; }
+        }
+        s.vdp1_vram = lag == 0 ? base : s.vdp1_vram_alt[lag < 0 ? 0 : 1];
+    }
+    if (cmdstats) v1.owner = &owner;
+    v1.draw_frame(s, fb.data());
     if (!dump_fb.empty()) {
         FILE *f = fopen(dump_fb.c_str(), "wb");
         if (f) { fwrite(fb.data(), 2, fb.size(), f); fclose(f); }
@@ -178,9 +203,9 @@ int main(int argc, char **argv)
             write_png((b + "_vdp1diff.png").c_str(), w, h, p.data());
         }
     }
-    printf("%s,%d,%d,%d,%d,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%d\n", name.c_str(), w, h, s.ref_w, s.ref_h, d1, a1,
+    printf("%s,%d,%d,%d,%d,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%d,%d\n", name.c_str(), w, h, s.ref_w, s.ref_h, d1, a1,
            have_ref && !efb.empty() ? c2.diff : -1L, have_ref && !efb.empty() ? c2.near : -1L,
-           have_ref ? full.diff : -1L, have_ref ? full.near : -1L, have_ref ? full.area : 0L, v1.stats.commands);
+           have_ref ? full.diff : -1L, have_ref ? full.near : -1L, have_ref ? full.area : 0L, v1.stats.commands, lag);
     if (!quiet) {
         fprintf(stderr, "vdp1: %d commands (%d drawn), types", v1.stats.commands, v1.stats.drawn);
         for (int i = 0; i < 16; i++) if (v1.stats.by_type[i]) fprintf(stderr, " %d:%d", i, v1.stats.by_type[i]);
