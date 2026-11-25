@@ -55,16 +55,16 @@ void deliver(int v, int level)
 {
     u32 h = rd32(VEC(v));
     if (h == DEFAULT(v)) {
-        if (g_uint[v]) irq_call((void (*)(void))pc_fn((void *)(uintptr_t)g_uint[v]), level);
+        if (g_uint[v]) irq_call((void (*)(void))pc_fn(g_uint[v]), level);
         return;
     }
     // 1ST's interrupt stubs (hand-written, 0x060213AC-): the handler registered for the vector, at level 15
     if (h >= 0x06021364 && h < 0x06021480) {
         u32 r = rd32(0x06029CB0 + 4 * (u32)v);
-        if (r) irq_call((void (*)(void))pc_fn((void *)(uintptr_t)r), 15);
+        if (r) irq_call((void (*)(void))pc_fn(r), 15);
         return;
     }
-    irq_call((void (*)(void))pc_fn((void *)(uintptr_t)h), level);
+    irq_call((void (*)(void))pc_fn(h), level);
 }
 
 // ---- 1ST's interrupt stubs (hand-written; the vector table points at them, and code that fetches a vector calls
@@ -72,7 +72,7 @@ void deliver(int v, int level)
 template <int V> static void zsys_stub(void)
 {
     u32 r = rd32(0x06029CB0 + 4 * V);
-    if (r) irq_call((void (*)(void))pc_fn((void *)(uintptr_t)r), 15);
+    if (r) irq_call((void (*)(void))pc_fn(r), 15);
 }
 template <int... V> struct Stubs { static constexpr hostfn t[] = {zsys_stub<V>...}; };
 template <int N, int... V> struct MakeStubs : MakeStubs<N - 1, N - 1, V...> {};

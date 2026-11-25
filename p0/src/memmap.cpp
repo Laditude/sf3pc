@@ -20,8 +20,8 @@
 #include <windows.h>
 #include <cstdio>
 
-extern "C" uint32_t pc_memmap[4096];
-uint32_t pc_memmap[4096];
+extern "C" uintptr_t pc_memmap[4096];
+uintptr_t pc_memmap[4096];                    // 32-bit here (this file is M2's: an i686 program)
 
 struct Region { const char *name; u32 cached, uncached, size; bool io; };
 static const Region REGIONS[] = {

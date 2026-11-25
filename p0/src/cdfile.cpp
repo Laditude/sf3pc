@@ -112,13 +112,14 @@ static s32 gfs_open(s32 id)
 static void gfs_close(s32 h) { if (Handle *f = hn(h)) f->open = false; }
 static void gfs_stop(s32 h) { if (Handle *f = hn(h)) f->reading = false; }
 static void gfs_set(s32, s32) {}
-static void gfs_info(s32 h, s32 *ssize, s32 *nsct, s32 *last)
+// (the game's pointers arrive as Saturn addresses: u32)
+static void gfs_info(s32 h, u32 ssize, u32 nsct, u32 last)
 {
     Handle *f = hn(h);
     u32 sz = f ? f->size : 0;
-    wr32((u32)(uintptr_t)ssize, 2048);
-    wr32((u32)(uintptr_t)nsct, (sz + 2047) / 2048);
-    wr32((u32)(uintptr_t)last, sz % 2048 ? sz % 2048 : (sz ? 2048 : 0));
+    wr32(ssize, 2048);
+    wr32(nsct, (sz + 2047) / 2048);
+    wr32(last, sz % 2048 ? sz % 2048 : (sz ? 2048 : 0));
 }
 static void gfs_seek(s32 h, s32 sector, s32) { if (Handle *f = hn(h)) f->pos = (u32)sector * 2048; }
 static void gfs_cdread(s32 h, s32) { if (Handle *f = hn(h)) f->reading = true; }
@@ -138,19 +139,19 @@ static s32 gfs_fread(s32 h, s32 nsct, u32 to, s32 bytes)
     g_reads++;
     return 0;
 }
-static void gfs_stat(s32 h, s32 *stat, s32 *bytes)
+static void gfs_stat(s32 h, u32 stat, u32 bytes)
 {
     Handle *f = hn(h);
-    wr32((u32)(uintptr_t)stat, 0);                       // done
-    wr32((u32)(uintptr_t)bytes, f ? f->done : 0);
+    wr32(stat, 0);                                       // done
+    wr32(bytes, f ? f->done : 0);
     if (f) f->reading = false;
 }
-static void gfs_serve(s32 *out) { wr32((u32)(uintptr_t)out, 0); }
-static void gfs_figures(s32 *a, s32 *b, s32 *c)
+static void gfs_serve(u32 out) { wr32(out, 0); }
+static void gfs_figures(u32 a, u32 b, u32 c)
 {
     bool busy = false;
     for (auto &f : g_h) busy |= f.open && f.reading;
-    wr32((u32)(uintptr_t)a, 0); wr32((u32)(uintptr_t)b, 0); wr32((u32)(uintptr_t)c, busy ? 1 : 0);
+    wr32(a, 0); wr32(b, 0); wr32(c, busy ? 1 : 0);
 }
 
 void gfs_hle_register(void)

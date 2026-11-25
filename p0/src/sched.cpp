@@ -32,8 +32,8 @@ static u32 g_max_frames;
 static const char *g_vdp2_dir;
 static int g_irq_depth;
 
-extern "C" void *pc_gbr_get(void) { return (void *)(uintptr_t)g_gbr; }
-extern "C" void pc_gbr_set(void *gbr) { g_gbr = (u32)(uintptr_t)gbr; }
+extern "C" u32 pc_gbr_get(void) { return g_gbr; }
+extern "C" void pc_gbr_set(u32 gbr) { g_gbr = gbr; }
 extern "C" u32 pc_sr_get(void) { return g_sr; }
 extern "C" void pc_sr_set(u32 sr)
 {

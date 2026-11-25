@@ -3,6 +3,8 @@
 > Moved from the SF3Sync repository on 25 Nov 2026 (written there on 22 Nov). Code paths are as in this repository (`p0/`);
 > `decomp/`, `docs/` and `tools/` named below are SF3Sync's. Current design: [ARCHITECTURE.md](ARCHITECTURE.md).
 
+**Status (25 Nov 2026):** the 64-bit spike (M3) reached the same first frame as P0, section 9.
+
 **Status (22 Nov 2026):** phase P0 (the spike) done, section 8: the boot runs on PC to its first frame with its RAM
 equal to the emulator's apart from the slave CPU's work (SGL's hand-written command dispatcher, no C yet); route A
 holds. It follows the user's PC route of 12 Nov 2026 (`STRUCTURE.md` §9):
@@ -389,3 +391,58 @@ not needed now: every access already goes through `pc_memmap`'s offset, so a 64-
 5. **The C itself,** when the Saturn side allows (others share decomp/ tonight; P0 changed nothing there): the
    `stc sr` / `ldc sr` asm as two macros in sf3.h (the same code on the Saturn, checked with the identity checks), so
    the IR rewrite has less to know.
+
+---
+
+## 9. M3: the 64-bit spike (25 Nov 2026, branch `m3-spike`)
+
+The same three modules as P0 (1ST, X001, X002) as a 64-bit Windows program, with the Saturn's memory at a base.
+Code in `m3/` (`m3/build.py`, `m3/tools/ir_m3.py`, `m3/src/memmap.cpp`); the rest of the platform is `p0/src`,
+shared by both builds. The full write-up is `Work/sf3pc/m3_spike_report.md`.
+
+**Route (b) (wasm32 + wasm2c) is blocked on tools:** llvm-mingw's clang emits wasm32 IR but has no WebAssembly
+back end (`clang --print-targets`), and there is no wasm-ld, wasm2c or w2c2 on the machine. Not downloaded.
+
+**Route (a) works, as a textual IR rewrite** (no LLVM libraries, like P0's pass):
+- The front end is P0's (i686: ILP32, so every structure, `sizeof` and pointer step is the Saturn's 32-bit one).
+- `ir_m3.py` renames every game `ptr` to `ptr addrspace(271)`: x86's 32-bit pointer address space (MSVC's
+  `__ptr32 __uptr`), which every x86-64 and AArch64 data layout already declares. Game pointers stay 32-bit Saturn
+  addresses through GEPs, phis, compares and calls; only the helpers turn one into a host address.
+- Loads and stores: P0's helpers, with a 64-bit table word per MB: `host = pc_memmap[a >> 20] + a` (bit 0: a
+  register). x86-64 code for a 16-bit load: `shrl $20; movq (table,mb,8); testb $1; movl %eax,%eax;
+  movzwl (base,addr); rolw $8`: P0's sequence plus one zero-extension.
+- Stack slots that escape (arrays, structures, locals passed by pointer: 187 in the three modules) get a frame on a
+  PC stack in Saturn address space (0x0F000000, outside the SH-2's external space); the others stay native.
+- `atomicrmw xchg` (SGL's two test-and-set locks) becomes a load and a store. Calls by address, the `stc/ldc sr`
+  asm, probes, ticks and the dispatch table are P0's. The module is retargeted to `x86_64-w64-windows-gnu`.
+- The platform: `m3/src/memmap.cpp` puts each Saturn range in an ordinary host buffer (no fixed address; the program
+  is relocatable with high-entropy ASLR). `p0/src` now never uses a Saturn address as a host pointer (8 places:
+  `pc_fn`, GBR and GFS's arguments take `u32`); the M2 build is unchanged in behaviour.
+
+| Check (first frame synch, as 8.7) | P0 (i686) | M3 (x86-64) |
+|---|---|---|
+| Calls from main to the synch | 94 (the emulator's 88 + the V-blank-out handler) | the same 94 (traces byte-identical) |
+| RAM by lockstep's rule | equal apart from the slave's work and 11 BIOS bytes | the same |
+| RAM against P0 | | 1 byte: 0x060FFCB7, SGL's timer stamp (the 2 test-and-sets now count 8 cycles each). With that undone: identical, and the same cycle count |
+| VDP2 VRAM, colour RAM, registers, frames 1-7 | | identical |
+| Where the boot stops | frame 129, SGL's V-blank-out handler | the same |
+| 100 frames (interleaved runs, Ryzen 7 5700X) | min 117 ms, median 179 ms | min 119 ms, median 178 ms |
+
+Debugging: `python -I m3/build.py -g` (game C at -O0) runs under llvm-mingw's lldb with line breakpoints in the
+game's C, backtraces with argument values (`sgl_vdp2_init(mode=1)`, `fs_system_reinit(p1=1, ...)`), stepping and
+integer locals. Pointer locals show the Saturn address in their low 32 bits (the debug info says 4 bytes).
+
+The whole game C: `m3/tools/m3_census.py` (P0's front end on all 667 files, then ir_m3.py and an x86-64 compile):
+519 files go through unchanged and compile for x86-64. The first stop in each of the other 148:
+- symbols used as addresses (functions, the effects' and scenes' `LIBSYM` externs, C-defined tables): 91 files.
+  The pass needs each one's Saturn address (the marks give them; M2 needs the same table at link time);
+- SH-only inline assembly: 26 rewrite stops (23 empty or pass-through barriers, `trapa #9`, 2 `mov r13`) and 7
+  front-end stops (register variables `r4`, the `pr` clobber P0's build already changes);
+- `__builtin_stack_address` in one S2 scene;
+- the census's own set-up, 23 files: effect blocks and scenes that SF3Sync's tools assemble from library pieces.
+
+```
+python -I m3/build.py [-g] [--out DIR]                                  # Work/pc_m3/build/sf3pc64.exe
+Work/pc_m3/build/sf3pc64.exe S3.cue --stop 0600E722:1 --dump Work/pc_m3/m3_synch1 --trace Work/pc_m3/m3_trace.bin
+python -I m3/tools/m3_census.py                                          # Work/pc_m3/census/census.json
+```

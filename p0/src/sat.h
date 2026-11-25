@@ -1,8 +1,13 @@
 // SF3 native PC build (docs/PC_NATIVE.md, phase P0): what the platform layer's parts share.
 //
-// The Saturn's memory is mapped at its own addresses in this 32-bit process and holds the Saturn's byte order
-// (big-endian), so the game's C (compiled through pc/tools/ir_be.py) and the disc's data use it unchanged. The
-// platform reads and writes it through the accessors below.
+// The Saturn's memory holds the Saturn's byte order (big-endian), so the game's C (compiled through p0/tools/ir_be.py
+// or m3/tools/ir_m3.py) and the disc's data use it unchanged. The platform reads and writes it through the accessors
+// below and never uses a Saturn address as a host pointer, so the same files serve both memory models:
+// - M2 (p0/src/memmap.cpp, 32-bit): the Saturn's ranges mapped at their own addresses, pc_memmap's offsets 0 (or
+//   RAM-L's redirect);
+// - M3 (m3/src/memmap.cpp, 64-bit): the ranges are host buffers anywhere, pc_memmap's 64-bit words take a Saturn
+//   address to its byte.
+// Saturn addresses are always u32 here (game pointers passed to the platform's functions too).
 #pragma once
 #include <cstdint>
 #include <cstddef>
@@ -17,15 +22,16 @@ typedef int32_t s32;
 typedef int64_t s64;
 
 // ---- memory (memmap.cpp) ----
-// per MB of address: the offset from a Saturn address to where its byte is in this process (0 for every range mapped
-// at its own address), with bit 0 set for the Saturn's registers (those accesses go to io.cpp)
-extern "C" uint32_t pc_memmap[4096];
+// per MB of address: the offset from a Saturn address to where its byte is in this process (M2: 0 for every range
+// mapped at its own address; M3: the host buffer's address minus the MB's), with bit 0 set for the Saturn's registers
+// (those accesses go to io.cpp). A host word: 32 bits in M2, 64 in M3.
+extern "C" uintptr_t pc_memmap[4096];
 bool mem_init(char *why, size_t n);            // reserves and maps the Saturn's ranges; false (why) if one is taken
 void mem_report(void);                         // the process's layout around the Saturn's ranges (stdout)
 bool mem_mapped(u32 a);                        // a is in one of the Saturn's mapped ranges
 
 static inline bool is_io(u32 a) { return pc_memmap[a >> 20] & 1; }
-static inline u8 *sat_ptr(u32 a) { return (u8 *)(uintptr_t)(a + (pc_memmap[a >> 20] & ~1u)); }
+static inline u8 *sat_ptr(u32 a) { return (u8 *)((pc_memmap[a >> 20] & ~(uintptr_t)1) + a); }
 static inline u8 rd8(u32 a) { return *sat_ptr(a); }
 static inline u16 rd16(u32 a) { u8 *p = sat_ptr(a); return (u16)(p[0] << 8 | p[1]); }
 static inline u32 rd32(u32 a) { u8 *p = sat_ptr(a); return (u32)p[0] << 24 | (u32)p[1] << 16 | (u32)p[2] << 8 | p[3]; }
@@ -43,12 +49,12 @@ void bus_wr32(u32 a, u32 v);
 
 // ---- the game's side (what the rewritten C calls) ----
 extern "C" {
-void *pc_fn(void *addr);                       // dispatch.cpp: the host function for a Saturn address
+void *pc_fn(u32 addr);                         // dispatch.cpp: the host function for a Saturn address
 void pc_enter(u32 addr);                       // sched.cpp: every ORIG() function's first act
 u32 pc_sr_get(void);                           // sched.cpp: the status register (interrupt mask bits 4-7)
 void pc_sr_set(u32 sr);
-void *pc_gbr_get(void);
-void pc_gbr_set(void *gbr);
+u32 pc_gbr_get(void);                          // GBR: a Saturn address (the game's C sees a pointer)
+void pc_gbr_set(u32 gbr);
 u8 pc_io_rd8(u32 a);                           // io.cpp: the registers (values in the CPU's order)
 u16 pc_io_rd16(u32 a);
 u32 pc_io_rd32(u32 a);

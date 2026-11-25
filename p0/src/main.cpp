@@ -71,7 +71,7 @@ int main(int argc, char **argv)
     // the BIOS's part: the boot code (IP.BIN: the first 16 sectors) and the first file
     std::vector<u8> ip(16 * 2048);
     disc_read(0, 16, ip.data());
-    u32 ipsize = rd32((u32)(uintptr_t)ip.data() + 0xE0);
+    u32 ipsize = (u32)ip[0xE0] << 24 | (u32)ip[0xE1] << 16 | (u32)ip[0xE2] << 8 | ip[0xE3];
     if (ipsize > ip.size()) ipsize = (u32)ip.size();
     memcpy(sat_ptr(0x06002000), ip.data(), ipsize);
     load_file("1ST.BIN", 0x06004000);
@@ -81,10 +81,10 @@ int main(int argc, char **argv)
     sched_frames(frames, vdp2);
     // 1ST's entry
     pc_sr_set(0xF0);
-    pc_gbr_set((void *)0x060FFC00);
+    pc_gbr_set(0x060FFC00);
     pc_io_wr8(0xFFFFFE92, 0x11);
     wr8(0x0600402C, 0);
-    ((void (*)(void))pc_fn((void *)0x0601019C))();
+    ((void (*)(void))pc_fn(0x0601019C))();
     printf("sf3pc: 1ST's main returned\n");
     return 0;
 }

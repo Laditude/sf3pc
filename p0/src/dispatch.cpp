@@ -100,10 +100,9 @@ static void *lookup(u32 a, int depth)
     return 0;
 }
 
-extern "C" void *pc_fn(void *addr)
+extern "C" void *pc_fn(u32 a)
 {
-    u32 a = (u32)(uintptr_t)addr;
-    if (a >= 0x10000000 && a < 0x11000000) return addr;   // a host function already (the program's own image)
+    // (the game's C never holds a host function's address: every function it calls by address is a Saturn address)
     void *f = lookup(a, 0);
     if (!f) {
         const char *where = "nothing resident";

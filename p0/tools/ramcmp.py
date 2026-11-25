@@ -17,6 +17,9 @@ differ.
 import os, sys, json, argparse
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', '..', 'emu'))
+# lockstep.py is SF3Sync's (emu/): SF3SYNC_ROOT names the checkout, as for p0/build.py
+sys.path.insert(0, os.path.join(os.path.normpath(os.environ.get('SF3SYNC_ROOT', os.path.join(
+    HERE, '..', '..', '..', 'SF3Sync', 'sf3sync'))), 'emu'))
 from lockstep import LOGIC, SKIP
 
 BIOS = [(0x06000000, 0x06001000)]
