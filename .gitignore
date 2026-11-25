@@ -1,55 +1,51 @@
-# Prerequisites
+# Builds
+/build/
+/out/
+/cmake-build-*/
 *.d
-
-# Object files
 *.o
-*.ko
 *.obj
-*.elf
-
-# Linker output
-*.ilk
-*.map
-*.exp
-
-# Precompiled Headers
-*.gch
-*.pch
-
-# Libraries
-*.lib
-*.a
-*.la
-*.lo
-
-# Shared objects (inc. Windows DLLs)
+*.ll
+*.exe
 *.dll
 *.so
 *.so.*
 *.dylib
-
-# Executables
-*.exe
-*.out
-*.app
-*.i*86
-*.x86_64
-*.hex
-
-# Debug files
-*.dSYM/
-*.su
-*.idb
+*.a
+*.lib
 *.pdb
+*.ilk
+*.exp
+*.map
+__pycache__/
+*.pyc
+.vscode/
+.idea/
 
-# Kernel Module Compile Results
-*.mod*
-*.cmd
-.tmp_versions/
-modules.order
-Module.symvers
-Mkfile.old
-dkms.conf
+# Never commit: game data, BIOS, Sega assets, decompiled game C
+*.bin
+*.cue
+*.iso
+*.chd
+*.mdf
+*.mds
+*.ccd
+*.img
+*.sub
+*.bkr
+*.bcr
+*.sav
+*.state
+/discs/
+/bios/
+/game_c/
+/sf3sync/
+/decomp/
 
-# debug information files
-*.dwo
+# Installed data folders and saves
+/data/
+/installed/
+/saves/
+/profiles/
+/cache/
+/mods/

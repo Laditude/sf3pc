@@ -1,0 +1,61 @@
+# Plan
+
+Effort in "sessions" (one focused working session); the ranges are rough, about 60-100 sessions to v1, 3-5 months at
+4-6 PC sessions a week beside the Saturn work. An order of magnitude, not a date.
+
+## Choices (the owner's)
+
+- Windows first; Linux and Steam Deck through a short spike, Proton as the fallback; macOS last.
+- v1: S1, S2, S3 and the PD as content packs on S3's engine, all four in the plan, S3 tested first while the others'
+  content is made ready.
+- v1 enhancements: internal resolution 1-8x, output scaling and filters with a CRT shader, mesh as transparency,
+  optional texture filtering. The rest after v1.
+- Frame rate: 30 default; 60 and 120 optional, walk speed and gameplay unchanged; after v1.
+- Start: any groundwork that does not need the Saturn foundations starts now; the rest waits for them.
+- The Definitive and the Synchronology come after v1.
+
+## Phases
+
+| Phase | Work | Ends with | Sessions |
+|---|---|---|---|
+| P0 spike | Address map, byte-order pass, dispatch, CD file layer, counted-time scheduler | Done 22 Nov: first frame, RAM equal to Beetle's apart from the slave's work | done |
+| P1 Foundations | Repository and CMake; P0 code moved (`p0/`); build of all game C with the `PLATFORM_PC` alternatives; dispatch by file id; shims for the small kept-code entries; SH-2 interpreter; SCU DMA, DMAC, divider, FRT, SMPC, interrupts; CD-block model and VFS; PC funcdiff | Logic boot to the title, headless; funcdiff clean on 1ST, X001, X002, X003, X005; lockstep equal to Beetle to the title's attract loop | 8-12 |
+| P1b 64-bit spike | M3 route (b) on 1ST, X001, X002 | Yes or no on the 64-bit route, with costs | 2-3 |
+| P2 Renderer core | CPU VDP1 and VDP2; snapshot replay against Beetle; SDL3 window and input; GPU path at 1x, then the internal-resolution multiplier; output scaling and filters | Title screen navigable on Windows with a pad; CPU equals Beetle on title and menu snapshots; GPU equals CPU at 1x | 10-15 |
+| P3 Sound | Driver built natively; SCSP model stage 1, then the effect DSP | Title music and menu sounds; driver register writes equal the tick bench's | 6-10 |
+| P4 Field and battle | SCU DSP interpreter; renderer completeness (rotation plane, Gouraud, transparency, mesh, windows, scroll tables); backup-library calls over files; real-time pacing; the AI-drift lockstep rule | A battle played; a town walked; test battles AI-vs-AI to the end with logic equal to Beetle's or drift inside AI code only; a save written and read back | 10-15 |
+| P5 S3 complete | Films, voices, effects, save import and export, the story run, nightly crash and hang detection | S3 playable start to finish | 6-10 |
+| P6 S1, S2, PD | Scenario banks on PC through the port and bank tools; campaign select; per-bank residency | Each playable from the campaign select | 5-8 |
+| P7 Installer | Disc identification by hash, translation link, port tools through an embedded Python, data folder with recorded hashes, resume | A clean Windows machine goes from discs to title | 4-6 |
+| P8 Mod manager | Runtime switches and the class table; profiles; catalog export; format 3 reader; plan view; data mods through the VFS; save mod record; SH-2 code mods | A profile with Definitive's switches plays; a data mod and a code mod load; a save refuses to load under a profile missing its save-affecting mod (see MOD_SYSTEM.md for the owner's softer rule) | 6-10 |
+| P9 Linux, Steam Deck, release | Linux build or Proton, Steam Deck test, controller-first launcher, packaging, NOTICE files | v1 candidate on Windows and Steam Deck | 3-5 |
+| After v1 | 64-bit build and macOS (if P1b says yes); SGL-level 3D path (widescreen, 60 fps, perspective-correct); HD texture packs; replacement films and music; Definitive and Synchronology; 60/120 fps; Godot presentation or rework | | |
+
+## Order
+
+P1 first; P2, P3 and P1b alongside once the build and scheduler exist. P4 needs P2 and P3. P5 after P4, P6 after P5
+and after the Saturn side settles the banks' layout (one bank or three). P8's runtime flags can start after P1; its
+interface waits for P5 (foundations first). P7 after P6; P9 last.
+
+## Risks and answers
+
+- **SGL's slave dispatcher** (hand-written SH-2): runs from the player's 1ST.BIN in the interpreter; C for it stays
+  with the Saturn project.
+- **VDP fidelity:** CPU reference first, snapshot replay on 1,700+ states, GPU equals CPU at 1x as a gate; if the
+  exact GPU rasteriser runs long, CPU VDP1 with GPU composition ships first.
+- **SCSP fidelity:** staged, checked per note and per song.
+- **The IR pass reads clang's textual IR:** pinned toolchain; the 64-bit spike decides whether a real LLVM pass or
+  wasm2c replaces it.
+- **32-bit platforms narrowing on Linux:** Steam's runtime, Proton, and the 64-bit route.
+- **A moving source:** nightly PC build from SF3Sync head, releases from the pinned commit.
+- **Coordination:** PC changes in SF3Sync only as `PLATFORM_PC` lines in agreed windows; everything else here.
+- **Distribution:** see [DISTRIBUTION.md](DISTRIBUTION.md); nothing is decided publicly before a release, and no
+  assets ship.
+
+## Parallel with the Saturn work
+
+Independent: platform layer, scheduler, BIOS replacement, CD model and VFS, SH-2 interpreter, renderers and replay
+tool (reading existing Beetle states), SCSP model, native driver build, PC funcdiff, the 64-bit spike, launcher shell.
+Needs a coordinated slot in SF3Sync: the `PLATFORM_PC` sites. Waits on the Saturn side: banks' layout (P6), unified
+save layout settling, newly added switches (picked up automatically). The PC uses its own scratch folders and runs,
+not the Saturn queue.
