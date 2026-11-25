@@ -154,6 +154,46 @@ def loops(b):
 
 
 @case
+def loopinterp(b):
+    """the interpolation across the loop's ends at fractional pitches (which sample is the next one at LEA, and
+    backwards at LSA)"""
+    for lp in (1, 2, 3, 0):
+        for fns, o in ((300, 0), (700, 15), (77, 1)):
+            b.note({1: slot_regs(RAMP, 64, 200, loop=lp, fns=fns, oct_=o)}, 4410, 441, f'LPCTL={lp} FNS={fns} OCT={o}')
+    b.note({1: slot_regs(SIN8, 0, 64, pcm8=1, fns=300)}, 4410, 441, '8-bit loop FNS=300')
+
+
+@case
+def egslots(b):
+    """the envelope's slow steps on different slots (whether the step count is one for all slots)"""
+    for slot in (1, 0, 5, 13, 20, 31):
+        b.note({slot: slot_regs(DC, 0, 256, d1r=12, dl=31)}, 6000, 441, f'slot {slot} D1R=12')
+        b.note({slot: slot_regs(DC, 0, 256, d1r=6, dl=31)}, 9000, 441, f'slot {slot} D1R=6')
+
+
+@case
+def bytes8(b):
+    """byte writes, as the driver makes them: TL (+0x0D), DISDL/DIPAN (+0x16), RR (+0x0B), the key bits (+0x00's
+    high byte), the LFO's high byte (+0x12), during and between notes"""
+    for k in range(6):
+        r = slot_regs(SIN64, 64, 128, d1r=10, dl=31, fns=97 * k)
+        t = b.t
+        b.note({1: r}, 6615, 2205, f'bytes {k}')
+        on = b.notes[-1]['on']
+        b.timed += [(on + 1500, 0x2D, 1, 8 * k + 4), (on + 2500, 0x36, 1, 0xE0 | (k * 3)), (on + 3500, 0x2B, 1, 0x10 + k),
+                    (on + 4000, 0x32, 1, 0x50 | k), (on + 4500, 0x20, 1, 0x10)]
+        b.timed.sort(key=lambda x: x[0])
+
+
+@case
+def pitch2(b):
+    """odd FNS at low and high octaves on the ramp (the step's precision)"""
+    for o in (-7, -5, -3, -1, 1, 2):
+        for fns in (1, 333, 555, 1023):
+            b.note({1: slot_regs(RAMP, 0, 256, fns=fns, oct_=o & 15)}, 4410, 441, f'OCT={o} FNS={fns}')
+
+
+@case
 def envelope(b):
     """attack, decay 1 and 2, decay level, release rates on the DC wave; EGHOLD; LPSLNK"""
     for ar in (31, 28, 24, 20, 16, 12, 10):

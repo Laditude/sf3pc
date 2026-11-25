@@ -456,7 +456,9 @@ void Scsp::slot_sample(int s, s32 &l, s32 &r)
         int alfos = lf & 7;
         int eg = (sl.phase == 0 && (reg(s, W_EG1) & 0x20)) ? 0 : sl.eg;   // EGHOLD: full level during the attack
         int att = eg + ((reg(s, W_TL) & 0xFF) << 2) + (alfos ? (alfo >> (7 - alfos)) : 0);
-        out = attenuate(v, att);
+        // an envelope at EG_END or below is silent (measured: 0, not the -1 a negative sample would round to), as
+        // the release stops there
+        out = sl.eg >= EG_END ? 0 : attenuate(v, att);
     }
     sl.out = (s16)out;
 
