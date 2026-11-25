@@ -21,6 +21,13 @@ copies its choices where the SH-2 manual leaves room or where sh2emu.py differs 
   load at an odd address reads the four bytes there);
 - `SLEEP` stops with PC past it; an illegal opcode stops with PC at it. Neither raises an exception.
 
+One deliberate difference (the project's decision, 25 Nov 2026): a write to the cache's purge area (0x40000000-
+0x5FFFFFFF) or address array (0x60000000-0x7FFFFFFF) changes nothing, as on the SH-2, which changes only its cache
+there (SGL's purge routine 0x0600F0B4 writes 0 to `0x40000000 | address`). sh2emu.py folds those writes onto memory;
+`Memory::set_sh2emu_cache_writes(true)` reproduces that, and the differential tests run with it. The platform layer
+drops the same writes from the game's C (`p0/src/io.cpp`, tested by `p0/tests/cache_areas.py`). The data array
+(0xC0000000) is memory of its own and goes to the Bus unfolded (the platform's is in io.cpp; each CPU has one).
+
 Counting is sh2emu.py's: one step per instruction executed, a delay slot included, an HLE hook none. `steps` is the
 scheduler's clock.
 
@@ -54,8 +61,8 @@ cache-through addresses alike). Writes the CPUs don't make (the game's C, a DMA,
 never split (the run may pass the budget by one). `halt()` (from a hook or a Bus callback) stops at the next boundary.
 
 **Not modelled** (as in sh2emu.py): instruction timing beyond one count per instruction, address errors and
-illegal-slot exceptions, the cache itself (a write to the purge area folds onto memory, as sh2emu.py does), the on-chip
-units (the Bus's), automatic interrupt acceptance (the platform calls `interrupt()`).
+illegal-slot exceptions, the cache itself (reads of the purge area and address array fold onto memory, as in
+sh2emu.py), the on-chip units (the Bus's), automatic interrupt acceptance (the platform calls `interrupt()`).
 
 ## Tests
 
@@ -65,6 +72,7 @@ python -I runtime/sh2/tests/difftest.py [--quick]        # against sh2emu.py; re
 Work/sf3pc/sh2_build/x86_64/sh2_unit.exe                 # what sh2emu.py has no model of
 Work/sf3pc/sh2_build/x86_64/sh2_bench.exe                # synthetic loops
 python -I runtime/sh2/tests/difftest.py --bench 10       # the slave dispatcher on 10 states, warm
+python -I p0/tests/cache_areas.py                        # the platform layer: cache-area writes from the game's C
 ```
 
 `difftest.py` imports `tools/sh2emu.py` from `SF3SYNC_ROOT` unchanged and runs every case on both. Compared: the stop,

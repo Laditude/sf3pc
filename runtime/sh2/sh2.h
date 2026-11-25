@@ -27,6 +27,11 @@ typedef int64_t s64;
 // norm). Every address a Bus, the table or the code cache sees has been folded.
 static inline u32 fold(u32 a) { return a - 0x20000000u < 0xA0000000u ? a & 0x1FFFFFFFu : a; }
 
+// The cache's control areas: the associative purge (0x40000000-0x5FFFFFFF) and the address array (0x60000000-
+// 0x7FFFFFFF). A write there changes only the SH-2's cache, so on the PC (no cache) it changes nothing; sh2emu.py
+// folds it onto memory instead (Memory::set_sh2emu_cache_writes).
+static inline bool cache_control(u32 a) { return a - 0x40000000u < 0x40000000u; }
+
 // One CPU's view of everything that isn't table memory: the other chips' registers, unmapped space, and its own
 // on-chip units (division unit, DMAC, FRT, ...) at 0xFFFFFE00-0xFFFFFFFF, which are per CPU. Values are in the CPU's
 // order. Alignment is not enforced (sh2emu.py): a 32-bit load at a is the bytes at a..a+3. An access that would run
@@ -73,7 +78,11 @@ public:
     // to the Bus.
     void set_memmap(const uintptr_t *table) { map_ = table; }
 
-    void invalidate(u32 a, u32 len);    // something other than the CPUs wrote [a, a+len) (any address form)
+    // Writes to the purge area and the address array (cache_control): ignored (default: the PC has no cache, the
+    // SH-2 writes no memory there), or, with true, folded onto memory as sh2emu.py does (the differential tests).
+    void set_sh2emu_cache_writes(bool on) { sh2emu_cache_writes_ = on; }
+
+    void invalidate(u32 a, u32 len);   // something other than the CPUs wrote [a, a+len) (any address form)
     void invalidate_all();              // e.g. after a module load the platform did not report byte by byte
 
     // HLE hooks at addr (any form), on the CPUs in cpu_mask (bit 0 master, bit 1 slave)
@@ -87,6 +96,7 @@ private:
     struct Page { Op ops[PAGE / 2]; };
     struct Hook { u32 addr; HookFn fn; void *ctx; unsigned mask; };
     const uintptr_t *map_ = nullptr;
+    bool sh2emu_cache_writes_ = false;
     Page **dir_[1u << 10];              // per 4 MB: 1024 pages, allocated on demand
     size_t npages_ = 0;
     std::vector<Hook> hooks_;

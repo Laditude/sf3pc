@@ -83,6 +83,9 @@ bool mem_init(char *why, size_t n)
     // the cached aliases of the signal areas, the cartridge and the on-chip registers / cache data array: no host
     // memory can be there (checked by mem_report) or the game never uses that alias
     for (u32 m = 0x010; m <= 0x04F; m++) pc_memmap[m] = 1;
+    // the cache's purge area and address array (0x40000000-0x7FFFFFFF), all of it: SGL purges any area (VRAM too)
+    // through 0x40000000 | address and io.cpp drops those writes (an unmarked MB would be host memory at that address)
+    for (u32 m = 0x400; m <= 0x7FF; m++) pc_memmap[m] = 1;
     pc_memmap[0xC00] = 1;
     for (u32 m = 0xFF0; m <= 0xFFF; m++) pc_memmap[m] = 1;
     return true;
@@ -111,7 +114,7 @@ void mem_report(void)
             printf("  %08X-%08X %s %s%s%s\n", base, base + size - 1, mi.State == MEM_COMMIT ? "commit " : "reserve",
                    mi.Type == MEM_IMAGE ? "image " : mi.Type == MEM_MAPPED ? "mapped" : "private", *what ? "  " : "", what);
             for (u32 m = base >> 20; m <= (base + size - 1) >> 20 && m < 4096; m++)
-                if ((pc_memmap[m] & 1) && !mem_mapped(m << 20) && !*what)
+                if ((pc_memmap[m] & 1) && !mem_mapped(m << 20) && !*what && !(m >= 0x400 && m <= 0x7FF))
                     printf("    ! host memory in register MB %03X\n", m);
         }
         if ((u64)base + size >= 0xFFFF0000u) break;

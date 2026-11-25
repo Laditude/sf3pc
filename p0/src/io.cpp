@@ -293,7 +293,8 @@ static void io_write(u32 a, u32 v, int size)
         for (int i = 0; i < size; i++) g_cache_data[(o + i) & 0xFFF] = (u8)(v >> (8 * (size - 1 - i)));
         return;
     }
-    if ((a >> 28) == 4 || (a >> 28) == 6) return;     // cache purge / address array: nothing to do
+    if (a - 0x40000000u < 0x40000000u) return;        // the cache's purge area and address array (0x40000000-
+                                                      // 0x7FFFFFFF): the SH-2 changes only its cache, the PC has none
     if (m >= 0x01000000 && m < 0x02000000) return;    // MINIT / SINIT: the other CPU signalled (P1: the slave's jobs)
     u32 ua = m | 0x20000000;
     if (m >= 0x05FE0000 && m < 0x05FE0100) {

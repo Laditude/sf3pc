@@ -219,18 +219,21 @@ inline u32 Cpu::rd32(u32 a) {
     return bus_->ld32(fa);
 }
 inline void Cpu::wr8(u32 a, u32 v) {
+    if (__builtin_expect(cache_control(a), 0) && !mem_->sh2emu_cache_writes_) return;   // no cache, no change
     u32 fa = fold(a);
     mem_->written(fa, 1);
     if (u8 *p = host(fa, 1)) { *p = (u8)v; return; }
     bus_->st8(fa, v & 0xFF);
 }
 inline void Cpu::wr16(u32 a, u32 v) {
+    if (__builtin_expect(cache_control(a), 0) && !mem_->sh2emu_cache_writes_) return;   // no cache, no change
     u32 fa = fold(a);
     mem_->written(fa, 2);
     if (u8 *p = host(fa, 2)) { put16(p, v); return; }
     bus_->st16(fa, v & 0xFFFF);
 }
 inline void Cpu::wr32(u32 a, u32 v) {
+    if (__builtin_expect(cache_control(a), 0) && !mem_->sh2emu_cache_writes_) return;   // no cache, no change
     u32 fa = fold(a);
     mem_->written(fa, 4);
     if (u8 *p = host(fa, 4)) { put32(p, v); return; }

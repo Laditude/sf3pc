@@ -177,6 +177,7 @@ static void setup(TestBus &bus, const Case &c, const std::vector<std::vector<u8>
 
 static Outcome run_case(const Case &c, TestBus &bus, Memory &mem, const uintptr_t *table) {
     mem.set_memmap(table);
+    mem.set_sh2emu_cache_writes(true);                 // sh2emu.py folds purge / address-array writes
     Cpu cpu(mem, bus, 0);
     for (int i = 0; i < 16; i++) cpu.r[i] = c.regs[i];
     cpu.pc = c.regs[16]; cpu.pr = c.regs[17]; cpu.set_sr(c.regs[18]); cpu.gbr = c.regs[19]; cpu.vbr = c.regs[20];

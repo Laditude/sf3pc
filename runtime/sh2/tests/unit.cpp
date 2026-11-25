@@ -202,6 +202,35 @@ int main() {
         CHECK(w.io_writes.size() == 1 && w.io_writes[0].first == 0x060FFFFE);
         CHECK(c.ld32(0x060FFFFC) == w.r32(0x060FFFFC));
     }
+    // --- writes to the cache's purge area and address array change nothing (the SH-2 changes only its cache); with
+    // sh2emu.py's compatibility switch they fold onto memory; the data array (0xC0000000) goes to the Bus as it is
+    {
+        World w;
+        Cpu c(w.mem, w, 0);
+        for (u32 o = 0; o < 0x100000; o += 4) w.w32(0x06000000 + o, 0xA5A5A5A5u ^ o);
+        w.w32(0x00200010, 0x12345678);
+        const u32 P = 0x06010000;
+        // SGL's purge loop (0x0600F0B4's shape): r4 = 0x46000000 + 0x1000 ; r5 = 16 lines ; mov #0,r0 ;
+        // L: mov.l r0,@r4 ; add #16,r4 ; dt r5 ; bf L ; rts ; nop
+        w.code(P, {MOVL_PC(4, 4), MOVI(5, 16), MOVI(0, 0), MOVL_S(0, 4), ADDI(4, 16), DT(5), BF(-5), RTS, NOP});
+        w.w32(P + 20, 0x46001000);
+        c.pc = P; c.pr = Cpu::MAGIC_RET;
+        CHECK(c.run(1000) == RETURNED);
+        CHECK(c.r[4] == 0x46001100);
+        bool same = true;
+        for (u32 o = 0x1000; o < 0x1100; o += 4) same = same && w.r32(0x06000000 + o) == (0xA5A5A5A5u ^ o);
+        CHECK(same);
+        c.st32(0x56001000, 1); c.st16(0x46002000, 2); c.st8(0x40200010, 3);       // purge, all of 0x40000000-0x5FFFFFFF
+        c.st32(0x60200010, 4); c.st32(0x76003000, 5);                          // address array, 0x60000000-0x7FFFFFFF
+        CHECK(w.r32(0x06001000) == (0xA5A5A5A5u ^ 0x1000) && w.r32(0x06003000) == (0xA5A5A5A5u ^ 0x3000));
+        CHECK(w.r32(0x06002000) == (0xA5A5A5A5u ^ 0x2000) && w.r32(0x00200010) == 0x12345678);
+        CHECK(w.io_writes.empty());
+        c.st32(0xC0000010, 6);                                                  // data array: the Bus's (per CPU)
+        CHECK(w.io_writes.size() == 1 && w.io_writes[0].first == 0xC0000010);
+        w.mem.set_sh2emu_cache_writes(true);
+        c.st32(0x46001000, 7); c.st32(0x60200010, 8);
+        CHECK(w.r32(0x06001000) == 7 && w.r32(0x00200010) == 8);
+    }
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

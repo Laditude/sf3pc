@@ -12,7 +12,9 @@ Families (default: all):
   real     the game's functions (FUNC lists of 1ST and the resident modules, Work/S3/*.setup) called on S3 states' RAM
   slave    SGL's slave dispatcher (0x060157E4) on each state's command stream, to its idle loop (0x06015824)
 
-Each case runs on sh2emu.py (in-process, unchanged) and on sh2_runner (runtime/sh2/build.py). Compared: the stop, R0-R15,
+Each case runs on sh2emu.py (in-process, unchanged) and on sh2_runner (runtime/sh2/build.py), the latter with
+sh2emu.py's folding of cache purge and address-array writes onto memory (Memory::set_sh2emu_cache_writes; off by default:
+on the PC those writes change nothing, as on the SH-2). Compared: the stop, R0-R15,
 PC, PR, SR, GBR, VBR, MACH, MACL, the step count, every memory access in order (size, address, value; instruction
 fetches excluded, as the C++ decodes an instruction once), sh2emu.py's sparse memory, and call()'s result. The runner
 also checks a second run with the memory in a table (the platform's fast path) against its first. Game data is read
@@ -239,9 +241,11 @@ def compare(c, exp, got):
 def rand_reg(rng):
     k = rng.random()
     if k < 0.40: return HI + (rng.randrange(MB) & ~3)
-    if k < 0.48: return HI + rng.randrange(MB)
-    if k < 0.58: return LO + (rng.randrange(MB) & ~3)
-    if k < 0.63: return 0x20000000 | HI + (rng.randrange(MB) & ~3)
+    if k < 0.47: return HI + rng.randrange(MB)
+    if k < 0.56: return LO + (rng.randrange(MB) & ~3)
+    if k < 0.61: return 0x20000000 | HI + (rng.randrange(MB) & ~3)
+    if k < 0.65:                                          # the cache's purge area and address array
+        return rng.choice((0x40000000, 0x50000000, 0x60000000, 0x70000000)) | rng.choice((HI, LO)) + (rng.randrange(MB) & ~3)
     if k < 0.75: return rng.choice(SPECIAL)
     if k < 0.88: return rng.randrange(-64, 512) & M32
     return rng.getrandbits(32)
