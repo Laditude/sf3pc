@@ -1,0 +1,98 @@
+// SF3 native PC build (docs/PC_NATIVE.md, phase P0): what the platform layer's parts share.
+//
+// The Saturn's memory is mapped at its own addresses in this 32-bit process and holds the Saturn's byte order
+// (big-endian), so the game's C (compiled through pc/tools/ir_be.py) and the disc's data use it unchanged. The
+// platform reads and writes it through the accessors below.
+#pragma once
+#include <cstdint>
+#include <cstddef>
+
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
+typedef uint64_t u64;
+typedef int8_t s8;
+typedef int16_t s16;
+typedef int32_t s32;
+typedef int64_t s64;
+
+// ---- memory (memmap.cpp) ----
+// per MB of address: the offset from a Saturn address to where its byte is in this process (0 for every range mapped
+// at its own address), with bit 0 set for the Saturn's registers (those accesses go to io.cpp)
+extern "C" uint32_t pc_memmap[4096];
+bool mem_init(char *why, size_t n);            // reserves and maps the Saturn's ranges; false (why) if one is taken
+void mem_report(void);                         // the process's layout around the Saturn's ranges (stdout)
+bool mem_mapped(u32 a);                        // a is in one of the Saturn's mapped ranges
+
+static inline bool is_io(u32 a) { return pc_memmap[a >> 20] & 1; }
+static inline u8 *sat_ptr(u32 a) { return (u8 *)(uintptr_t)(a + (pc_memmap[a >> 20] & ~1u)); }
+static inline u8 rd8(u32 a) { return *sat_ptr(a); }
+static inline u16 rd16(u32 a) { u8 *p = sat_ptr(a); return (u16)(p[0] << 8 | p[1]); }
+static inline u32 rd32(u32 a) { u8 *p = sat_ptr(a); return (u32)p[0] << 24 | (u32)p[1] << 16 | (u32)p[2] << 8 | p[3]; }
+static inline void wr8(u32 a, u8 v) { *sat_ptr(a) = v; }
+static inline void wr16(u32 a, u16 v) { u8 *p = sat_ptr(a); p[0] = (u8)(v >> 8); p[1] = (u8)v; }
+static inline void wr32(u32 a, u32 v) { u8 *p = sat_ptr(a); p[0] = (u8)(v >> 24); p[1] = (u8)(v >> 16); p[2] = (u8)(v >> 8); p[3] = (u8)v; }
+
+// the game's view of any address (memory or register), as the rewritten C sees it
+u8 bus_rd8(u32 a);
+u16 bus_rd16(u32 a);
+u32 bus_rd32(u32 a);
+void bus_wr8(u32 a, u8 v);
+void bus_wr16(u32 a, u16 v);
+void bus_wr32(u32 a, u32 v);
+
+// ---- the game's side (what the rewritten C calls) ----
+extern "C" {
+void *pc_fn(void *addr);                       // dispatch.cpp: the host function for a Saturn address
+void pc_enter(u32 addr);                       // sched.cpp: every ORIG() function's first act
+u32 pc_sr_get(void);                           // sched.cpp: the status register (interrupt mask bits 4-7)
+void pc_sr_set(u32 sr);
+void *pc_gbr_get(void);
+void pc_gbr_set(void *gbr);
+u8 pc_io_rd8(u32 a);                           // io.cpp: the registers (values in the CPU's order)
+u16 pc_io_rd16(u32 a);
+u32 pc_io_rd32(u32 a);
+void pc_io_wr8(u32 a, u8 v);
+void pc_io_wr16(u32 a, u16 v);
+void pc_io_wr32(u32 a, u32 v);
+}
+
+// ---- dispatch (dispatch.cpp) ----
+typedef void (*hostfn)(void);
+void disp_init(void);
+void disp_hle(u32 addr, hostfn f, const char *name);     // a platform function for a Saturn address (BIOS, GFS ...)
+const char *disp_name(u32 addr);                          // the C function's name at addr, or 0
+[[noreturn]] void fatal(const char *fmt, ...);
+
+// ---- the clock and interrupts (sched.cpp) ----
+void sched_init(void);
+void sched_cycles(u32 n);                                 // time passes (an I/O access, a call)
+u32 sched_line(void);                                     // the display line now (0-262)
+bool sched_vblank(void);
+u64 sched_now(void);
+void irq_scu(int bit);                                    // an SCU interrupt's status bit set (io.cpp masks it)
+void irq_check(void);                                     // delivers pending interrupts the masks allow
+void trace_open(const char *path);
+void stop_at(u32 addr, u32 nth, const char *dump_prefix);
+void dump_ram(const char *prefix);
+extern u32 g_frames;                                      // V-blank-ins so far
+extern u32 g_sr;
+
+// ---- registers (io.cpp) ----
+void io_init(void);
+u32 scu_ims(void);
+u32 scu_ist(void);
+void scu_ist_clear(u32 bits);
+void scu_ims_set(u32 v);
+void onchip_frc_tick(u32 cycles);
+void vdp2_dump(const char *dir, u32 frame);              // vdp2view.cpp
+
+// ---- the disc and the file layer (cdfile.cpp) ----
+bool disc_open(const char *cue_or_bin, char *why, size_t n);
+int disc_read(u32 lba, u32 count, u8 *out);               // 2048-byte sectors; sectors read
+bool disc_file(const char *name, u32 *lba, u32 *size, int *id);
+bool disc_file_by_id(int id, u32 *lba, u32 *size, char *name);
+void gfs_hle_register(void);
+
+// ---- the BIOS and the hand-written parts (bios.cpp) ----
+void bios_init(void);

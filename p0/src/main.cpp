@@ -1,0 +1,90 @@
+// sf3pc: the native PC build's P0 spike (docs/PC_NATIVE.md): 1ST, X001 and X002's C on the Saturn's memory map.
+//
+//   sf3pc DISC.cue [--stop ADDR[:N] --dump PREFIX] [--trace FILE] [--frames N] [--vdp2 DIR] [--layout]
+//
+// Does what the BIOS does before 1ST runs (IP.BIN to 0x06002000, 1ST.BIN, file 2, to 0x06004000, from the player's
+// disc), then 1ST's entry (0x06004000, hand-written: SR 0xF0, GBR 0x060FFC00, the cache control byte, the byte at
+// 0x0600402C, then main 0x0601019C). --stop: at the N-th entry of the function at ADDR (default 1), work RAM goes to
+// PREFIX.l.bin / PREFIX.h.bin and the run ends (compared with pc/tools/beetle_point.py's by pc/tools/ramcmp.py).
+// --trace: every ORIG() function's entry as 32-bit addresses. --frames: stop after N frames; --vdp2: the VDP2 view
+// each frame into DIR. --layout: the process's address layout after the mapping.
+#include "sat.h"
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+#include <windows.h>
+
+void sched_frames(u32 n, const char *vdp2_dir);
+void trace_last(int n);
+
+// a fault in the game's C: where, which address it touched, and the calls that led there
+static LONG WINAPI on_fault(EXCEPTION_POINTERS *e)
+{
+    EXCEPTION_RECORD *r = e->ExceptionRecord;
+    fprintf(stderr, "sf3pc: exception %08lX at %p", (unsigned long)r->ExceptionCode, r->ExceptionAddress);
+    if (r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r->NumberParameters >= 2)
+        fprintf(stderr, " (%s 0x%08lX)", r->ExceptionInformation[0] ? "write" : "read", (unsigned long)r->ExceptionInformation[1]);
+    fprintf(stderr, "\n");
+    trace_last(24);
+    fflush(stderr);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+static void load_file(const char *name, u32 to)
+{
+    u32 lba, size;
+    int id;
+    if (!disc_file(name, &lba, &size, &id)) fatal("%s is not on the disc", name);
+    std::vector<u8> buf((size + 2047) & ~2047u);
+    disc_read(lba, (u32)buf.size() / 2048, buf.data());
+    memcpy(sat_ptr(to), buf.data(), size);
+}
+
+int main(int argc, char **argv)
+{
+    setvbuf(stdout, NULL, _IONBF, 0);
+    SetUnhandledExceptionFilter(on_fault);
+    const char *disc = 0, *dump = "pc", *vdp2 = 0;
+    u32 stop = 0, nth = 1, frames = 0;
+    bool layout = false;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--stop") && i + 1 < argc) {
+            char *e;
+            stop = strtoul(argv[++i], &e, 16);
+            if (*e == ':') nth = strtoul(e + 1, 0, 10);
+        } else if (!strcmp(argv[i], "--dump") && i + 1 < argc) dump = argv[++i];
+        else if (!strcmp(argv[i], "--trace") && i + 1 < argc) trace_open(argv[++i]);
+        else if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = strtoul(argv[++i], 0, 10);
+        else if (!strcmp(argv[i], "--vdp2") && i + 1 < argc) vdp2 = argv[++i];
+        else if (!strcmp(argv[i], "--layout")) layout = true;
+        else disc = argv[i];
+    }
+    char why[512];
+    if (!mem_init(why, sizeof why)) { fprintf(stderr, "sf3pc: %s\n", why); mem_report(); return 1; }
+    if (layout) mem_report();
+    if (!disc) { fprintf(stderr, "usage: sf3pc DISC.cue [--stop ADDR[:N] --dump PREFIX] [--trace FILE] [--frames N] [--vdp2 DIR]\n"); return 1; }
+    if (!disc_open(disc, why, sizeof why)) { fprintf(stderr, "sf3pc: %s\n", why); return 1; }
+    io_init();
+    sched_init();
+    disp_init();
+    // the BIOS's part: the boot code (IP.BIN: the first 16 sectors) and the first file
+    std::vector<u8> ip(16 * 2048);
+    disc_read(0, 16, ip.data());
+    u32 ipsize = rd32((u32)(uintptr_t)ip.data() + 0xE0);
+    if (ipsize > ip.size()) ipsize = (u32)ip.size();
+    memcpy(sat_ptr(0x06002000), ip.data(), ipsize);
+    load_file("1ST.BIN", 0x06004000);
+    bios_init();
+    gfs_hle_register();
+    if (stop) stop_at(stop, nth, dump);
+    sched_frames(frames, vdp2);
+    // 1ST's entry
+    pc_sr_set(0xF0);
+    pc_gbr_set((void *)0x060FFC00);
+    pc_io_wr8(0xFFFFFE92, 0x11);
+    wr8(0x0600402C, 0);
+    ((void (*)(void))pc_fn((void *)0x0601019C))();
+    printf("sf3pc: 1ST's main returned\n");
+    return 0;
+}

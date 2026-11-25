@@ -1,0 +1,93 @@
+"""Builds the native PC version's P0 spike (docs/PC_NATIVE.md): sf3pc.exe, from the game's C (1ST, X001, X002) and the
+platform layer in pc/src.
+
+    python -I pc/build.py [--out DIR] [--clean]
+
+Steps (output in DIR, default Work/pc_build):
+1. **Sources.** decomp/include and the three modules' C copied to DIR/src. The game's C is used as it is; one change
+   is made to the copies, because clang refuses it before any code exists: the register name "pr" in the clobber list
+   of 1ST's DSP-interrupt wrapper (0x060103EC; GCC's SH name for the return register).
+2. **IR.** clang (i686) writes each module's unoptimised IR (-O2 -Xclang -disable-llvm-passes, -fno-strict-aliasing
+   -fwrapv as the Saturn build, pc/src/prelude.h included first).
+3. **Rewrite.** pc/tools/ir_be.py: big-endian loads and stores through the register check, calls by address through
+   the dispatcher, the status register, the entry probes, the module's dispatch table (the counts in DIR/ir_stats.txt).
+4. **Objects.** clang -O2 compiles each rewritten module; clang++ -O2 the platform layer (C++17).
+5. **Link.** lld: a 32-bit large-address-aware program with its image at 0x10000000 and no relocation
+   (memmap.cpp says why), static C/C++ runtime.
+"""
+import os, re, sys, shutil, argparse, subprocess
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+WORK = os.environ.get('SF3_WORK', os.path.normpath(os.path.join(ROOT, '..', '..', 'Work')))
+LLVM = os.path.normpath(os.path.join(ROOT, '..', '..', 'Toolchain', 'llvm-mingw-20261117',
+                                     'llvm-mingw-20261117-ucrt-x86_64', 'bin'))
+CC = os.path.join(LLVM, 'i686-w64-mingw32-clang.exe')
+CXX = os.path.join(LLVM, 'i686-w64-mingw32-clang++.exe')
+MODULES = [('1ST', '1st.c'), ('X001', 'x001.c'), ('X002', 'x002.c')]
+GAME_CFLAGS = ['-O2', '-Xclang', '-disable-llvm-passes', '-fno-strict-aliasing', '-fwrapv', '-ffreestanding',
+               '-fno-builtin', '-Wno-everything']
+# changes to the copies only (the sources stay as they are): (file, old, new, why)
+PREP = [('1st.c', '::: "memory", "pr");', '::: "memory");', 'the SH return register in a clobber list'),]
+
+
+def run(cmd, **kw):
+    r = subprocess.run(cmd, capture_output=True, text=True, **kw)
+    if r.returncode:
+        sys.stderr.write(' '.join(f'"{c}"' if ' ' in c else c for c in cmd) + '\n' + r.stdout + r.stderr)
+        raise SystemExit(f'failed: {os.path.basename(cmd[0])}')
+    return r
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--out', default=os.path.join(WORK, 'pc_build'))
+    ap.add_argument('--clean', action='store_true')
+    a = ap.parse_args()
+    out = a.out
+    if a.clean and os.path.exists(out): shutil.rmtree(out)
+    src = os.path.join(out, 'src')
+    os.makedirs(src, exist_ok=True); os.makedirs(os.path.join(out, 'obj'), exist_ok=True)
+    env = dict(os.environ)
+    tmp = os.path.join(WORK, 'tmp', 'pcp0')
+    os.makedirs(tmp, exist_ok=True)
+    env.update(TMP=tmp, TEMP=tmp, TMPDIR=tmp)
+    # 1. sources
+    for d in (os.path.join(ROOT, 'decomp', 'include'), os.path.join(ROOT, 'decomp', 's3')):
+        for f in os.listdir(d):
+            if f.endswith('.h') or (d.endswith('s3') and (f.startswith('1st') or f in ('x001.c', 'x002.c'))):
+                shutil.copyfile(os.path.join(d, f), os.path.join(src, f))
+    for f, old, new, why in PREP:
+        p = os.path.join(src, f)
+        s = open(p, encoding='utf-8').read()
+        if old not in s: raise SystemExit(f'{f}: the text to change ({why}) is not there any more')
+        open(p, 'w', encoding='utf-8', newline='\n').write(s.replace(old, new))
+    objs, stats = [], []
+    prelude = os.path.join(HERE, 'src', 'prelude.h')
+    for mod, c in MODULES:
+        ll = os.path.join(out, 'obj', mod.lower() + '.ll')
+        be = os.path.join(out, 'obj', mod.lower() + '.be.ll')
+        o = os.path.join(out, 'obj', mod.lower() + '.o')
+        # 2. IR
+        run([CC, *GAME_CFLAGS, '-include', prelude, '-I', src, '-S', '-emit-llvm', os.path.join(src, c), '-o', ll], env=env)
+        # 3. rewrite
+        r = run([sys.executable, '-I', os.path.join(HERE, 'tools', 'ir_be.py'), ll, be, '--module', mod, '--stats'], env=env)
+        stats.append(r.stdout.strip())
+        # 4. object
+        run([CC, '-O2', '-Wno-everything', '-c', be, '-o', o], env=env)
+        objs.append(o)
+    for f in sorted(os.listdir(os.path.join(HERE, 'src'))):
+        if f.endswith('.cpp'):
+            o = os.path.join(out, 'obj', f[:-4] + '.o')
+            run([CXX, '-O2', '-std=c++17', '-Wall', '-Wno-unused-function', '-c', os.path.join(HERE, 'src', f), '-o', o], env=env)
+            objs.append(o)
+    # 5. link
+    exe = os.path.join(out, 'sf3pc.exe')
+    run([CXX, '-o', exe, *objs, '-static', '-Wl,--image-base,0x10000000', '-Wl,--disable-dynamicbase',
+         '-Wl,--large-address-aware', '-Wl,--stack,0x10000', '-Wl,--heap,0x10000'], env=env)
+    open(os.path.join(out, 'ir_stats.txt'), 'w', encoding='utf-8', newline='\n').write('\n'.join(stats) + '\n')
+    print('\n'.join(stats))
+    print(exe)
+
+
+if __name__ == '__main__':
+    main()
