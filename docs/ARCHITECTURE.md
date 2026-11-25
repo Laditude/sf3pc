@@ -16,15 +16,18 @@ windows agreed with the Saturn work. With the macro unset the Saturn build is un
 
 ## Memory
 
-- **M2, now (decided: v1):** the Saturn address space emulated inside a 32-bit process. Saturn data sits at Saturn
-  addresses in Saturn byte order; every load and store in the game C is turned big-endian by an IR rewrite pass
-  (`p0/tools/ir_be.py`). Disc files load unchanged, VRAM is what the renderer decodes, saves export unchanged. Proven
-  by P0. Windows runs it on every 64-bit system (WOW64); Linux needs fixed mappings with `MAP_FIXED_NOREPLACE`,
-  proven in a spike.
-- **M3, a 64-bit spike (decided: attempt it, time-boxed):** the same accessors at `base + address`, with the game's
-  pointers lowered to 32-bit values. Route (b): compile the game C to wasm32, apply the byte-order pass, convert with
-  wasm2c to portable C. The spike runs 1ST, X001, X002 to the first frame and gives a yes or no with its costs. It
-  gauges where the 64-bit build falls in the plan; macOS and 64-bit-only Linux need it.
+- **M3, 64-bit (v1, decided 25 Nov after the spike):** the Saturn address space at `base + address` in a 64-bit
+  process, Saturn data in Saturn byte order. A textual IR rewrite (`m3/tools/ir_m3.py`, route (a); no LLVM libraries)
+  lowers the game's pointers to 32-bit values in x86's 32-bit pointer address space (271) and turns every load and
+  store big-endian. The spike (branch m3-spike, 01e30fd, `PC_NATIVE.md` §9) ran 1ST, X001, X002 to P0's first frame:
+  the same calls, RAM equal to the emulator's by lockstep's rule, VDP2 state identical for frames 1-7, the same speed
+  as P0, and the game C still steps in a debugger. A census of all 667 game C files: 78% compile unchanged; the rest
+  need the symbol-address table (shared with M2), the SH-only asm alternatives (`PLATFORM_PC`, being done on the
+  Saturn side) and one `__builtin_stack_address`. No fixed host mappings, so no WOW64 workaround and no i386 Linux
+  build; the same code targets Windows, Linux, Steam Deck and macOS (x86-64 and ARM64). Route (b) (wasm32 + wasm2c)
+  is not needed.
+- **M2, the 32-bit build (kept as a cross-check through P1):** the same address space mapped at the Saturn's own
+  addresses in a 32-bit process, P0's `p0/tools/ir_be.py`. Both builds run the same checks until P1 ends.
 - **The platform layer is written for M3 from the start:** it never uses a Saturn address as a host pointer. It goes
   through `sat_ld16/32`, `sat_st...`, `sat_ptr(addr, len)` and `sat_be16/32`.
 - **Beyond the Saturn's memory:** the 4 MB RAM cartridge is always present; a 48 MB PC extension region at
@@ -127,6 +130,6 @@ the Saturn compile:
 
 | Platform | v1 | Notes |
 |---|---|---|
-| Windows 10/11 | 32-bit program, D3D12 or Vulkan | First target |
-| Linux, Steam Deck | Native i386 build if the spike proves it; the Windows build under Proton as fallback | Decided (Q10) |
-| macOS | After the 64-bit build | Metal |
+| Windows 10/11 | 64-bit program, D3D12 or Vulkan | First target |
+| Linux, Steam Deck | Native x86-64 build (M3 needs no fixed mappings); the Windows build under Proton as fallback | Decided (Q10); the i386 spike is no longer needed |
+| macOS | After Windows and Linux; the same M3 code (x86-64 and ARM64) | Metal |

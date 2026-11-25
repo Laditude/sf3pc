@@ -86,3 +86,11 @@ Windows first, Linux and Steam Deck ideal, macOS last. v1 is S1, S2, S3 and the 
 by default with standard enhancement options; a modern renderer is high priority; upscaling is useful. No PC limits.
 One source of truth: the game C stays in the SF3Sync repository. AI drift is acceptable; any other unexpected
 behaviour is out of parity.
+
+## 64-bit for v1 (25 Nov 2026, after the spike)
+
+The owner asked: "Is there any problem aiming for 64-bit first, beyond possibly taking a bit more time? It would
+presumably be better for most windows 11 machines? Can this be attempted to gauge progress and determine where v1 should
+fall in priority?" The spike (route (a), branch m3-spike 01e30fd, merged to main) reached P0's first frame with the
+same checks and speed, at about a day's extra cost for the whole game. So v1 is 64-bit (M3); the 32-bit build (M2)
+stays as a cross-check through P1. The Linux i386 spike is dropped (M3 needs no fixed mappings).

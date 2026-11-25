@@ -20,7 +20,7 @@ Effort in "sessions" (one focused working session); the ranges are rough, about 
 |---|---|---|---|
 | P0 spike | Address map, byte-order pass, dispatch, CD file layer, counted-time scheduler | Done 22 Nov: first frame, RAM equal to Beetle's apart from the slave's work | done |
 | P1 Foundations | Repository and CMake; P0 code moved (`p0/`); build of all game C with the `PLATFORM_PC` alternatives; dispatch by file id; shims for the small kept-code entries; SH-2 interpreter; SCU DMA, DMAC, divider, FRT, SMPC, interrupts; CD-block model and VFS; PC funcdiff | Logic boot to the title, headless; funcdiff clean on 1ST, X001, X002, X003, X005; lockstep equal to Beetle to the title's attract loop | 8-12 |
-| P1b 64-bit spike | M3 route (b) on 1ST, X001, X002 | Yes or no on the 64-bit route, with costs | 2-3 |
+| P1b 64-bit spike | M3 on 1ST, X001, X002 (route (a), the IR rewrite into the 32-bit pointer address space) | Done 25 Nov: yes, same first frame and speed as P0; v1 is 64-bit (ARCHITECTURE.md) | done |
 | P2 Renderer core | CPU VDP1 and VDP2; snapshot replay against Beetle; SDL3 window and input; GPU path at 1x, then the internal-resolution multiplier; output scaling and filters | Title screen navigable on Windows with a pad; CPU equals Beetle on title and menu snapshots; GPU equals CPU at 1x | 10-15 |
 | P3 Sound | Driver built natively; SCSP model stage 1, then the effect DSP | Title music and menu sounds; driver register writes equal the tick bench's | 6-10 |
 | P4 Field and battle | SCU DSP interpreter; renderer completeness (rotation plane, Gouraud, transparency, mesh, windows, scroll tables); backup-library calls over files; real-time pacing; the AI-drift lockstep rule | A battle played; a town walked; test battles AI-vs-AI to the end with logic equal to Beetle's or drift inside AI code only; a save written and read back | 10-15 |
@@ -28,8 +28,8 @@ Effort in "sessions" (one focused working session); the ranges are rough, about 
 | P6 S1, S2, PD | Scenario banks on PC through the port and bank tools; campaign select; per-bank residency | Each playable from the campaign select | 5-8 |
 | P7 Installer | Disc identification by hash, translation link, port tools through an embedded Python, data folder with recorded hashes, resume | A clean Windows machine goes from discs to title | 4-6 |
 | P8 Mod manager | Runtime switches and the class table; profiles; catalog export; format 3 reader; plan view; data mods through the VFS; save mod record; SH-2 code mods | A profile with Definitive's switches plays; a data mod and a code mod load; a save refuses to load under a profile missing its save-affecting mod (see MOD_SYSTEM.md for the owner's softer rule) | 6-10 |
-| P9 Linux, Steam Deck, release | Linux build or Proton, Steam Deck test, controller-first launcher, packaging, NOTICE files | v1 candidate on Windows and Steam Deck | 3-5 |
-| After v1 | 64-bit build and macOS (if P1b says yes); SGL-level 3D path (widescreen, 60 fps, perspective-correct); HD texture packs; replacement films and music; Definitive and Synchronology; 60/120 fps; Godot presentation or rework | | |
+| P9 Linux, Steam Deck, release | Native x86-64 Linux build (M3) or Proton, Steam Deck test, controller-first launcher, packaging, NOTICE files | v1 candidate on Windows and Steam Deck | 3-5 |
+| After v1 | macOS (the same M3 code); SGL-level 3D path (widescreen, 60 fps, perspective-correct); HD texture packs; replacement films and music; Definitive and Synchronology; 60/120 fps; Godot presentation or rework | | |
 
 ## Order
 
