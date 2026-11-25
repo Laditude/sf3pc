@@ -1,0 +1,46 @@
+// The video hardware state a frame is made from: what the game leaves in VDP1 and VDP2 at a frame change. The
+// renderers (this CPU reference and, later, the GPU path) read only this, never Saturn memory: the platform layer fills
+// it by copying through its accessors (sat_ptr on VDP1 VRAM 0x25C00000, VDP2 VRAM 0x25E00000, colour RAM 0x25F00000,
+// the VDP2 registers 0x25F80000 and its latched VDP1 registers), and the replay tool fills it from a .vdps file
+// (tools/vdpsnap.py). All memories are kept in the Saturn's byte order.
+#pragma once
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace vdpref {
+
+using u8 = uint8_t;
+using u16 = uint16_t;
+using u32 = uint32_t;
+using s32 = int32_t;
+using s64 = int64_t;
+
+struct Vdp1Regs {
+    u16 tvmr = 0, fbcr = 0, ptmr = 0, ewdr = 0, ewlr = 0, ewrr = 0;
+};
+
+struct VdpSnapshot {
+    std::vector<u8> vdp1_vram;      // 512 KB
+    std::vector<u8> vdp1_fb;        // optional: two 256 KB framebuffers (512 x 256 x 16 bit) as the emulator left them
+    std::vector<u8> vdp2_vram;      // 512 KB
+    std::vector<u8> cram;           // 4 KB
+    std::vector<u8> vdp2_regs;      // 512 bytes
+    Vdp1Regs v1;
+    int fb_draw = 0;                // the buffer VDP1 draws into; the other one is on screen
+    int ref_w = 0, ref_h = 0;       // optional reference frame (RGB, 8 bits per channel)
+    std::vector<u8> ref_rgb;
+    std::map<std::string, std::string> meta;
+
+    u16 reg(u32 off) const { return (u16)(vdp2_regs[off & 0x1FE] << 8 | vdp2_regs[(off & 0x1FE) + 1]); }
+    // the buffer on screen, from the emulator's copy (empty when the snapshot has none)
+    const u8 *display_fb() const { return vdp1_fb.empty() ? nullptr : &vdp1_fb[(size_t)(fb_draw ^ 1) * 0x40000]; }
+};
+
+bool load_snapshot(const char *path, VdpSnapshot &out, std::string &err);
+
+static inline u16 be16(const u8 *p) { return (u16)(p[0] << 8 | p[1]); }
+static inline u32 be32(const u8 *p) { return (u32)p[0] << 24 | (u32)p[1] << 16 | (u32)p[2] << 8 | p[3]; }
+
+}  // namespace vdpref
