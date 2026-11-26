@@ -103,6 +103,7 @@ def write_regions(blob, d, secs=None):
     secs = secs or B.sections(blob)
     os.makedirs(d, exist_ok=True)
     for r in RUNNER_REGIONS:
+        if r == 'cart' and 'CART_EXTRAM' not in secs: continue
         open(os.path.join(d, r + '.bin'), 'wb').write(B.region_bytes(blob, r, secs))
 
 
@@ -126,7 +127,7 @@ _W = {}
 def _worker(base, cue):
     key = (base, cue)
     if key not in _W:
-        ref = R.Ref(base, cue)
+        ref = R.Ref(base, cue, cart=not os.environ.get('SCU_DSP_NOCART'))
         reg_dir = os.path.join(OUT, 'regions', os.path.basename(os.path.dirname(base)) + '_' +
                                os.path.splitext(os.path.basename(base))[0] + '_%d' % os.getpid())
         write_regions(ref.base, reg_dir)
@@ -142,9 +143,9 @@ def run_state_case(case):
     ref, _ = _worker(BASE_STATE, R.CUE_S3JP)
     blob = bytearray(B.read_state(case['state_path']))
     secs = B.sections(blob)
-    if 'CART_EXTRAM' not in secs:                               # saved without the RAM cartridge: another layout
+    if ('CART_EXTRAM' not in secs) != bool(os.environ.get('SCU_DSP_NOCART')):   # the core's cartridge must match
         return {'name': case['name'], 'kind': 'states', 'ok': None, 'skipped': True, 'diffs': [],
-                'why': 'no RAM cartridge in the state (the core here has one)'}
+                'why': 'RAM cartridge differs from this run (--nocart runs the states saved without one)'}
     # the state may come from another disc image (a translation or test build): the core refuses a state whose disc
     # digest is not the loaded disc's, so the digest is the loaded one's (the CPUs are held; nothing reads the disc)
     k = [x for x in secs['BIOS_HASH'] if x.startswith('sr_dig')][0]
@@ -282,9 +283,12 @@ def main():
     ap.add_argument('--only')
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--max', type=int, default=0)
+    ap.add_argument('--per', type=int, default=12, help='states: how many states a program and condition')
     ap.add_argument('--jobs', type=int, default=6)
     ap.add_argument('--keep', action='store_true')
+    ap.add_argument('--nocart', action='store_true', help='states saved without the RAM cartridge (the core set up so)')
     a = ap.parse_args()
+    if a.nocart: os.environ['SCU_DSP_NOCART'] = '1'
     if a.kind == 'unit':
         import unit_cases
         cases = unit_cases.cases()
@@ -294,11 +298,11 @@ def main():
         cases = random_cases.cases(int(a.arg or 100), a.seed)
     else:
         import state_cases
-        cases = state_cases.cases(a.arg, a.max)
+        cases = state_cases.cases(a.arg, a.max, per=a.per)
     for c in cases:
         c.setdefault('kind', a.kind)
         if a.keep: c['keep'] = True
-    run_all(cases, a.kind, a.jobs)
+    run_all(cases, a.kind + ('_nocart' if a.nocart else ''), a.jobs)
 
 
 if __name__ == '__main__':

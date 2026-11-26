@@ -47,10 +47,12 @@ void Dsp::write_ppaf(u32 v)
         }
     } else {
         ex = false;
-        if (v & 0x20000) {                                      // ES: one step while stopped
-            next = prog[pc++];
+        if (v & 0x20000) {                                      // ES: the word at PC runs, PC + 1 (debug only; the
+            u32 w = prog[pc++];                                 // game never steps, and no reference run covers it)
             looped = false;
-            step();
+            exec(w);
+            cycle++;
+            instructions++;
         }
     }
 }

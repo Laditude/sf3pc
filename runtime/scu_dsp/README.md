@@ -46,7 +46,8 @@ at once, raises the end interrupt (delivered at the platform's next delivery poi
 out. 1ST starts jobs with interrupts masked (`s1st_dsp_tick`) or from the end interrupt itself, and sets its busy flag
 before the start write, so an end at once is safe for its job system. **Clocked**: the DSP runs in step with the
 scheduler (one DSP cycle per two SH-2 cycles) and the end interrupt comes when the ENDI is reached; for parity runs
-where the frame a job ends in matters. The game's programs take about 300 to 37,000 cycles (report).
+where the frame a job ends in matters. The game's jobs take 1-46 K cycles (WaveMania), 9-38 K (TransMix) and
+19-139 K (TexMan), measured in the state cases.
 
 ## Rules (measured; "manual" marks what the manual already says)
 
@@ -88,7 +89,7 @@ a write to LOP by the repeated word itself counts only in its last pass (the rep
 **DMA** (the transfer happens at once; T0 stays set for its duration):
 - duration: count x 1 DSP cycle on the CPU bus and the B-bus, count x 20 on the A-bus (a `JMP T0` at the next word
   sees T0 set when the count is 2 or more); count 0 means 256; a count from data RAM takes its low 8 bits (MCn steps
-  that counter); a DMA while T0 is set starts at once and T0 runs to its own end;
+  that counter); a DMA while T0 is still set starts at once and T0 then ends with the new one (sooner or later);
 - addresses: the bus address is (RA0 or WA0) << 2 masked to 27 bits; after a DMA without H the register is that
   masked address >> 2 plus its movement (so a register written with high bits comes back as 25 bits); with H (hold) it
   is untouched (manual);

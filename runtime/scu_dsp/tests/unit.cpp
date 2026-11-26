@@ -121,6 +121,7 @@ static void bus_cases()
         EQ(d.a, 0xFFFF80000000ull); EQ(d.p, 0x000020000000ull);
         Dsp e = mk({D1I(D_PL, -5)}); go(e); EQ(e.p, 0xFFFFFFFFFFFBull);
         Dsp f = mk({MVI(D_PL, -5), D1I(D_RX, -3)}); go(f); EQ(f.p, 0xFFFFFFFFFFFBull); EQ(f.rx, 0xFFFFFFFDu);
+        Dsp c = mk({YCLR()}, 0x123456789ABCull); go(c); EQ(c.a, 0);
         Dsp g = mk({MVI(D_MC0, -1), D1I(D_LOP, -1), D1I(D_TOP, -1), D1I(D_CT3, -1)}); go(g);
         EQ(g.data[0][0], 0xFFFFFFFFu); EQ(g.lop, 0xFFF); EQ(g.top, 0xFF); EQ(g.ct[3], 63);
     }

@@ -67,13 +67,14 @@ def start_dsp(blob, secs, start_pc, prog=None):
 
 def regions(blob, secs=None):
     secs = secs or B.sections(blob)
-    return {r: B.region_bytes(blob, r, secs) for r in REGIONS}
+    return {r: B.region_bytes(blob, r, secs) for r in REGIONS if r != 'cart' or 'CART_EXTRAM' in secs}
 
 
 def mem_diff(before, after):
     """{region: {byte offset: (old word, new word)}} for the 32-bit words that changed"""
     out = {}
     for r in REGIONS:
+        if r not in before or r not in after: continue
         a, b = before[r], after[r]
         if a == b: continue
         m = {}
@@ -87,12 +88,13 @@ def mem_diff(before, after):
 
 
 class Ref:
-    def __init__(self, base_state, cue=CUE_S3JP, core=None):
+    def __init__(self, base_state, cue=CUE_S3JP, core=None, cart=True):
         import libretro_host as LH
         self.base = bytearray(B.read_state(base_state))
         self.secs = B.sections(self.base)
         freeze_cpus(self.base, self.secs)
-        self.h = LH.Host(core) if core else LH.Host()
+        opts = None if cart else {'beetle_saturn_cart': 'None'}       # for states saved without the RAM cartridge
+        self.h = LH.Host(core, options=opts) if core else LH.Host(options=opts)
         self.h.load_game(cue)
 
     def check(self, frames=2):
