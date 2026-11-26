@@ -11,6 +11,7 @@
 // chosen function's n-th entry with work RAM dumped (pc/tools/ramcmp.py).
 #include "sat.h"
 #include "frontend.h"
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -30,6 +31,7 @@ static u32 g_ring_n;
 static u32 g_stop_addr, g_stop_nth, g_stop_seen;
 static char g_dump[512];
 static u32 g_max_frames;
+static std::chrono::steady_clock::time_point g_t0;          // the run's wall-clock start (the end report's seconds)
 static const char *g_vdp2_dir;
 static int g_irq_depth;
 void (*g_fe_vblank_in)(u32 frame);            // the front end's hooks (frontend.h): null when headless
@@ -101,6 +103,7 @@ void sound_report(void);
 void cd_tick(u32 cycles);                                     // cdblock.cpp
 void cd_frame(void);
 void cd_report(void);
+void disc_report(void);                                       // cdfile.cpp
 void harness_close(void);
 
 // what the run's parts did (at the end, and with a fatal stop)
@@ -111,6 +114,7 @@ void run_report(void)
     residency_report(stdout);
     sound_report();
     cd_report();
+    disc_report();
     slave_report();
     kept_report(stdout);
 }
@@ -119,7 +123,8 @@ static void finish(const char *why)
 {
     harness_close();
     run_report();
-    printf("sf3pc: %s (frame %u, line %u, %llu cycles)\n", why, g_frames, g_line, (unsigned long long)g_cyc);
+    printf("sf3pc: %s (frame %u, line %u, %llu cycles; %.2f s)\n", why, g_frames, g_line, (unsigned long long)g_cyc,
+           std::chrono::duration<double>(std::chrono::steady_clock::now() - g_t0).count());
     if (g_trace) fclose(g_trace);
     fflush(stdout);
     if (g_fe_finish) g_fe_finish(why);                        // a window: it ends the process from its own thread
@@ -247,7 +252,7 @@ extern "C" void pc_enter(u32 addr)
 
 void io_cycles(void) { if (!g_in_slave) sched_cycles(COST_IO); }   // (the slave's accesses take no master time)
 
-void sched_init(void) { g_cyc = 0; g_line = 0; }
+void sched_init(void) { g_cyc = 0; g_line = 0; g_t0 = std::chrono::steady_clock::now(); }
 
 // a loop's back edge in the game's C (pc/tools/ir_be.py): the memory accesses' cycles onto the clock, interrupts
 extern "C" void pc_tick(void)

@@ -129,7 +129,10 @@ images, the installed data folder, and mod overlays. GFS's and the CDC library's
 model and the disc layer for CUE/BIN images are in `p0/src/cdblock.cpp`, `cdfile.cpp`; the installed folder and the
 overlays are to come). Reads complete at once by default; a "2x CD timing" switch, not done yet, would reproduce the
 Saturn's delays for parity runs (the boot's frame count before the start-up's random rolls depends on them:
-`PC_NATIVE.md` §11). The installed folder replaces the Saturn's disc, RAM and cartridge
+`PC_NATIVE.md` §11). Since 26 Nov the data track is copied into RAM by a thread of its own in 1 MB chunks (from the
+start, and ahead of wherever the game last read); the game's thread copies sectors out of RAM and reads a chunk itself,
+whole, only if it needs one the copy hasn't reached. The counted time is unchanged, so runs stay deterministic; a busy
+disk no longer stalls a frame for each sector (`--disc-cache 0` reads per sector as before). The installed folder replaces the Saturn's disc, RAM and cartridge
 budgets for S1, S2 and the PD: the installer runs the project's port and bank tools once. Tables are not limited by
 the Saturn's budgets; the engine's own id limits (for example 126 characters) stay until raised in the shared C.
 
@@ -139,6 +142,17 @@ The ten backup-library calls are implemented over a save folder (sizes, block co
 rules so the menus read the same). Each slot is a container: a small header with the mod record
 ([MOD_SYSTEM.md](MOD_SYSTEM.md)) and the save's bytes exactly as the Saturn holds them. Import and export of
 emulator backup-RAM images. The unified save layout is always on.
+
+Since 26 Nov ([SAVES.md](SAVES.md)): the internal memory (32 KB) and a 4 Mbit backup cartridge (beside the RAM
+cartridge, which a Saturn's single slot couldn't hold together), each file a container in `internal/` or `cartridge/`
+of the save folder (`sf3pc.ini [saves]`, else SDL's per-user preference path). Every answer of the library (results,
+Stat's sizes, Dir's entries, the blocks a file takes and where, the packed dates with their two quirks) was measured by
+running the BIOS's own library over images of our own and is checked by `p0/tests/bup_check.py`. Files keep their
+blocks, so the directory's order and the free space are the Saturn's, and an imported image exports back block for
+block. `--import-saves` and `--export-saves` read and write Mednafen/Beetle's .bkr and .bcr, the expanded internal
+memory and the byte-interleaved dumps (SSF's). The SMPC's clock runs on the counted clock from a start time (play: the
+local time), so save dates are real and headless runs repeat. The unified layout is the switch OPT_SAVE_UNIFIED, off in
+the Base profile until P8's switches.
 
 ## Input
 

@@ -10,25 +10,79 @@
 //
 // (P0 replaced GFS at 13 calls 1ST's loader makes. Since P1 GFS's and the CD library's own C run over the CD-block
 // model: the movie player uses GFS functions P0 never had.)
+//
+// Reads without stalls (P4/P5): every image file holding a data track is copied into RAM in chunks of 448 sectors
+// (about 1 MB) by a thread of its own, from the start, and on from wherever the game last read (so a film or a file
+// streams ahead of it); the game's thread copies sectors out of RAM. A chunk it needs before the copy got there it
+// reads itself, at once and whole (one request, where the image's sector reads were one each), and the copy goes on
+// after it. Reads complete at once in the counted time as before, so runs stay deterministic; only the wall-clock
+// waits went. --disc-cache 0 reads each sector from the file as before (the measurement's "before"). In the 32-bit
+// build (M2) chunks are only read when used. SF3PC_DISC_DELAY_MS (tests) adds that much to every request to the file,
+// as a busy disk does.
 #include "sat.h"
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace {
 
-struct ImgFile { FILE *f; u32 sector_size, data_off; u32 lba0; u32 sectors; };   // lba0: the file's first sector's LBA
+const u32 CHUNK_SECTORS = 448;
+enum : u8 { C_EMPTY, C_LOADING, C_READY, C_FAILED };
+
+struct ImgFile {
+    std::string path;
+    FILE *f;                                             // the game thread's handle (direct reads, chunks it needs)
+    FILE *bg;                                            // the copy thread's
+    u32 sector_size, data_off;
+    u32 lba0;                                            // the file's first sector's LBA
+    u32 sectors;
+    bool data;                                           // holds a data track (copied into RAM)
+    std::vector<std::unique_ptr<u8[]>> chunk;
+    std::unique_ptr<std::atomic<u8>[]> state;
+    u32 chunks;
+    u32 index;                                           // its place in g_files
+};
 struct Track { int number; bool audio; u32 lba; int file; };                        // lba: INDEX 01
 struct DirEnt { std::string name; u32 lba, size; u8 flags; };
 
-std::vector<ImgFile> g_files;
+// (the image's state lives as long as the process: the copy thread may still be reading when the run ends, so nothing
+// of it is destroyed at exit)
+std::vector<std::unique_ptr<ImgFile>> &g_files = *new std::vector<std::unique_ptr<ImgFile>>;
 std::vector<Track> g_tracks;
 std::vector<DirEnt> g_dir;                               // index = file id
 u32 g_leadout;
 
+int g_cache_mode = 1;                                    // 0 direct, 1 RAM copy
+std::mutex &g_mx = *new std::mutex;
+std::condition_variable &g_cv = *new std::condition_variable;
+std::atomic<u64> g_hint{0};                              // file << 32 | chunk: the game's last read (the copy goes on from it)
+std::atomic<bool> g_stop{false};
+u64 g_chunk_waits, g_chunk_self, g_wait_us;
+std::atomic<u64> g_requests{0};
+int g_delay_ms = -1;
+
 u32 msf(const char *s) { int m = 0, sec = 0, f = 0; sscanf(s, "%d:%d:%d", &m, &sec, &f); return (u32)((m * 60 + sec) * 75 + f); }
+
+// one request to the image file (the test delay first)
+bool file_read(FILE *f, long long off, void *dst, size_t n)
+{
+    if (g_delay_ms < 0) { const char *e = getenv("SF3PC_DISC_DELAY_MS"); g_delay_ms = e ? atoi(e) : 0; }
+    if (g_delay_ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(g_delay_ms));
+    g_requests++;
+    if (_fseeki64(f, off, SEEK_SET)) return false;
+    return fread(dst, 1, n, f) == n;
+}
 
 bool add_file(const std::string &path, u32 sector_size, u32 data_off, u32 lba0, char *why, size_t n)
 {
@@ -36,28 +90,152 @@ bool add_file(const std::string &path, u32 sector_size, u32 data_off, u32 lba0, 
     if (!f) { snprintf(why, n, "cannot open the image %s", path.c_str()); return false; }
     _fseeki64(f, 0, SEEK_END);
     long long size = _ftelli64(f);
-    g_files.push_back({f, sector_size, data_off, lba0, (u32)(size / sector_size)});
+    std::unique_ptr<ImgFile> p(new ImgFile());
+    p->path = path; p->f = f; p->bg = nullptr;
+    p->sector_size = sector_size; p->data_off = data_off; p->lba0 = lba0; p->sectors = (u32)(size / sector_size);
+    p->data = false;
+    p->chunks = 0;
+    p->index = (u32)g_files.size();
+    g_files.push_back(std::move(p));
     return true;
 }
 
-const ImgFile *file_at(u32 lba)
+ImgFile *file_at(u32 lba)
 {
-    for (const ImgFile &f : g_files)
-        if (lba >= f.lba0 && lba < f.lba0 + f.sectors) return &f;
+    for (auto &f : g_files)
+        if (lba >= f->lba0 && lba < f->lba0 + f->sectors) return f.get();
     return 0;
 }
 
+// a chunk read into RAM (by the game's thread or the copy's, whichever claimed it)
+void load_chunk(ImgFile &f, u32 c, FILE *h)
+{
+    u32 first = c * CHUNK_SECTORS, n = std::min(CHUNK_SECTORS, f.sectors - first);
+    std::unique_ptr<u8[]> buf(new u8[(size_t)n * f.sector_size]);
+    bool ok = file_read(h, (long long)first * f.sector_size, buf.get(), (size_t)n * f.sector_size);
+    {
+        std::lock_guard<std::mutex> l(g_mx);
+        if (ok) f.chunk[c] = std::move(buf);
+        f.state[c].store(ok ? C_READY : C_FAILED, std::memory_order_release);
+    }
+    g_cv.notify_all();
+}
+
+// the sector's bytes in RAM (null: unreadable); waits only for a chunk not copied yet
+const u8 *sector_ptr(ImgFile &f, u32 s)
+{
+    u32 c = s / CHUNK_SECTORS;
+    g_hint.store((u64)f.index << 32 | c, std::memory_order_relaxed);
+    u8 st = f.state[c].load(std::memory_order_acquire);
+    if (st != C_READY) {
+        auto t0 = std::chrono::steady_clock::now();
+        u8 e = C_EMPTY;
+        if (st == C_EMPTY && f.state[c].compare_exchange_strong(e, C_LOADING)) {
+            load_chunk(f, c, f.f);
+            g_chunk_self++;
+        } else {
+            std::unique_lock<std::mutex> l(g_mx);
+            g_cv.wait(l, [&] { u8 v = f.state[c].load(); return v == C_READY || v == C_FAILED; });
+            g_chunk_waits++;
+        }
+        g_wait_us += (u64)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+        st = f.state[c].load(std::memory_order_acquire);
+        if (st != C_READY) return nullptr;
+    }
+    return f.chunk[c].get() + (size_t)(s - c * CHUNK_SECTORS) * f.sector_size;
+}
+
+// the copy thread: the chunks after the game's last read first (a stream it reads on through), else the first not
+// copied, file by file
+void copier(void)
+{
+#ifdef _WIN32
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);   // the game's thread first
+#endif
+    for (;;) {
+        if (g_stop) return;
+        u64 h = g_hint.load(std::memory_order_relaxed);
+        ImgFile *pick = nullptr;
+        u32 pc = 0;
+        size_t hf = (size_t)(h >> 32);
+        if (hf < g_files.size() && g_files[hf]->data) {
+            ImgFile &f = *g_files[hf];
+            for (u32 c = (u32)h; c < f.chunks && c < (u32)h + 16; c++)
+                if (f.state[c].load() == C_EMPTY) { pick = &f; pc = c; break; }
+        }
+        for (size_t i = 0; !pick && i < g_files.size(); i++) {
+            ImgFile &f = *g_files[i];
+            if (!f.data) continue;
+            for (u32 c = 0; c < f.chunks; c++)
+                if (f.state[c].load() == C_EMPTY) { pick = &f; pc = c; break; }
+        }
+        if (!pick) return;                                 // all copied
+        u8 e = C_EMPTY;
+        if (pick->state[pc].compare_exchange_strong(e, C_LOADING)) load_chunk(*pick, pc, pick->bg);
+    }
+}
+
+void cache_start(void)
+{
+    if (!g_cache_mode) return;
+    for (const Track &t : g_tracks)
+        if (!t.audio && t.file >= 0 && t.file < (int)g_files.size()) g_files[t.file]->data = true;
+    bool any = false;
+    for (auto &p : g_files) {
+        ImgFile &f = *p;
+        if (!f.data) continue;
+        f.chunks = (f.sectors + CHUNK_SECTORS - 1) / CHUNK_SECTORS;
+        f.chunk.resize(f.chunks);
+        f.state.reset(new std::atomic<u8>[f.chunks]);
+        for (u32 c = 0; c < f.chunks; c++) f.state[c].store(C_EMPTY);
+#if UINTPTR_MAX > 0xFFFFFFFFu
+        f.bg = fopen(f.path.c_str(), "rb");
+        if (f.bg) { setvbuf(f.bg, nullptr, _IONBF, 0); any = true; }
+#endif
+    }
+    if (!any) return;
+    std::thread(copier).detach();
+}
+
 } // namespace
+
+void disc_cache_mode(int m) { g_cache_mode = m; }
+
+void disc_report(void)
+{
+    u64 bytes = 0, ready = 0, all = 0;
+    for (auto &p : g_files)
+        for (u32 c = 0; c < p->chunks; c++) {
+            all++;
+            if (p->state[c].load() == C_READY) { ready++; bytes += (u64)std::min(CHUNK_SECTORS, p->sectors - c * CHUNK_SECTORS) * p->sector_size; }
+        }
+    if (g_cache_mode)
+        printf("sf3pc: disc: RAM copy %llu of %llu chunks (%llu MB); the game read %llu chunk(s) itself and waited for %llu, "
+               "%.1f s in all; %llu requests to the image\n", (unsigned long long)ready, (unsigned long long)all,
+               (unsigned long long)(bytes >> 20), (unsigned long long)g_chunk_self, (unsigned long long)g_chunk_waits,
+               g_wait_us / 1e6, (unsigned long long)g_requests.load());
+    else
+        printf("sf3pc: disc: read from the file, %llu requests (%.1f s)\n", (unsigned long long)g_requests.load(),
+               g_wait_us / 1e6);
+}
 
 // a sector's 2048 bytes of user data (data tracks); count sectors from lba; the number read
 int disc_read(u32 lba, u32 count, u8 *out)
 {
     for (u32 i = 0; i < count; i++) {
-        const ImgFile *f = file_at(lba + i);
+        ImgFile *f = file_at(lba + i);
         if (!f) return (int)i;
         u32 off = f->sector_size == 2352 ? 16 : 0;
-        if (_fseeki64(f->f, (long long)(lba + i - f->lba0) * f->sector_size + off, SEEK_SET) ||
-            fread(out + 2048 * i, 1, 2048, f->f) != 2048) return (int)i;
+        if (f->chunks) {
+            const u8 *p = sector_ptr(*f, lba + i - f->lba0);
+            if (!p) return (int)i;
+            memcpy(out + 2048 * i, p + off, 2048);
+        } else {
+            auto t0 = std::chrono::steady_clock::now();
+            bool ok = file_read(f->f, (long long)(lba + i - f->lba0) * f->sector_size + off, out + 2048 * i, 2048);
+            g_wait_us += (u64)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+            if (!ok) return (int)i;
+        }
     }
     return (int)count;
 }
@@ -66,11 +244,16 @@ int disc_read(u32 lba, u32 count, u8 *out)
 // sync and header made up, the rest zero); false past the disc's end
 bool disc_read_raw(u32 lba, u8 *out)
 {
-    const ImgFile *f = file_at(lba);
+    ImgFile *f = file_at(lba);
     if (!f) return false;
+    const u8 *p = f->chunks ? sector_ptr(*f, lba - f->lba0) : nullptr;
+    if (f->chunks && !p) return false;
     if (f->sector_size == 2352) {
-        if (_fseeki64(f->f, (long long)(lba - f->lba0) * 2352, SEEK_SET)) return false;
-        return fread(out, 1, 2352, f->f) == 2352;
+        if (p) { memcpy(out, p, 2352); return true; }
+        auto t0 = std::chrono::steady_clock::now();
+        bool ok = file_read(f->f, (long long)(lba - f->lba0) * 2352, out, 2352);
+        g_wait_us += (u64)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+        return ok;
     }
     memset(out, 0, 2352);
     static const u8 SYNC[12] = {0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0};
@@ -78,8 +261,8 @@ bool disc_read_raw(u32 lba, u8 *out)
     u32 fad = lba + 150, m = fad / 4500, s = fad / 75 % 60, fr = fad % 75;
     out[12] = (u8)((m / 10) << 4 | m % 10); out[13] = (u8)((s / 10) << 4 | s % 10); out[14] = (u8)((fr / 10) << 4 | fr % 10);
     out[15] = 1;
-    if (_fseeki64(f->f, (long long)(lba - f->lba0) * f->sector_size, SEEK_SET)) return false;
-    return fread(out + 16, 1, 2048, f->f) == 2048;
+    if (p) { memcpy(out + 16, p, 2048); return true; }
+    return file_read(f->f, (long long)(lba - f->lba0) * f->sector_size, out + 16, 2048);
 }
 
 int disc_track_count(void) { return (int)g_tracks.size(); }
@@ -115,7 +298,7 @@ bool disc_open(const char *path, char *why, size_t n)
             if (!strncmp(q, "FILE ", 5)) {
                 char *a = strchr(q, '"'), *b = a ? strchr(a + 1, '"') : 0;
                 if (!a || !b) continue;
-                if (file_added) file_lba0 = g_files.back().lba0 + g_files.back().sectors;
+                if (file_added) file_lba0 = g_files.back()->lba0 + g_files.back()->sectors;
                 cur_file = dir + std::string(a + 1, b);
                 file_added = false;
             } else if (!strncmp(q, "TRACK ", 6)) {
@@ -128,9 +311,9 @@ bool disc_open(const char *path, char *why, size_t n)
                 }
             } else if (!strncmp(q, "PREGAP ", 7)) {
                 pregap_total += msf(q + 7);
-                g_files.back().lba0 += msf(q + 7);
+                g_files.back()->lba0 += msf(q + 7);
             } else if (!strncmp(q, "INDEX 01 ", 9) && cur_track > 0) {
-                g_tracks.push_back({cur_track, cur_audio, g_files.back().lba0 + msf(q + 9), (int)g_files.size() - 1});
+                g_tracks.push_back({cur_track, cur_audio, g_files.back()->lba0 + msf(q + 9), (int)g_files.size() - 1});
             }
         }
         fclose(c);
@@ -144,7 +327,8 @@ bool disc_open(const char *path, char *why, size_t n)
         if (!add_file(p, raw ? 2352 : 2048, raw ? 16 : 0, 0, why, n)) return false;
         g_tracks.push_back({1, false, 0, 0});
     }
-    g_leadout = g_files.back().lba0 + g_files.back().sectors;
+    g_leadout = g_files.back()->lba0 + g_files.back()->sectors;
+    cache_start();
     u8 pvd[2048];
     if (disc_read(16, 1, pvd) != 1 || memcmp(pvd + 1, "CD001", 5)) {
         snprintf(why, n, "%s: no ISO 9660 volume at sector 16", path); return false;

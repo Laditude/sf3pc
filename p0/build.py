@@ -36,6 +36,20 @@ GAME_CFLAGS = ['-O2', '-Xclang', '-disable-llvm-passes', '-fno-strict-aliasing',
 PREP = [('1st.c', '::: "memory", "pr");', '::: "memory");', 'the SH return register in a clobber list'),]
 
 
+def version_flags():
+    """-D flags naming this build for the save containers (p0/src/saves.cpp): SF3PC's commit (git describe) and the
+    SF3Sync commit the game C came from"""
+    def git(d, *a):
+        try:
+            r = subprocess.run(['git', '-C', d, *a], capture_output=True, text=True, timeout=30)
+            return r.stdout.strip() if r.returncode == 0 else ''
+        except Exception:
+            return ''
+    me = git(REPO, 'describe', '--always', '--dirty') or 'unknown'
+    sync = git(ROOT, 'rev-parse', 'HEAD') or 'unknown'
+    return [f'-DSF3PC_VERSION="sf3pc {me}"', f'-DSF3SYNC_COMMIT="{sync}"']
+
+
 def run(cmd, **kw):
     r = subprocess.run(cmd, capture_output=True, text=True, **kw)
     if r.returncode:
@@ -95,11 +109,12 @@ def main():
     reg += ['extern const PcUnit pc_units[] = {'] + rows + ['};', f'extern const int pc_units_n = {len(rows)};', '}']
     open(os.path.join(out, 'units_reg.cpp'), 'w', newline='\n').write('\n'.join(reg) + '\n')
     sh2 = os.path.join(REPO, 'runtime', 'sh2')              # the SH-2 interpreter (the slave CPU, kept code: P1)
+    vflags = version_flags()
     for f in [os.path.join(HERE, 'src', f) for f in sorted(os.listdir(os.path.join(HERE, 'src'))) if f.endswith('.cpp')] \
             + [os.path.join(sh2, 'sh2.cpp'), os.path.join(out, 'units_reg.cpp'),
                os.path.join(REPO, 'runtime', 'audio', 'sound_standin_only.cpp')]:   # the sound: no native driver in M2
         o = os.path.join(out, 'obj', os.path.basename(f)[:-4] + '.o')
-        run([CXX, '-O2', '-std=c++17', '-Wall', '-Wno-unused-function', '-I', os.path.join(HERE, 'src'), '-I', sh2,
+        run([CXX, '-O2', '-std=c++17', '-Wall', '-Wno-unused-function', *vflags, '-I', os.path.join(HERE, 'src'), '-I', sh2,
              '-c', f, '-o', o], env=env)
         objs.append(o)
     # 5. link

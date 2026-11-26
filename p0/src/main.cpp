@@ -17,22 +17,68 @@
 // The 64-bit program opens a window (runtime/app: the GPU renderer, real-time pacing, keyboard and pads) unless
 // --headless is given, or a test output (--stop, --trace, --vdp2, --dump-at, --logic-log) is asked for without
 // --window: then it runs headless on the counted clock, as fast as it goes. M2 (32-bit) is always headless.
+//
+// Saves (saves.h, docs/SAVES.md): --saves DIR (default sf3pc.ini's [saves] folder, else the per-user folder:
+// SDL_GetPrefPath("SF3Sync", "SF3PC") + "saves", %APPDATA%\SF3Sync\SF3PC\saves on Windows), --cartridge 0|1 (the backup
+// cartridge beside the internal memory; default on), --rtc now|YYYY-MM-DD[THH:MM[:SS]] (the SMPC clock's start: play
+// the local time, headless 2026-11-22 12:00). Without a disc:
+//   sf3pc64 --import-saves FILE [--import-saves FILE ...] [--to internal|cartridge] [--replace] [--saves DIR]
+//   sf3pc64 --list-saves FILE          (what an image holds; nothing imported)
+//   sf3pc64 --export-saves FILE --format bkr|bcr|bkr-expanded|internal-interleaved|cart-interleaved
+//           [--from internal|cartridge] [--saves DIR]
+// --disc-cache 0|1: the disc image read through its RAM copy (default 1; cdfile.cpp).
 #include "sat.h"
 #include "frontend.h"
+#include "saves.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
+#include <string>
 #include <vector>
 #include <windows.h>
 
 void sched_frames(u32 n, const char *vdp2_dir);
 void trace_last(int n);
+void disc_cache_mode(int m);                                      // cdfile.cpp
+void rtc_set_start(int y, int mo, int d, int h, int mi, int s);   // io.cpp
 #ifdef SF3PC_FRONTEND
 int frontend_arg(int argc, char **argv, int i);                   // runtime/app/frontend.cpp: its options (args taken)
 int frontend_run(const char *disc, void *(*start_game)(void));    // the window on this thread; the game on its own
+std::string frontend_saves_ini(int *cartridge);                   // sf3pc.ini's [saves] folder ("": none) and cartridge
+std::string frontend_saves_default(void);                         // SDL's preference path + "saves"
 #endif
 bool sound_option(int argc, char **argv, int *i);                 // runtime/audio/sound.cpp: its options
 void sound_init(void);
+#ifndef SF3PC_VERSION
+#define SF3PC_VERSION "sf3pc (unknown build)"
+#endif
+#ifndef SF3SYNC_COMMIT
+#define SF3SYNC_COMMIT "unknown"
+#endif
+
+// the save folder when neither --saves nor the ini names one, asked for when the game first uses its saves (the
+// 32-bit build has no SDL: the same place by hand)
+static std::string saves_default(void)
+{
+#ifdef SF3PC_FRONTEND
+    return frontend_saves_default();
+#else
+    const wchar_t *a = _wgetenv(L"APPDATA");
+    if (!a) return "saves/";
+    char u[MAX_PATH * 3];
+    if (!WideCharToMultiByte(CP_UTF8, 0, a, -1, u, sizeof u, NULL, NULL)) return "saves/";
+    return std::string(u) + "\\SF3Sync\\SF3PC\\saves\\";
+#endif
+}
+
+static int device_arg(const char *s)
+{
+    if (!strcmp(s, "internal")) return saves::DEV_INTERNAL;
+    if (!strcmp(s, "cartridge") || !strcmp(s, "cart")) return saves::DEV_CART;
+    fprintf(stderr, "sf3pc: a device is internal or cartridge, not %s\n", s);
+    exit(1);
+}
 
 // a fault in the game's C: where, which address it touched, and the calls that led there
 static LONG WINAPI on_fault(EXCEPTION_POINTERS *e)
@@ -90,8 +136,23 @@ int main(int argc, char **argv)
     const char *disc = 0, *dump = "pc", *vdp2 = 0, *dump_at = 0, *logic_log = 0, *logic = "";
     u32 stop = 0, nth = 1, frames = 0;
     bool layout = false, headless = false, window = false, test_out = false;
+    std::string saves_dir, export_path, export_fmt, rtc;
+    std::vector<std::string> imports, lists;
+    int to = -1, from = -1, cart = -1;
+    bool replace = false;
     for (int i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "--stop") && i + 1 < argc) {
+        if (!strcmp(argv[i], "--saves") && i + 1 < argc) saves_dir = argv[++i];
+        else if (!strcmp(argv[i], "--import-saves") && i + 1 < argc) imports.push_back(argv[++i]);
+        else if (!strcmp(argv[i], "--list-saves") && i + 1 < argc) lists.push_back(argv[++i]);
+        else if (!strcmp(argv[i], "--export-saves") && i + 1 < argc) export_path = argv[++i];
+        else if (!strcmp(argv[i], "--format") && i + 1 < argc) export_fmt = argv[++i];
+        else if (!strcmp(argv[i], "--to") && i + 1 < argc) to = device_arg(argv[++i]);
+        else if (!strcmp(argv[i], "--from") && i + 1 < argc) from = device_arg(argv[++i]);
+        else if (!strcmp(argv[i], "--replace")) replace = true;
+        else if (!strcmp(argv[i], "--cartridge") && i + 1 < argc) cart = atoi(argv[++i]) != 0;
+        else if (!strcmp(argv[i], "--rtc") && i + 1 < argc) rtc = argv[++i];
+        else if (!strcmp(argv[i], "--disc-cache") && i + 1 < argc) disc_cache_mode(atoi(argv[++i]));
+        else if (!strcmp(argv[i], "--stop") && i + 1 < argc) {
             char *e;
             stop = strtoul(argv[++i], &e, 16);
             if (*e == ':') nth = strtoul(e + 1, 0, 10);
@@ -117,6 +178,25 @@ int main(int argc, char **argv)
 #endif
         else if (argv[i][0] == '-' && argv[i][1] == '-') { fprintf(stderr, "sf3pc: unknown option %s\n", argv[i]); return 1; }
         else disc = argv[i];
+    }
+    // the save folder and the cartridge: the command line, else sf3pc.ini's [saves], else the defaults
+    {
+        int ini_cart = 1;
+        std::string ini_folder;
+#ifdef SF3PC_FRONTEND
+        ini_folder = frontend_saves_ini(&ini_cart);
+#endif
+        if (!saves_dir.empty()) saves::set_folder(saves_dir);
+        else if (!ini_folder.empty()) saves::set_folder(ini_folder);
+        else saves::set_folder_resolver(saves_default);
+        saves::set_cartridge(cart >= 0 ? cart != 0 : ini_cart != 0);
+        saves::set_build_info(SF3PC_VERSION, SF3SYNC_COMMIT);
+    }
+    if (!lists.empty()) return saves::import_images(lists, to, false, true);
+    if (!imports.empty()) return saves::import_images(imports, to, replace, false);
+    if (!export_path.empty()) {
+        if (export_fmt.empty()) { fprintf(stderr, "sf3pc: --export-saves needs --format\n"); return 1; }
+        return saves::export_image(export_path, export_fmt, from);
     }
     char why[512];
     if (!mem_init(why, sizeof why)) { fprintf(stderr, "sf3pc: %s\n", why); mem_report(); return 1; }
@@ -145,8 +225,26 @@ int main(int argc, char **argv)
     if (logic_log) harness_logic(logic_log, logic);
     sched_frames(frames, vdp2);
     test_out |= stop || dump_at || logic_log;
+    bool play = false;
 #ifdef SF3PC_FRONTEND
-    if (!headless && (window || !test_out)) return frontend_run(disc, start_game);
+    play = !headless && (window || !test_out);
+#endif
+    // the SMPC clock's start: --rtc, else the local time in play (headless runs keep io.cpp's fixed start)
+    if (rtc == "now" || (rtc.empty() && play)) {
+        time_t t = time(nullptr);
+        struct tm lt;
+        localtime_s(&lt, &t);
+        rtc_set_start(lt.tm_year + 1900, lt.tm_mon + 1, lt.tm_mday, lt.tm_hour, lt.tm_min, lt.tm_sec);
+    } else if (!rtc.empty()) {
+        int y = 0, mo = 0, d = 0, h = 0, mi = 0, s = 0;
+        if (sscanf(rtc.c_str(), "%d-%d-%d%*c%d:%d:%d", &y, &mo, &d, &h, &mi, &s) < 3 || mo < 1 || mo > 12 || d < 1 || d > 31) {
+            fprintf(stderr, "sf3pc: --rtc now or YYYY-MM-DD[THH:MM[:SS]]\n");
+            return 1;
+        }
+        rtc_set_start(y, mo, d, h, mi, s);
+    }
+#ifdef SF3PC_FRONTEND
+    if (play) return frontend_run(disc, start_game);
 #endif
     (void)headless; (void)window; (void)test_out;
     // headless. M2 (32-bit) stays on its main thread: a pointer to one of its C's stack slots is a host address taken

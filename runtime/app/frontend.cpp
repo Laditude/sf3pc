@@ -283,6 +283,28 @@ std::vector<u32> parse_frames(const char *s)
 
 }  // namespace
 
+// the save folder and the backup cartridge (p0/src/saves.h) from sf3pc.ini's [saves] (folder, cartridge), headless
+// runs too; an empty folder: the default below
+std::string frontend_saves_ini(int *cartridge)
+{
+    std::string cfg = g_cl.config.empty() ? exe_dir() + "sf3pc.ini" : g_cl.config;
+    Ini ini;
+    ini.load(cfg);
+    if (cartridge) *cartridge = ini.geti("saves.cartridge", 1);
+    return ini.get("saves.folder", "");
+}
+
+// the default save folder: SDL's per-user preference path + "saves" (%APPDATA%\SF3Sync\SF3PC\saves on Windows; SDL
+// creates the folder, so it is asked for only when the game first uses its saves)
+std::string frontend_saves_default(void)
+{
+    char *p = SDL_GetPrefPath("SF3Sync", "SF3PC");
+    if (!p) return exe_dir() + "saves/";
+    std::string s = std::string(p) + "saves/";
+    SDL_free(p);
+    return s;
+}
+
 int frontend_arg(int argc, char **argv, int i)
 {
     std::string a = argv[i];

@@ -163,6 +163,42 @@ static void smpc_peripherals(void)
     irq_scu(7);
 }
 
+// ---- the SMPC's clock (P4: the saves' dates follow it) ----
+// The time INTBACK's status reports: a start time plus the counted clock's seconds since the start, so a headless run
+// with the same start repeats exactly. The start: --rtc (a date, or "now"); play takes the local time when the
+// program starts (main.cpp), headless runs 2026-11-22 12:00:00 (the fixed time P1 reported).
+static s64 g_rtc_start = -1;                     // seconds since 1970-01-01 00:00 of the wall-clock calendar
+static s64 days_from_civil(s64 y, unsigned m, unsigned d)
+{
+    y -= m <= 2;
+    s64 era = (y >= 0 ? y : y - 399) / 400;
+    unsigned yoe = (unsigned)(y - era * 400), doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1;
+    unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + (s64)doe - 719468;
+}
+void rtc_set_start(int y, int mo, int d, int h, int mi, int s)
+{
+    g_rtc_start = days_from_civil(y, (unsigned)mo, (unsigned)d) * 86400 + h * 3600 + mi * 60 + s;
+}
+static u8 bcd(unsigned v) { return (u8)((v / 10) << 4 | v % 10); }
+static void rtc_now(u8 t[7])
+{
+    if (g_rtc_start < 0) rtc_set_start(2026, 11, 22, 12, 0, 0);
+    s64 now = g_rtc_start + (s64)(sched_now() / 26846600u);
+    s64 z = now / 86400, sec = now % 86400;
+    unsigned wd = (unsigned)((z + 4) % 7);       // 1970-01-01 was a Thursday
+    z += 719468;
+    s64 era = z / 146097;
+    unsigned doe = (unsigned)(z - era * 146097), yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    s64 y = (s64)yoe + era * 400;
+    unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153;
+    unsigned d = doy - (153 * mp + 2) / 5 + 1, m = mp < 10 ? mp + 3 : mp - 9;
+    y += m <= 2;
+    t[0] = bcd((unsigned)(y / 100)); t[1] = bcd((unsigned)(y % 100));
+    t[2] = (u8)(wd << 4 | m);
+    t[3] = bcd(d); t[4] = bcd((unsigned)(sec / 3600)); t[5] = bcd((unsigned)(sec / 60 % 60)); t[6] = bcd((unsigned)(sec % 60));
+}
+
 // a write of IREG0 while INTBACK's peripheral data waits: bit 6 (break) drops it, otherwise it is the continue request
 // (SGL's interrupt toggles bit 7 for each) and the data comes with another interrupt
 static void smpc_ireg0(u8 v)
@@ -186,7 +222,9 @@ static void smpc_command(u8 c)
         u8 ir0 = smpc_rd_reg(0x01), ir1 = smpc_rd_reg(0x03);
         g_smpc_periph_pending = false;
         if (ir0 & 1) {                           // the status: time, area, system status, saved settings
-            static const u8 st[16] = {0x80, 0x20, 0x26, 0x0B, 0x22, 0x12, 0x00, 0x00, 0x00, 0x01, 0x34, 0x00, 0, 0, 0, 0};
+            u8 st[16] = {0x80, 0x20, 0x26, 0x0B, 0x22, 0x12, 0x00, 0x00, 0x00, 0x01, 0x34, 0x00, 0, 0, 0, 0};
+            rtc_now(st + 1);                     // OREG1-7: the year (2 BCD bytes), weekday << 4 | month, day,
+                                                 // hour, minute, second
             for (int i = 0; i < 16; i++) smpc_reg(0x21 + 2 * i, st[i]);
             smpc_reg(0x61, (ir1 & 8) ? 0x60 : 0x40);   // SR: status data, peripheral data follows when asked
             g_smpc_periph_pending = (ir1 & 8) != 0;

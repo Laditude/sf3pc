@@ -50,6 +50,13 @@ original's on SF3Sync's tick bench (game states, and command streams recorded fr
 writer and the PC mixer are in. The films' sound equals Beetle's sample for sample; sequenced music has Beetle's notes
 and spectrum, not its waveform (the 68000's own timing; open: timer A's rate, report section 7).
 
+Saves (26 Nov 2026, [SAVES.md](SAVES.md); P4's "backup-library calls over files" and P5's "save import and
+export"): the ten calls over a save folder, measured against the BIOS's own library; the save container (format 1,
+the mod record's first fields); import and export of Mednafen/Beetle, expanded and SSF-style images; the disc's data
+track read through a RAM copy (no stalls under disk load). A new game headless saved at the flagship's church,
+continued after a restart with the logic state of the save; a player's own S3 save imported and continued to the
+Destonia church; a PC save exported and continued in Beetle with the same logic state.
+
 ## Order
 
 P1 first; P2, P3 and P1b alongside once the build and scheduler exist. P4 needs P2 and P3. P5 after P4, P6 after P5

@@ -17,7 +17,8 @@ the start-up's random rolls on ([docs/PC_NATIVE.md](docs/PC_NATIVE.md) section 1
 through the GPU renderer at the game's own rate, with keyboard and gamepads: the title, the start menu and a new game
 to its first scene ([runtime/app/README.md](runtime/app/README.md)), and with sound: the 68000 driver's own C runs
 natively over the SCSP model, out through SDL3 or to a WAV file ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-"Audio"). See [docs/PLAN.md](docs/PLAN.md).
+"Audio"). The game saves and loads through the BIOS's backup library over a save folder, and imports and
+exports emulator backup images ([docs/SAVES.md](docs/SAVES.md)). See [docs/PLAN.md](docs/PLAN.md).
 
 ## v1 goals
 
@@ -33,6 +34,7 @@ natively over the SCSP model, out through SDL3 or to a WAV file ([docs/ARCHITECT
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Memory model, renderer, audio, files, saves, input, testing |
 | [docs/PLAN.md](docs/PLAN.md) | Phases, order, platforms, what comes after v1 |
 | [docs/MOD_SYSTEM.md](docs/MOD_SYSTEM.md) | Mod levels, format, load order, saves, default profile |
+| [docs/SAVES.md](docs/SAVES.md) | The backup devices and library as measured, the save folder, the container, emulator images |
 | [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md) | How a release can be shaped; the licence's reach |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | The project owner's decisions, by date |
 | [docs/PC_NATIVE.md](docs/PC_NATIVE.md) | The P0 spike (22 Nov 2026), the 64-bit spike (25 Nov), P1's build of all the game C and its boot to the title's attract loop (26 Nov) |
@@ -69,6 +71,11 @@ sf3pc64.exe DISC.cue --headless --frames 20000               the boot, counted t
 python -I p0/tools/lockstep_pc.py compare EMU.logic PC.logic   against the emulator's log (lockstep_pc.py beetle)
 python -I p0/tests/rt_check.py DISC.cue                       the runtime helpers against the disc's own code
 python -I tools/drv/build.py; python -I tools/drv/drv_bench.py state STATE   the native sound driver on the tick bench
+sf3pc64.exe --import-saves FILE [--to internal|cartridge] [--replace]   an emulator backup image into the save folder
+sf3pc64.exe --export-saves FILE --format bkr|bcr|...         the save folder's files as an emulator image
+    [--saves DIR]                                            another save folder (default sf3pc.ini [saves], else
+                                                             %APPDATA%\SF3Sync\SF3PC\saves)
+python -I p0/tests/bup_check.py MEASURED_DIR                  the backup library against the BIOS's measured answers
 ```
 
 A test output (`--dump-at`, `--logic-log`, `--stop`, `--trace`, `--vdp2`) without `--window` runs headless too.

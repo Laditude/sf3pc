@@ -318,6 +318,8 @@ def link(a, out, env, g, t0, info, nopt, nunits=None):
                 + [os.path.getmtime(os.path.join(gen, 'shaders_gen.h'))])
     if os.path.isdir(tests): plat += [os.path.join(tests, f) for f in sorted(os.listdir(tests)) if f.endswith('.cpp')]
 
+    vflags = p0.version_flags()
+
     def plat_obj(f):
         if f in fe:
             o = os.path.join(out, 'obj', 'fe_' + os.path.basename(f)[:-4] + '.o')
@@ -326,7 +328,7 @@ def link(a, out, env, g, t0, info, nopt, nunits=None):
                    '-I', os.path.join(REPO, 'p0', 'src'), '-I', sdl_inc, '-I', gen, '-c', f, '-o', o]
         else:
             o = os.path.join(out, 'obj', 'plat_' + os.path.basename(f)[:-4] + '.o')
-            cmd = [CXX64, '-O2', *g, '-std=c++17', '-Wall', '-Wno-unused-function', '-DSF3PC_FRONTEND',
+            cmd = [CXX64, '-O2', *g, '-std=c++17', '-Wall', '-Wno-unused-function', '-DSF3PC_FRONTEND', *vflags,
                    '-I', os.path.join(REPO, 'p0', 'src'), '-I', sh2, '-I', aud, '-I', os.path.join(aud, 'scsp'),
                    '-I', os.path.join(aud, 'drv'), '-I', sdl_inc, '-c', f, '-o', o]
         rc, txt = run(cmd, env=env)
