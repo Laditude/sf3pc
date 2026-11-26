@@ -1,31 +1,41 @@
 // Calls by address (PC_NATIVE.md §2.2): the host function for a Saturn address, given what is loaded there now.
 //
 // Every unit of the game C linked in (units.h; the build's registry, units_reg.cpp) carries its table: every ORIG()
-// function by address (@pc_disp_<unit>, the IR rewrite's). A unit other than 1ST counts only while its file is
-// resident: the first bytes at its base equal the file's at the unit's place in it (the way the emulator tools find
-// resident modules). Units whose file isn't on the opened disc (another scenario's scene files, the PD's modules, the
-// new overlays) are linked but never resident yet: residency by file id comes with the CD-block model (P1). A module's
-// export table entry (`mov.l @(4,pc),r0; jmp @r0; nop; nop; .long target`) is followed to its target. Platform
-// functions (the BIOS, GFS, SGL's assembly, the compiler's helpers) are registered by address and come first; then the
-// units in the registry's order (1ST first); then the PC functions (functions with no ORIG() address whose address the
-// C takes: a PC address of their own, 0x10000000 up, always callable). An address nothing knows stops the run with the
-// calls that led there.
+// function by address (@pc_disp_<unit>, the IR rewrite's). Platform functions (the BIOS, GFS, SGL's assembly) are
+// registered by address and come first; then the resident units in the registry's order (1ST first); then the PC
+// functions (functions with no ORIG() address whose address the C takes: a PC address of their own, 0x10000000 up,
+// always callable); then a module's export table entry (`mov.l @(4,pc),r0; jmp @r0; nop; nop; .long target`) is
+// followed to its target. An even work-RAM address with none of these runs its original bytes in the SH-2 interpreter
+// (kept.cpp), as the Saturn would run them; anything else stops the run with the calls that led there.
 //
-// The units' C-defined data (tables, strings, the overlays' state) is put into the PC data region (0x18000000 up) at
-// start: unit_data_reset(k) puts unit k's initial bytes back (for a reload, once residency follows file loads).
+// Residency by file id (P1). At the start each unit is checked against the opened disc: its file must be there (by
+// name) and the bytes its C stands for (the build's size and CRC-32 of the original file at the unit's place) must be
+// the disc's. A unit that passes is eligible; one that doesn't (another scenario's scene files, the overlays' new
+// files, a module a translation changed) is linked but never resident, so the disc's own bytes run instead. Then the
+// file layer reports every load (file id, place in the file, address, length): a load that puts an eligible unit's
+// file bytes at its base, at the unit's place in the file, makes it resident; any other load over its range ends its
+// residency. Overlays sharing an address so swap as the game loads them. When a load covers a unit's base its
+// C-defined data (in the PC data region, 0x18000000 up) is put back to its initial bytes, as a reload of the file
+// resets the Saturn's; its DATA_AT() bytes (a switch's changes to the file's own data) are written over every load of
+// its range.
 #include "sat.h"
 #include "units.h"
 #include <cstdio>
 #include <cstdarg>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <unordered_map>
 #include <vector>
 
 struct Unit {
     const PcUnit *u;
-    u8 head[32];
-    bool always, have_head;
+    bool always;                                 // 1ST: loaded by the platform before anything runs
+    bool eligible;                               // its file is on this disc with the original bytes
+    bool resident;
+    int file_id;                                 // its file's id on this disc (-1: none)
+    u32 size;                                    // its range from the base
+    u64 loads;                                   // times it was loaded
 };
 static std::vector<Unit> g_units;
 static std::unordered_map<u32, std::vector<std::pair<int, void *>>> g_at;   // address -> (unit, function), registry order
@@ -45,6 +55,8 @@ void fatal(const char *fmt, ...)
     fprintf(stderr, "\n");
     va_end(ap);
     trace_last(24);
+    void run_report(void);                                 // sched.cpp
+    run_report();
     fflush(stdout);
     exit(2);
 }
@@ -65,13 +77,26 @@ void unit_data_reset(int k)
     if (*u->data_n) memcpy(sat_ptr(*u->data_at), u->data, *u->data_n);
 }
 
-// a unit's DATA_AT() bytes over its file's, once the file is in memory (the Saturn build writes them into the file;
-// the PC's loader calls this after the load, with residency by file id: P1)
+// a unit's DATA_AT() bytes over its file's, all of them (residency_load writes those inside each load)
 void unit_patches_apply(int k)
 {
     const PcUnit *u = g_units[k].u;
     for (int i = 0; i < *u->patch_n; i++)
         for (u32 j = 0; j < u->patch[i].n; j++) bus_wr8(u->patch[i].at + j, u->patch[i].bytes[j]);
+}
+
+static u32 crc32(const u8 *p, size_t n)
+{
+    static u32 t[256];
+    if (!t[1])
+        for (u32 i = 0; i < 256; i++) {
+            u32 c = i;
+            for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+            t[i] = c;
+        }
+    u32 c = 0xFFFFFFFFu;
+    for (size_t i = 0; i < n; i++) c = t[(c ^ p[i]) & 0xFF] ^ (c >> 8);
+    return c ^ 0xFFFFFFFFu;
 }
 
 void disp_init(void)
@@ -84,19 +109,37 @@ void disp_init(void)
     if (data_end && !mem_add(PC_DATA_REGION, data_end - PC_DATA_REGION, "PC data (the units' C-defined data)"))
         fatal("the PC data region (0x%08X-0x%08X) can't be mapped", PC_DATA_REGION, data_end);
     g_units.resize(pc_units_n);
+    std::map<int, std::vector<u8>> files;        // the disc's files the units name, read once each
+    int eligible = 0, differ = 0;
     for (int k = 0; k < pc_units_n; k++) {
         Unit &m = g_units[k];
         m.u = &pc_units[k];
         m.always = m.u->file && !strcmp(m.u->file, "1ST.BIN");
-        m.have_head = false;
-        u32 lba, size;
+        m.eligible = m.resident = false;
+        m.file_id = -1;
+        m.size = m.u->size;
+        m.loads = 0;
+        u32 lba, fsize;
         int id;
-        if (m.u->file && !strcmp(m.u->disc, "S3") && disc_file(m.u->file, &lba, &size, &id) && m.u->offset + 32 <= size) {
-            u8 sec[2048];
-            disc_read(lba + m.u->offset / 2048, 1, sec);
-            memcpy(m.head, sec + m.u->offset % 2048, 32);
-            m.have_head = true;
+        if (m.u->file && disc_file(m.u->file, &lba, &fsize, &id) && m.u->offset < fsize) {
+            m.file_id = id;
+            if (!m.size) m.size = fsize - m.u->offset;           // (M2's registry: no size or CRC, the file's rest)
+            if (!m.u->crc) m.eligible = true;
+            else if (m.u->offset + m.u->size <= fsize) {
+                auto f = files.find(id);
+                if (f == files.end()) {
+                    std::vector<u8> b((fsize + 2047) & ~2047u);
+                    disc_read(lba, (u32)b.size() / 2048, b.data());
+                    b.resize(fsize);
+                    f = files.emplace(id, std::move(b)).first;
+                }
+                m.eligible = crc32(f->second.data() + m.u->offset, m.u->size) == m.u->crc;
+                if (!m.eligible) differ++;
+            }
         }
+        if (m.always && !m.eligible)
+            fatal("1ST.BIN on this disc is not the one the build's C stands for (the original S3 V1.001)");
+        eligible += m.eligible;
         for (int i = 0; i < *m.u->disp_n; i++) {
             g_at[m.u->disp[i].a].push_back({k, m.u->disp[i].f});
             g_names[m.u->disp[i].a] = "";                   // names come from the trace tools (the C's names)
@@ -104,12 +147,74 @@ void disp_init(void)
         for (int i = 0; i < *m.u->pcfn_n; i++) g_pcfn[m.u->pcfn[i].a] = m.u->pcfn[i].f;
         unit_data_reset(k);
     }
+    if (getenv("SF3PC_DEBUG"))
+        printf("sf3pc: %d of %d units eligible on this disc (%d with the file there but other bytes)\n", eligible,
+               pc_units_n, differ);
 }
 
 static bool resident(const Unit &m)
 {
-    if (m.always) return true;
-    return m.have_head && memcmp(sat_ptr(m.u->base), m.head, 32) == 0;
+    return m.always || m.resident;
+}
+
+// the file layer: bytes [pos, pos + n) of file `id` are now at [to, to + n)
+void residency_load(int id, u32 pos, u32 to, u32 n)
+{
+    if (!n) return;
+    to &= 0x1FFFFFFF;
+    for (size_t k = 0; k < g_units.size(); k++) {
+        Unit &m = g_units[k];
+        u32 ub = m.u->base & 0x1FFFFFFF;
+        if (!m.size || to >= ub + m.size || to + n <= ub) continue;
+        bool same = m.eligible && id == m.file_id && (s64)pos + ((s64)ub - (s64)to) == (s64)m.u->offset;
+        if (!same) {
+            if (m.resident && getenv("SF3PC_DEBUG"))
+                printf("sf3pc: %s no longer resident (file %d at 0x%08X, frame %u)\n", m.u->name, id, to, g_frames);
+            m.resident = false;
+            continue;
+        }
+        if (to <= ub && ub < to + n) {                         // the load starts the unit: a (re)load of its file
+            unit_data_reset((int)k);
+            m.loads++;
+            if (getenv("SF3PC_DEBUG"))
+                printf("sf3pc: %s resident (load %llu, frame %u)\n", m.u->name, (unsigned long long)m.loads, g_frames);
+        }
+        m.resident = true;
+        const PcUnit *u = m.u;                                  // its DATA_AT() bytes inside this load
+        for (int i = 0; i < *u->patch_n; i++)
+            for (u32 j = 0; j < u->patch[i].n; j++) {
+                u32 a = (u->patch[i].at + j) & 0x1FFFFFFF;
+                if (a >= to && a < to + n) bus_wr8(u->patch[i].at + j, u->patch[i].bytes[j]);
+            }
+    }
+}
+
+// the resident unit's C function at addr (no platform function in between): for a platform wrapper that observes a
+// C function's calls and then makes them (cdblock.cpp's watch on GFS's CPU copy)
+void *disp_unit_fn(u32 a)
+{
+    auto c = g_at.find(a & 0x1FFFFFFF);
+    if (c != g_at.end())
+        for (auto &e : c->second)
+            if (resident(g_units[e.first])) return e.second;
+    return 0;
+}
+
+const char *unit_resident_at(u32 a)
+{
+    a &= 0x1FFFFFFF;
+    const char *r = 0;
+    for (const Unit &m : g_units)
+        if (resident(m) && a >= (m.u->base & 0x1FFFFFFF) && a < (m.u->base & 0x1FFFFFFF) + m.size) r = m.u->name;
+    return r;
+}
+
+void residency_report(FILE *f)
+{
+    fprintf(f, "sf3pc: units loaded (name: loads):");
+    for (const Unit &m : g_units)
+        if (m.loads) fprintf(f, " %s: %llu%s;", m.u->name, (unsigned long long)m.loads, m.resident ? " (resident)" : "");
+    fprintf(f, "\n");
 }
 
 static void *lookup(u32 a, int depth)
@@ -129,15 +234,19 @@ static void *lookup(u32 a, int depth)
     return 0;
 }
 
+void *kept_thunk(u32 addr);                                // kept.cpp
+
 extern "C" void *pc_fn(u32 a)
 {
     // (the game's C never holds a host function's address: every function it calls by address is a Saturn address)
     void *f = lookup(a, 0);
+    // no C there: the original code at the address runs in the SH-2 interpreter (kept.cpp), as the Saturn would run it
+    u32 m = a & 0x1FFFFFFF;
+    if (!f && !(m & 1) && ((m >= 0x06004000 && m < 0x06100000) || (m >= 0x00200000 && m < 0x00300000)))
+        f = kept_thunk(m);
     if (!f) {
-        const char *where = "nothing resident";
-        for (const Unit &m : g_units)
-            if (resident(m) && a >= m.u->base && a < m.u->base + 0x40000) where = m.u->name;
-        fatal("a call to 0x%08X, which has no host function (%s)", a, where);
+        const char *where = unit_resident_at(a);
+        fatal("a call to 0x%08X, which has no host function (%s)", a, where ? where : "nothing resident there");
     }
     return f;
 }

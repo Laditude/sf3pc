@@ -90,14 +90,16 @@ def main():
     for mod, c in MODULES:
         m = mod.lower()
         reg.append(f'extern const PcDispEnt pc_disp_{m}[]; extern const int pc_disp_{m}_n;')
-        rows.append(f'    {{"s3_{m}", "module", "S3", "{mod}.BIN", 0, 0x{BASES[mod]:08X}u, pc_disp_{m}, &pc_disp_{m}_n, '
+        rows.append(f'    {{"s3_{m}", "module", "S3", "{mod}.BIN", 0, 0, 0, 0x{BASES[mod]:08X}u, pc_disp_{m}, &pc_disp_{m}_n, '
                     f'none_fn, &none_n, none_data, &none_u, &none_u, none_patch, &none_n}},')
     reg += ['extern const PcUnit pc_units[] = {'] + rows + ['};', f'extern const int pc_units_n = {len(rows)};', '}']
     open(os.path.join(out, 'units_reg.cpp'), 'w', newline='\n').write('\n'.join(reg) + '\n')
+    sh2 = os.path.join(REPO, 'runtime', 'sh2')              # the SH-2 interpreter (the slave CPU, kept code: P1)
     for f in [os.path.join(HERE, 'src', f) for f in sorted(os.listdir(os.path.join(HERE, 'src'))) if f.endswith('.cpp')] \
-            + [os.path.join(out, 'units_reg.cpp')]:
+            + [os.path.join(sh2, 'sh2.cpp'), os.path.join(out, 'units_reg.cpp')]:
         o = os.path.join(out, 'obj', os.path.basename(f)[:-4] + '.o')
-        run([CXX, '-O2', '-std=c++17', '-Wall', '-Wno-unused-function', '-I', os.path.join(HERE, 'src'), '-c', f, '-o', o], env=env)
+        run([CXX, '-O2', '-std=c++17', '-Wall', '-Wno-unused-function', '-I', os.path.join(HERE, 'src'), '-I', sh2,
+             '-c', f, '-o', o], env=env)
         objs.append(o)
     # 5. link
     exe = os.path.join(out, 'sf3pc.exe')

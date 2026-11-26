@@ -27,7 +27,7 @@ static bool plain(u32 a, u32 n)
 {
     if (!n) return true;
     u32 last = a + n - 1;
-    if (last < a) return false;
+    if (last < a || !mem_mapped(a) || !mem_mapped(last)) return false;
     for (u32 mb = a >> 20; mb <= last >> 20; mb++)
         if ((pc_memmap[mb] & 1) || pc_memmap[mb] != pc_memmap[a >> 20]) return false;
     return true;

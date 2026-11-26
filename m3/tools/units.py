@@ -21,11 +21,12 @@ library copies a file keeps original, at that file's addresses. Every other addr
 (ORIG() sections, the numbers in CALLF/MEM macros).
 
 DIR/units.json lists every unit: name, kind, disc, file (the disc file the unit's code is resident from) and offset in
-it, base, the source to compile (decomp's own file, or the generated one in DIR/src), extra -D flags, the include
+it, size and crc (CRC-32) of the original bytes its C stands for (the run checks the player's disc against them: a file
+that differs, a translation's changed module say, runs from its own bytes instead), base, the source to compile (decomp's own file, or the generated one in DIR/src), extra -D flags, the include
 folders, the decomp C files it compiles (covers), and the library blocks present; a scene or block the Saturn build
 doesn't build either (problems, or no C at all) is listed with its reason.
 """
-import os, re, sys, json, shutil, argparse, subprocess, collections, importlib.util
+import os, re, sys, json, zlib, shutil, argparse, subprocess, collections, importlib.util
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 _s = importlib.util.spec_from_file_location('p0build', os.path.join(REPO, 'p0', 'build.py'))
@@ -69,6 +70,17 @@ def tool(name):
 
 
 # ---- modules and overlays ----------------------------------------------------------------------------------------
+def original(u, data):
+    """the unit's original bytes: their size and CRC-32 (none known: 0, 0)"""
+    u.update(size=len(data), crc=zlib.crc32(data)) if data else u.update(size=0, crc=0)
+    return u
+
+
+def module_file(disc, f):
+    p = os.path.join(p0.WORK, disc, f)
+    return open(p, 'rb').read() if f and os.path.exists(p) else b''
+
+
 def modules():
     bm = tool('build_modules')
     pdb = tool('pd_base')
@@ -76,14 +88,14 @@ def modules():
     units = []
     for m, (base, _) in sorted(bm.MODULES.items()):
         c = os.path.join(DEC, 's3', m.lower() + '.c')
-        units.append(dict(name='s3_' + m.lower(), kind='module', disc='S3', file=m + '.BIN', offset=0, base=base,
+        units.append(original(dict(name='s3_' + m.lower(), kind='module', disc='S3', file=m + '.BIN', offset=0, base=base,
                           src=c, defines=[], includes=[os.path.join(DEC, 'include'), os.path.dirname(c)],
-                          covers=[rel(x) for x in c_includes(c)], syms=dict(hyb.LIBGCC)))
+                          covers=[rel(x) for x in c_includes(c)], syms=dict(hyb.LIBGCC)), module_file('S3', m + '.BIN')))
     for n, (base, c, _) in sorted(pdb.OWN.items()):
         c = os.path.join(DEC, 'pd', c)
-        units.append(dict(name='pd_' + n[:-4].lower(), kind='pdmodule', disc='PD', file=n, offset=0, base=base, src=c,
+        units.append(original(dict(name='pd_' + n[:-4].lower(), kind='pdmodule', disc='PD', file=n, offset=0, base=base, src=c,
                           defines=[], includes=[os.path.join(DEC, 'include'), os.path.dirname(c)],
-                          covers=[rel(x) for x in c_includes(c)], syms=dict(hyb.LIBGCC)))
+                          covers=[rel(x) for x in c_includes(c)], syms=dict(hyb.LIBGCC)), module_file('PD', n)))
     # the overlays (their build tools link them normally: .text/.data/.bss after a head; the PC gives their functions
     # and data addresses of its own, so only the base is taken)
     bases = {'banks': None, 'bestiary': None, 'campsel': None, 'splitbtl': None}
@@ -107,9 +119,9 @@ def modules():
             # the linker script's bounds of the C's zero-initialised state: `.bss (NOLOAD) : { _x = .; ... _x_end = .; }`
             m = re.search(r"\.bss \(NOLOAD\) : \{([^}']*)\}", t)
             if m: bss = re.findall(r'\b_(\w+) = \.;', m.group(1))
-        units.append(dict(name='ov_' + n, kind='overlay', disc='S3', file=f, offset=0, base=bases[n], src=c,
+        units.append(original(dict(name='ov_' + n, kind='overlay', disc='S3', file=f, offset=0, base=bases[n], src=c,
                           defines=[f'-D{opt}=1'], includes=[os.path.join(DEC, 'include'), os.path.dirname(c)],
-                          covers=[rel(x) for x in c_includes(c)], syms=syms, data_blocks=blocks, bss_syms=bss))
+                          covers=[rel(x) for x in c_includes(c)], syms=syms, data_blocks=blocks, bss_syms=bss), b''))
     return units
 
 
@@ -126,9 +138,9 @@ def effects(out):
         name = 'fx_' + block.lower()
         present, syms, problems, kept = ef.resolve(bl, lib, block)
         own = ef.own_source(block)
-        u = dict(name=name, kind='effect', disc='S3', file='EFFECT.BIN', offset=int(block[1:]) * ef.SLOT, base=ef.BASE,
+        u = original(dict(name=name, kind='effect', disc='S3', file='EFFECT.BIN', offset=int(block[1:]) * ef.SLOT, base=ef.BASE,
                  defines=[f'-DEFFECT_BLOCK={int(block[1:])}'],
-                 includes=[os.path.join(DEC, 'include'), ef.SRC], kept=kept)
+                 includes=[os.path.join(DEC, 'include'), ef.SRC], kept=kept), bl.data[block])
         if problems:
             u.update(status='not built (Saturn build too): ' + '; '.join(problems)[:300]); units.append(u); continue
         if not present and not own:
@@ -166,8 +178,8 @@ def scenes(out, disc):
         name = prefix + file[:-4].lower()
         present, syms, problems, kept = sc_mod.resolve(sc, lib, file)
         own = sc_mod.own_source(file, disc)
-        u = dict(name=name, kind='scene', disc=disc, file=file, offset=0, base=sc_mod.BASE, defines=[], includes=incs,
-                 kept=kept)
+        u = original(dict(name=name, kind='scene', disc=disc, file=file, offset=0, base=sc_mod.BASE, defines=[], includes=incs,
+                 kept=kept), sc.data[file])
         if problems:
             u.update(status='not built (Saturn build too): ' + '; '.join(problems)[:300]); units.append(u); continue
         if not present and not own:

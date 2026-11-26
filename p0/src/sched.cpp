@@ -82,8 +82,32 @@ void dump_ram(const char *prefix)
     fwrite(sat_ptr(0x06000000), 1, 0x100000, f); fclose(f);
 }
 
+void slave_report(void);                                      // slave.cpp
+void kept_report(FILE *f);                                    // kept.cpp
+void harness_frame(u32 frame);                                // harness.cpp
+void sound_line(u32 cycles);                                  // sound_standin.cpp
+void sound_report(void);
+void cd_tick(u32 cycles);                                     // cdblock.cpp
+void cd_frame(void);
+void cd_report(void);
+void harness_close(void);
+
+// what the run's parts did (at the end, and with a fatal stop)
+void run_report(void)
+{
+    void residency_report(FILE *f);                           // dispatch.cpp
+    fflush(stderr);
+    residency_report(stdout);
+    sound_report();
+    cd_report();
+    slave_report();
+    kept_report(stdout);
+}
+
 static void finish(const char *why)
 {
+    harness_close();
+    run_report();
     printf("sf3pc: %s (frame %u, line %u, %llu cycles)\n", why, g_frames, g_line, (unsigned long long)g_cyc);
     if (g_trace) fclose(g_trace);
     fflush(stdout);
@@ -92,6 +116,7 @@ static void finish(const char *why)
 
 void io_scu_dma_event(int factor);                            // io.cpp: DMA started by a display event
 void io_frame_end(void);                                      // io.cpp: VDP1's end of drawing at the frame change
+void code_written_all(void);                                  // slave.cpp
 
 static void line_start(void)
 {
@@ -112,11 +137,16 @@ static void line_start(void)
         if (g_ring_n != calls_then) still = 0;
         calls_then = g_ring_n;
         irq_scu(0);
+        code_written_all();                                   // the slave's decoded code: anything the game's C wrote
         io_scu_dma_event(0);
         io_frame_end();
+        cd_frame();                                           // the CD block's periodic status report
+        harness_frame(g_frames);
         if (g_vdp2_dir) vdp2_dump(g_vdp2_dir, g_frames);
         if (g_max_frames && g_frames >= g_max_frames) finish("frames done");
     }
+    sound_line(CYC_LINE);                                     // the sound driver's stand-in takes its commands
+    cd_tick(CYC_LINE);                                        // the CD drive reads on
     irq_scu(2);                                               // H-blank in (the SCU mask holds it back)
     if ((t1md & 1) && g_line == t0c) irq_scu(3);              // timer 0: the line counter matches
     if ((t1md & 1) && !(t1md & 0x100)) irq_scu(4);            // timer 1: every line
@@ -146,8 +176,11 @@ void irq_onchip(int vector, int level) { g_onchip_pending = (u32)vector << 8 | (
 
 void deliver(int vector, int level);    // bios.cpp: through the vector table
 
+extern bool g_in_slave;                                       // slave.cpp
+
 void irq_check(void)
 {
+    if (g_in_slave) return;                                   // the master's interrupts wait for the slave's run's end
     for (;;) {
         u32 mask = (g_sr >> 4) & 15;
         u32 pend = scu_ist() & ~scu_ims() & 0x3FFF;
@@ -193,7 +226,7 @@ extern "C" void pc_enter(u32 addr)
     irq_check();
 }
 
-void io_cycles(void) { sched_cycles(COST_IO); }
+void io_cycles(void) { if (!g_in_slave) sched_cycles(COST_IO); }   // (the slave's accesses take no master time)
 
 void sched_init(void) { g_cyc = 0; g_line = 0; }
 

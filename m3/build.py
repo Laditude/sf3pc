@@ -4,6 +4,7 @@ files of S3, S1, S2 and the PD; read from the SF3Sync checkout named by SF3SYNC_
 with m3/src/memmap.cpp in place of M2's fixed-address map).
 
     python -I m3/build.py [--out DIR] [--units all|boot|NAME,...] [-g] [--jobs N] [--keep-going] [--clean] [--regen]
+                          [--relink]
 
 Steps (output in DIR, default Work/pc_p1/build):
 1. **Units.** m3/tools/units.py writes the units and their symbol-address tables (Work/pc_p1/units) when they are
@@ -17,7 +18,10 @@ Steps (output in DIR, default Work/pc_p1/build):
    (0x10000000 + 0x10000 x the unit's index, for functions without an ORIG() address whose address the C takes).
 6. **Objects.** x86_64 clang -O2 (-O0 with -g) per unit; clang++ -O2 the platform layer.
 7. **Link.** One relocatable 64-bit program; DIR/units_reg.cpp lists every unit (dispatch table, PC functions, data,
-   the disc file its code is resident from) for p0/src/dispatch.cpp.
+   the disc file its code is resident from) for p0/src/dispatch.cpp. The platform layer is p0/src (with m3/src/memmap.cpp)
+   and the SH-2 interpreter (runtime/sh2/sh2.cpp: the slave CPU, P1).
+--relink: steps 1-6 skipped; the platform layer is compiled again and linked with the units' objects of the last build
+in DIR (its link.rsp, units_reg.cpp and opts.cpp), for work on the platform alone.
 DIR/results.json: per unit the step it reached and the first error. --units boot builds only 1ST, X001 and X002 (P0's
 three, for a quick boot check); the default is every unit. --keep-going links what compiled (a unit that fails is left
 out and reported) instead of stopping.
@@ -123,6 +127,7 @@ def main():
     ap.add_argument('--keep-going', action='store_true')
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 8)
     ap.add_argument('-g', dest='debug', action='store_true')
+    ap.add_argument('--relink', action='store_true', help="the platform layer only, linked with the last build's units")
     ap.add_argument('--preset', help='the switches on (decomp/presets/<NAME>.txt or a file): compiled in as the Saturn '
                     'build does (-DOPT_X=N), and the runtime flags\' values')
     a = ap.parse_args()
@@ -135,6 +140,9 @@ def main():
     os.makedirs(tmp, exist_ok=True)
     env.update(TMP=tmp, TEMP=tmp, TMPDIR=tmp)
     g = ['-g'] if a.debug else []
+    if a.relink:
+        if not os.path.exists(os.path.join(out, 'link.rsp')): raise SystemExit(f'--relink: no earlier build in {out}')
+        return link(a, out, env, g, time.time(), None, 0)
     preset = preset_values(a.preset)
     opt_flags = [f'-DOPT_{k}={v}' for k, v in sorted(preset.items())]
     units_dir = UNITS_DIR + ('_' + os.path.splitext(os.path.basename(a.preset))[0] if a.preset else '')
@@ -239,32 +247,44 @@ def main():
                 f'extern const unsigned char pc_data_{n}[]; extern const unsigned pc_data_{n}_n; extern const unsigned pc_data_{n}_at;',
                 f'extern const PcPatch pc_patch_{n}[]; extern const int pc_patch_{n}_n;']
         f = '"%s"' % u['file'] if u.get('file') else '0'
-        rows.append(f'    {{"{n}", "{u["kind"]}", "{u["disc"]}", {f}, 0x{u.get("offset", 0):X}u, 0x{u.get("base") or 0:08X}u, '
+        rows.append(f'    {{"{n}", "{u["kind"]}", "{u["disc"]}", {f}, 0x{u.get("offset", 0):X}u, 0x{u.get("size", 0):X}u, '
+                    f'0x{u.get("crc", 0):08X}u, 0x{u.get("base") or 0:08X}u, '
                     f'pc_disp_{n}, &pc_disp_{n}_n, pc_pcfn_{n}, &pc_pcfn_{n}_n, pc_data_{n}, &pc_data_{n}_n, &pc_data_{n}_at, '
                     f'pc_patch_{n}, &pc_patch_{n}_n}},')
     reg += ['extern const PcUnit pc_units[] = {'] + rows + ['};', f'extern const int pc_units_n = {len(rows)};', '}']
     open(os.path.join(out, 'units_reg.cpp'), 'w', newline='\n').write('\n'.join(reg) + '\n')
+    rsp = os.path.join(out, 'link.rsp')
+    open(rsp, 'w', newline='\n').write('\n'.join('"%s"' % o.replace('\\', '/') for _, o in objs) + '\n')
+    link(a, out, env, g, t0, info, nopt, len(objs))
+
+
+def link(a, out, env, g, t0, info, nopt, nunits=None):
+    """the platform layer (p0/src, m3/src/memmap.cpp, the SH-2 interpreter, the build's registry and switches) and the
+    link with the units' objects listed in DIR/link.rsp"""
     t3 = time.time()
+    sh2 = os.path.join(REPO, 'runtime', 'sh2')
     plat = [os.path.join(REPO, 'p0', 'src', f) for f in sorted(os.listdir(os.path.join(REPO, 'p0', 'src')))
             if f.endswith('.cpp') and f != 'memmap.cpp'] + [os.path.join(HERE, 'src', 'memmap.cpp'),
+                                                            os.path.join(sh2, 'sh2.cpp'),
                                                             os.path.join(out, 'units_reg.cpp'), os.path.join(out, 'opts.cpp')]
 
     def plat_obj(f):
         o = os.path.join(out, 'obj', 'plat_' + os.path.basename(f)[:-4] + '.o')
         rc, txt = run([CXX64, '-O2', *g, '-std=c++17', '-Wall', '-Wno-unused-function', '-I', os.path.join(REPO, 'p0', 'src'),
-                       '-c', f, '-o', o], env=env)
+                       '-I', sh2, '-c', f, '-o', o], env=env)
         if rc: raise SystemExit(f'{f}:\n{txt[-3000:]}')
         return o
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex:
         pobjs = list(ex.map(plat_obj, plat))
     exe = os.path.join(out, 'sf3pc64.exe')
     rsp = os.path.join(out, 'link.rsp')
-    open(rsp, 'w', newline='\n').write('\n'.join('"%s"' % o.replace('\\', '/') for _, o in objs) + '\n')
     rc, txt = run([CXX64, '-o', exe, '@' + rsp, *pobjs, *g, '-static', '-Wl,--dynamicbase', '-Wl,--high-entropy-va'], env=env)
     if rc: raise SystemExit('link failed:\n' + txt[-4000:])
-    info.update(seconds_link=round(time.time() - t3), seconds=round(time.time() - t0))
-    json.dump(info, open(os.path.join(out, 'build_info.json'), 'w', encoding='utf-8'), indent=1)
-    print(f'{exe} ({os.path.getsize(exe) // 1024} KB; {len(objs)} units, {nopt} switches; platform and link '
+    if info is not None:
+        info.update(seconds_link=round(time.time() - t3), seconds=round(time.time() - t0))
+        json.dump(info, open(os.path.join(out, 'build_info.json'), 'w', encoding='utf-8'), indent=1)
+    what = f'{nunits} units, {nopt} switches' if nunits is not None else "relinked with the last build's units"
+    print(f'{exe} ({os.path.getsize(exe) // 1024} KB; {what}; platform and link '
           f'{time.time() - t3:.0f} s; total {time.time() - t0:.0f} s)')
 
 

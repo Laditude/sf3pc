@@ -4,6 +4,7 @@
 // status, the SMPC's commands, the display's status bits from the clock. The DSP programs, VDP1 drawing and sound are
 // P1 work: their registers are kept, nothing runs.
 #include "sat.h"
+#include "onchip.h"
 #include <cstdio>
 #include <cstring>
 #include <utility>
@@ -11,13 +12,20 @@
 
 void io_cycles(void);                                   // sched.cpp
 void irq_onchip(int vector, int level);
-static u8 g_oc[0x200];                                  // on-chip registers 0xFFFFFE00-0xFFFFFFFF (big-endian)
 static u8 g_cache_data[0x1000];                         // the cache's data array (0xC0000000)
-static u32 g_frc_cyc;                                   // cycles not yet counted into the free-running timer
-static u8 g_frc_temp;
 static u32 g_ist;                                       // SCU interrupt status
 static u32 g_dsp_prog[256], g_dsp_pc, g_dsp_data[4][64], g_dsp_da;
-bool g_slave_on;                                 // the slave CPU switched on (SMPC SSHON; P1 runs its jobs)
+bool g_slave_on;                                        // the slave CPU switched on (SMPC SSHON: slave.cpp)
+extern bool g_in_slave;                                 // slave.cpp: the slave runs (its accesses take no master time)
+void slave_power(bool on);
+void slave_signal(void);
+void sound_power(bool on);
+void code_written(u32 a, u32 n);
+u32 cd_read(u32 m, int size);                           // cdblock.cpp
+void cd_write(u32 m, u32 v, int size);
+bool cd_is_port(u32 a);
+u32 cd_port_pos(void);
+void cd_dma_landed(u32 to, u32 n, u32 port_pos_before);
 static int g_unknown_logged[4096];
 
 u32 scu_ims(void) { return rd32(0x25FE00A0); }
@@ -36,89 +44,14 @@ void bus_wr8(u32 a, u8 v) { if (direct(a)) wr8(a, v); else pc_io_wr8(a, v); }
 void bus_wr16(u32 a, u16 v) { if (direct(a)) wr16(a, v); else pc_io_wr16(a, v); }
 void bus_wr32(u32 a, u32 v) { if (direct(a)) wr32(a, v); else pc_io_wr32(a, v); }
 
-// ---- SH-2 on-chip: free-running timer, divider, DMA controller ----
-static u32 oc32(u32 o) { return (u32)g_oc[o] << 24 | (u32)g_oc[o + 1] << 16 | (u32)g_oc[o + 2] << 8 | g_oc[o + 3]; }
-static void oc32w(u32 o, u32 v) { g_oc[o] = (u8)(v >> 24); g_oc[o + 1] = (u8)(v >> 16); g_oc[o + 2] = (u8)(v >> 8); g_oc[o + 3] = (u8)v; }
+// ---- SH-2 on-chip units: the master's (onchip.cpp) ----
+void onchip_frc_tick(u32 cycles) { g_onchip[0].tick(cycles); }
 
-void onchip_frc_tick(u32 cycles)
+void onchip_irq_slave(int vector, int level);           // slave.cpp
+void onchip_irq(int cpu, int vector, int level)
 {
-    static const u32 DIV[4] = {8, 32, 128, 1};
-    u32 d = DIV[g_oc[0x16] & 3];
-    g_frc_cyc += cycles;
-    if (g_frc_cyc >= d) {
-        u32 frc = ((u32)g_oc[0x12] << 8 | g_oc[0x13]) + g_frc_cyc / d;
-        g_frc_cyc %= d;
-        g_oc[0x12] = (u8)(frc >> 8); g_oc[0x13] = (u8)frc;
-    }
-}
-
-static void divide32(void)
-{
-    s32 n = (s32)oc32(0x104), d = (s32)oc32(0x100);
-    if (d == 0) { oc32w(0x108, oc32(0x108) | 1); return; }
-    s32 q = (n == (s32)0x80000000 && d == -1) ? n : n / d, r = (n == (s32)0x80000000 && d == -1) ? 0 : n % d;
-    oc32w(0x104, (u32)q); oc32w(0x114, (u32)q); oc32w(0x110, (u32)r);
-    oc32w(0x11C, (u32)q); oc32w(0x118, (u32)r);
-}
-
-static void divide64(void)
-{
-    s64 n = (s64)((u64)oc32(0x110) << 32 | oc32(0x114));
-    s32 d = (s32)oc32(0x100);
-    if (d == 0) { oc32w(0x108, oc32(0x108) | 1); return; }
-    s64 q = n / d, r = n % d;
-    if (q > 0x7FFFFFFF || q < -(s64)0x80000000) { oc32w(0x108, oc32(0x108) | 1); return; }
-    oc32w(0x114, (u32)q); oc32w(0x110, (u32)r); oc32w(0x104, (u32)q);
-    oc32w(0x11C, (u32)q); oc32w(0x118, (u32)r);
-}
-
-static void dmac(int ch)
-{
-    u32 b = 0x180 + ch * 0x10;
-    u32 chcr = oc32(b + 0xC), dmaor = oc32(0x1B0);
-    if (!(chcr & 1) || (chcr & 2) || !(dmaor & 1)) return;
-    u32 sar = oc32(b), dar = oc32(b + 4), n = oc32(b + 8) & 0xFFFFFF;
-    if (!n) n = 0x1000000;
-    static int shown;
-    if (getenv("SF3PC_DEBUG") && shown++ < 12)
-        printf("sf3pc: SH-2 DMA %d: %08X -> %08X, %u units, CHCR %08X\n", ch, sar, dar, n, chcr);
-    static const u32 SIZE[4] = {1, 2, 4, 16};
-    u32 ts = SIZE[(chcr >> 10) & 3], sm = (chcr >> 12) & 3, dm = (chcr >> 14) & 3;
-    for (u32 i = 0; i < n; i++) {
-        for (u32 k = 0; k < ts; k += (ts == 16 ? 4 : ts)) {
-            u32 u = ts == 16 ? 4 : ts;
-            if (u == 1) bus_wr8(dar + k, bus_rd8(sar + k));
-            else if (u == 2) bus_wr16(dar + k, bus_rd16(sar + k));
-            else bus_wr32(dar + k, bus_rd32(sar + k));
-        }
-        if (sm == 1) sar += ts; else if (sm == 2) sar -= ts;
-        if (dm == 1) dar += ts; else if (dm == 2) dar -= ts;
-    }
-    oc32w(b, sar); oc32w(b + 4, dar); oc32w(b + 8, 0);
-    oc32w(b + 0xC, chcr | 2);
-    if (chcr & 4) irq_onchip((int)(oc32(0x1A0 + ch * 8) & 0x7F), g_oc[0xE2] & 0xF);   // IPRA bits 8-11: the DMAC's level
-}
-
-static u32 onchip_rd(u32 o, int size)
-{
-    if (o == 0x12 && size == 1) { g_frc_temp = g_oc[0x13]; return g_oc[0x12]; }
-    if (o == 0x13 && size == 1) return g_frc_temp;
-    if (size == 1) return g_oc[o];
-    if (size == 2) return (u32)g_oc[o] << 8 | g_oc[o + 1];
-    return oc32(o);
-}
-
-static void onchip_wr(u32 o, u32 v, int size)
-{
-    if (size == 1) g_oc[o] = (u8)v;
-    else if (size == 2) { g_oc[o] = (u8)(v >> 8); g_oc[o + 1] = (u8)v; }
-    else oc32w(o, v);
-    if (o == 0x104 && size == 4) divide32();
-    else if (o == 0x114 && size == 4) divide64();
-    else if (o == 0x18C) dmac(0);
-    else if (o == 0x19C) dmac(1);
-    else if (o == 0x1B0) { dmac(0); dmac(1); }
-    else if (o == 0x92 && (v & 0x10)) g_oc[0x92] &= ~0x10;     // the cache purge bit reads back 0
+    if (cpu == 0) irq_onchip(vector, level);
+    else onchip_irq_slave(vector, level);
 }
 
 // ---- SCU: DMA, DSP, timers, interrupt mask and status ----
@@ -130,7 +63,10 @@ static void scu_dma(int lv)
     u32 radd = (ad >> 8) & 1 ? 4 : 0, wadd = WADD[ad & 7];
     auto run = [&](u32 src, u32 dst, u32 n) {
         if (!n) n = lv == 0 ? 0x100000 : 0x1000;
+        bool port = cd_is_port(src);
+        u32 port_pos = port ? cd_port_pos() : 0, dst0 = dst;
         bool bbus = (dst & 0x1FFFFFFF) >= 0x05A00000 && (dst & 0x1FFFFFFF) < 0x05FF0000;
+        if (!bbus) code_written(dst, n);
         // writes to the B-bus go in 16-bit units, wadd apart per unit: 2 is contiguous; elsewhere 4 is
         u32 step = bbus ? (wadd ? wadd * 2 : 0) : (wadd ? wadd : 0);
         for (u32 i = 0; i < n; i += 4) {
@@ -139,6 +75,7 @@ static void scu_dma(int lv)
             else bus_wr32(dst, v), dst += step ? step : 0;
             src += radd ? 4 : 0;
         }
+        if (port) cd_dma_landed(dst0, n, port_pos);         // which file's bytes went where (residency)
         return std::pair<u32, u32>(src, dst);
     };
     if (md & 0x01000000) {                       // indirect: {count, write address, read address (bit 31: last)}
@@ -209,9 +146,13 @@ static void smpc_reg(u32 o, u8 v) { wr8(0x20100000 + o, v); }
 static void smpc_command(u8 c)
 {
     smpc_reg(0x63, 1);                           // SF: busy
+    static int shown;
+    if (getenv("SF3PC_DEBUG") && c != 0x10 && shown++ < 40) printf("sf3pc: SMPC command 0x%02X (frame %u)\n", c, g_frames);
     switch (c) {
-    case 0x02: g_slave_on = true; break;         // SSHON (P1: the slave's jobs)
-    case 0x03: g_slave_on = false; break;        // SSHOFF
+    case 0x02: slave_power(true); break;         // SSHON: the slave starts at the next signal (slave.cpp)
+    case 0x03: slave_power(false); break;        // SSHOFF
+    case 0x06: sound_power(true); break;         // SNDON: the sound CPU runs (the driver stand-in, sound_standin.cpp)
+    case 0x07: sound_power(false); break;        // SNDOFF
     case 0x10: {                                 // INTBACK
         u8 ir0 = smpc_rd_reg(0x01), ir1 = smpc_rd_reg(0x03);
         u32 k = 0x21;
@@ -229,7 +170,7 @@ static void smpc_command(u8 c)
         irq_scu(7);
         break;
     }
-    case 0x08 /* SSHON? CDON */: case 0x09: case 0x06: case 0x07: case 0x00: case 0x0D: case 0x0E: case 0x0F:
+    case 0x08 /* CDON */: case 0x09: case 0x00: case 0x0D: case 0x0E: case 0x0F:
     case 0x16: case 0x17: case 0x18: case 0x19: case 0x1A:
         break;
     default:
@@ -246,7 +187,7 @@ static u32 io_read(u32 a, int size)
     io_cycles();
     g_io_last_read = a;
     u32 m = a & 0x1FFFFFFF;
-    if (a >= 0xFFFFFE00) return onchip_rd(a - 0xFFFFFE00, size);
+    if (a >= 0xFFFFFE00) return g_onchip[0].rd(a - 0xFFFFFE00, size);
     if ((a >> 28) == 0xC) {
         u32 o = a & 0xFFF;
         if (size == 1) return g_cache_data[o];
@@ -268,9 +209,7 @@ static u32 io_read(u32 a, int size)
     if (m >= 0x05D00000 && m < 0x05D00020) {          // VDP1's status: drawing ended
         if ((m & ~1u) == 0x05D00010) return size == 2 ? 3 : 0;
     }
-    if (m >= 0x05890000 && m < 0x058A0000) {          // CD block: no disc change, idle (the file layer is GFS's)
-        if ((m & 0xFFFF) == 0x0008) return 0x0BC1;
-    }
+    if (m >= 0x05800000 && m < 0x05900000) return cd_read(m, size);   // the CD block (cdblock.cpp)
     if (m >= 0x00100000 && m < 0x00100080) {          // SMPC
         return size == 1 ? smpc_rd_reg(m & 0x7F) : 0;
     }
@@ -287,7 +226,7 @@ static void io_write(u32 a, u32 v, int size)
 {
     io_cycles();
     u32 m = a & 0x1FFFFFFF;
-    if (a >= 0xFFFFFE00) { onchip_wr(a - 0xFFFFFE00, v, size); return; }
+    if (a >= 0xFFFFFE00) { g_onchip[0].wr(a - 0xFFFFFE00, v, size); return; }
     if ((a >> 28) == 0xC) {
         u32 o = a & 0xFFF;
         for (int i = 0; i < size; i++) g_cache_data[(o + i) & 0xFFF] = (u8)(v >> (8 * (size - 1 - i)));
@@ -295,7 +234,10 @@ static void io_write(u32 a, u32 v, int size)
     }
     if (a - 0x40000000u < 0x40000000u) return;        // the cache's purge area and address array (0x40000000-
                                                       // 0x7FFFFFFF): the SH-2 changes only its cache, the PC has none
-    if (m >= 0x01000000 && m < 0x02000000) return;    // MINIT / SINIT: the other CPU signalled (P1: the slave's jobs)
+    if (m >= 0x01000000 && m < 0x02000000) {          // MINIT: the slave's FTI (slave.cpp runs it); SINIT: the master's
+        if (m < 0x01800000) slave_signal(); else g_onchip[0].capture();
+        return;
+    }
     u32 ua = m | 0x20000000;
     if (m >= 0x05FE0000 && m < 0x05FE0100) {
         if (size == 4) scu_wr(m & 0xFC, v);
@@ -311,10 +253,7 @@ static void io_write(u32 a, u32 v, int size)
         if ((m & 0x7F) == 0x1F) smpc_command((u8)v);
         return;
     }
-    if (m >= 0x05890000 && m < 0x058A0000) {          // CD block: kept (GFS's layer is replaced, cdfile.cpp)
-        if (mem_mapped(ua)) { if (size == 2) wr16(ua, (u16)v); else if (size == 4) wr32(ua, v); else wr8(ua, (u8)v); }
-        return;
-    }
+    if (m >= 0x05800000 && m < 0x05900000) { cd_write(m, v, size); return; }   // the CD block (cdblock.cpp)
     if (mem_mapped(ua) || mem_mapped(m)) {
         u32 p = mem_mapped(ua) ? ua : m;
         if (size == 1) wr8(p, (u8)v); else if (size == 2) wr16(p, (u16)v); else wr32(p, v);
@@ -333,7 +272,7 @@ extern "C" void pc_io_wr32(u32 a, u32 v) { io_write(a, v, 4); }
 
 void io_init(void)
 {
-    memset(g_oc, 0, sizeof g_oc);
+    g_onchip[0].reset(0);
     wr32(0x25FE00A0, 0xBFFF);                         // SCU: every interrupt masked
     g_ist = 0;
     smpc_reg(0x63, 0);

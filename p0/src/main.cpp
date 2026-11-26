@@ -1,13 +1,16 @@
 // sf3pc: the native PC build's P0 spike (docs/PC_NATIVE.md): 1ST, X001 and X002's C on the Saturn's memory map.
 //
 //   sf3pc DISC.cue [--stop ADDR[:N] --dump PREFIX] [--trace FILE] [--frames N] [--vdp2 DIR] [--layout]
+//                  [--dump-at N[-M][,...] --dump PREFIX] [--logic-log FILE --logic ADDR:LEN[,...]]
+//                  [--poke FRAME:ADDR:VALUE[,...]]
 //
 // Does what the BIOS does before 1ST runs (IP.BIN to 0x06002000, 1ST.BIN, file 2, to 0x06004000, from the player's
 // disc), then 1ST's entry (0x06004000, hand-written: SR 0xF0, GBR 0x060FFC00, the cache control byte, the byte at
 // 0x0600402C, then main 0x0601019C). --stop: at the N-th entry of the function at ADDR (default 1), work RAM goes to
 // PREFIX.l.bin / PREFIX.h.bin and the run ends (compared with pc/tools/beetle_point.py's by pc/tools/ramcmp.py).
 // --trace: every ORIG() function's entry as 32-bit addresses. --frames: stop after N frames; --vdp2: the VDP2 view
-// each frame into DIR. --layout: the process's address layout after the mapping.
+// each frame into DIR. --layout: the process's address layout after the mapping. --dump-at, --logic-log: harness.cpp
+// (work RAM and VDP snapshots at chosen frames; the game-logic ranges whenever they change, for lockstep).
 #include "sat.h"
 #include <cstdio>
 #include <cstdlib>
@@ -39,13 +42,15 @@ static void load_file(const char *name, u32 to)
     std::vector<u8> buf((size + 2047) & ~2047u);
     disc_read(lba, (u32)buf.size() / 2048, buf.data());
     memcpy(sat_ptr(to), buf.data(), size);
+    void residency_load(int id, u32 pos, u32 to, u32 n);   // dispatch.cpp
+    residency_load(id, 0, to, size);
 }
 
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
     SetUnhandledExceptionFilter(on_fault);
-    const char *disc = 0, *dump = "pc", *vdp2 = 0;
+    const char *disc = 0, *dump = "pc", *vdp2 = 0, *dump_at = 0, *logic_log = 0, *logic = "";
     u32 stop = 0, nth = 1, frames = 0;
     bool layout = false;
     for (int i = 1; i < argc; i++) {
@@ -58,6 +63,10 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = strtoul(argv[++i], 0, 10);
         else if (!strcmp(argv[i], "--vdp2") && i + 1 < argc) vdp2 = argv[++i];
         else if (!strcmp(argv[i], "--layout")) layout = true;
+        else if (!strcmp(argv[i], "--dump-at") && i + 1 < argc) dump_at = argv[++i];
+        else if (!strcmp(argv[i], "--logic-log") && i + 1 < argc) logic_log = argv[++i];
+        else if (!strcmp(argv[i], "--logic") && i + 1 < argc) logic = argv[++i];
+        else if (!strcmp(argv[i], "--poke") && i + 1 < argc) { void harness_poke(const char *); harness_poke(argv[++i]); }
         else disc = argv[i];
     }
     char why[512];
@@ -66,6 +75,8 @@ int main(int argc, char **argv)
     if (!disc) { fprintf(stderr, "usage: sf3pc DISC.cue [--stop ADDR[:N] --dump PREFIX] [--trace FILE] [--frames N] [--vdp2 DIR]\n"); return 1; }
     if (!disc_open(disc, why, sizeof why)) { fprintf(stderr, "sf3pc: %s\n", why); return 1; }
     io_init();
+    void slave_init(void);
+    slave_init();
     sched_init();
     disp_init();
     // the BIOS's part: the boot code (IP.BIN: the first 16 sectors) and the first file
@@ -76,8 +87,12 @@ int main(int argc, char **argv)
     memcpy(sat_ptr(0x06002000), ip.data(), ipsize);
     load_file("1ST.BIN", 0x06004000);
     bios_init();
-    gfs_hle_register();
+    cd_init();
     if (stop) stop_at(stop, nth, dump);
+    void harness_dump_at(const char *list, const char *prefix);
+    void harness_logic(const char *path, const char *ranges);
+    if (dump_at) harness_dump_at(dump_at, dump);
+    if (logic_log) harness_logic(logic_log, logic);
     sched_frames(frames, vdp2);
     // 1ST's entry
     pc_sr_set(0xF0);

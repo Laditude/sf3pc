@@ -5,7 +5,9 @@
 // writes its own addresses there (0x06000600 + 4n for routine n, 0x06000800 + 4v as vector v's default) and registers
 // a host function for each. Only what the game uses is done (docs/PC_NATIVE.md, the P0 inventory).
 #include "sat.h"
+#include "rt_helpers.h"
 #include <cstdio>
+#include <cstring>
 
 void irq_call(void (*h)(void), int level);              // sched.cpp
 static u32 g_uint[128];                                  // handlers given to SYS_SETUINT, per vector
@@ -20,12 +22,16 @@ static void sys_setuint(s32 n, u32 h) { g_uint[n & 127] = h; wr32(VEC(n & 127), 
 static u32 sys_getuint(s32 n) { return g_uint[n & 127]; }
 static void sys_chgsysck(u32 mode) { wr32(0x06000324, mode); }
 static void sys_setscuim(u32 m) { wr32(0x06000348, m); scu_ims_set(m); }
-// the SCU mask changed: its copy at 0x06000348 and the register; the A-bus interrupt acknowledged when the
-// halfword (and | or) is not negative (as 1ST's own copy of this routine, 0x0602137C, does it)
+// the SCU mask changed (rt_helpers.h, proven against 1ST's copy 0x0602137C): its copy at 0x06000348 and the register,
+// the A-bus interrupt acknowledged when the halfword (and | or) is not negative; what the new mask lets through is
+// delivered after both, as the original's interrupts wait for its last instruction (the old level back)
 static void sys_chgscuim(u32 andm, u32 orm)
 {
-    sys_setscuim((rd32(0x06000348) & andm) | orm);
-    if ((s16)(andm | orm) >= 0) pc_io_wr32(0x25FE00A8, 1);
+    rt::ScuMask m = rt::chgscuim(rd32(0x06000348), andm, orm);
+    wr32(0x06000348, m.copy);
+    wr32(0x25FE00A0, m.copy & 0xBFFF);
+    if (m.ack) pc_io_wr32(0x25FE00A8, 1);
+    irq_check();
 }
 static s32 sys_tassem(u32 n) { u32 a = 0x06000B00 + (n & 0xFF); u8 v = rd8(a); wr8(a, 1); return v ? 0 : 1; }
 static void sys_clrsem(u32 n) { wr8(0x06000B00 + (n & 0xFF), 0); }
@@ -78,10 +84,52 @@ template <int... V> struct Stubs { static constexpr hostfn t[] = {zsys_stub<V>..
 template <int N, int... V> struct MakeStubs : MakeStubs<N - 1, N - 1, V...> {};
 template <int... V> struct MakeStubs<0, V...> : Stubs<V...> {};
 
-// ---- 1ST's hand-written helpers the C calls by address (the compiler's runtime) ----
-static u32 shr_u(u32 v, s32 n) { return v >> (n & 31); }
-static s32 div_s(s32 a, s32 b) { return b ? (a == (s32)0x80000000 && b == -1 ? a : a / b) : 0; }
-static u32 div_u(u32 a, u32 b) { return b ? a / b : 0; }
+// ---- 1ST's hand-written runtime helpers the C calls by address (0x06020C6C-0x0602118F): the hot ones as host code
+// proven against the original bytes (rt_helpers.h, p0/tests/rt_check.py); the rest (and the memory helpers on
+// registers or overlapping ranges) run from the disc's bytes in the SH-2 interpreter (kept.cpp). Each host version
+// adds about the original's instruction count to the clock. P0's versions differed at the edges (0x06020D3C logical
+// with the count masked, 0x06021024 giving 0 for a zero divisor) ----
+extern "C" u32 pc_cyc_pending;
+u32 kept_call(u32 addr, u32 a, u32 b, u32 c, u32 d);        // kept.cpp
+static u32 rt_shl(u32 v, u32 n) { pc_cyc_pending += 6; return rt::shl(v, n); }
+static u32 rt_ashr(u32 v, u32 n) { pc_cyc_pending += 8; return rt::ashr(v, n); }
+static u32 rt_sdiv(u32 a, u32 b) { pc_cyc_pending += 74; return rt::sdiv(a, b); }
+static u32 rt_udiv(u32 a, u32 b) { pc_cyc_pending += 68; return rt::udiv(a, b); }
+
+// [a, a + n) inside one host buffer of plain memory
+static bool plain_range(u32 a, u32 n)
+{
+    u32 last = a + n - 1;
+    if (last < a || !mem_mapped(a) || !mem_mapped(last)) return false;   // (M2 maps no table bit for unmapped MBs)
+    for (u32 mb = a >> 20; mb <= last >> 20; mb++)
+        if ((pc_memmap[mb] & 1) || pc_memmap[mb] != pc_memmap[a >> 20]) return false;
+    return true;
+}
+
+// 0x06020EB4 memset(dst, c, n): n taken signed (none at or below 0), the byte c; returns dst
+static u32 rt_memset(u32 dst, u32 c, u32 n)
+{
+    if ((s32)n <= 0) { pc_cyc_pending += 8; return dst; }
+    if (!plain_range(dst, n)) return kept_call(0x06020EB4, dst, c, n, 0);
+    rt::memset_host(sat_ptr(dst), dst, c, n);
+    void code_written(u32 a, u32 n);                         // slave.cpp
+    code_written(dst, n);
+    pc_cyc_pending += 16 + n / 2;
+    return dst;
+}
+
+// 0x06020F08 memcpy(dst, src, n): n signed; returns dst. Overlapping ranges (where its word steps show) run the original
+static u32 rt_memcpy(u32 dst, u32 src, u32 n)
+{
+    if ((s32)n <= 0) { pc_cyc_pending += 10; return dst; }
+    bool overlap = dst < src + n && src < dst + n;
+    if (overlap || !plain_range(dst, n) || !plain_range(src, n)) return kept_call(0x06020F08, dst, src, n, 0);
+    rt::memcpy_host(sat_ptr(dst), sat_ptr(src), dst, n);
+    void code_written(u32 a, u32 n);
+    code_written(dst, n);
+    pc_cyc_pending += 20 + n;
+    return dst;
+}
 
 void bios_init(void)
 {
@@ -101,7 +149,12 @@ void bios_init(void)
         if (st >= 0x06021364 && st < 0x06021480) disp_hle(st, MakeStubs<128>::t[v], "1ST interrupt stub");
     }
     disp_hle(0x0602137C, (hostfn)sys_chgscuim, "1ST: SCU mask changed (hand-written)");
-    disp_hle(0x06020D3C, (hostfn)shr_u, "compiler: unsigned shift right");
-    disp_hle(0x06020E14, (hostfn)div_s, "compiler: signed divide");
-    disp_hle(0x06021024, (hostfn)div_u, "compiler: unsigned divide");
+    disp_hle(0x06020C6C, (hostfn)rt_shl, "1ST runtime: shift left");
+    disp_hle(0x06020D3C, (hostfn)rt_ashr, "1ST runtime: arithmetic shift right");
+    disp_hle(0x06020E14, (hostfn)rt_sdiv, "1ST runtime: signed divide");
+    disp_hle(0x06021024, (hostfn)rt_udiv, "1ST runtime: unsigned divide");
+    disp_hle(0x06020EB4, (hostfn)rt_memset, "1ST runtime: memset");
+    disp_hle(0x06020F08, (hostfn)rt_memcpy, "1ST runtime: memcpy");
+    void bup_register(void);                    // bup.cpp: the backup library (BUP_Init at 0x06000358)
+    bup_register();
 }

@@ -105,7 +105,7 @@ bool disc_open(const char *cue_or_bin, char *why, size_t n);
 int disc_read(u32 lba, u32 count, u8 *out);               // 2048-byte sectors; sectors read
 bool disc_file(const char *name, u32 *lba, u32 *size, int *id);
 bool disc_file_by_id(int id, u32 *lba, u32 *size, char *name);
-void gfs_hle_register(void);
+void cd_init(void);                                       // cdblock.cpp: the CD block over the disc image
 
 // ---- the BIOS and the hand-written parts (bios.cpp) ----
 void bios_init(void);

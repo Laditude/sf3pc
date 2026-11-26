@@ -11,6 +11,7 @@ struct PcUnit {
     const char *name, *kind, *disc;
     const char *file;                           // the disc file its code is resident from (0: none)
     uint32_t offset;                            // the code's place in that file (EFFECT.BIN's blocks: slot x 0x8000)
+    uint32_t size, crc;                         // the original bytes the C stands for (from there): size, CRC-32 (0: unknown)
     uint32_t base;                              // its load address
     const PcDispEnt *disp; const int *disp_n;   // every ORIG() function, by address (resident with the file)
     const PcDispEnt *pcfn; const int *pcfn_n;   // functions with a PC address (no ORIG(); the C takes their address)
