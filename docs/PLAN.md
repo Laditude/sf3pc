@@ -73,6 +73,20 @@ frame-buffer copy back, a 2,048-sector CD buffer (1ST's loader stalled on a full
 scripted runs for faults, hangs and logic splits against Beetle (its hang check self-tested); DSP-written textures
 reach the GPU (GPU = CPU on 40 consecutive battle frames).
 
+P5, the story run (26 Nov 2026, `Work/sf3pc/p5story_report.md`, `PC_NATIVE.md` §14): S3 plays on the PC from a new
+game through every chapter, every story battle, the chapter changes (the game's own saves written at each) and the
+ending's staff roll to Gabriel's room, headless, driven from the player's chapter saves by `tools/p5_story.py` (story
+rules, room visits, AI battles with forced wins after 4,000 frames; `sf3pc64 --control`), with no stop or crash and
+one hang: X1SINKO 147.5 after battle 24, a decompilation slip in the scene's particle spawner (game C; the stretch
+after it ran from the player's next save). So P5's exit waits for that fix in SF3Sync (and the blacksmith's below);
+the films, voices and effects are p5-media's part. A shop's sale and purchase, a church's promotion and save and a field
+item use work. Walks are steered by the leader's place on both machines, so a town walk stays equal to Beetle past
+every talk; three story stretches (chapters 2, 4 and 7 to their first battles) are equal to Beetle apart from
+transient part-and-rejoin stretches. Found for the Saturn session: X1SINKO's spawner, X027's blacksmith called
+without its message (seven scenes), X1BTL308's slot call into X012, X1BTL309's path with no cost map; BIOS-area reads
+logged (`--low-log`). The nightly runs the runner's quick set (`--runs`, about 4 more minutes); the full set (50 runs)
+is `--runs all`.
+
 ## Order
 
 P1 first; P2, P3 and P1b alongside once the build and scheduler exist. P4 needs P2 and P3. P5 after P4, P6 after P5

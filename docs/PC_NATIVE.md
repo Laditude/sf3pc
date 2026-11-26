@@ -649,3 +649,83 @@ state already differed; split: it didn't). `selftest_cd_stall` checks the hang d
 python -I tools/m2_runs.py OUT_DIR --exe BUILD\sf3pc64.exe [--set quick|all] [--only NAME,...] [--beetle] [--jobs N]
 python -I tools/m2_runs.py OUT_DIR --summarize [--set all]          (classify and sum up the runs already there)
 ```
+
+## 14. P5: the story run, comparisons past the first talk, the nightly's runs (26 Nov 2026, branch `p5-story`)
+
+Report: `Work/sf3pc/p5story_report.md`. S3 driven as a player would drive it, headless, from the player's chapter
+saves (and a new game) through every chapter, every story battle, the chapter changes and their saves, to the ending's
+staff roll and Gabriel's room.
+
+| Piece | Where | What |
+|---|---|---|
+| Control channel | `harness.cpp` `--control LOG [--control-watch RANGES]` (test only) | another program drives the run frame by frame: a report at each stop (frame, 1ST's game-frame counter, the watched ranges), commands on stdin (go on N frames, read, write, the pad, a VDP snapshot, a RAM dump, quit); the program's own output goes to LOG. A stop costs no game time (the counted clock) |
+| BIOS-area log | `io.cpp` `--low-log` (test only) | every access to 0x00000000-0x0007FFFF and to its bus mirrors that nothing on the PC answers (0x08000000, 0x10000000 up): the first of each (address, size, function entered last) with the frame and the last four functions entered, counts at the end |
+| Host | `tools/pc_host.py` | the PC program (`PcHost`) and Beetle (`BeetleHost`, SF3Sync's libretro host) behind one interface: run, read, write, the pad |
+| Story driver | `tools/p5_story.py` | SF3Sync's story-run method written again for the host: A taps through text, the force AI-controlled in battle with a forced win after `--ai` frames (logged), npc_visit's room visits (every talk target once: people, counters, altars, chests), exits taken through the field's region word (never into a battle but the next story one), a forced move to the next story battle when the field gives no way on (logged); `--until SCENE --until-after SCENE`, `--shots`, `--probe`. `--plan`: a walk steered by the leader's place (paths over npc_visit's raster, the D-pad heading nearest the next point), talks, menu presses, warps, placements. `--host beetle`: the same rules on Beetle; `--logic` both logs, `--compare` the M2 rule |
+| Runner | `tools/m2_runs.py`, `tools/m2_runs.json` | runs with a `story` key go through `p5_story.py` (with `--beetle` also on Beetle and compared); 50 runs: M2's 34, the story stretches, the walk, shop, church and item checks, three story comparisons; `--slim` |
+| Nightly | `tools/nightly_pc.py` step 6 | the runner's quick set (`--runs quick`, default; `all`; `none`) |
+
+**The walk replay against Beetle.** M2's replay pressed the PC's route frame by frame; the game reads the pad once per
+game frame and the two machines' phase differs, so steering taps landed a game frame apart and the walk ended
+elsewhere. A walk is now steered by the leader's place on each machine (held routes with feedback): both arrive at the
+same spot, and the same game state follows. From the Destonia church save, PC and Beetle are equal from power-on
+through the continue, the walk and talk to the man at the pews, the priest's menu at the altar, and two more talks
+(PC frame 3,375 / Beetle 3,795), apart from the boot's known stretch and the continue's split frame.
+
+**S3 from start to finish** (the 814c4af5 export, headless, `tools/p5_story.py`; each stretch runs from the player's
+chapter save to the next chapter's first scene; the same runs twice, frame for frame the same course):
+
+| Stretch | From | To | Frames | Battles (scenes) | Rooms visited | The game's save on the way |
+|---|---|---|---|---|---|---|
+| chapter 1 | power-on, new game | 53.1 (chapter 2's start) | 133,858 | 4-7 | 12 | internal SFORCE33_01 at 53.1 |
+| chapter 2 | Ch2 SFORCE33_14 (53.1) | 70.1 | 87,457 | 8-11 | 7 | the record rewritten at 70.1 |
+| chapter 3 | Ch3 SFORCE33_15 (70.1) | 73.1 | 147,101 | 12-16 | 7 | at 73.1 |
+| chapter 4 | Ch4 SFORCE33_12 (73.1) | 99.1 | 116,857 | 17-20 | 9 | at 99.1 |
+| chapter 5 | Ch5 SFORCE33_13 (99.1) | 146.1 | 125,458 | 21-25 | 7 | at 146.1 |
+| chapter 6 | Ch6 SFORCE33_15 (146.1) | hangs in 147.5 (X1SINKO) after battle 24 | 35,109 | 26, 27 | 2 | - |
+| chapter 6, rest | Ch6 SFORCE33_08 (105.1, after 147.5) | 119.1 | 108,897 | 28-30 | 8 | - |
+| final chapter | Ch7 SFORCE33_17 (119.1) | 2.10 (Gabriel's room after the staff roll) | 145,792 | 31 (28-30), 32 | 8 | - |
+| the ending | Ch7 SFORCE33_12 (battle 31) | 2.10 | 113,272 | 32 | 11 | - |
+
+Every story battle's scene (4-32, the 31 battles; 28-30 share scene 31) is fought (the force AI-controlled, a forced
+win after 4,000 frames) on top of M2's 31 battles AI vs AI to their end or budget; the staff roll plays to its end (X1ENDING,
+39,000 frames, "© SEGA ENTERPRISES" and Gabriel's room). Four battles were reached by a forced move (3, 7, 25, 26):
+the field route to them is a step the driver doesn't find (their starts are covered by the player's saves in M2's
+runs). Shop, church and field: the Destonia weapon shop sells (Battle Rapier, 1,125 gold) and buys (Steel Knife,
+250); the Dormant church promotes Donhort (Paladin to Holy Knight) and saves (the record rewritten); an antidote herb
+used from the field menu. No stop, crash or hang of the PC in any of it, apart from the one hang below.
+
+**Found (game C, written up for the Saturn session):**
+- X1SINKO 147.5 hangs (every run): the scene's particle spawner (0x060609F4, a Ghidra draft) computes its random
+  places with the remainder terms swapped (`iVar5 + iVar3 * -0x80` for `r % 128`, likewise the `% 70`): the original
+  divides through the shift helpers 0x06020DFE/0x06020E00, which shift R4 in place and keep R0. The PC's particles
+  start at (2807, 28882, -15392) instead of Beetle's (1142, -10, 734), live long, fill X005's 80 objects (53 against
+  Beetle's 5-10), and the scene's spawner of 31 objects (0x06060B98, the original's loop) waits for free objects for
+  ever.
+- The seven blacksmith scenes call X027's export 0 (`x027_blacksmith(msg)`) through X033's name without its argument
+  (`x033_new_game()`; X1DLROOM's original passes 0x9F8 in R4): the smith's text is decoded from a garbage message,
+  read through the BIOS's area.
+- X1BTL308's gate (0x94) dying calls slot 0x060701A4 meaning X022's actor place while X012 sits there: X012's item
+  strategy runs with its cost and attribute maps at 0x10000000 (on a Saturn the BIOS's mirror).
+- X1BTL309's AI path (`GO_TO_CELL`) reaches export 28 with a null cost map (x012_cost_at reads 0x12C4).
+- `x002_recompute` reads `x002_skill_entry(id)[1]` with no entry (address 1: the BIOS's 0x00, the PC's 0: no change).
+
+**BIOS-area reads** (`--low-log` over every story stretch and M2's battle runs): X012's null slot reads 0x50 only (0x51
+not met, no read in 0x23-0x4E from X012); the other reads are the cases above, plus X014's `x014_ramp_of`
+(0x4C), `sgl_gour_shade` (0x20021-0x6003E, battle 9) and `x022_set_color_base` (0x0C-0x14), unexplained so far.
+
+**Comparisons with Beetle** (the same rules on both, `--compare`; M2's rule): the town walk above (equal past every
+talk); chapter 2's start to battle 5 (PC 17,922 / Beetle 19,641), chapter 4's Aspia story to battle 14 (40,407 /
+42,770), the final chapter's opening through the three parties' parting to battle 28 (38,930 / 42,970), a Dormant
+stretch to the smith (16,475 / 18,241): equal (the sequence of logic states), apart from stretches where a transient
+event flag or game-state field parts while text waits and meets again; chapter 6's battle 24 end: drift (SGL's random
+state already apart).
+
+```
+python -I tools/p5_story.py OUT --exe BUILD\sf3pc64.exe --save IMAGE --record SFORCE33_NN --next-battle K
+                            --until SCENE --until-after SCENE [--frames N] [--shots] [--logic] [--host beetle]
+python -I tools/p5_story.py OUT --save IMAGE --record R --plan "actor 43; cell 31; back; exit 1; ..."
+python -I tools/p5_story.py OUT --compare                        (OUT's pc.logic against emu.logic)
+python -I tools/m2_runs.py OUT --exe BUILD\sf3pc64.exe --only story_ch1,walk_destonia [--beetle]
+python -I tools/nightly_pc.py OUT [--runs quick|all|none] [--runs-jobs N]
+```

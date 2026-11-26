@@ -217,7 +217,16 @@ class Story:
 
     def tick(self, buttons=()):
         self.h.buttons = set(buttons)
-        return self.h.run(1)
+        r = self.h.run(1)
+        self.after_frame()
+        return r
+
+    def after_frame(self):
+        """--dump-frames: work RAM and the VDP snapshot at those frames (the PC)"""
+        a, h = self.a, self.h
+        if a.dump_frames and h.frame in a.dump_frames and a.host == 'pc':
+            os.makedirs(os.path.join(self.out, 'shots'), exist_ok=True)
+            h._cmd(f'd {os.path.join(self.out, "shots", f"dump_{h.frame}")}')
 
     def windows_open(self):
         t = self.h.read(WINDOWS, 12 * 56)
@@ -323,6 +332,7 @@ class Story:
         while self.h.alive and self.h.frame - start < self.a.visit_frames:
             V.step(self.rv, self.h.frame, st)
             self.h.run(1)
+            self.after_frame()
             if self.scene() != key: break
             if st.phase == 'auto' or st.passes >= 2: break
             if st.phase == 'wait' and not st.log and self.h.frame - start > 1500: break   # the field never idles
@@ -786,6 +796,8 @@ def main():
     ap.add_argument('--low-read', help='sf3pc64 --low-read (test only)')
     ap.add_argument('--plan', help='a walk instead of the story rules (Story.run_plan)')
     ap.add_argument('--tail', type=int, default=300, help='frames after the plan')
+    ap.add_argument('--dump-frames', type=lambda v: {int(x) for x in v.split(',')}, default=set(),
+                    help='F,...: work RAM and the VDP snapshot at those frames (OUT/shots/dump_F.*; the PC)')
     ap.add_argument('--probe-words', help='with --probe: ADDR[:LEN],... logged when they change (hex)')
     ap.add_argument('--probe-script', type=lambda v: int(v, 16), help='with --probe: an object script to show whole')
     ap.add_argument('--probe', type=int, help='SCENE: the object pool logged in that scene (a look at a stall)')
