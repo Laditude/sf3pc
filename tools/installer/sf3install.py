@@ -154,41 +154,54 @@ def step_identify(rec, discs, translation):
 
 
 # ---- step 2: a disc's files ---------------------------------------------------------------------------------------
-def cue_audio(path):
-    """[(track, the file's first LBA, INDEX 01's LBA, file)] of a .cue's audio tracks (files after the first, in order)"""
-    if not path.lower().endswith('.cue'): return []
-    base, out, lba0, cur, files = os.path.dirname(path), [], 0, None, []
+def cue_tracks(path):
+    """the tracks of a .cue (a file per track, or several tracks in one file): [dict(n, mode, file, base: the file's
+    first LBA, start: the track's first LBA in the image (INDEX 00, else INDEX 01), index1: INDEX 01's LBA, end: the
+    next track's start in the same file, else the file's end)]; a plain image: one data track"""
+    if not path.lower().endswith('.cue'):
+        n = os.path.getsize(path) // 2352
+        return [dict(n=1, mode='MODE1/2352', file=path, base=0, start=0, index1=0, end=n)]
+    msf = lambda t: (lambda m, s_, f: (m * 60 + s_) * 75 + f)(*(int(x) for x in t.split(':')))
+    base_dir, out, base, cur_file = os.path.dirname(path), [], 0, None
     for ln in open(path, encoding='utf-8', errors='replace'):
         w = ln.strip().split()
         if not w: continue
         if w[0] == 'FILE':
-            if files: lba0 += os.path.getsize(files[-1]) // 2352
+            if cur_file: base += os.path.getsize(cur_file) // 2352
             q = ln.split('"')
-            files.append(os.path.join(base, q[1] if len(q) >= 3 else w[1]))
+            cur_file = os.path.join(base_dir, q[1] if len(q) >= 3 else w[1])
         elif w[0] == 'TRACK':
-            cur = (int(w[1]), w[2])
-        elif w[0] == 'INDEX' and w[1] == '01' and cur and cur[1] == 'AUDIO':
-            m, s, f = (int(x) for x in w[2].split(':'))
-            out.append((cur[0], lba0, lba0 + (m * 60 + s) * 75 + f, files[-1]))
+            out.append(dict(n=int(w[1]), mode=w[2], file=cur_file, base=base, start=None, index1=None, end=None))
+        elif w[0] == 'INDEX' and out:
+            if w[1] == '00': out[-1]['start'] = base + msf(w[2])
+            elif w[1] == '01': out[-1]['index1'] = base + msf(w[2])
         elif w[0] in ('PREGAP', 'POSTGAP'):
             raise SystemExit(f'{path}: {w[0]} lines are not handled by this prototype')
+    for k, t in enumerate(out):
+        if t['start'] is None: t['start'] = t['index1']
+        nxt = out[k + 1] if k + 1 < len(out) else None
+        t['end'] = nxt['start'] if nxt and nxt['file'] == t['file'] else t['base'] + os.path.getsize(t['file']) // 2352
     return out
 
 
 def step_files(folder, rec, slot, stop_after):
     src = rec['sources'][slot]
     (iso,) = discid.sf3sync_import('iso')
-    t1 = discid.tracks_of(src['path'])[0][2]
-    i = iso.Iso(t1)
+    tracks = cue_tracks(src['path'])
+    t1 = tracks[0]
+    if t1['n'] != 1 or t1['mode'] not in ('MODE1/2352', 'MODE1/2048') or t1['start'] != 0:
+        raise SystemExit(f'{slot}: track 1 is not a mode-1 data track from the image\'s start')
+    i = iso.Iso(t1['file'])
+    nsect = t1['end']                                  # (the data track's sectors: up to track 2 when one file holds both)
     entries = list(i.walk())
     dest = os.path.join(folder, slot)
-    data_ent = [e for e in entries if e['lba'] + (e['size'] + 2047) // 2048 <= i.nsect]
+    data_ent = [e for e in entries if e['lba'] + (e['size'] + 2047) // 2048 <= nsect]
     first = min(e['lba'] for e in data_ent)
     # sectors of the data track that no file covers must be empty (the layout keeps only the system sectors and files)
-    cover = bytearray(i.nsect)
+    cover = bytearray(nsect)
     for e in data_ent:
         cover[e['lba']:e['lba'] + (e['size'] + 2047) // 2048] = b'\x01' * ((e['size'] + 2047) // 2048)
-    for s in range(first, i.nsect):
+    for s in range(first, nsect):
         if not cover[s] and any(i.sector(s)):
             raise SystemExit(f'{slot}: sector {s} holds data no file names; this layout writer keeps only files')
     files, written, kept = {}, 0, 0
@@ -208,16 +221,18 @@ def step_files(folder, rec, slot, stop_after):
     sysb = i.sector(0, first)
     write_file(os.path.join(dest, '_disc', 'system.bin'), sysb)
     audio = []
-    for tn, l0, l1, fpath in cue_audio(src['path']):
-        name = f'_disc/track{tn:02d}.bin'
+    for t in tracks[1:]:
+        if t['mode'] != 'AUDIO': raise SystemExit(f'{slot}: track {t["n"]} is {t["mode"]} (only audio tracks after the first)')
+        name = f'_disc/track{t["n"]:02d}.bin'
+        with open(t['file'], 'rb') as f:                 # (the track's sectors from its file: its start to its end)
+            f.seek((t['start'] - t['base']) * 2352)
+            b = f.read((t['end'] - t['start']) * 2352)
         p = os.path.join(dest, name)
-        s = sha1_file(fpath)
-        if not (os.path.isfile(p) and os.path.getsize(p) == os.path.getsize(fpath) and sha1_file(p) == s):
-            shutil.copyfile(fpath, p + '.part')
-            os.replace(p + '.part', p)
-        audio.append((tn, l0, l1, name))
-    leadout = (audio[-1][1] + os.path.getsize(os.path.join(dest, audio[-1][3])) // 2352) if audio else i.nsect
-    folderdisc.write_layout(dest, 1, i.nsect, first, audio, leadout)
+        if not (os.path.isfile(p) and os.path.getsize(p) == len(b) and sha1_file(p) == sha1_bytes(b)):
+            write_file(p, b)
+        audio.append((t['n'], t['start'], t['index1'], name))
+    leadout = tracks[-1]['end']
+    folderdisc.write_layout(dest, 1, nsect, first, audio, leadout)
     outside = [e['name'] for e in entries if e not in data_ent]
     i.f.close()
     say(f'  {slot}: {len(files)} files ({written} written, {kept} kept), {first} system sectors, {len(audio)} audio '
@@ -373,6 +388,8 @@ def install(a):
     rec['installer'] = dict(sf3pc_commit=git_head(REPO), python=platform.python_version(), executable=sys.executable)
     rec['pipeline'] = pipeline_identity()
     steps = rec.setdefault('steps', {})
+    known = {'identify', 'pipeline:ports', 'pipeline:pd', 'banks', 'record'} | {f'files:{s}' for s in SLOTS}
+    for k in [k for k in steps if k not in known]: del steps[k]          # (an earlier installer's step names)
 
     def run(name, fn, check_prefix=None):
         st = steps.get(name, {})
@@ -445,20 +462,21 @@ def verify(a):
     if a.deep:
         for slot, sc in rec.get('scenarios', {}).items():
             src = rec['sources'].get(slot, {})
-            img = discid.tracks_of(src.get('path', ''))[0][2] if src.get('path') else None
-            if not img or not os.path.isfile(img):
+            img = src.get('path')
+            if not img or not all(os.path.isfile(f) for _, _, f in discid.tracks_of(img)):
                 say(f'  {slot}: the source image is not there: no deep check'); continue
             bad |= not deep_check(os.path.join(folder, sc['folder']), img, slot)
     say('verify: ' + ('FAILED' if bad else 'OK'))
     return 1 if bad else 0
 
 
-def deep_check(dfolder, image, slot):
+def deep_check(dfolder, cue, slot):
     """the disc folder read back as the program reads it, against the image: every sector's user data, and every 64th
-    sector raw (sync, header, data, EDC/ECC made up as the program makes them)"""
+    sector raw (sync, header, data, EDC/ECC made up as the program makes them); each audio track's bytes"""
     disc = folderdisc.FolderDisc(dfolder)
     (iso,) = discid.sf3sync_import('iso')
-    i = iso.Iso(image)
+    tracks = cue_tracks(cue)
+    i = iso.Iso(tracks[0]['file'])
     n, diff, raw_n, raw_diff = 0, [], 0, []
     for lba, data in disc.track():
         for k in range(len(data) // 2048):
@@ -470,9 +488,17 @@ def deep_check(dfolder, image, slot):
                 raw_n += 1
                 if folderdisc.raw_sector(s, mine) != i.f.read(2352): raw_diff.append(s)
             n += 1
-    ok = not diff and not raw_diff and n == i.nsect
-    say(f'  {slot}: {n} sectors read back from the folder against {i.nsect} on the image: {len(diff)} differ; '
-        f'{raw_n} raw sectors (EDC/ECC made up): {len(raw_diff)} differ' + (f'; first {diff[:5] or raw_diff[:5]}' if not ok else ''))
+    audio_bad = []
+    for (tn, l0, l1, rel), t in zip(disc.lay['audio'], tracks[1:]):
+        with open(t['file'], 'rb') as f:
+            f.seek((t['start'] - t['base']) * 2352)
+            if (tn, l0, l1) != (t['n'], t['start'], t['index1']) or f.read((t['end'] - t['start']) * 2352) != \
+                    open(os.path.join(dfolder, rel), 'rb').read():
+                audio_bad.append(tn)
+    ok = not diff and not raw_diff and n == tracks[0]['end'] and not audio_bad and len(disc.lay['audio']) == len(tracks) - 1
+    say(f'  {slot}: {n} sectors read back from the folder against {tracks[0]["end"]} in the image\'s data track: '
+        f'{len(diff)} differ; {raw_n} raw sectors (EDC/ECC made up): {len(raw_diff)} differ; {len(tracks) - 1} audio '
+        f'track(s): {len(audio_bad)} differ' + (f'; first {diff[:5] or raw_diff[:5]}' if not ok else ''))
     i.f.close()
     return ok
 

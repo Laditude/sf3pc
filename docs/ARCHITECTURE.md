@@ -134,8 +134,8 @@ The effect DSP is in for v1 as recommended (Q14). Replacement music streams are 
 
 A CD-block command model (the subset the game's CDC library sends) sits over a virtual file system: the player's disc
 images, the installed data folder, and mod overlays. GFS's and the CDC library's own C run over it (since 26 Nov: the
-model and the disc layer for CUE/BIN images are in `p0/src/cdblock.cpp`, `cdfile.cpp`; the installed folder and the
-overlays are to come). Reads complete at once by default, into a CD buffer of 2,048 sectors (the Saturn's has 200:
+model and the disc layer for CUE/BIN images are in `p0/src/cdblock.cpp`, `cdfile.cpp`; since 27 Nov the installed
+folder too, [INSTALL.md](INSTALL.md); the overlays are to come). Reads complete at once by default, into a CD buffer of 2,048 sectors (the Saturn's has 200:
 GFS reads ahead for every open file and 1ST's loader stops for good when the buffer fills, which the Saturn's drive
 speed prevents and a drive reading at once did not: S3's first battle hung in a combat scene's model load, M2).
 `--cd-speed N` reads data at N x 75 sectors a second with the Saturn's 200 sectors (2 = the Saturn's drive) for
@@ -150,7 +150,16 @@ decomp SHA-1 of the C (since 27 Nov; the builder's work folder only for older im
 scene files are relinked (functions laid out afresh), the layer and the HQ bestiary linked normally, and the program's
 registry checks each file by the image's bytes. The Definitive Standalone PD (the nightly's, a builder-format record)
 runs the same way. The installed folder takes the same seam with the installer's own record, its files in the
-ORIG layout (the PC has no room limits to relink for). Tables are not limited by
+ORIG layout (the PC has no room limits to relink for).
+
+Since 27 Nov (P7's groundwork, [INSTALL.md](INSTALL.md)) the installer's prototype (`tools/installer`) identifies the
+player's discs by header (SF3Sync's own identification) and hash, writes each disc's files into an install folder in
+their original layout with a layout file (the system sectors, the audio tracks, the disc's LBAs), records every file's
+hash, the sources, the pipeline's commit and, per scenario, the builder record's seam (each file's stage, layout and
+build), stops and resumes by hash, and runs the shared pipeline's preparation (the builder's own `workdisc.prepare`,
+the PD's port). The program takes a folder in place of a cue: the disc layer serves the same tracks, LBAs, directory and
+file ids from the files, so S3 from the folder runs exactly as from the disc (the same function-entry trace, logic and
+RAM to the attract loop). The scenario banks wait for their layout. Tables are not limited by
 the Saturn's budgets; the engine's own id limits (for example 126 characters) stay until raised in the shared C.
 
 ## Saves

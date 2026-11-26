@@ -437,6 +437,10 @@ bool open_folder(std::string dir, char *why, size_t n)
         }
     }
     for (const Aud &a : aud) {
+        if (a.lba0 < g_files.back()->lba0 + g_files.back()->sectors || a.lba0 < g_folder_data_end) {   // (file_at's order)
+            snprintf(why, n, "%s/layout.txt: audio track %d starts inside the sectors before it", dir.c_str(), a.track);
+            return false;
+        }
         if (!add_file(dir + "/" + a.file, 2352, 16, a.lba0, why, n)) return false;
         g_tracks.push_back({a.track, true, a.lba1, (int)g_files.size() - 1});
     }

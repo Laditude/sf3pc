@@ -35,6 +35,7 @@ exports emulator backup images ([docs/SAVES.md](docs/SAVES.md)). See [docs/PLAN.
 | [docs/PLAN.md](docs/PLAN.md) | Phases, order, platforms, what comes after v1 |
 | [docs/MOD_SYSTEM.md](docs/MOD_SYSTEM.md) | Mod levels, format, load order, saves, default profile |
 | [docs/SAVES.md](docs/SAVES.md) | The backup devices and library as measured, the save folder, the container, emulator images |
+| [docs/INSTALL.md](docs/INSTALL.md) | The installer: disc identification by hash, the install folder and its record, the program on an installed folder |
 | [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md) | How a release can be shaped; the licence's reach |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | The project owner's decisions, by date |
 | [docs/PC_NATIVE.md](docs/PC_NATIVE.md) | The P0 spike (22 Nov 2026), the 64-bit spike (25 Nov), P1's build of all the game C and its boot to the title's attract loop (26 Nov) |

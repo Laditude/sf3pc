@@ -48,7 +48,8 @@ def sha1_file(path):
 
 
 def tracks_of(path):
-    """[(track number, mode, file)] of a .cue (FILE / TRACK lines, one entry per file: its first track), else the image"""
+    """[(track number, mode, file)] of a .cue, one entry per image file (its first track: the `tracks` hashed are the
+    files, the cue's own tracks are sf3install.cue_tracks'), else the image"""
     if not path.lower().endswith('.cue'):
         return [(1, 'MODE1', os.path.abspath(path))]
     base, out, cur = os.path.dirname(os.path.abspath(path)), [], None

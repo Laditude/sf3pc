@@ -1265,3 +1265,36 @@ SF3SYNC_ROOT=... python -I m3/build.py [--no-rt]                  (the transform
 sf3pc64 DISC.cue --opts PRESET.txt | --opt FIX_EXP_TIERS,COLOUR_BLIND_PALETTE=2
 python -I tools/rt_parity.py OUT --compiled A/sf3pc64.exe --runtime B/sf3pc64.exe --opts PRESET.txt
 ```
+
+## 20. P7, groundwork: the installer's prototype and the program on an installed folder (27 Nov 2026, branch `p7-groundwork`)
+
+Report: `Work/sf3pc/p7_report.md`; the design and formats: [INSTALL.md](INSTALL.md). Work files: `Work/sf3pc/p7/`.
+The parts of the installer that don't depend on the scenario banks' layout.
+
+| Piece | File | What |
+|---|---|---|
+| Disc identification | `tools/installer/discid.py`, `known_discs.json` | SF3Sync's builder identification (`discs.identify`: the header) and the hashes: every track's SHA-1 (track 1's = the builder's `workdisc.disc_sha1`) and the content SHA-1 (system area and every file: the same for any dump format); 11 of the owner's images in the table (the four originals the project uses, three other Japanese originals, the translation's four V25.1 images), each recognised by the same dump |
+| A disc as files | `tools/installer/folderdisc.py` | `layout.txt` (the data track, its system sectors from `_disc/system.bin`, audio tracks as raw files, the lead-out), the folder read back as the program reads it, raw sectors made up (EDC/ECC: equal to the images' own on 3,379 sectors) |
+| The installer | `tools/installer/sf3install.py` | `install` (identify, the discs' files per slot, the shared pipeline's preparation, the banks step that waits, the record) and `verify` (`--deep`: every sector against the image); steps recorded and kept by hash, re-entrant |
+| The program | `p0/src/cdfile.cpp` (folder mode), `main.cpp` | `sf3pc64 FOLDER`: the tracks, LBAs, directory and file ids from the folder's layout and files; each file an image file of 2,048-byte sectors in the RAM copy, opened per read; raw sectors with EDC/ECC made up (a 2,048-byte image's too, where they were zeros); `file_at` by binary search; a layout whose audio track starts inside the sectors before it is refused |
+
+**Proofs** (S3's original disc, the program from the 06db4e78 export):
+
+| Check | Result |
+|---|---|
+| The folder read back against the image (`verify --deep`) | 216,239 sectors equal; 3,379 raw sectors (every 64th) equal with the made-up EDC/ECC |
+| The program on the folder against the disc, 15,500 frames headless with the nightly's seed (the film, the title loaded at 6,173, the attract loop, the title again at 14,467; dumps at 6,176 and 14,471) | logic log, function-entry trace (292 MB), work RAM and VDP snapshot at 6,176 and 14,471: identical; counted cycles 6,958,518,938 and CD-block commands 67,443 on both; against Beetle's reference: the nightly's verdict |
+| The program before the change (origin/main) on the disc | the same files again (the disc path unchanged) |
+| Stop and resume | `--stop-after-files 300`, a kill mid-write: the next run kept the written files by hash and finished; an overwritten file: `verify` names it, the next `install` writes it again |
+| All four discs (`verify --deep`) | the originals (each its own track files) and the translation's images (both tracks in one file: track 2 cut out from its INDEX 00) read back equal, every data sector and the audio tracks |
+| An install folder's root (`sf3pc64 INSTALL`: its S3) | the same logic log again |
+| The pipeline from the installer (the translation's images) | `workdisc.prepare 'ALL'` 391 s, `port_pd.py` 66 s; the from-disc folder equal file for file to the builder's own (p6next: port/S1bank 582, port/S2bank 642 files ...); from the original discs the S1 port stops (SF3Sync's `charmap.possessive`, reported) |
+| The nightly (`--skip-build`, `--runs quick`) on the final build | PASS (boot 6,173 / 14,467, lockstep 1 stretch, funcdiff 0 new, runs 4 PASS) |
+
+```
+SF3SYNC_ROOT=<SF3Sync tree> python -I tools/installer/discid.py IMAGE ...
+SF3SYNC_ROOT=... python -I tools/installer/sf3install.py install FOLDER --disc S3=S3.cue [--disc S1=... --disc S2=... --disc PD=...]
+                 [--translation PATCHES] [--pipeline] [--build BUILD]
+SF3SYNC_ROOT=... python -I tools/installer/sf3install.py verify FOLDER [--deep]
+sf3pc64.exe FOLDER [the usual options]                                   (an install folder runs its S3)
+```

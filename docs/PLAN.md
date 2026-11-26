@@ -141,6 +141,20 @@ unified save widens them) and play on to their next battle (S2 also from a battl
 the load into the battle, then drift. Open: P6 proper (the banks' layout, the campaign select) waits on the Saturn
 side; the PD has no builder template yet (the owner's call).
 
+P7, groundwork (27 Nov 2026, `Work/sf3pc/p7_report.md`, [INSTALL.md](INSTALL.md), `PC_NATIVE.md` §20; P7 proper
+waits for the banks' layout): the installer's prototype (`tools/installer`, a CLI) identifies the player's discs by
+SF3Sync's own header identification and by hash (`known_discs.json`: the owner's 11 images, each recognised as the same
+dump), writes each linked disc's files into an install folder in their original layout with a layout file (system
+sectors, audio tracks, the disc's LBAs), records every file's hash, the sources, the pipeline's commit and decomp SHA-1
+and, per scenario, the builder record's seam (stage, layout, build per file; the program's units each file holds),
+stops and resumes by hash, re-checks a folder (`verify --deep`: every sector against the image), and runs the shared
+pipeline's preparation (the builder's own `workdisc.prepare`, the PD's port) into the folder. The program takes the
+folder in place of a cue (`p0/src/cdfile.cpp`'s folder mode): S3 from the folder runs exactly as from the disc to the
+attract loop (the same function-entry trace, logic, RAM and VDP state, counted cycles). Found: the S1 port stops on the
+original US disc (SF3Sync's `charmap.possessive`; the translation's image ports), a request to the Saturn session.
+Waiting on the banks' layout: the bank files and ids, the scenario layer as a unit of the generic program, the
+campaign select. The embedded Python (python.org's embeddable package) is the owner's download to approve.
+
 ## Order
 
 P1 first; P2, P3 and P1b alongside once the build and scheduler exist. P4 needs P2 and P3. P5 after P4, P6 after P5
