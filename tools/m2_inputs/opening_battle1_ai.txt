@@ -1,4 +1,4 @@
-# first battle AI vs AI: the opening as the scu-dsp script, then A 3 frames in 20 (--ai-vs-ai 29300)
+# first battle AI vs AI: the opening as the scu-dsp script, then A 3 frames in 20 from frame 29300 (with --ai-vs-ai)
 # scu-dsp lockstep: the M1 proof timeline without the start menu cursor moves (Start, then A every 150-120 frames)
 6400-6408 START
 6700-6708 A

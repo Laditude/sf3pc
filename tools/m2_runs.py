@@ -6,7 +6,8 @@ step, as tools/nightly_pc.py runs its own).
 
 Each run (tools/m2_runs.json) is a pad script from power-on (`--input`), optionally from one of the player's saves
 (an emulator backup image and the record kept: only that record is imported, so Gabriel's Continue loads it), with the
-force's units AI-controlled from a frame on (`--ai-vs-ai`, test only) for AI-vs-AI battles. The PC side runs through
+force's units AI-controlled (`--ai-vs-ai 1`, test only: the flag goes on a unit at the end of the frame it is on
+the field, on both sides, so the run lists use 1, not a frame in the middle of a state) for AI-vs-AI battles. The PC side runs through
 runtime/scu_dsp/tests/lockstep_input.py's `pc` (headless, the logic log, the anchors Beetle needs), with
 `--hang-frames`. Per run:
 - fault: the program stopped (sf3pc's fatal stops: kept code stopped or past its budget, a call with no host function,
