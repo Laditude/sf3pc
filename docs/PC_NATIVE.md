@@ -1086,3 +1086,103 @@ SF3PC_IMAGE=UNITS python -I p0/tools/lockstep_pc.py beetle IMAGE.cue EMU.logic -
 SF3PC_IMAGE=UNITS python -I tools/p5_story.py OUT --exe BUILD/sf3pc64.exe --disc IMAGE.cue --standalone --new-game ...
 python -I tools/m2_runs.py OUT --only p6_s1_battle1,p6_s2_battle1 [--beetle]
 ```
+
+## 19. P8, first part: runtime switches at every switch site (26 Nov 2026, branch `rt-switches`)
+
+Report: `Work/sf3pc/rtswitch_report.md`. Work files: `Work/sf3pc/rtswitch/`. One program now carries every switch the
+original-layout C can take at run time: the PC's mod manager (later) sets the flags; `sf3pc64 --opt NAME[=N][,...]`
+and `--opts FILE` (a preset, or an image's `.sf3sync.json`) set them for tests (`p0/src/switches.cpp`).
+
+**The survey** (`python -I m3/tools/rt_switch.py survey`; `rt_model.py` finds the switches, 126 with the registry
+headers' two, and the macros derived from them as each file sees them: 462 names, 597 definitions, 504 of them under a
+switch). In decomp/ (the 68000 driver's C apart): 586 switch conditionals, 1,328 directive lines (options.h's 532
+`#if OPT_X` lines plus the conditionals on derived macros, `#if CFG_HAS_CURSOR` ...): 126 are the switches' own
+definitions; 310 sit inside functions (217 whole statements, 43 with declarations, 48 an expression's or a statement
+head's part, 2 with case labels); 35 groups of macro definitions; 82 file-scope groups (25 definitions, 53 with ORIG()
+functions, 4 includes); 28 DATA_AT() data; 3 inside a structure or a data initialiser; 2 `#error` value checks; 3
+compare a value (`OPT_X < 0`, `== 5` through EMS_INSTANT and the like are the derived macros'). The driver's C: 9 more
+(FIX_SND_*). Code lines naming a switch or a derived macro: 1,577, in 678 functions.
+
+**The transform** (`m3/tools/rt_transform.py`, run by `m3/build.py` on its copy, DIR/rt; SF3Sync's decomp is never
+edited; DIR/rt/rt_sites.json lists every site's disposition):
+
+| Site | On PC |
+|---|---|
+| A switch's definition (options.h) | `#define OPT_X ((int)sf3_opt_X)`: every code use and every derived macro reads the flag; a switch left in a preprocessor condition would not compile, so none is left by mistake |
+| Whole statements in a function | `if (C) { ... } else { ... }` (C the condition as C; builder names folded: an undefined name is 0, a default `#ifndef M / #define M 0` its number, any other defined name through a helper the preprocessor sets at the site) |
+| Anything else in a function (an expression's part, a head, a declaration, a case label, a nested block's local) | the function written once per combination of its conditions the switches can produce (`NAME__rt<k>`, identical bodies shared), the function itself (its ORIG() address) picking one by the conditions' runtime values; macros merged in the same file whose conditions the key holds are pinned per combination |
+| Macro definitions under a switch | one definition that picks at run time: `(C ? (a) : (b))`; a statement block `{ if (C) a else b }`; after `#undef`, the new body or the one before; a macro in one arm and a function of the name in another: the function `NAME__rtf`, the macro picks; a macro defined only under the switch is always defined and `defined(M)` is the condition |
+| File-scope definitions | always compiled; an ORIG() function under a switch is **gated** (`ORIG_G(addr, gate)`, ir_m3's `@pc_gate_<unit>`, dispatch.cpp: used only while its gate holds, before the unit's own entry at that address, so off the address runs what it ran before); a function defined in several arms is each arm's behind one by its name |
+| DATA_AT() under a switch | gated patches (PcPatch.gate): written over a load only while the condition holds (class On load) |
+| `_Static_assert` / `#error` on a switch's value | left out (the values are runtime flags; listed) |
+
+Coverage in the program (decomp/ and the driver, 534 conditionals at the transform's level): 122 switch definitions,
+94 sites as `if`, 155 sites in 66 functions written per combination, 87 file-scope groups compiled always (52 with
+gated ORIG/DATA_AT, 17 with merged macros, 2 with a function per arm), 2 value checks and 8 static checks left out:
+**470 runtime**; 60 decided by the compile-time switches below or by the builder's own defines alone (the same arm
+for every runtime value, so the preprocessor keeps them); **6 compile-time**, each listed in rt_sites.json: three heads
+whose arms differ only in Saturn placement or GCC attributes (x002 0x06038600's HELPER, x013's snow helpers: the same C
+on PC), x014's PD battle-tint rows (a data initialiser), x014's `x014_model_scale_of` and `x014_monster_model` under
+WIDE_MONSTER_IDS (an arm ends in a function's head, its body after the `#endif`). The units' generated sources (scene
+files' and effect blocks' library copies) add 65 (41 runtime, 24 decided by compile-time switches). 26 gates.
+
+**Compile-time switches** (`m3/tools/rt_hand.json` "fixed", with the reasons): SCENARIO_BANKS (the layer's callers
+name it by the image's link: banks_map.h's BANKSYM_*, SF3X's cartridge thunks with it off), BANK_BATTLES (the saved
+campaign block's layout), SPLIT_BATTLE (its routines at addresses the builder passes), CONFIG_PAGE (the Saturn options
+page's table and sizes are built from the switches it lists; the PC's own options replace it). `--opt` refuses them;
+they need a program built with them (`--preset`, `--image`).
+
+**Parity at the defaults.** A first build differed from today's by one frame at the new game (6,438 against 6,439):
+1ST's Unbroken Music helpers name s1st_sound_pump's slot (`section(".orig.0x0601293C")`) and their always-true gate
+put them before the pump in the dispatch; ir_m3 now gives a static function no gated entry where a non-static one has
+the address (the table's own rule). With that, the function-entry trace to frame 6,450 is the same (21,387,702
+entries) and the counted cycles are equal (2,895,602,882).
+
+**The proofs.** (a) The nightly on the transformed build (`--skip-build`, `--runs quick`): PASS, boot (title 6,173,
+loop 14,467), lockstep, funcdiff 0 new, the four runs as the last nightly's to the frame (battle 1 lost at 41,916; the
+CD-stall self-test's hang at 39,279; battle 13.4 11 v 21). (b) `tools/rt_parity.py`: the Definitive template's
+switches (the S1 image's record, 77, less CONFIG_PAGE: 76) compiled in (`--preset`) against the transformed program
+with them set at run time (`--opts`), on the original S3 disc: power-on, new game, the opening and battle 1 AI vs AI
+to its end (lost at 37,495 with these switches) **EQUAL**, 23,197 logic records; a story stretch from the owner's Ch2
+save (Destonia HQ's talks, the port, the factory, battle 8 and on into scene 129) **EQUAL**, 15,485 records, the
+unified save loading the original file in both. Not compared this way: CONFIG_PAGE (compile-time on PC); the six
+FIX_SND_* (a `--preset` build's native driver is built without preset switches, build_drv takes them only for an
+image's driver, so the compiled side lacks them; their sites read the flags in the transformed driver); the films
+(FILM_*: their files are the ones the builder places); and every switch whose sites are only in S1, S2 or PD scene
+files or the PD's modules (the S3 runs don't reach them: FIX_JULIAN_ITEMS, FIX_ELBESEM_ORB, FIX_STORICH_CHICKEN,
+S1_HQ_BOOKCASE, PD_WATER_SHADOW ...): the same logic there is by construction, not by a run.
+
+(c) The builder's S1 image doesn't run on the generic program (`--opts` with its record): it stops at the start, its
+1ST.BIN is not the one the build's C stands for. What still needs a per-image layout: (1) the relink: 1ST, the engine
+modules and the scenario's scene files are laid out afresh (617 of 1ST's 762 functions moved; export stubs, task and
+callback words rewritten), so ORIG() addresses don't name the image's code and the residency check (the original
+bytes' CRC) fails; (2) DATA_AT bytes the builder wrote into the files (the generic program writes gated patches over
+original files instead); (3) the scenario layer, linked at the image's own addresses (banks_map.h) with ids passed as
+-D flags (BANK_FILE_S1, BANK_BOOT, BANK_TITLE_SCENE), which is why SCENARIO_BANKS is compile-time here; (4) S1's
+cartridge-address aliases and the scenario's own module builds (`_S1X007.BIN`); (5) the image's sound driver built
+with its FIX_SND switches (its tables at that build's places). For the installed folder (the owner's plan: the original
+layout): the installer keeps 1ST, the modules and the ported scene files in their ORIG layout (no relink: no room
+limit on PC), writes no DATA_AT bytes into them, and the layer becomes a unit of the generic program with addresses the
+PC build gives (a banks_map.h of its own) and its ids from the install's record; then SCENARIO_BANKS, BANK_BATTLES and
+SPLIT_BATTLE can join the runtime switches. Not done here (P7's).
+
+**Classes** (`m3/tools/rt_classes.json`, `rt_switch.py classes`): Live 63, On load 13, New game 50. From DECISIONS
+(the capacity extensions: New game, always on) 7, from MOD_SYSTEM's own examples 9 (EXP tiers and boss rules New game;
+the Friendship Counter and cursor speed Live; map-colour options On load; added characters New game), the other 110
+derived from what the switch touches (saved state or battle rules: New game; data at a file's, a scene's or a model's
+load, the gated DATA_AT patches: On load; display, text, sound, menus, code only: Live), marked "derived" for review.
+A switch not in the table is New game. A function written per combination has its statics per variant: a Live switch
+changed mid-game starts that function's statics afresh (noted for review).
+
+**Capacity extensions.** On PC they are runtime flags like the rest, default off (options.h's values), so the
+original disc runs as today; with them on, the original S3 disc runs too (the 76-switch runs have EXTENDED_SPECIALS and
+SAVE_UNIFIED on). "Always on" is the installer's and profile's setting (question in the report), not a compile-time
+fixing: fixed on, the original disc would change (the unified save's format, the wide id's record writes).
+
+```
+python -I m3/tools/rt_switch.py survey [--out FILE.json]          (the sites)
+python -I m3/tools/rt_switch.py classes                           (the class table: m3/tools/rt_classes.json)
+SF3SYNC_ROOT=... python -I m3/build.py [--no-rt]                  (the transform is on unless --no-rt/--preset/--image)
+sf3pc64 DISC.cue --opts PRESET.txt | --opt FIX_EXP_TIERS,COLOUR_BLIND_PALETTE=2
+python -I tools/rt_parity.py OUT --compiled A/sf3pc64.exe --runtime B/sf3pc64.exe --opts PRESET.txt
+```

@@ -38,6 +38,9 @@
 // command line, else sf3pc.ini's [run] cpu_budget, else CPU_BUDGET_PLAY; headless runs (tests, the nightly, parity
 // runs) only from the command line, else 1. --fn-log FILE --fn ADDR[,...] and --profile FILE[@ADDR:MASK] (test only,
 // sched.cpp): the listed functions' entries with the frame and line; the counted work by function.
+//
+// Switches (P8, switches.cpp, PC_NATIVE.md 19): --opt NAME[=N][,...] and --opts FILE (a preset or an image's
+// .sf3sync.json) set the game C's switches' runtime flags before the game starts.
 #include "sat.h"
 #include "frontend.h"
 #include "saves.h"
@@ -205,6 +208,13 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--macro-log") && i + 1 < argc) { void macro_log(const char *); macro_log(argv[++i]); }
         else if (!strcmp(argv[i], "--hash-log") && i + 2 < argc && !strcmp(argv[i + 2], "--hash") && i + 3 < argc) {
             void harness_hash(const char *, const char *); harness_hash(argv[i + 1], argv[i + 3]); i += 3; test_out = true;
+        }
+        else if ((!strcmp(argv[i], "--opt") || !strcmp(argv[i], "--opts")) && i + 1 < argc) {   // (P8) switches.cpp
+            bool switches_arg(const char *, char *, size_t), switches_file(const char *, char *, size_t);
+            char why[300];
+            bool ok = argv[i][5] ? switches_file(argv[i + 1], why, sizeof why) : switches_arg(argv[i + 1], why, sizeof why);
+            if (!ok) { fprintf(stderr, "sf3pc: %s\n", why); return 1; }
+            i++;
         }
         else if (!strcmp(argv[i], "--input") && i + 1 < argc) {
             char why[512];

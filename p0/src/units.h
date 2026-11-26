@@ -6,7 +6,11 @@
 
 extern "C" {
 struct PcDispEnt { uint32_t a; void *f; };     // a function by its Saturn address
-struct PcPatch { uint32_t at, n; const unsigned char *bytes; };   // DATA_AT(): bytes over the unit's own image at `at`
+// DATA_AT(): bytes over the unit's own image at `at`; gate (P8): 0, or the runtime switches' condition (pc_gate_holds)
+// under which they are written (a switch's change to the file's data: class On load)
+struct PcPatch { uint32_t at, n; const unsigned char *bytes; int32_t gate; };
+// (P8) an ORIG() function under a switch: used for calls to its address only while its gate holds
+struct PcGateEnt { uint32_t a; void *f; int32_t gate; };
 struct PcUnit {
     const char *name, *kind, *disc;
     const char *file;                           // the disc file its code is resident from (0: none)
@@ -17,6 +21,7 @@ struct PcUnit {
     const PcDispEnt *pcfn; const int *pcfn_n;   // functions with a PC address (no ORIG(); the C takes their address)
     const unsigned char *data; const unsigned *data_n; const unsigned *data_at;   // its C-defined data: bytes, where
     const PcPatch *patch; const int *patch_n;   // its DATA_AT() bytes, written over its file's when the file is loaded
+    const PcGateEnt *gate; const int *gate_n;   // (P8) its gated ORIG() functions (none: 0)
 };
 extern const PcUnit pc_units[];
 extern const int pc_units_n;
@@ -29,4 +34,7 @@ extern const int pc_image_remap_n;
 // SF3X's port placed in cartridge RAM, which S1's scene files name, and where the image has them
 extern const unsigned pc_image_alias[][2];
 extern const int pc_image_alias_n;
+// (P8) the build's gates: whether gate g's condition on the runtime switches holds now (m3/build.py writes it from the
+// transform's conditions; 0 always holds)
+int pc_gate_holds(int g);
 }

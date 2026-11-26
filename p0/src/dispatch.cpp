@@ -17,7 +17,8 @@
 // residency. Overlays sharing an address so swap as the game loads them. When a load covers a unit's base its
 // C-defined data (in the PC data region, 0x18000000 up) is put back to its initial bytes, as a reload of the file
 // resets the Saturn's; its DATA_AT() bytes (a switch's changes to the file's own data) are written over every load of
-// its range.
+// its range. (P8, PC_NATIVE.md §19) A DATA_AT() under a runtime switch is written only while its gate holds
+// (pc_gate_holds), and an ORIG() function under one is a gated entry, tried before the unit's own at that address.
 //
 // A unit's bytes put back by a copy (not a load) make it resident again. X007 parks 0x06070000-0x06087FFF (X012 and
 // X013) in VDP1's frame buffers around every combat scene (s1st_fb_copy_start, the 1x frame-buffer shadow: vdp1fb.cpp)
@@ -58,7 +59,10 @@ struct Unit {
     std::vector<u8> image;                       // its range as a load leaves it (file bytes + DATA_AT), once displaced
 };
 static std::vector<Unit> g_units;
-static std::unordered_map<u32, std::vector<std::pair<int, void *>>> g_at;   // address -> (unit, function), registry order
+// address -> (unit, function, gate), registry order; a unit's gated functions (P8) before its own at the same address
+struct AtEnt { int first; void *second; int gate; };
+static std::unordered_map<u32, std::vector<AtEnt>> g_at;
+static bool gate_ok(int g) { return !g || pc_gate_holds(g); }
 static std::unordered_map<u32, void *> g_pcfn;
 
 struct Hle { hostfn f; const char *name; };
@@ -192,7 +196,8 @@ void unit_patches_apply(int k)
 {
     const PcUnit *u = g_units[k].u;
     for (int i = 0; i < *u->patch_n; i++)
-        for (u32 j = 0; j < u->patch[i].n; j++) bus_wr8(u->patch[i].at + j, u->patch[i].bytes[j]);
+        if (gate_ok(u->patch[i].gate))
+            for (u32 j = 0; j < u->patch[i].n; j++) bus_wr8(u->patch[i].at + j, u->patch[i].bytes[j]);
 }
 
 static u32 crc32(const u8 *p, size_t n)
@@ -258,8 +263,13 @@ void disp_init(void)
                   "SF3Sync's builder needs a program built for it: m3/tools/image_units.py, m3/build.py --image)");
         }
         eligible += m.eligible;
+        if (m.u->gate_n)
+            for (int i = 0; i < *m.u->gate_n; i++) {
+                g_at[m.u->gate[i].a].push_back({k, m.u->gate[i].f, m.u->gate[i].gate});
+                g_names[m.u->gate[i].a] = "";
+            }
         for (int i = 0; i < *m.u->disp_n; i++) {
-            g_at[m.u->disp[i].a].push_back({k, m.u->disp[i].f});
+            g_at[m.u->disp[i].a].push_back({k, m.u->disp[i].f, 0});
             g_names[m.u->disp[i].a] = "";                   // names come from the trace tools (the C's names)
         }
         for (int i = 0; i < *m.u->pcfn_n; i++) g_pcfn[m.u->pcfn[i].a] = m.u->pcfn[i].f;
@@ -315,7 +325,7 @@ void residency_load(int id, u32 pos, u32 to, u32 n)
         m.resident = true;
         const PcUnit *u = m.u;                                  // its DATA_AT() bytes inside this load
         for (int i = 0; i < *u->patch_n; i++)
-            for (u32 j = 0; j < u->patch[i].n; j++) {
+            for (u32 j = 0; gate_ok(u->patch[i].gate) && j < u->patch[i].n; j++) {
                 u32 a = (u->patch[i].at + j) & 0x1FFFFFFF;
                 if (a >= to && a < to + n) { bus_wr8(u->patch[i].at + j, u->patch[i].bytes[j]); m.patched++; }
             }
@@ -339,7 +349,7 @@ static const std::vector<u8> &unit_image(int k)
     m.image.assign(b.begin() + (m.u->offset - first * 2048), b.begin() + (m.u->offset - first * 2048) + m.size);
     u32 ub = m.u->base & 0x1FFFFFFF;
     for (int i = 0; i < *m.u->patch_n; i++)
-        for (u32 j = 0; j < m.u->patch[i].n; j++) {
+        for (u32 j = 0; gate_ok(m.u->patch[i].gate) && j < m.u->patch[i].n; j++) {
             u32 a = (m.u->patch[i].at + j) & 0x1FFFFFFF;
             if (a >= ub && a < ub + m.size) m.image[a - ub] = m.u->patch[i].bytes[j];
         }
@@ -372,7 +382,7 @@ void *disp_unit_fn(u32 a)
     auto c = g_at.find(a & 0x1FFFFFFF);
     if (c != g_at.end())
         for (auto &e : c->second)
-            if (resident(g_units[e.first])) return e.second;
+            if (resident(g_units[e.first]) && gate_ok(e.gate)) return e.second;
     return 0;
 }
 
@@ -406,9 +416,9 @@ static void *lookup(u32 a, int depth)
     auto c = g_at.find(a);
     if (c != g_at.end()) {
         for (auto &e : c->second)
-            if (resident(g_units[e.first])) return e.second;
+            if (resident(g_units[e.first]) && gate_ok(e.gate)) return e.second;
         for (auto &e : c->second)                              // a unit's bytes put back by a copy (see the top)
-            if (unit_put_back(e.first, a)) return e.second;
+            if (gate_ok(e.gate) && unit_put_back(e.first, a)) return e.second;
     }
     auto p = g_pcfn.find(a);
     if (p != g_pcfn.end()) return p->second;

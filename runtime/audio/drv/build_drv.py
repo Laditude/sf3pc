@@ -102,21 +102,25 @@ def with_addresses(lines, fn_addr):
     return out
 
 
-def build(out, root=None, jobs=8, debug=False, env=None, sound=None):
+def build(out, root=None, jobs=8, debug=False, env=None, sound=None, rt=None):
     """the driver's objects and DIR/drv_reg.cpp compiled; returns the object paths (drv_reg.o last).
 
     SOUND: None for the original driver (its tables at the original's addresses, recognised by its version string), or an
     image's driver the SF3Sync builder built from this C (m3/tools/image_units.py's image.json "sound": {env, syms,
     switches}): the C compiled with the image's FIX_SND_* switches on, the tables where that build put them (its
     SOUND.ENV.syms.json), and the build's own bytes (SOUND.ENV from 0x1000 to its first variable, a CRC) what the
-    platform recognises it by (drv_native.h DrvProfile)"""
+    platform recognises it by (drv_native.h DrvProfile)
+
+    RT (P8, m3/tools/rt_switch.py): (the transformed copy's root, the build's sf3_opts.h) for the original driver: its
+    FIX_SND_* switch sites read the runtime flags (sf3_opt_<NAME>), as the game C's do"""
     root = root or p0.ROOT
-    src = src_dir(root)
+    src = src_dir(rt[0] if rt and not sound else root)
     for d in ('ll', 'obj'): os.makedirs(os.path.join(out, d), exist_ok=True)
     env = env or dict(os.environ)
     g = ['-g'] if debug else []
     files = sorted(f[:-2] for f in os.listdir(src) if f.endswith('.c'))
     cflags = list(p0.GAME_CFLAGS)
+    if rt and not sound: cflags += ['-include', rt[1]]
     prof = 'extern const DrvProfile drv_profile = {0, 0, 0, 0, 0};'
     place = None
     if sound:

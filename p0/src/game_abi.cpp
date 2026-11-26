@@ -19,6 +19,9 @@ u32 sf3_pc_sr_get(void) { return pc_sr_get(); }
 void sf3_pc_sr_set(u32 v) { pc_sr_set(v); }
 s32 sf3_pc_caller_r13 = 0;
 void sf3_pc_trap(u32 n) { fatal("trapa #%u in the game's C (the original's stop for what must not happen)", n); }
+// (P8) a function the runtime-switch transform wrote once per combination of its switch conditions met a combination
+// it did not expect (m3/tools/rt_transform.py; the id is a CRC-32 of the file and the function's name)
+void sf3_pc_rt_none(u32 id) { fatal("a combination of switch values the runtime transform did not expect (function 0x%08X)", id); }
 extern u32 pc_cyc_pending;
 }
 

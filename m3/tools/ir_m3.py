@@ -53,7 +53,7 @@ LOAD = re.compile(r'^(\s*)(%[\w.$-]+) = load (volatile )?(i8|i16|i32|i64|ptr), p
 STORE = re.compile(r'^(\s*)store (volatile )?(i8|i16|i32|i64|ptr) (.*)$')
 XCHG = re.compile(r'^(\s*)(%[\w.$-]+) = atomicrmw (volatile )?xchg ptr (.*)$')
 DEFINE = re.compile(r'^define (.*?)@([\w.$-]+)\((.*)$')
-SECTION = re.compile(r'section "\.orig\.(0x[0-9A-Fa-f]+)"')
+SECTION = re.compile(r'section "\.orig\.(0x[0-9A-Fa-f]+)(?:\.g(\d+))?"')      # (P8: .g<N>, gated by runtime switches)
 ALLOCA = re.compile(r'^\s*(%[\w.$-]+) = alloca ')
 ALLOCA_FULL = re.compile(r'^(\s*)(%[\w.$-]+) = alloca (.*), align (\d+)$')
 ASM_GET = re.compile(r'call i32 asm sideeffect "stc sr,\$0", "[^"]*"\(\)')
@@ -208,8 +208,8 @@ class Module:
                 self.ext.add(m.group(1)); self.linked_lines.add(k)
                 continue
             if m and not m.group(1).startswith('llvm.'):
-                at = re.search(r'section "\.data_at\.(0x[0-9A-Fa-f]+)"', ln)
-                if at: self.data_at.append((m.group(1), k, m.group(4), int(at.group(1), 16)))
+                at = re.search(r'section "\.data_at\.(0x[0-9A-Fa-f]+)(?:\.g(\d+))?"', ln)
+                if at: self.data_at.append((m.group(1), k, m.group(4), int(at.group(1), 16), int(at.group(2) or 0)))
                 else: self.data.append((m.group(1), k, m.group(4)))
                 continue
             m = GLOBAL_EXT.match(ln)
@@ -277,7 +277,7 @@ def rewrite(lines, module, stats, syms=None, data_base=None, pcfn_base=None, bss
         syms[start] = (data_base or 0) + mod.bss_start
         syms[end] = (data_base or 0) + mod.data_size
     pcfn, pcfn_next = {}, [pcfn_base]
-    data_at = {nm: a for nm, _, _, a in mod.data_at}
+    data_at = {nm: a for nm, _, _, a, _ in mod.data_at}
     host_vars = {n for n in mod.ext if HOST_VAR.match(n)}
 
     def addr_of(name):
@@ -322,8 +322,8 @@ def rewrite(lines, module, stats, syms=None, data_base=None, pcfn_base=None, bss
         return CALLEE.sub(callee, s)
 
     out, i, n = [], 0, len(lines)
-    table, uid = [], 0
-    data_lines = {k for _, k, _ in mod.data} | {k for _, k, _, _ in mod.data_at} | mod.linked_lines
+    table, uid, gated = [], 0, []
+    data_lines = {k for _, k, _ in mod.data} | {k for _, k, _, _, _ in mod.data_at} | mod.linked_lines
     while i < n:
         ln = lines[i]
         if ln.startswith('target datalayout'):
@@ -358,7 +358,10 @@ def rewrite(lines, module, stats, syms=None, data_base=None, pcfn_base=None, bss
         body = lines[i + 1:j]
         sec = SECTION.search(ln)
         internal = ' internal ' in ' ' + m.group(1)
-        if sec:
+        if sec and sec.group(2):                          # (P8) gated: used only while its switches' condition holds
+            a0 = int(sec.group(1), 16)
+            gated.append((remap.get(a0, a0), name, int(sec.group(2)), internal))
+        elif sec:
             a0 = int(sec.group(1), 16)
             table.append((remap.get(a0, a0), name, internal))
             if a0 in pins and remap.get(a0, a0) != a0: table.append((a0, name, internal))
@@ -537,6 +540,14 @@ def rewrite(lines, module, stats, syms=None, data_base=None, pcfn_base=None, bss
     out += ['', f'@pc_disp_{mod_} = dso_local constant [{len(best)} x {{ i32, ptr }}] [{ent}]',
             f'@pc_disp_{mod_}_n = dso_local constant i32 {len(best)}']
     stats['dispatch_entries'] = len(best)
+    # (P8) gated ORIG() functions: {address, function, gate} (dispatch.cpp: before the unit's own entry at that address).
+    # As for the table above, a static function never takes an address from one that isn't (a helper placed in another
+    # function's slot names that slot's address: 1ST's Unbroken Music helpers in s1st_sound_pump's): it gets no entry
+    gated = [(a, nm, gt) for a, nm, gt, internal in gated if not (internal and a in best and not best[a][1])]
+    ent = ', '.join(f'{{ i32, ptr, i32 }} {{ i32 {a}, ptr @{nm}, i32 {gt} }}' for a, nm, gt in sorted(gated))
+    out += [f'@pc_gate_{mod_} = dso_local constant [{len(gated)} x {{ i32, ptr, i32 }}] ' + (f'[{ent}]' if gated else 'zeroinitializer'),
+            f'@pc_gate_{mod_}_n = dso_local constant i32 {len(gated)}']
+    stats['gated_functions'] = len(gated)
     # the C-defined data: big-endian bytes, every pointer a Saturn address (addr_of may add PC functions, so first)
     blob = bytearray(mod.data_size)
     for nm, k, rest in mod.data:
@@ -561,15 +572,16 @@ def rewrite(lines, module, stats, syms=None, data_base=None, pcfn_base=None, bss
     # DATA_AT() bytes: written over the module's own at their address when its file is loaded (the Saturn build writes
     # them into the file); the symbol is that address
     ents = []
-    for k, (nm, _, rest, a) in enumerate(mod.data_at):
+    for k, (nm, _, rest, a, gt) in enumerate(mod.data_at):
         try:
             _, b = ir_data.data_bytes(mod.layout, rest, addr_of)
         except ValueError as e:
             raise SystemExit(f'{module}: the initialiser of @{nm}: {e}')
         txt = ''.join(chr(x) if 32 <= x < 127 and x not in (34, 92) else '\\%02X' % x for x in b)
         out.append(f'@pc_patch_{mod_}.{k} = private constant [{len(b)} x i8] c"{txt}"')
-        ents.append(f'{{ i32, i32, ptr }} {{ i32 {a}, i32 {len(b)}, ptr @pc_patch_{mod_}.{k} }}')
-    out += [f'@pc_patch_{mod_} = dso_local constant [{len(ents)} x {{ i32, i32, ptr }}] '
+        ents.append(f'{{ i32, i32, ptr, i32 }} {{ i32 {a}, i32 {len(b)}, ptr @pc_patch_{mod_}.{k}, i32 {gt} }}')
+        if gt: stats['data_at_gated'] += 1
+    out += [f'@pc_patch_{mod_} = dso_local constant [{len(ents)} x {{ i32, i32, ptr, i32 }}] '
             + (f'[{", ".join(ents)}]' if ents else 'zeroinitializer'), f'@pc_patch_{mod_}_n = dso_local constant i32 {len(ents)}']
     stats['data_at'] = len(ents)
     have = {d.group(1) for d in map(re.compile(r'^declare [^@]*@([\w.$-]+)\(').match, out) if d}

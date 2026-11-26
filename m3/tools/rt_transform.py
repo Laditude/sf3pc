@@ -1,0 +1,957 @@
+"""The runtime-switch transform (P8; docs/ARCHITECTURE.md "Switches as runtime flags", docs/PC_NATIVE.md section 19):
+the build's copy of the game C rewritten so that its switch sites follow the PC's runtime flags (sf3_opt_<NAME>).
+SF3Sync's decomp is never edited: m3/build.py writes the transformed copies into its own folder.
+
+Per site (rt_model.py finds them: a conditional naming a switch, or a macro derived from one):
+
+- **The switches themselves** (options.h's `#ifndef OPT_X / #define OPT_X v / #endif`): `#define OPT_X ((int)sf3_opt_X)`,
+  so every use in code, and every derived macro's, reads the runtime flag. A switch left in a preprocessor condition
+  would not compile (the cast), so none is left by mistake.
+- **Inside a function, whole statements** (every arm a complete statement list, no declaration, no case label, after a
+  statement's end): `#if C` / `#elif C` / `#else` / `#endif` become `if (C) {` / `} else if (C) {` / `} else {` / `}`.
+- **Inside a function, anything else** (an expression's part, a statement's head, a declaration, a case label): the
+  function is written once per combination of its conditions that the switches can produce (each a static function
+  with the conditions resolved, `NAME__rt<k>`), and the function itself (its ORIG() address kept) picks one at each
+  call by the conditions' runtime values.
+- **Macro definitions under a switch**: one definition that picks by the condition at run time (`(C ? (a) : (b))`; a
+  statement block `{ if (C) a else b }`; a redefinition after `#undef`: the new body or the old); a macro defined only
+  under the switch is always defined (its users are under the switch) and `defined(M)` of it is the condition.
+- **File-scope definitions under a switch** (functions, data, includes): always compiled. An ORIG() function under a
+  switch is gated: its dispatch entry is used only while its condition holds (`ORIG_G(addr, gate)`, ir_m3's
+  @pc_gate_<unit>), so with the switch off the address runs what it ran before (the other arm, another unit, the
+  original code). DATA_AT() bytes under a switch are gated the same way: written over a load only while the condition
+  holds (class On load). A function defined in several arms is each arm's (`NAME__rt<k>`) behind one by its name.
+- **Conditions on the builder's own defines** (`-DBANK_SYNC`, `BANKS_SELF`...): a name no file defines is 0 (as the
+  preprocessor has it); a defined one is read through a helper the preprocessor sets at the site (RTV_/RTD_). A
+  conditional that depends on no switch once they are folded stays the preprocessor's.
+- **Everything else** stays compile-time: its condition is fixed to today's value with the switches written as
+  numbers, and it is listed with the reason.
+
+The transform keeps every line where it was (multi-line insertions are followed by #line), so the compiler's messages
+name the original lines.
+"""
+import os, re, sys, zlib, itertools, collections
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import rt_cscan as cs
+
+ATTR_CALL = re.compile(r'\b(ORIG|ORIG_KEPT|HELPER|ENTRY|TAIL|MIDDLE|KEEP|KEEPR0|SAVEMAC|LIB|LIBSYM|LIBTAIL|__attribute__|'
+                       r'__asm__|DATA_AT)\s*\(')
+STORAGE = re.compile(r'\b(static|inline|__inline__|__inline|extern|register)\b')
+ORIG_USE = re.compile(r'\b(ORIG|ORIG_KEPT)\s*\(\s*(0x[0-9A-Fa-f]+)\s*\)')
+SECTION_USE = re.compile(r'(section\s*\(\s*"\.orig\.0x[0-9A-Fa-f]+)(")')
+DATA_AT_USE = re.compile(r'\bDATA_AT\s*\(\s*(0x[0-9A-Fa-f]+)\s*\)')
+NUM = re.compile(r'\b(0[xX][0-9A-Fa-f]+|\d+)[uUlL]*\b')
+DEFINED = re.compile(r'\bdefined\s*\(\s*(\w+)\s*\)|\bdefined\s+(\w+)')
+MAX_KEYS = 64
+C_WORDS = {'sizeof', 'int', 'unsigned', 'long', 'char', 'short', 'u8', 'u16', 'u32', 's8', 's16', 's32'}
+
+
+class NotRuntime(Exception):
+    pass
+
+
+def balanced_end(s, i):
+    """s[i] is '(': the index after its matching ')'"""
+    d = 0
+    for j in range(i, len(s)):
+        if s[j] == '(': d += 1
+        elif s[j] == ')':
+            d -= 1
+            if d == 0: return j + 1
+    return len(s)
+
+
+def strip_attrs(s):
+    """s without attribute macros and __attribute__((...)) (balanced)"""
+    while True:
+        m = ATTR_CALL.search(s)
+        if not m: return s
+        e = balanced_end(s, m.end() - 1)
+        s = s[:m.start()] + ' ' + s[e:]
+
+
+def split_top(s, sep=','):
+    out, d, cur = [], 0, ''
+    for ch in s:
+        if ch in '([{': d += 1
+        elif ch in ')]}': d -= 1
+        if ch == sep and d == 0: out.append(cur); cur = ''
+        else: cur += ch
+    if cur.strip() or out: out.append(cur)
+    return out
+
+
+def param_name(p):
+    """a parameter declaration's name ('' for none)"""
+    p = re.sub(r'\[[^\]]*\]', '', p).strip()
+    m = re.search(r'\(\s*\*+\s*(?:const\s+|volatile\s+)*(\w+)\s*\)', p)
+    if m: return m.group(1)
+    ids = re.findall(r'[A-Za-z_]\w*', p)
+    return ids[-1] if ids else ''
+
+
+def zlib_id(s):
+    return zlib.crc32(s.encode()) & 0xFFFFFFFF
+
+
+def arm_props(lines):
+    from rt_switch import arm_props as ap
+    return ap(lines)
+
+
+class Gates:
+    """the program's gate conditions: id -> a C expression over the runtime flags (sf3_opt_<NAME>)"""
+
+    def __init__(self):
+        self.ids, self.exprs = {}, []
+
+    def get(self, expr):
+        if expr not in self.ids:
+            self.ids[expr] = len(self.exprs) + 1          # (0: no gate)
+            self.exprs.append(expr)
+        return self.ids[expr]
+
+
+class FileT:
+    """one file's transform"""
+
+    def __init__(self, tr, f, display=None):
+        self.tr, self.m, self.f = tr, tr.model, f
+        self.m.cur = f
+        self.s = self.m.scans[f]
+        self.L = self.s.raw.split('\n')
+        self.B = self.s.blanked.split('\n')
+        self.out = list(self.L)
+        self.pre = collections.defaultdict(list)
+        self.display = (display or f).replace('\\', '/')
+        self.dir_end = {a: b for (a, b, r, t) in self.s.lines if cs.DIRECTIVE.match(t)}
+        self.sites = []
+        self.defined_cond = {}        # macro -> its definedness as a runtime condition (made always defined here)
+        self.done = set()             # groups handled (by id)
+        self.helpers = {}             # (kind, name, at) -> emitted
+        self.merged = {}              # macro -> (params, [(normalised condition, body)], the body otherwise)
+        self.fn_renamed = set()       # functions renamed NAME__rtf (a macro of the name in another arm)
+        # per line: it starts inside a block comment
+        self.in_comment, inside = [], False
+        for raw in self.L:
+            self.in_comment.append(inside)
+            k = 0
+            while True:
+                if inside:
+                    e = raw.find('*/', k)
+                    if e < 0: break
+                    inside, k = False, e + 2
+                else:
+                    a, b = raw.find('/*', k), raw.find('//', k)
+                    if a < 0 or (0 <= b < a): break
+                    inside, k = True, a + 2
+        self.at = None                # where RTV_/RTD_ helpers for the conditions being written go
+
+    # ---- names in conditions -----------------------------------------------------------------------------------
+    def is_switch(self, t):
+        return t in self.m.optnames
+
+    def is_derived(self, t):
+        return t in self.m.derived[self.f]
+
+    def known_undefined(self, t):
+        """a name no file this one sees defines, and no unit's -D gives: 0 in a condition"""
+        return (t not in self.m.vdefs(self.f) and t not in self.tr.cmdline and not self.is_switch(t)
+                and t != 'PLATFORM_PC' and t not in C_WORDS)
+
+    def helper(self, kind, name):
+        """RTV_name (name's value, 0 if undefined) or RTD_name (defined(name)), set by the preprocessor at self.at"""
+        h = f'RT{kind}_{name}'
+        key = (kind, name, self.at)
+        if key not in self.helpers:
+            self.helpers[key] = True
+            val = f'({name})' if kind == 'V' else '1'
+            self.pre[self.at] += [f'#undef {h}', f'#ifdef {name}', f'#define {h} {val}', '#else', f'#define {h} 0', '#endif']
+        return h
+
+    def defined_rt(self, name):
+        """defined(name) as a runtime condition"""
+        if self.is_switch(name) or name == 'PLATFORM_PC': return '1'
+        if name in self.defined_cond: return '(' + self.defined_cond[name] + ')'
+        g = self.tr.defined_cond.get(name)
+        if g and g[1] in self.m.vis[self.f]: return '(' + g[0] + ')'
+        if self.known_undefined(name): return '0'
+        if self.at is None: raise NotRuntime(f'defined({name}) outside a place for its helper')
+        return self.helper('D', name)
+
+    def norm(self, kw, cond):
+        c = ' '.join(cs.blank(cond).split())
+        if kw == 'ifdef': return f'defined({c.split()[0]})'
+        if kw == 'ifndef': return f'!defined({c.split()[0]})'
+        return c
+
+    def rtc(self, kw, cond):
+        """a #if / #elif / #ifdef / #ifndef condition as a C expression read at run time"""
+        c = self.norm(kw, cond)
+        c = DEFINED.sub(lambda m: self.defined_rt(m.group(1) or m.group(2)), c)
+
+        def name(m):
+            t = m.group(0)
+            if self.is_switch(t) or self.is_derived(t) or t.startswith(('RTD_', 'RTV_')): return t
+            if self.const_value(t) is not None: return t
+            if t == 'PLATFORM_PC': return '1'
+            if self.known_undefined(t): return '0'
+            if self.at is None: raise NotRuntime(f'{t} outside a place for its helper')
+            return self.helper('V', t)
+        c = re.sub(r'(?<![\w.])[A-Za-z_]\w*', name, c)
+        return '(' + c + ')'
+
+    def depends(self, g):
+        """whether a switch conditional still depends on a switch once the builder's names are folded (names no file
+        defines are 0, builder defaults their number; a condition then the same for every value of its switches is
+        the preprocessor's)"""
+        for a in g.arms:
+            if a[0] == 'else': continue
+            c = self.norm(a[0], a[1])
+            for m in DEFINED.finditer(c):
+                n = m.group(1) or m.group(2)
+                if self.is_switch(n): continue
+                if n in self.defined_cond or (n in self.tr.defined_cond and self.tr.defined_cond[n][1] in self.m.vis[self.f]):
+                    return True
+            c = DEFINED.sub(lambda m: '1' if self.is_switch(m.group(1) or m.group(2)) else '0', c)
+            c = self.fold(c)
+            ids = cs.idents(c)
+            if not any(self.is_switch(t) or self.is_derived(t) for t in ids): continue
+            return True
+        return False
+
+    def constant(self, g):
+        """a switch conditional whose conditions, the builder's names folded, have one value whatever its switches'
+        values (`0 && OPT_X`): today's arm is every build's"""
+        for a in g.arms:
+            if a[0] == 'else': continue
+            c = DEFINED.sub(lambda m: '1' if self.is_switch(m.group(1) or m.group(2)) or (m.group(1) or m.group(2)) == 'PLATFORM_PC'
+                            else '0' if self.known_undefined(m.group(1) or m.group(2)) else m.group(0), self.norm(a[0], a[1]))
+            if DEFINED.search(c): return False
+            c = re.sub(r'PLATFORM_PC', '1', c)
+            try:
+                c = self.expand(self.fold(c))
+            except NotRuntime:
+                return False
+            if any(not self.is_switch(t) for t in cs.idents(c)): return False
+            sws = sorted({t[4:] for t in cs.idents(c)})
+            if len(sws) > 6: return False
+            nums = {int(n, 16) if n[:2] in ('0x', '0X') else int(n) for n in NUM.findall(c)}
+            cand = sorted({0, 1, 2} | {max(n + d, 0) for n in nums for d in (-1, 0, 1)})
+            seen = set()
+            for vals in itertools.product(cand, repeat=len(sws)):
+                seen.add(bool(self.m.eval_default(c, values=dict(self.m.defaults, **dict(zip(sws, vals))))))
+                if len(seen) > 1: return False
+        return True
+
+    def fold(self, c):
+        """names no file defines: 0; builder defaults: their number"""
+        def f(m):
+            t = m.group(0)
+            v = self.const_value(t)
+            if v is not None: return str(v)
+            return '0' if self.known_undefined(t) else t
+        return re.sub(r'(?<![\w.])[A-Za-z_]\w*', f, c)
+
+    def const_value(self, t):
+        """a name every definition this file sees gives the same plain number (a builder default: #ifndef M /
+        #define M 0), and no unit's -D: that number; else None"""
+        if t in self.tr.cmdline or self.is_switch(t) or self.is_derived(t): return None
+        ds = self.m.vdefs(self.f).get(t)
+        if not ds: return None
+        vals = set()
+        for d in ds:
+            if d.params is not None or d.switch_groups(): return None
+            m = re.fullmatch(r'\(?\s*(0[xX][0-9A-Fa-f]+|[1-9]\d*|0)[uUlL]*\s*\)?', cs.blank(d.body).strip())
+            if not m: return None
+            vals.add(int(m.group(1), 0))
+        return vals.pop() if len(vals) == 1 else None
+
+    def expand(self, text, depth=0):
+        """text with derived object-like macros replaced by their unconditional bodies (for gates and keys)"""
+        def rep(m):
+            t = m.group(0)
+            if self.is_switch(t): return t
+            if self.is_derived(t):
+                if depth > 10: raise NotRuntime(f'{t}: macro nesting')
+                plain = [d for d in self.m.vdefs(self.f).get(t, ()) if not d.switch_groups() and d.params is None]
+                if not plain: raise NotRuntime(f'{t} has no unconditional object-like definition')
+                return '(' + self.expand(cs.blank(plain[0].body), depth + 1) + ')'
+            if self.known_undefined(t): return '0'
+            return t
+        return re.sub(r'[A-Za-z_]\w*', rep, text)
+
+    def gate_expr(self, conds):
+        """[(kw, cond, truth)] all to hold -> a host expression over sf3_opt_<NAME> (raises NotRuntime)"""
+        parts = []
+        for kw, cond, truth in conds:
+            c = self.norm(kw, cond)
+
+            def dfn(m):
+                n = m.group(1) or m.group(2)
+                if self.is_switch(n) or n == 'PLATFORM_PC': return '1'
+                if n in self.defined_cond: return '(' + self.defined_cond[n] + ')'
+                if self.known_undefined(n): return '0'
+                raise NotRuntime(f'a gate on defined({n})')
+            c = DEFINED.sub(dfn, c)
+            c = self.expand(c)
+            bad = [t for t in cs.idents(c) if not self.is_switch(t) and t != 'PLATFORM_PC']
+            if bad: raise NotRuntime(f'a gate on names other than switches ({", ".join(sorted(set(bad))[:3])})')
+            c = re.sub(r'\bPLATFORM_PC\b', '1', c)
+            c = re.sub(r'\bOPT_(\w+)', r'sf3_opt_\1', c)
+            parts.append(('(' + c + ')') if truth else ('!(' + c + ')'))
+        return ' && '.join(parts) if parts else '1'
+
+    def arm_chain(self, g, k):
+        """[(kw, cond, truth)]: arm k of g is taken"""
+        out = []
+        for j in range(k):
+            if g.arms[j][0] != 'else': out.append((g.arms[j][0], g.arms[j][1], False))
+        if g.arms[k][0] != 'else': out.append((g.arms[k][0], g.arms[k][1], True))
+        return out
+
+    def enclosing_chain(self, line):
+        """the runtime switch conditions (every enclosing arm) of a line"""
+        out = []
+        for g in self.s.groups:
+            if not g.switch or not (g.line < line <= (g.end or g.line)) or self.attr_only(g): continue
+            if id(g) in self.tr_ct or not self.depends(g): continue
+            k = self.arm_of(g, line)
+            if k is not None: out += self.arm_chain(g, k)
+        return out
+
+    def arm_of(self, g, line):
+        for k, a in enumerate(g.arms):
+            first = self.dir_end.get(a[2], a[2]) + 1
+            if a[3] is not None and first <= line <= a[3]: return k
+        return None
+
+    def fix(self, kw, cond, values=None):
+        """a condition with the switches as numbers (today's values, or values) and derived macros expanded: the
+        preprocessor evaluates the rest"""
+        vals = dict(self.m.defaults)
+        if values: vals.update(values)
+        c = self.norm(kw, cond)
+
+        def dfn(m):
+            n = m.group(1) or m.group(2)
+            if self.is_switch(n): return '1'
+            if n in self.defined_cond or n in self.tr.defined_cond:
+                return '1' if self.defined_under(n, vals) else '0'
+            return m.group(0)
+        c = DEFINED.sub(dfn, c)
+
+        def rep(m):
+            t = m.group(0)
+            if t.startswith('OPT_') and t[4:] in vals: return str(vals[t[4:]])
+            if self.is_derived(t):
+                b = self.body_under(t, vals)
+                if b is None: return t
+                return '(' + re.sub(r'[A-Za-z_]\w*', rep, cs.blank(b)) + ')'
+            return t
+        return re.sub(r'(?<![\w.])[A-Za-z_]\w*', rep, c)
+
+    def body_under(self, name, vals):
+        for d in self.m.vdefs(self.f).get(name, ()):
+            if d.params is not None: continue
+            if not d.switch_groups() or self.def_holds(d, vals): return d.body
+        return None
+
+    def defined_under(self, name, vals):
+        return any(not d.switch_groups() or self.def_holds(d, vals) for d in self.m.vdefs(self.f).get(name, ()))
+
+    def def_holds(self, d, vals):
+        """a definition inside switch conditionals: its arms hold with the switches at vals"""
+        save = self.m.cur
+        try:
+            self.m.cur = d.file
+            for g in d.switch_groups():
+                k = None
+                for j, a in enumerate(g.arms):
+                    if a[2] < d.line <= (a[3] if a[3] is not None else d.line): k = j
+                if k is None: return False
+                for kw, cond, truth in self.arm_chain(g, k):
+                    c = self.m.cond_of(kw, cond)
+                    if bool(self.m.eval_default(c, values=vals)) != truth: return False
+            return True
+        finally:
+            self.m.cur = save
+
+    # ---- output ------------------------------------------------------------------------------------------------
+    def set_line(self, i, text):
+        self.out[i] = text
+        last = self.dir_end.get(i, i)
+        for j in range(i + 1, last + 1): self.out[j] = ''
+        # a block comment the replaced line(s) opened and a later line closes: its rest goes too
+        j = last + 1
+        while j < len(self.L) and self.in_comment[j]:
+            e = self.L[j].find('*/')
+            if e < 0: self.out[j] = ''; j += 1; continue
+            self.out[j] = ' ' * (e + 2) + self.L[j][e + 2:]
+            break
+
+    def site(self, g, disposition, reason='', kind=None):
+        self.sites.append(dict(file=self.display, line=g.line + 1, end=(g.end or g.line) + 1,
+                               cond=' | '.join(f'#{a[0]} {a[1]}'.strip() for a in g.arms),
+                               switches=sorted(self.m.cond_switches(' '.join(a[1] for a in g.arms), self.f)),
+                               ctx=g.ctx, func=g.func, kind=kind, disposition=disposition, reason=reason))
+
+    def compile_time(self, g, reason, values=None):
+        """the group's conditions fixed: the switches as numbers (today's values unless values says otherwise)"""
+        for a in g.arms:
+            if a[0] == 'else': continue
+            kw = 'if' if a[0] in ('if', 'ifdef', 'ifndef') else 'elif'
+            self.set_line(a[2], f'#{kw} {self.fix(a[0], a[1], values)}')
+        self.done.add(id(g))
+        self.tr_ct.add(id(g))
+        self.site(g, 'compile-time', reason)
+
+    def leave(self, g, why):
+        """a conditional the preprocessor keeps (no switch once the builder's own names are folded)"""
+        self.done.add(id(g))
+        self.site(g, 'preprocessor', why)
+
+    # ---- the file ------------------------------------------------------------------------------------------------
+    def run(self):
+        self.tr_ct = set()
+        groups = [g for g in self.s.groups if g.switch]
+        by_fn = collections.defaultdict(list)
+        for g in groups:
+            if self.default_guard(g):
+                self.done.add(id(g)); continue
+            own = g.arms[0][0] == 'ifndef' and self.is_switch(g.arms[0][1].split()[0])
+            if not own and not self.depends(g):
+                self.leave(g, 'depends on the builder\'s own defines only (no switch once they are folded)')
+                continue
+            if not own and self.constant(g):
+                self.compile_time(g, 'the same arm for every value of its switches once the builder\'s defines are '
+                                     'folded (no switch decides it)')
+                self.sites[-1]['disposition'] = 'preprocessor'
+                continue
+            if (self.display, g.line + 1) in self.tr.force_ct:
+                self.compile_time(g, self.tr.force_ct[(self.display, g.line + 1)]); continue
+            if g.ctx == 'fn' and g.func_index is not None: by_fn[g.func_index].append(g)
+        for g in groups:
+            if id(g) in self.done or g.ctx == 'fn': continue
+            self.at = g.line
+            if g.ctx == 'file': self.file_group(g)
+            else: self.compile_time(g, 'inside a ' + ('data initialiser' if g.ctx == 'init' else 'structure') +
+                                    ': the layout is today\'s')
+        for fi, gs in sorted(by_fn.items()):
+            self.function(fi, [g for g in gs if id(g) not in self.done])
+        for g in groups:                                    # (in a function the scan didn't find: compile-time)
+            if id(g) not in self.done and not self.default_guard(g):
+                self.compile_time(g, 'in code the scan could not place')
+        self.static_checks()
+        text = []
+        for i, ln in enumerate(self.out):
+            if self.pre.get(i):
+                text += self.pre[i] + [f'#line {i + 1} "{self.display}"']
+            text.append(ln)
+        return '\n'.join(text)
+
+    def static_checks(self):
+        """_Static_assert on a switch's value (or a macro of one): a check of the Saturn build's values; with the
+        switches read at run time it is no constant, so it goes (listed)"""
+        text = '\n'.join(self.B)
+        for m in re.finditer(r'\b_Static_assert\s*\(', text):
+            e = balanced_end(text, m.end() - 1)
+            if not self.m.names_in(text[m.start():e], self.f): continue
+            a, b = text.count('\n', 0, m.start()), text.count('\n', 0, e)
+            if any(self.out[i] != self.L[i] for i in range(a, b + 1)): continue     # (already rewritten: inside a variant)
+            semi = text.find(';', e)
+            b = text.count('\n', 0, semi) if semi >= 0 else b
+            for i in range(a, b + 1): self.out[i] = ''
+            self.sites.append(dict(file=self.display, line=a + 1, end=b + 1, cond='_Static_assert', ctx='file', func=None,
+                                   switches=sorted(self.m.cond_switches(text[m.start():e], self.f)), kind='static check',
+                                   disposition='runtime', reason='a static check of the switches\' values: left out (the '
+                                   'values are runtime flags)'))
+
+    def default_guard(self, g):
+        """#ifndef M / #define M ... / #endif: a default for a macro (the builder may pass -DM); not a switch site"""
+        if g.arms[0][0] != 'ifndef' or len(g.arms) != 1: return False
+        name = g.arms[0][1].split()[0] if g.arms[0][1].split() else ''
+        if name.startswith('OPT_'): return False
+        code = ''.join(''.join(t).strip() for t in g.arm_text)
+        defs = [d for d in g.directives if d[1] == 'define']
+        return not code and len(defs) == 1 and re.split(r'[\s(]', defs[0][2].strip(), maxsplit=1)[0] == name
+
+    # ---- file scope --------------------------------------------------------------------------------------------
+    def file_group(self, g):
+        self.done.add(id(g))
+        a0 = g.arms[0]
+        # the switches' own definitions
+        if a0[0] == 'ifndef' and self.is_switch(a0[1].split()[0]):
+            name = a0[1].split()[0]
+            self.set_line(a0[2], f'#define {name} ((int)sf3_opt_{name[4:]})')
+            for i in range(a0[2] + 1, g.end + 1): self.out[i] = '' if cs.DIRECTIVE.match(self.B[i]) else self.out[i]
+            self.site(g, 'runtime', 'the switch: its runtime flag', 'switch')
+            return
+        code = [''.join(t).strip() for t in g.arm_text]
+        dirs = g.directives
+        if any(k == 'error' for _, k, _ in dirs) and not any(code):
+            for i in range(g.line, g.end + 1): self.out[i] = ''
+            self.site(g, 'runtime', 'a value check (#error): the platform checks the flags\' values', 'check')
+            return
+        # attributes only (a function's head written per arm: its Saturn placement or GCC's optimisation options)
+        if self.attr_only(g):
+            self.compile_time(g, 'a function head\'s attributes or Saturn placement per arm (HELPER, ORIG address, '
+                                 'GCC optimize): the same C on PC')
+            return
+        try:
+            self.file_arms(g)
+        except NotRuntime as e:
+            self.compile_time(g, str(e))
+
+    def attr_only(self, g):
+        code = [''.join(t).strip() for t in g.arm_text]
+        return (g.ctx == 'file' and any(code) and not any(';' in c or '{' in c for c in code)
+                and not any(k in ('define', 'undef', 'include') for _, k, _ in g.directives))
+
+    def old_body(self, name, before, params, g=None):
+        """the definition of name in force before line `before` (this file's last, else an unconditional one this file
+        sees), as an expression taking params: (body) or (body)(params) for an object-like one"""
+        mine = [d for d in self.m.defs.get(self.f, ()) if d.name == name and d.line < before]
+        ds = mine[-1:] or [d for d in self.m.vdefs(self.f).get(name, ()) if d.file != self.f and not d.switch_groups()]
+        if not ds: raise NotRuntime(f'#undef {name}: no earlier definition found')
+        d = ds[-1]
+        enclosing, p = set(), g.parent if g is not None else None
+        while p is not None: enclosing.add(id(p)); p = p.parent
+        if any(id(x) not in enclosing for x in d.switch_groups()):
+            raise NotRuntime(f'#undef {name}: its earlier definition is under another switch conditional')
+        if d.params == params: return d.body
+        if d.params is None and params:
+            return f'({d.body})' + params
+        if d.params and params:
+            old = [p.strip() for p in d.params.strip('()').split(',')]
+            new = [p.strip() for p in params.strip('()').split(',')]
+            if len(old) != len(new): raise NotRuntime(f'#undef {name}: another parameter count')
+            b = d.body
+            for o, n in zip(old, new): b = re.sub(r'\b%s\b' % re.escape(o), n, b)
+            return b
+        raise NotRuntime(f'#undef {name}: an object-like redefinition of a function-like macro')
+
+    def file_arms(self, g):
+        """every arm's definitions compiled; ORIG and DATA_AT gated by the arm's condition; macros merged"""
+        own_defs = [d for d in self.s.defines if d[4] and d[4][-1] is g]
+        inner = [(c.line, c.end) for c in g.children]
+        undefs = {x[2].split()[0]: x for x in g.directives if x[1] == 'undef'
+                  and not any(a <= x[0] <= b for a, b in inner)}
+        # every arm complete at the top level (a function's head in an arm, its body after the #endif: not mergeable)
+        for k, t in enumerate(g.arm_text):
+            toks = re.findall(r'[{};]|[A-Za-z_]\w*|\S', ' '.join(t))
+            if toks and toks[-1] not in (';', '}'):
+                raise NotRuntime("an arm ends inside a definition (a function's head per arm, its body after the #endif)")
+        by_name = collections.OrderedDict()
+        for d in own_defs:
+            k = self.arm_of(g, d[0])
+            by_name.setdefault(d[1], []).append((k, d))
+        for n in undefs:
+            if n not in by_name: raise NotRuntime(f'#undef {n} under a switch without a new definition')
+        # the functions each arm defines (this group's own arms)
+        fn_arms = collections.defaultdict(list)
+        for fi, fn in enumerate(self.s.funcs):
+            k = self.arm_of(g, fn[2]) if g.line < fn[2] <= g.end else None
+            if k is not None and fn[0]: fn_arms[fn[0]].append((k, fi))
+        merged = {}
+        for name, lst in by_name.items():
+            # a macro in one arm, a function of the same name in another (`#define f(x) 0u` / u32 f(s32 x) {...}): the
+            # function is f__rtf, the macro picks it or the macro's body
+            other = [(k, fi) for k, fi in fn_arms.get(name, []) if k not in {k2 for k2, _ in lst}]
+            if other and len(lst) == 1 and len(other) == 1:
+                (km, d), (kf, fi) = lst[0], other[0]
+                if d[2] is None: raise NotRuntime(f'{name}: an object-like macro in one arm, a function in another')
+                fn = self.s.funcs[fi]
+                for i in range(fn[1], fn[2] + 1):
+                    if re.search(r'\b%s\s*\(' % re.escape(name), self.out[i]):
+                        self.out[i] = re.sub(r'\b%s(\s*\()' % re.escape(name), name + r'__rtf\1', self.out[i], count=1)
+                        break
+                params = [p.strip() for p in d[2].strip('()').split(',') if p.strip()]
+                merged[name] = (f'#define {name}{d[2]} ({self.gate_rt(g, km)} ? ({d[3]}) : '
+                                f'{name}__rtf({", ".join(params)}))')
+                self.fn_renamed.add(name)
+                continue
+            if name in fn_arms and len(lst) == 1: raise NotRuntime(f'{name}: a macro and a function of that name')
+            ks = [k for k, _ in lst]
+            if len(set(ks)) != len(ks): raise NotRuntime(f'{name} defined twice in one arm')
+            params = {d[2] for _, d in lst}
+            if len(params) != 1: raise NotRuntime(f'{name}: other parameters per arm')
+            pd = lst[0][1][2] or ''
+            arms = {k: d for k, d in lst}
+            bodies = [arms[k][3] if k in arms else None for k in range(len(g.arms))]
+            if name in undefs:
+                # a redefinition: the arms without one keep the definition before (#undef stays, unconditional)
+                old = self.old_body(name, g.line, lst[0][1][2], g)
+                bodies = [b if b is not None else old for b in bodies]
+                if g.arms[-1][0] != 'else': bodies.append(old)
+            elif len(lst) == 1:
+                k, d = lst[0]
+                self.defined_cond[name] = self.gate_rt(g, k)
+                continue                                    # always defined: the definition stays where it is
+            kinds = {self.body_kind(b) for b in bodies if b is not None}
+            fallback = next(x for x in reversed(bodies) if x is not None)
+            conds = [self.rtc(a[0], a[1]) if a[0] != 'else' else None for a in g.arms]
+            last = bodies[len(g.arms)] if len(bodies) > len(g.arms) else bodies[-1] if g.arms[-1][0] == 'else' else None
+            # (for a function written per combination whose key holds these conditions: each its arm's body)
+            self.merged[name] = (pd, [(self.norm(a[0], a[1]), bodies[k]) for k, a in enumerate(g.arms) if a[0] != 'else'],
+                                 last if last is not None else '')
+            if kinds <= {'expr'}:
+                expr = '(' + (last if last is not None else fallback) + ')'
+                for k in reversed(range(len(g.arms))):
+                    if conds[k] is None: continue
+                    b = '(' + (bodies[k] if bodies[k] is not None else fallback) + ')'
+                    expr = f'({conds[k]} ? {b} : {expr})'
+                merged[name] = f'#define {name}{pd} {expr}'
+            elif kinds <= {'block', 'empty', 'expr'} and 'block' in kinds:
+                def st(b):
+                    if b is None or not b.strip(): return ';'
+                    bb = cs.blank(b).strip()
+                    return b.strip() if bb.startswith('{') else f'{{ {b.strip()}; }}'
+                stmt = st(last) if last is not None else None
+                for k in reversed(range(len(g.arms))):
+                    if conds[k] is None: continue
+                    stmt = f'if {conds[k]} {st(bodies[k])}' + (f' else {stmt}' if stmt else '')
+                merged[name] = f'#define {name}{pd} {{ {stmt} }}'
+            elif kinds <= {'attr', 'empty'}:
+                merged[name] = f'#define {name}{pd} {fallback}'      # (attributes: the same code on PC)
+            else:
+                raise NotRuntime(f'{name}: a {"/".join(sorted(kinds))} macro with a value per arm')
+        # nested switch groups are processed on their own; this group's directives go, the arms stay
+        for k, a in enumerate(g.arms): self.set_line(a[2], '')
+        self.set_line(g.end, '')
+        for name, text in merged.items():
+            first = True
+            for k, d in sorted((k, d) for k, d in by_name[name]):
+                if first: self.set_line(d[0], text); first = False
+                else: self.set_line(d[0], '')
+            if name in undefs:
+                u = undefs[name]
+                if u[0] > by_name[name][0][1][0]: raise NotRuntime(f'#undef {name} after its new definition')
+        # ORIG and DATA_AT inside the arms: gated (lines of this group's arms; nested groups' chains included)
+        for k, a in enumerate(g.arms):
+            first = self.dir_end.get(a[2], a[2]) + 1
+            for i in range(first, (a[3] if a[3] is not None else first - 1) + 1):
+                ln = self.out[i]
+                if not ('ORIG' in ln or 'DATA_AT' in ln or '.orig.' in ln) or cs.DIRECTIVE.match(self.B[i]): continue
+                if not (ORIG_USE.search(ln) or DATA_AT_USE.search(ln) or SECTION_USE.search(ln)): continue
+                gid = self.tr.gates.get(self.gate_expr(self.enclosing_chain(i)))
+                ln2 = ORIG_USE.sub(lambda m: f'{m.group(1)}_G({m.group(2)}, {gid})', ln)
+                ln2 = SECTION_USE.sub(lambda m: f'{m.group(1)}.g{gid}{m.group(2)}', ln2)
+                ln2 = DATA_AT_USE.sub(lambda m: f'DATA_AT_G({m.group(1)}, {gid})', ln2)
+                self.out[i] = ln2
+        # a function defined in more than one arm (the same name): each arm's renamed, one by name that picks
+        names = collections.defaultdict(list)
+        for fi, fn in enumerate(self.s.funcs):
+            k = self.arm_of(g, fn[2]) if g.line < fn[2] <= g.end else None
+            if k is not None and fn[0]: names[fn[0]].append((k, fi))
+        for name, lst in names.items():
+            if len(lst) > 1: self.two_arm_function(g, name, lst)
+        gated = any('_G(' in self.out[i] or '.g' in self.out[i] and '.orig.' in self.out[i] for i in range(g.line, g.end + 1))
+        self.site(g, 'runtime', 'always compiled' + ('; ORIG/DATA_AT gated' if gated else '')
+                  + ('; macros merged' if merged else '') + ('; a function per arm' if any(len(v) > 1 for v in names.values()) else ''),
+                  'file')
+
+    def gate_rt(self, g, k):
+        """arm k of g taken, as a runtime C condition"""
+        parts = []
+        for kw, cond, truth in self.arm_chain(g, k):
+            c = self.rtc(kw, cond)
+            parts.append(c if truth else '!' + c)
+        return '(' + (' && '.join(parts) if parts else '1') + ')'
+
+    @staticmethod
+    def body_kind(body):
+        b = cs.blank(body).strip()
+        if not b: return 'empty'
+        if b.startswith('{') and b.endswith('}'): return 'block' if ';' in b else 'init'
+        if re.match(r'do\s*\{', b): return 'block'
+        if b.startswith('__attribute__'): return 'attr'
+        if b.endswith(',') or re.fullmatch(r'("\s*"\s*)+', b): return 'init'
+        return 'expr'
+
+    def two_arm_function(self, g, name, lst):
+        """name defined in several arms: arm k's is name__rt<k>; a function by the name calls the one whose arm holds"""
+        heads = []
+        for k, fi in lst:
+            fn = self.s.funcs[fi]
+            head = self.head_parts(fi)
+            if head is None: raise NotRuntime(f'{name}: its head is not one the transform reads')
+            heads.append((k, fi, head))
+        ret, params, storage = heads[0][2]
+        if any((h[2][0], h[2][1]) != (ret, params) for h in heads):
+            raise NotRuntime(f'{name}: another signature per arm')
+        args = self.args_of(params)
+        if args is None: raise NotRuntime(f'{name}: parameters the transform cannot pass on')
+        for k, fi, _ in heads:
+            fn = self.s.funcs[fi]
+            for i in range(fn[1], fn[2] + 1):
+                if re.search(r'\b%s\s*\(' % re.escape(name), self.out[i]):
+                    self.out[i] = re.sub(r'\b%s(\s*\()' % re.escape(name), name + '__rt%d\\1' % k, self.out[i], count=1)
+                    break
+        void = re.fullmatch(r'\s*void\s*', ret) is not None
+        body = []
+        for k, fi, head in heads:
+            call = f'{name}__rt{k}({", ".join(args)})'
+            body.append(f'if ({self.gate_rt(g, k)}) {{ {call if void else "return " + call}; {"return; " if void else ""}}}')
+        body.append(f'sf3_pc_rt_none(0x{zlib_id(self.display + name):08X}u);' + ('' if void else f' return ({ret})0;'))
+        sc = 'static ' if 'static' in storage else ''
+        protos = ''.join(f'{sc}{ret} {name}__rt{k}({params}); ' for k, _, _ in heads)
+        self.pre[g.end + 1].append(protos + f'{sc}{ret} {name}({params}) {{ {" ".join(body)} }}')
+
+    # ---- functions ---------------------------------------------------------------------------------------------
+    def head_parts(self, fi):
+        """(return type, parameter list text, storage words) of function fi's head, or None"""
+        name, hl, ol, cl, _ = self.s.funcs[fi]
+        if hl is None or not name: return None
+        col = self.B[ol].find('{')
+        lines = []
+        for i in range(hl, ol + 1):
+            if cs.DIRECTIVE.match(self.B[i]): continue
+            lines.append(self.B[i][:col] if i == ol else self.B[i])
+        h = ' '.join(' '.join(lines).split())
+        storage = ' '.join(sorted(set(STORAGE.findall(h))))
+        h = strip_attrs(h)
+        h = STORAGE.sub(' ', h)
+        m = None
+        for mm in re.finditer(r'\b%s\s*\(' % re.escape(name), h): m = mm
+        if not m: return None
+        e = balanced_end(h, m.end() - 1)
+        ret = ' '.join(h[:m.start()].split())
+        params = h[m.end():e - 1].strip()
+        if not ret: return None
+        return ret, params, storage
+
+    @staticmethod
+    def args_of(params):
+        p = params.strip()
+        if p in ('', 'void'): return []
+        out = []
+        for x in split_top(p):
+            if x.strip() == '...': return None
+            n = param_name(x)
+            if not n: return None
+            out.append(n)
+        return out
+
+    def ifable(self, g):
+        """a group inside a function that can be a C if: whole statements in every arm, nothing declared or labelled"""
+        if any(k in ('define', 'undef', 'include', 'error') for _, k, _ in g.directives): return False
+        if g.prev_tok not in (';', '{', '}', ':', None): return False
+        if not all(n[0] == 0 and n[1] == 0 and n[2] >= 0 for n in g.arm_nets): return False
+        for t in g.arm_text:
+            p = arm_props(t)
+            if not p['stmt'] or p['decl'] or p['case'] or p['label']: return False
+            first = ' '.join(t).split()
+            if first and re.match(r'else(?![\w])', first[0]): return False
+            # a declaration in a nested block: an if would put that local in the function's frame with the switch off
+            # too (an array or a local whose address is taken lives on the PC's copy of the Saturn stack, and the
+            # frame's size moves every callee's stack, which code reading unwritten stack sees): written per
+            # combination instead, so today's combination is today's function
+            toks = re.findall(r'[A-Za-z_]\w*|[{};()]|\S', ' '.join(t))
+            for i, tk in enumerate(toks):
+                if tk in cs.DECL_START and tk not in ('const', 'volatile', 'void') and (i == 0 or toks[i - 1] in ('{', ';', '}')):
+                    return False
+        return True
+
+    def if_lines(self, g):
+        """{line: text} of g's directives as C"""
+        out = {}
+        for k, a in enumerate(g.arms):
+            if k == 0: out[a[2]] = f'if ({self.rtc(a[0], a[1])}) {{'
+            elif a[0] == 'elif': out[a[2]] = f'}} else if ({self.rtc(a[0], a[1])}) {{'
+            else: out[a[2]] = '} else {'
+        out[g.end] = '}'
+        return out
+
+    def function(self, fi, gs):
+        if not gs: return
+        name = self.s.funcs[fi][0]
+        force = (self.display, name) in self.tr.force_variants
+        var = [g for g in gs if force or not self.ifable(g)]
+        try:
+            if not var:
+                lines = {}
+                for g in gs:
+                    self.at = g.line
+                    lines.update(self.if_lines(g))
+                for i, t in lines.items(): self.set_line(i, t)
+                for g in gs:
+                    self.done.add(id(g))
+                    self.site(g, 'runtime', 'if', 'function: statements')
+                return
+            self.variants(fi, gs, var)
+        except NotRuntime as e:
+            for g in gs: self.compile_time(g, f'{name}: {e}')
+
+    def variants(self, fi, gs, var):
+        name, hl, ol, cl, _ = self.s.funcs[fi]
+        if cl is None: raise NotRuntime('the function\'s end was not found')
+        hp = self.head_parts(fi)
+        if hp is None: raise NotRuntime('its head is not one the transform reads')
+        ret, params, storage = hp
+        args = self.args_of(params)
+        if args is None: raise NotRuntime('parameters the transform cannot pass on (...)')
+        # the variants go before the function's head (before a conditional holding its first line), with the helpers
+        # their conditions need
+        at = hl
+        for g in self.s.groups:
+            if g.line <= hl <= (g.end or g.line) and (g.end or g.line) < ol: at = min(at, g.line)
+        self.at = at
+        # the key: the distinct conditions of the groups that need variants; every group of the function whose
+        # conditions are all among them is resolved by the key, the others are ifs
+        conds = []
+        for g in var:
+            for a in g.arms:
+                if a[0] != 'else':
+                    c = self.norm(a[0], a[1])
+                    if c not in conds: conds.append(c)
+        keyed = [g for g in gs if all(a[0] == 'else' or self.norm(a[0], a[1]) in conds for a in g.arms)]
+        others = [g for g in gs if g not in keyed]
+        for g in others:
+            if not self.ifable(g): raise NotRuntime('a group that is neither keyed nor an if')
+        rts = [self.rtc('if', c) for c in conds]
+        keys = self.reachable(conds)
+        if len(keys) > MAX_KEYS: raise NotRuntime(f'{len(keys)} combinations of {len(conds)} conditions')
+        col = self.B[ol].find('{')
+        if col < 0 or not self.B[cl].rstrip().endswith('}'):
+            raise NotRuntime('the body\'s braces are not where the transform expects them')
+        if_text = {}
+        for g in others: if_text.update(self.if_lines(g))
+        texts = []
+        for key in keys:
+            body = []
+            for i in range(ol, cl + 1):
+                ln = self.out[i] if i != ol else self.L[i][col:]
+                drop = False
+                for g in keyed:
+                    if not (g.line <= i <= g.end): continue
+                    if i == g.end or any(a[2] <= i <= self.dir_end.get(a[2], a[2]) for a in g.arms):
+                        drop = True; break
+                    k = self.arm_of(g, i)
+                    if k is None or k != self.choice(g, conds, key): drop = True; break
+                if drop: body.append(''); continue
+                if i in if_text: body.append(if_text[i]); continue
+                if any(a < i <= self.dir_end.get(a, a) for a in if_text): body.append(''); continue
+                body.append(ln)
+            texts.append(body)
+        uniq, which = [], []                              # identical bodies share one function
+        for t in texts:
+            if t in uniq: which.append(uniq.index(t))
+            else: which.append(len(uniq)); uniq.append(t)
+        void = re.fullmatch(r'\s*void\s*', ret) is not None
+        sc = 'static ' if 'static' in storage else ''
+        ins = []
+        if re.search(r'\b%s\s*\(' % re.escape(name), '\n'.join(sum(uniq, []))):
+            ins.append(f'{sc}{ret} {name}({params});')
+        # macros of this file merged per condition, used in the body, on conditions the key holds: each variant has
+        # its key's arm (a body naming what only that arm's code declares: a local under the same condition)
+        pinned = [(m, v) for m, v in self.merged.items() if all(c in conds for c, _ in v[1])
+                  and re.search(r'\b%s\b' % re.escape(m), '\n'.join(self.L[ol:cl + 1]))]
+        # macros the body itself defines (#define w (fr.w) for a local): each variant starts from the state before
+        # the function; after them the state the function leaves today (today's variant's directives again)
+        own = []
+        for i in range(ol, cl + 1):
+            d = cs.DIRECTIVE.match(self.B[i])
+            if d and d.group(1) in ('define', 'undef'):
+                n = d.group(2).split('(')[0].split()[0]
+                if n not in own: own.append(n)
+        for k, body in enumerate(uniq):
+            key = keys[which.index(k)]
+            ins += [f'#pragma push_macro("{m}")' for m in own]
+            for m, (pd, arms, other) in pinned:
+                b = next((bb for c, bb in arms if key[conds.index(c)]), other)
+                ins += [f'#pragma push_macro("{m}")', f'#undef {m}', f'#define {m}{pd} {b if b is not None else ""}']
+            ins.append(f'#line {ol + 1} "{self.display}"')
+            body = list(body)
+            body[0] = f'static {ret} {name}__rt{k}({params}) ' + body[0]
+            ins += body
+            ins += [f'#pragma pop_macro("{m}")' for m, _ in pinned]
+            ins += [f'#pragma pop_macro("{m}")' for m in own]
+        if own:                                           # (after the function: its head may name them, as today)
+            today, tail = uniq[0], []
+            j = 0
+            while j < len(today):
+                d = cs.DIRECTIVE.match(cs.blank(today[j]))
+                if d and d.group(1) in ('define', 'undef'):
+                    while True:
+                        tail.append(today[j])
+                        if not today[j].rstrip().endswith('\\') or j + 1 >= len(today): break
+                        j += 1
+                j += 1
+            if cl + 1 < len(self.L): self.pre[cl + 1] += tail
+        self.pre[at] += ins
+        kexpr = ' | '.join(f'({r} ? {1 << b}u : 0u)' for b, r in enumerate(rts)) or '0u'
+        cases = []
+        for key, k in zip(keys, which):
+            v = sum(1 << b for b, x in enumerate(key) if x)
+            call = f'{name}__rt{k}({", ".join(args)})'
+            cases.append(f'case {v}u: ' + (f'{call}; return;' if void else f'return {call};'))
+        fid = zlib_id(self.display + ':' + name)
+        tail = f'default: sf3_pc_rt_none(0x{fid:08X}u);' + ('' if void else f' return ({ret})0;')
+        self.out[ol] = self.L[ol][:col] + f'{{ unsigned rt_key_ = {kexpr}; switch (rt_key_) {{ {" ".join(cases)} {tail} }} }}'
+        for i in range(ol + 1, cl + 1): self.out[i] = ''
+        for g in gs:
+            self.done.add(id(g))
+            self.site(g, 'runtime', f'variants: {name} written {len(uniq)} ways ({len(conds)} conditions)' if g in keyed
+                      else 'if (inside a function with variants)', 'function: variants' if g in keyed else 'function: statements')
+
+    def choice(self, g, conds, key):
+        for k, a in enumerate(g.arms):
+            if a[0] == 'else': return k
+            if key[conds.index(self.norm(a[0], a[1]))]: return k
+        return None
+
+    def reachable(self, conds):
+        """the combinations of the conditions' values the switches can produce (a condition naming anything but
+        switches and macros of them: both values)"""
+        pure, sws, consts = [], set(), collections.defaultdict(set)
+        for c in conds:
+            try:
+                e = self.expand(DEFINED.sub(lambda m: '1' if self.is_switch(m.group(1) or m.group(2)) else
+                                            '0' if self.known_undefined(m.group(1) or m.group(2)) else 'RTX', c))
+                ok = all(self.is_switch(t) for t in cs.idents(e))
+            except NotRuntime:
+                ok, e = False, ''
+            pure.append(e if ok else None)
+            if ok:
+                for t in cs.idents(e):
+                    sws.add(t[4:])
+                    for n in NUM.findall(e): consts[t[4:]].add(int(n, 16) if n[:2] in ('0x', '0X') else int(n))
+        sw = sorted(sws)
+        cand = []
+        for n in sw:
+            v = {0, 1, self.m.defaults[n]}
+            for c in consts[n]: v |= {max(c - 1, 0), c, c + 1}
+            cand.append(sorted(v))
+        total = 1
+        for c in cand: total *= len(c)
+        if total > 200000: raise NotRuntime('too many switch values to enumerate')
+        keys = set()
+        free = [i for i, p in enumerate(pure) if p is None]
+        for vals in itertools.product(*cand):
+            env = dict(self.m.defaults, **dict(zip(sw, vals)))
+            base = [None if p is None else bool(self.m.eval_default(p, values=env)) for p in pure]
+            for fv in itertools.product([False, True], repeat=len(free)):
+                k = list(base)
+                for i, x in zip(free, fv): k[i] = x
+                keys.add(tuple(k))
+        today = tuple(bool(self.m.eval_default(p)) if p is not None else False for p in pure)
+        return sorted(keys, key=lambda k: (k != today, k))
+
+
+class Transform:
+    """the whole build's transform: the model, the gates, the per-file results"""
+
+    def __init__(self, model, force_variants=(), force_ct=None, cmdline=()):
+        self.model = model
+        self.gates = Gates()
+        self.defined_cond = {}            # macro -> (its definedness as a runtime condition, the file defining it)
+        self.force_variants = set(force_variants)
+        self.force_ct = dict(force_ct or {})          # (file, line) -> the reason a site stays compile-time
+        self.cmdline = set(cmdline)                   # names some unit's -D defines
+
+    def file(self, f, display=None):
+        t = FileT(self, f, display)
+        text = t.run()
+        for n, c in t.defined_cond.items(): self.defined_cond.setdefault(n, (c, f))
+        return text, t.sites

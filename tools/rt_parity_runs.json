@@ -1,0 +1,7 @@
+{
+ "about": "tools/rt_parity.py's runs (P8): the same runs on a program compiled with a set of switches and on the generic program with them set at run time; tools/m2_runs.json's spec",
+ "runs": [
+  {"name": "opening_battle1_ai", "what": "power-on, new game, the opening to S3 battle 1, the force AI-controlled from the battle on (to its end)", "script": "{repo}/tools/m2_inputs/opening_battle1_ai.txt", "seed": "1AD5FE49,E5255278@0602BBB4", "frames": 50000, "ai_from": 1},
+  {"name": "story_ch2_start", "what": "a story stretch: chapter 2's start (the player's Ch2 save SFORCE33_14, Destonia HQ) through the town's story to its first battle and into it", "story": ["--save", "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch2.bin", "--record", "SFORCE33_14", "--next-battle", "4", "--frames", "30000", "--seed", "1AD5FE49@0602BBB4"], "timeout_s": 3600}
+ ]
+}

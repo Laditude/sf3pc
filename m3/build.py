@@ -9,8 +9,13 @@ with m3/src/memmap.cpp in place of M2's fixed-address map).
 Steps (output in DIR, default Work/pc_p1/build):
 1. **Units.** m3/tools/units.py writes the units and their symbol-address tables (Work/pc_p1/units) when they are
    missing or older than the game C or SF3Sync's build tools (--regen: always).
-2. **Switches.** sf3_opts.h (`extern int sf3_opt_<NAME>;` for every `#ifndef OPT_<NAME>` in options.h, which OPT(X)
-   reads under PLATFORM_PC) and opts.cpp (each defined with options.h's value, and a name table).
+2. **Switches.** (P8) The runtime-switch transform (m3/tools/rt_switch.py, rt_transform.py; docs/PC_NATIVE.md section
+   19) writes the build's copy of the game C into DIR/rt (decomp/ mirrored, the units' generated sources, the sound
+   driver's C), every switch site it can following the runtime flags; the units compile from that copy (made again
+   when the C, the units or the transform change; --no-rt, --preset and --image compile the C as written). sf3_opts.h
+   (`extern int sf3_opt_<NAME>;` for every switch options.h and the registry headers define, which OPT(X) and the
+   transformed copy read under PLATFORM_PC; the gated ORIG/DATA_AT macros) and opts.cpp (each defined with options.h's
+   value, a name table, sf3_opt_set for --opt / --opts, and pc_gate_holds: the transform's gate conditions).
 3. **IR.** Per unit, the i686 front end as P0's (ILP32 layouts), -DPLATFORM_PC, P0's prelude and sf3_opts.h first.
 4. **Data.** Each unit's C-defined data (tables, strings, state of the overlays) gets a place in the PC data region
    (0x18000000 up, outside the Saturn's address space): sizes from the IR, one block per unit.
@@ -46,6 +51,9 @@ _spec.loader.exec_module(p0)
 _spec = importlib.util.spec_from_file_location('ir_m3', os.path.join(HERE, 'tools', 'ir_m3.py'))
 ir = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ir)
+_spec = importlib.util.spec_from_file_location('rt_switch', os.path.join(HERE, 'tools', 'rt_switch.py'))
+rts = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(rts)
 _spec = importlib.util.spec_from_file_location('build_drv', os.path.join(REPO, 'runtime', 'audio', 'drv', 'build_drv.py'))
 build_drv = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(build_drv)
@@ -96,26 +104,71 @@ def gen_units(regen, units_dir, cflags):
     return json.load(open(man, encoding='utf-8'))
 
 
-def gen_opts(out, preset):
-    """sf3_opts.h and opts.cpp from options.h: every switch a runtime flag (s32), with options.h's value (or the
-    preset's)"""
+RT_HAND = os.path.join(HERE, 'tools', 'rt_hand.json')
+
+
+def runtime_transform(man, units_dir, rt_dir, force):
+    """(P8, m3/tools/rt_switch.py) the transformed copy of the game C in rt_dir, made again when the C, the units or
+    the transform changed: {original path: transformed path} and the gates' conditions"""
+    tools = [os.path.join(HERE, 'tools', f) for f in ('rt_switch.py', 'rt_model.py', 'rt_cscan.py', 'rt_transform.py')]
+    key = dict(root=p0.ROOT, units=os.path.getmtime(os.path.join(units_dir, 'units.json')),
+               tools=max(os.path.getmtime(t) for t in tools + [RT_HAND] if os.path.exists(t)),
+               decomp=newest([os.path.join(p0.ROOT, 'decomp')]))
+    stamp = os.path.join(rt_dir, 'stamp.json')
+    if not force and os.path.exists(stamp) and json.load(open(stamp, encoding='utf-8')) == key:
+        d = json.load(open(os.path.join(rt_dir, 'rt_sites.json'), encoding='utf-8'))
+        return json.load(open(os.path.join(rt_dir, 'paths.json'), encoding='utf-8')), d['gates']
+    hand = json.load(open(RT_HAND, encoding='utf-8')) if os.path.exists(RT_HAND) else {}
+    if os.path.isdir(rt_dir): shutil.rmtree(rt_dir)
+    paths, gates, sites = rts.transform_build(p0.ROOT, man['units'], rt_dir,
+                                              force_variants=[tuple(x) for x in hand.get('variants', [])],
+                                              force_ct={(f, ln): why for f, ln, why in hand.get('compile_time', [])},
+                                              fixed=sorted(hand.get('fixed', {})))
+    paths = {os.path.normpath(k): v for k, v in paths.items()}
+    json.dump(paths, open(os.path.join(rt_dir, 'paths.json'), 'w', encoding='utf-8'), indent=0)
+    json.dump(dict(gates=gates, sites=sites), open(os.path.join(rt_dir, 'rt_sites.json'), 'w', encoding='utf-8'), indent=0)
+    json.dump(key, open(stamp, 'w', encoding='utf-8'))
+    return paths, gates
+
+
+def gen_opts(out, preset, gates=None, fixed=None):
+    """sf3_opts.h and opts.cpp from options.h (and the registry headers' two): every switch a runtime flag (s32), with
+    options.h's value (or the preset's); (P8) the runtime-switch transform's gates (pc_gate_holds) and its macros"""
+    vals = rts.switch_defaults(p0.ROOT)
     t = open(os.path.join(p0.ROOT, 'decomp', 'include', 'options.h'), encoding='utf-8').read()
-    names = re.findall(r'^#ifndef OPT_(\w+)', t, re.M)
-    vals = {}
-    for n in names:
-        m = re.search(r'^#ifndef OPT_%s\b[^\n]*\n#define OPT_%s\s+(\S+)' % (n, n), t, re.M)
-        if not m: raise SystemExit(f'options.h: OPT_{n} has no value after its #ifndef')
-        vals[n] = int(m.group(1), 0)
+    first = re.findall(r'^#ifndef OPT_(\w+)', t, re.M)               # options.h's order, then the registry headers'
+    names = [n for n in first if n in vals] + sorted(n for n in vals if n not in first)
     bad = sorted(set(preset) - set(names))
     if bad: raise SystemExit(f'the preset names switches options.h does not define: {", ".join(bad)}')
     vals.update(preset)
     h = ['/* generated by m3/build.py from decomp/include/options.h: every switch a runtime flag (OPT(X) reads sf3_opt_X'
          ' under PLATFORM_PC) */'] + [f'extern int sf3_opt_{n};' for n in names]
+    # (P8, m3/tools/rt_transform.py) a gated ORIG() function or DATA_AT() data, and the stop for a combination of
+    # conditions the transform did not expect
+    h += ['#define ORIG_G(addr, g) __attribute__((section(".orig." #addr ".g" #g), noinline, used))',
+          '#define ORIG_KEPT_G(addr, g) __attribute__((section(".orig." #addr ".g" #g), noinline, used))',
+          '#define DATA_AT_G(addr, g) __attribute__((section(".data_at." #addr ".g" #g), used))',
+          'void sf3_pc_rt_none(unsigned id);']
     c = ['// generated by m3/build.py from decomp/include/options.h: the switches as runtime flags, options.h\'s values',
          'struct Sf3Opt { const char *name; int *v; int def; };', 'extern "C" {']
     c += [f'int sf3_opt_{n} = {vals[n]};' for n in names]
     c += ['extern const Sf3Opt sf3_opt_table[] = {'] + [f'    {{"{n}", &sf3_opt_{n}, {vals[n]}}},' for n in names]
-    c += ['};', f'extern const int sf3_opt_count = {len(names)};', '}']
+    c += ['};', f'extern const int sf3_opt_count = {len(names)};']
+    # (P8, p0/src/switches.cpp: --opt, --opts) a switch by name: 1 set, 0 a name the build doesn't have, -1 a switch
+    # this build keeps compile-time (m3/tools/rt_hand.json "fixed", or every switch without the transform) at another value
+    fx = sorted(fixed if fixed is not None else names)
+    c += ['static const char *const sf3_opt_fixed[] = {' + ''.join(f'"{n}", ' for n in fx) + '0};',
+          'int sf3_opt_set(const char *name, int v) {',
+          '    for (int i = 0; i < sf3_opt_count; i++)',
+          '        if (!__builtin_strcmp(sf3_opt_table[i].name, name)) {',
+          '            for (int k = 0; sf3_opt_fixed[k]; k++)',
+          '                if (!__builtin_strcmp(sf3_opt_fixed[k], name) && v != sf3_opt_table[i].def) return -1;',
+          '            *sf3_opt_table[i].v = v; return 1;', '        }',
+          '    return 0;', '}']
+    # (P8) the gates: whether gate g's condition on the switches holds now (1-based; 0 always holds)
+    c += ['int pc_gate_holds(int g) {', '    switch (g) {']
+    c += [f'    case {k + 1}: return {e};' for k, e in enumerate(gates or [])]
+    c += ['    default: return 1;', '    }', '}', '}']
     open(os.path.join(out, 'sf3_opts.h'), 'w', newline='\n').write('\n'.join(h) + '\n')
     open(os.path.join(out, 'opts.cpp'), 'w', newline='\n').write('\n'.join(c) + '\n')
     return len(names)
@@ -146,6 +199,8 @@ def main():
     ap.add_argument('--preset', help='the switches on (decomp/presets/<NAME>.txt or a file): compiled in as the Saturn '
                     'build does (-DOPT_X=N), and the runtime flags\' values')
     ap.add_argument('--image', help='a built image\'s units (m3/tools/image_units.py\'s folder): the program for that image')
+    ap.add_argument('--no-rt', action='store_true', help='(P8) the switch sites compiled as options.h sets them, without '
+                    'the runtime-switch transform (--preset and --image never use it)')
     a = ap.parse_args()
     t0 = time.time()
     out = a.out
@@ -170,8 +225,13 @@ def main():
         opt_flags = [f'-DOPT_{k}={v}' for k, v in sorted(preset.items())]
         units_dir = (a.units_dir or UNITS_DIR) + ('_' + os.path.splitext(os.path.basename(a.preset))[0] if a.preset else '')
         man = gen_units(a.regen, units_dir, ' '.join(opt_flags))
+    # (P8) the runtime-switch transform of the build's copy of the C: every switch site it can follow the runtime flags
+    rt_map, gates, fixed = None, [], None
+    if not (a.no_rt or a.preset or a.image):
+        rt_map, gates = runtime_transform(man, units_dir, os.path.join(out, 'rt'), a.regen)
+        fixed = sorted(json.load(open(RT_HAND, encoding='utf-8')).get('fixed', {})) if os.path.exists(RT_HAND) else []
     t_units = time.time() - t0
-    nopt = gen_opts(out, preset)
+    nopt = gen_opts(out, preset, gates, fixed)
     allu = man['units']
     index = {u['name']: k for k, u in enumerate(allu)}             # a unit's PC function block follows its index
     want = BOOT if a.units == 'boot' else None if a.units == 'all' else a.units.split(',')
@@ -180,9 +240,19 @@ def main():
     prelude = os.path.join(REPO, 'p0', 'src', 'prelude.h')
     opts_h = os.path.join(out, 'sf3_opts.h')
 
+    dec = os.path.normpath(os.path.join(p0.ROOT, 'decomp'))
+
+    def mapped(p):
+        """(P8) a source or include folder of the game C: its transformed copy"""
+        if rt_map is None: return p
+        q = os.path.normpath(p)
+        if q in rt_map: return rt_map[q]
+        if q == dec or q.startswith(dec + os.sep): return os.path.join(out, 'rt', 'decomp', os.path.relpath(q, dec))
+        return p
+
     def source(u):
         """the unit's C, with P0's change to a copy where it applies (the SH return register in 1ST's clobber list)"""
-        src = u['src']
+        src = mapped(u['src'])
         for f, old, new, why in p0.PREP:
             if os.path.basename(src) == f:
                 s = open(src, encoding='utf-8').read()
@@ -193,8 +263,10 @@ def main():
 
     def front(u):
         ll = os.path.join(out, 'll', u['name'] + '.ll')
-        inc = [x for d in u['includes'] for x in ('-I', d)]
-        rc, txt = run([p0.CC, *p0.GAME_CFLAGS, *g, '-DPLATFORM_PC', *opt_flags, *u.get('defines', []), '-include', prelude,
+        inc = [x for d in u['includes'] for x in ('-I', mapped(d))]
+        # (P8) an overlay's own switch (-DOPT_X=1, units.py) is the runtime flag's in the transformed copy
+        defs = [d for d in u.get('defines', []) if not (rt_map is not None and d.startswith('-DOPT_'))]
+        rc, txt = run([p0.CC, *p0.GAME_CFLAGS, *g, '-DPLATFORM_PC', *opt_flags, *defs, '-include', prelude,
                        '-include', opts_h, *inc, '-S', '-emit-llvm', source(u), '-o', ll], env=env)
         return u['name'], ll if rc == 0 else None, txt
 
@@ -250,7 +322,8 @@ def main():
     json.dump(res, open(os.path.join(out, 'results.json'), 'w', encoding='utf-8'), indent=1)
     json.dump({u['name']: dict(syms=u.get('syms'), bss_syms=u.get('bss_syms'), data_at=bases.get(u['name'])) for u in units},
               open(os.path.join(out, 'units_used.json'), 'w', encoding='utf-8'), indent=0)
-    info = dict(units_dir=units_dir, preset=a.preset, image=image and image.get('image'), sound=image and image.get('sound'), root=p0.ROOT, units=a.units,
+    info = dict(units_dir=units_dir, preset=a.preset, image=image and image.get('image'), sound=image and image.get('sound'),
+                rt=rt_map is not None, root=p0.ROOT, units=a.units,
                 debug=a.debug, seconds_units=round(t_units), seconds_ir=round(t_fe), seconds_back=round(t_back))
     json.dump(info, open(os.path.join(out, 'build_info.json'), 'w', encoding='utf-8'), indent=1)
     open(os.path.join(out, 'ir_stats.txt'), 'w', encoding='utf-8', newline='\n').write('\n'.join(sorted(stats)) + '\n')
@@ -268,6 +341,7 @@ def main():
         n = u['name']
         if n not in okn: continue
         reg += [f'extern const PcDispEnt pc_disp_{n}[]; extern const int pc_disp_{n}_n;',
+                f'extern const PcGateEnt pc_gate_{n}[]; extern const int pc_gate_{n}_n;',
                 f'extern const PcDispEnt pc_pcfn_{n}[]; extern const int pc_pcfn_{n}_n;',
                 f'extern const unsigned char pc_data_{n}[]; extern const unsigned pc_data_{n}_n; extern const unsigned pc_data_{n}_at;',
                 f'extern const PcPatch pc_patch_{n}[]; extern const int pc_patch_{n}_n;']
@@ -280,7 +354,7 @@ def main():
             rows.append(f'    {{"{n if not k else n + "@" + fn}", "{u["kind"]}", "{u["disc"]}", {f}, 0x{off:X}u, 0x{size:X}u, '
                         f'0x{crc:08X}u, 0x{u.get("base") or 0:08X}u, '
                         f'pc_disp_{n}, &pc_disp_{n}_n, pc_pcfn_{n}, &pc_pcfn_{n}_n, pc_data_{n}, &pc_data_{n}_n, &pc_data_{n}_at, '
-                        f'pc_patch_{n}, &{pn}}},')
+                        f'pc_patch_{n}, &{pn}, pc_gate_{n}, &pc_gate_{n}_n}},')
     reg += ['extern const PcUnit pc_units[] = {'] + rows + ['};', f'extern const int pc_units_n = {len(rows)};']
     # (P6) the image this program is for, and where its 1ST has the functions the platform names (none: the original)
     rm = sorted((image or {}).get('first_remap') or [])
@@ -367,9 +441,13 @@ def link(a, out, env, g, t0, info, nopt, nunits=None):
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex:
         pobjs = list(ex.map(plat_obj, plat + fe))
     sound = info.get('sound') if info else None             # (an image's driver: its switches, its data's places)
+    rt_on = bool(info.get('rt')) if info else False
     if info is None and os.path.isfile(os.path.join(out, 'build_info.json')):      # (--relink: the last build's)
-        sound = json.load(open(os.path.join(out, 'build_info.json'), encoding='utf-8')).get('sound')
-    dobjs = build_drv.build(os.path.join(out, 'drv'), jobs=a.jobs, debug=a.debug, env=env, sound=sound)   # the sound driver's C
+        last = json.load(open(os.path.join(out, 'build_info.json'), encoding='utf-8'))
+        sound, rt_on = last.get('sound'), bool(last.get('rt'))
+    # the sound driver's C (P8: the transformed copy's, its FIX_SND switches the runtime flags, for the original driver)
+    dobjs = build_drv.build(os.path.join(out, 'drv'), jobs=a.jobs, debug=a.debug, env=env, sound=sound,
+                            rt=(os.path.join(out, 'rt'), os.path.join(out, 'sf3_opts.h')) if rt_on else None)
     exe = os.path.join(out, 'sf3pc64.exe')
     rsp = os.path.join(out, 'link.rsp')
     rc, txt = run([CXX64, '-o', exe, '@' + rsp, *pobjs, *dobjs, *g, os.path.join(gpub.SDL, 'lib', 'libSDL3.dll.a'),

@@ -185,15 +185,26 @@ and the pictures shown at the same moments of the sound within a frame; the skip
 
 ## Switches as runtime flags
 
-Decided (Q7). The game's `OPT_*` compile switches (109 today) become runtime flags on PC through a source transform
-run on the build's copy of the C (`#if OPT_X` inside functions becomes `if (pc_opt(X))`; file-scope definitions are
-always compiled; the rest is fixed by hand and listed). Each switch is classed Live, On load or New game; a new
-switch is New game until reviewed. Capacity extensions (wide monster ids, extended specials, registry items,
-cartridge specials, unified save, scenario banks) are always on.
+Decided (Q7). The game's `OPT_*` compile switches become runtime flags on PC through a source transform run on the
+build's copy of the C. Each switch is classed Live, On load or New game; a new switch is New game until reviewed.
+Capacity extensions (wide monster ids, extended specials, registry items, cartridge specials, unified save, scenario
+banks) are always on.
 
-Today (26 Nov 2026): every switch is a runtime flag (`sf3_opt_X`, 124) that the 32 `OPT(X)` sites read; the 532
-`#if OPT_X` lines are still compiled in or out (the transform above is P8's), so a build with switches on is compiled
-with them (`m3/build.py --preset`, or `--image` for an image made by SF3Sync's builder: `PC_NATIVE.md` §18).
+Done (P8's first part, 26 Nov 2026; `PC_NATIVE.md` §19): `m3/build.py` runs the transform (`m3/tools/rt_switch.py`,
+`rt_transform.py`) on its copy of decomp/, the units' generated sources and the sound driver's C; SF3Sync is never
+edited. Every switch (126) is a runtime flag `sf3_opt_X` and options.h's `OPT_X` reads it. Inside a function, a
+conditional of whole statements becomes `if`; any other (an expression's part, a declaration, a case label) makes the
+function a set of variants, one per combination of its conditions, picked at each call. Macros defined under a switch
+become one definition that picks at run time. File-scope definitions are always compiled; an ORIG() function under a
+switch has a gated dispatch entry and DATA_AT() bytes are gated patches (On load), so with the switch off the address
+and the file are what they were. 470 of the 534 conditionals follow the flags; 60 are decided by the compile-time
+switches or the builder's own defines alone; 6 stay compile-time, listed with the reason. Four switches stay
+compile-time in the generic program (`m3/tools/rt_hand.json`): SCENARIO_BANKS, BANK_BATTLES and SPLIT_BATTLE need an
+image's link (the layer's addresses, the split battle's), CONFIG_PAGE is the Saturn's own options page. At their
+defaults the flags give today's program (the same function-entry trace and counted cycles; the nightly passes);
+with the Definitive template's switches set at run time the logic equals a program compiled with them (battle 1 AI
+vs AI, a story stretch). The capacity extensions are runtime flags too, default off, so the original discs run as
+today; "always on" is the install's setting. The class table: `m3/tools/rt_classes.json`.
 
 ## Parity testing
 

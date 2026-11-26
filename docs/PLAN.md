@@ -137,8 +137,17 @@ and after the Saturn side settles the banks' layout (one bank or three). P8's ru
 interface waits for P5 (foundations first). P7 after P6; P9 last.
 
 The installer (P7) and the mod manager (P8) stay separate from the Saturn builder (DECISIONS.md, 26 Nov): one shared
-pipeline and catalog; P8's runtime switches must cover every `#if OPT_X` site (32 of 532 follow the runtime flags
-today) so one PC program carries every mod.
+pipeline and catalog; P8's runtime switches must cover every `#if OPT_X` site so one PC program carries every mod.
+
+P8's status (26 Nov 2026, `PC_NATIVE.md` §19): the runtime switches are in. The build's transform makes 470 of the
+534 switch conditionals follow the runtime flags (ifs, per-combination variants, merged macros, gated ORIG functions
+and DATA_AT patches); 60 more are decided by compile-time switches or the builder's defines; 6 stay compile-time
+(listed); SCENARIO_BANKS, BANK_BATTLES, SPLIT_BATTLE and CONFIG_PAGE stay compile-time in the generic program (they
+need an image's link, or are the Saturn's options page). Defaults = today's program (the nightly passes, the same
+trace and counted cycles); the Definitive template's switches at run time = compiled in (battle 1 AI vs AI and a
+story stretch, logic equal). The class table (Live 63, On load 13, New game 50; 110 derived, for review). Not yet:
+profiles, the catalog export, data and code mods, the save's mod record; a builder image needs its own program until
+the installed folder keeps the original layout and the scenario layer is a unit of the generic program (P7).
 
 ## Risks and answers
 
