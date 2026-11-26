@@ -3,6 +3,10 @@
 > Moved from the SF3Sync repository on 25 Nov 2026 (written there on 22 Nov). Code paths are as in this repository (`p0/`);
 > `decomp/`, `docs/` and `tools/` named below are SF3Sync's. Current design: [ARCHITECTURE.md](ARCHITECTURE.md).
 
+**Status (26 Nov 2026, later):** the 64-bit program boots headless from the player's disc through the opening movie to
+the title screen and round the attract loop (logos, movie, title again), with the slave SH-2, the CD block and GFS's
+own C; its game-logic memory is Beetle's from the start-up's random rolls on, section 11.
+
 **Status (26 Nov 2026):** all 667 game C files compile with `PLATFORM_PC` and link into the 64-bit program, which still
 boots to P0's first frame with the same checks, section 10.
 
@@ -511,3 +515,57 @@ python -I m3/build.py [--units all|boot|NAMES] [--preset definitive|FILE] [-g] [
 python -I m3/tools/m3_census.py --build Work/pc_p1/build [--build ...]                         # Work/pc_p1/census.json
 python -I m3/tools/data_check.py Work/pc_p1/build
 ```
+
+## 11. P1: the boot to the title's attract loop (26 Nov 2026, branch `p1-boot`)
+
+The 64-bit program boots headless from the player's S3 disc (the original V1.001; the translated test image too)
+through SGL's start, the CD and file system's start, the sound start, the opening movie, to the title screen, and goes
+round the attract loop as the emulator does: title, SEGA logo, "Sonic & Camelot present", the Shining Force III logo,
+the movie, the title again. Report: `Work/sf3pc/p1_boot_report.md`.
+
+**What was added (p0/src, shared by M3 and M2):**
+
+| Piece | File | What |
+|---|---|---|
+| The slave SH-2 | `slave.cpp` | SGL's slave code from the player's 1ST.BIN in `runtime/sh2`'s interpreter. It starts at the BIOS slave vector (0x06000250, SGL's 0x0600FFC0) at the first signal after SMPC SSHON; a master write to MINIT is its FRT input capture (ICR, ICF). It runs at once, on the game thread, until it polls FTCSR with nothing pending (both idle loops, 0x0600FFDC and the dispatcher's 0x06015828, start with that read). Its accesses take no master time; the master's interrupts wait for its run's end. (The movie library's own slave runs, a mailbox write with MINIT at 0x0603B874, would go the same way; the opening movie decodes on the master and never makes one) |
+| Kept code | `kept.cpp` | Any even work-RAM address with no C (or platform) function runs its original bytes as the master: R4-R7 in, R0 out, GBR and the interrupt level shared with the C, a stack on the PC stack below the C's slots. It runs in slices of 2,048 instructions with the master's interrupts delivered in between, so kept code may wait for a frame; platform functions it calls are hooks into the host. Each distinct address is counted in the run's summary |
+| On-chip units | `onchip.cpp/.h` | One set per CPU: FRT (TEMP buffering, OCRA/OCRB, overflow and compare flags, input capture, its interrupts), division unit (sh2emu.py's overflow rule), DMA controller (and its end interrupt), the interrupt registers |
+| The CD block | `cdblock.cpp`, `cdfile.cpp` | The command set GFS and the CDC library use (status, TOC, sessions, init, end of transfer, play, seek, the selectors: filters, partitions, the drive's connection, the buffer's sizes and sectors, get/delete sector data, the file system's directory, scope, file information and Read File, authentication), the 200-sector buffer, filters by FAD range and subheader, the data port. The drive reads at once; an audio range plays in time; SCDQ 75 times a second. The disc layer reads every track of a CUE (one file or a file per track, PREGAP, INDEX). GFS's and the CDC library's own C run (P0 replaced 13 GFS calls; the movie player calls others) |
+| Residency by file id | `dispatch.cpp`, `m3/tools/units.py` | The build records each unit's original bytes (size, CRC-32); at the start every unit is checked against the opened disc, and only one whose bytes are the disc's can be resident (a translation's changed module runs from the disc's bytes). Loads are reported by the DMAs that read the data port and by GFS's CPU copy (0x0601D7D0, watched through GFS's method table): a load of the unit's file at its place makes it resident, any other load over its range ends that; a load over its base puts its C-defined data back and writes its DATA_AT bytes inside the load |
+| Backup library | `bup.cpp` | BUP_Init (0x06000358) and the ten calls through the table it leaves at 0x06000354; the Saturn's 32 KB memory, no cartridge (the emulator's configuration), files in the run's memory (P4: the save folder) |
+| Sound driver stand-in | `sound_standin.cpp` | Until the 68000 driver's C runs natively (P3): the queue's commands taken (cleared), the area select (0x08: the current map at 0x500 from the area lists, as drv68k's area_activate), the hardware check's result (0x89), and the PCM streams (0x85/0x86) kept in time: their play position (CA, 4,096-sample units) every 8 timer-B ticks at queue + 0xA0, which the movie library paces its pictures by |
+| Runtime helpers | `rt_helpers.h`, `bios.cpp`, `p0/tests/rt_check.py` | 0x06020C6C, 0x06020D3C, 0x06020E14, 0x06021024, memset, memcpy (ranges that don't overlap) and the SCU-mask change 0x0602137C as host code, copied from the originals' instruction sequences and proven equal to the player's 1ST.BIN in the interpreter on 71,977 cases (counts 0-63 and past, negative values, zero divisors, 0x80000000 / -1, sizes -5 to 4,097 at every alignment). P0's 0x06020D3C (logical, count masked) and 0x06021024 (0 for a zero divisor) were wrong. When SF3Sync's `decomp/s3/1st_rt.c` (pc-ground-1) is merged these registrations go |
+| Harness | `harness.cpp`, `main.cpp` | `--dump-at N[-M],...` (work RAM and a VDP snapshot, the renderers' `.vdps`, at the V-blank-in ending frame N), `--logic-log FILE --logic RANGES` (the game-logic ranges whenever they change), `--poke FRAME:ADDR:VALUE` (a test's own write). The game runs on a thread with a 32 MB stack (M3) |
+| Lockstep | `p0/tools/lockstep_pc.py` | `beetle` (Beetle from power-on, the logic ranges per frame from 1ST's entry), `pc` (the program with `--logic-log`), `compare` (SF3Sync's LOGIC ranges and sequence rule; stretches where the runs part and meet again are listed with their frames) |
+| Build | `m3/build.py --relink` | The platform layer again over the last build's units (2 s) |
+
+**Checks:**
+
+| Check | Result |
+|---|---|
+| The first frame synch (P0's point, `ramcmp.py --who --entry`) | trace as P1's; EQUAL apart from 1 slave-written byte (0x0601583F, the dispatcher's idle-poll count: timing) and the 11 BIOS bytes. P0 had 9,963 slave bytes apart: 17,309 of the emulator's 17,310 slave-written bytes now equal |
+| Boot to the title | the opening movie from frame ~100, the title at ~6,100 (Beetle: ~6,680 frames after 1ST's entry, which it reaches at its frame 670); the attract loop's order as Beetle's; 20,000 frames in 26-32 s |
+| Lockstep, logic ranges, 20,000 frames | 16 distinct states on PC, 22 in Beetle. They part at the start-up's character records (X002's game-state reset): the stats are rolled with SGL's random number, which `sgl_frame_synch` steps once a game frame, and Beetle's seed when the reset starts is the PC's after 102 more draws (its boot spends 302 frames to there against the PC's 44: the CD's time). With Beetle's seed written in at the end of frame 43 (`--poke 43:060FFF3C:1AD5FE49`): equal apart from the reset's halfway states (15 against 9: it spans 16 frames there, 10 here), every later state identical to the end |
+| Definitive preset | X002's DATA_AT byte (0x0602F43E, the Acid Breath element) 6 after the load, 1 in the base build |
+| Translated test image | 270 units eligible (29 with other bytes on that disc run from them); boots through the movie to the title |
+| M2 | builds; at the first frame synch the trace equals M3's and RAM differs only in SGL's timer stamp (0x060FFCB7, as in 9); beyond, its 64 KB main stack stops it once kept code runs |
+
+```
+python -I m3/build.py [--relink]                                                    # Work/pc_p1/build/sf3pc64.exe
+sf3pc64.exe S3.cue --frames 20000 [--dump-at 6100,8000 --dump PREFIX] [--logic-log F --logic RANGES] [--poke F:A:V]
+python -I p0/tools/lockstep_pc.py beetle S3.cue emu.logic --frames 20000
+python -I p0/tools/lockstep_pc.py pc sf3pc64.exe S3.cue pc.logic --frames 20000
+python -I p0/tools/lockstep_pc.py compare emu.logic pc.logic
+python -I p0/tests/rt_check.py S3.cue
+vdpreplay PREFIX_f06100.vdps --out DIR                                               # runtime/video/ref: the frame as a PNG
+```
+
+Environment switches for debugging: `SF3PC_DEBUG` (loads, residency, DMAs, SMPC commands, kept addresses),
+`SF3PC_CD=N` (the first N CD commands), `SF3PC_SLAVE=N` (the first N slave runs), `SF3PC_KEPT_TRACE` (the last 64
+kept-code instructions when it stops).
+
+**Open:** the boot's frame count before the start-up's random rolls (a CD timing mode, ARCHITECTURE's "2x CD timing",
+would bring it nearer Beetle's; exact equality would mean matching the emulator's seek times); the V-blank-out handler
+before the first synch (8.7); BIOS routine 0x06000280 (the interrupt priority table); a PC funcdiff; the 68000
+driver (the stand-in makes no sound); VDP1 drawing (its end flag is always set; the renderers draw the snapshots); M2
+past the first frame; loads a game's own code copies from a buffer into a unit's range are not followed (none seen).

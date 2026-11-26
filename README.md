@@ -10,9 +10,11 @@ the discs is ever stored in this repository.
 
 ## Status
 
-Early. The P0 spike (in `p0/`) compiled the first three modules of the game to a 32-bit Windows program and booted it
-to the first frame with RAM equal to the reference emulator's, apart from the slave CPU's work. Everything else is
-planned: see [docs/PLAN.md](docs/PLAN.md).
+Early. All of the game's C compiles into one 64-bit Windows program, which boots headless from the player's
+Scenario 3 disc through the opening movie to the title screen and round its attract loop, with the slave CPU's code
+run from the disc, a model of the CD block under the game's own file system, and its game logic equal to the reference
+emulator's from the start-up's random rolls on ([docs/PC_NATIVE.md](docs/PC_NATIVE.md) section 11). No window,
+input or sound yet: see [docs/PLAN.md](docs/PLAN.md).
 
 ## v1 goals
 
@@ -30,7 +32,7 @@ planned: see [docs/PLAN.md](docs/PLAN.md).
 | [docs/MOD_SYSTEM.md](docs/MOD_SYSTEM.md) | Mod levels, format, load order, saves, default profile |
 | [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md) | How a release can be shaped; the licence's reach |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | The project owner's decisions, by date |
-| [docs/PC_NATIVE.md](docs/PC_NATIVE.md) | The P0 spike (22 Nov 2026), the 64-bit spike (25 Nov) and P1's build of all the game C (26 Nov) |
+| [docs/PC_NATIVE.md](docs/PC_NATIVE.md) | The P0 spike (22 Nov 2026), the 64-bit spike (25 Nov), P1's build of all the game C and its boot to the title's attract loop (26 Nov) |
 
 ## Building
 
@@ -46,8 +48,21 @@ python -I m3/build.py --units boot             only 1ST, X001 and X002 (a quick 
 python -I p0/build.py --out build              the 32-bit cross-check (P0's three modules)
 ```
 
-The output is `sf3pc64.exe` (`sf3pc.exe` for the 32-bit build). Running it needs a disc image (see `p0/src/main.cpp`).
-`docs/PC_NATIVE.md` section 10 describes the build.
+The output is `sf3pc64.exe` (`sf3pc.exe` for the 32-bit build). `python -I m3/build.py --relink` builds the platform
+layer again over the last build's units. `docs/PC_NATIVE.md` section 10 describes the build.
+
+## Running (headless)
+
+```
+sf3pc64.exe DISC.cue --frames 20000                          the boot, counted time, no window
+    [--dump-at 6100,8000 --dump PREFIX]                      work RAM and a VDP snapshot (.vdps) at those frames
+    [--logic-log FILE --logic ADDR:LEN,...]                  the game-logic ranges whenever they change
+python -I p0/tools/lockstep_pc.py compare EMU.logic PC.logic   against the emulator's log (lockstep_pc.py beetle)
+python -I p0/tests/rt_check.py DISC.cue                       the runtime helpers against the disc's own code
+```
+
+A snapshot renders with the CPU reference renderer's replay tool (`runtime/video/ref`). See `docs/PC_NATIVE.md`
+section 11.
 
 ## Licence
 

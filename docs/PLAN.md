@@ -31,6 +31,10 @@ Effort in "sessions" (one focused working session); the ranges are rough, about 
 | P9 Linux, Steam Deck, release | Native x86-64 Linux build (M3) or Proton, Steam Deck test, controller-first launcher, packaging, NOTICE files | v1 candidate on Windows and Steam Deck | 3-5 |
 | After v1 | macOS (the same M3 code); SGL-level 3D path (widescreen, 60 fps, perspective-correct); HD texture packs; replacement films and music; Definitive and Synchronology; 60/120 fps; Godot presentation or rework | | |
 
+P1's status (26 Nov 2026, `PC_NATIVE.md` §11): the logic boot to the title's attract loop runs headless (the slave
+SH-2, the CD block under GFS, residency by file id, the hardware the boot uses); lockstep from power-on parts only at
+the start-up's random rolls, which follow the boot's frame count (the CD's time); PC funcdiff not started.
+
 ## Order
 
 P1 first; P2, P3 and P1b alongside once the build and scheduler exist. P4 needs P2 and P3. P5 after P4, P6 after P5

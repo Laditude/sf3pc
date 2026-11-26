@@ -39,11 +39,18 @@ windows agreed with the Saturn work. With the macro unset the Saturn build is un
   code. How far the region can grow, and whether the player sets it, is open (Q19).
 - **Calls by address:** each game function is registered by its Saturn address (the build's unit registry: every
   unit's dispatch table, PC functions, data and DATA_AT patches); a call through an address resolves to a platform
-  function, the module or scene resident there, a PC function, or an export stub. Residency is by file id (to come
-  with the CD-block model; until then by the file's first bytes, S3's disc only), so per-bank builds and the
-  scenarios' scene files resolve right.
-- **Kept SH-2 code** (about 45 small entries, and SGL's slave dispatcher with its polygon handlers) runs in an
-  SH-2 interpreter from the player's own 1ST.BIN. C for the dispatcher stays with the SF3Sync project (decided, Q3).
+  function, the module or scene resident there, a PC function, or an export stub; any other even work-RAM address
+  runs its original bytes in the SH-2 interpreter. Residency is by file id (since 26 Nov, `PC_NATIVE.md` §11): the
+  build records each unit's original bytes (size, CRC-32), the start checks them against the opened disc (a file
+  that differs, a translation's changed module, runs from its own bytes), and the loads the CD block's transfers
+  report (DMA from its port, GFS's CPU copy) make units resident, swap overlays sharing an address, put a reloaded
+  unit's C-defined data back and write its DATA_AT bytes; so per-bank builds and the scenarios' scene files resolve
+  right.
+- **Kept SH-2 code** (the small entries with no C, and SGL's slave dispatcher with its polygon handlers) runs in the
+  SH-2 interpreter (`runtime/sh2`) from the player's own disc: the slave CPU's code whenever the master signals it
+  (MINIT, an infinitely fast slave), the master's kept pieces as calls by address (in slices, with the master's
+  interrupts between them). The hot runtime helpers are host code proven equal to the originals. C for the
+  dispatcher stays with the SF3Sync project (decided, Q3).
 
 ## Runtime
 
@@ -80,13 +87,18 @@ The 68000 driver's C compiles natively over an own SCSP model (C++). Stage 1: sl
 timers, DMA. Stage 2: the effect DSP. Audio per V-blank interval is rendered on the game thread, so runs repeat
 exactly, and drained through an SDL3 audio stream. Verified by the existing driver tick bench (equal SCSP register
 writes), then per note and per song against Beetle. The effect DSP is staged for v1 as recommended (Q14).
-Replacement music streams are a mod.
+Replacement music streams are a mod. Until the driver runs natively the platform has a silent stand-in for its side of
+the host interface (`p0/src/sound_standin.cpp`: commands taken, the area select, the PCM streams' play positions in
+time, which the movie library paces its pictures by).
 
 ## CD and files
 
 A CD-block command model (the subset the game's CDC library sends) sits over a virtual file system: the player's disc
-images, the installed data folder, and mod overlays. Reads complete at once by default; a "2x CD timing" switch
-reproduces the Saturn's delays for parity runs. The installed folder replaces the Saturn's disc, RAM and cartridge
+images, the installed data folder, and mod overlays. GFS's and the CDC library's own C run over it (since 26 Nov: the
+model and the disc layer for CUE/BIN images are in `p0/src/cdblock.cpp`, `cdfile.cpp`; the installed folder and the
+overlays are to come). Reads complete at once by default; a "2x CD timing" switch, not done yet, would reproduce the
+Saturn's delays for parity runs (the boot's frame count before the start-up's random rolls depends on them:
+`PC_NATIVE.md` §11). The installed folder replaces the Saturn's disc, RAM and cartridge
 budgets for S1, S2 and the PD: the installer runs the project's port and bank tools once. Tables are not limited by
 the Saturn's budgets; the engine's own id limits (for example 126 characters) stay until raised in the shared C.
 
@@ -123,7 +135,10 @@ the Saturn compile:
 1. **PC funcdiff** on the existing captures: each function's return, memory writes and hardware writes against the
    original's run.
 2. **Lockstep** from power-on or from a real save with the same scripted input, comparing game-logic ranges at each
-   frame synch.
+   frame synch (`p0/tools/lockstep_pc.py`: Beetle's and the PC's logs of the logic ranges, SF3Sync's sequence rule).
+   From power-on the first difference is the start-up's character records: their stats are rolled from SGL's random
+   number, which steps once a game frame, so the boot's length to there (the CD's time) decides them; with the
+   emulator's seed at that point every later state is the same (`PC_NATIVE.md` §11).
 3. **AI drift is allowed (decided: Q6; faithfulness at no cost is fine, no labour spent emulating the Saturn).** A
    run passes while the logic sequences match; at the first difference the PC names the writing function. Drift is
    accepted only when it starts inside AI decision code or from the random number's frame timing, and every
