@@ -569,3 +569,63 @@ would bring it nearer Beetle's; exact equality would mean matching the emulator'
 before the first synch (8.7); BIOS routine 0x06000280 (the interrupt priority table); a PC funcdiff; the 68000
 driver (the stand-in makes no sound); VDP1 drawing (its end flag is always set; the renderers draw the snapshots); M2
 past the first frame; loads a game's own code copies from a buffer into a unit's range are not followed (none seen).
+
+## 12. P1: PC funcdiff and the nightly check (26 Nov 2026, branch `pc-tests`)
+
+SF3Sync's captured calls (emu/capture.py's folders, `Work/runs/capture`) run on the 64-bit program: per call, the
+original SH-2 code in `runtime/sh2` and the unit's C, both from the capture's state, compared by emu/funcdiff.py's
+rules. Report: `Work/sf3pc/pc_tests_report.md`.
+
+| Piece | Where | What |
+|---|---|---|
+| Test entry | `tests/pc_funcdiff/pc_funcdiff.cpp` (linked into the program by m3/build.py) | `sf3pc64.exe --funcdiff JOB OUT DISC.cue [--from N]`: per case the state (Beetle's raw format) into memory, the unit's original file at its base, the original run traced (calls out of the module, hardware writes), memory back, the C called through the unit's dispatch table with its calls by address wrapped (target and arguments recorded), the outcomes compared; a watchdog and an exception filter report a case the process dies on |
+| Driver | `tools/pc_funcdiff.py` | capture folders per module (x0NN* for X0NN; st_, sgl_, lib1st_ for 1ST), functions from the build's IR (return and parameter widths), funcdiff's argument counts (imported read-only), `--states N` sampling (greedy: every function first), parallel processes, restarts after a death, `--self-test` (each function's cases on a neighbour's C: the comparison's sensitivity), known differences with their causes (`tools/pc_funcdiff_known.json`: a run fails on a new one only) |
+| Nightly | `tools/nightly_pc.py` | an SF3Sync commit (git archive, read-only), the build, the headless boot to the attract loop with `--rng-seed`, lockstep against the stored Beetle log, the funcdiff quick set, a one-page summary |
+| Test hooks | `io.cpp`, `sched.cpp`, `dispatch.cpp`, `main.cpp` (marked TEST HOOK) | registers to the test's model, the clock frozen, C entries and loop passes reported, one unit resident, calls by address and fatal stops seen by the test, a linked test entry |
+
+**The runs are funcdiff's:** no time, no interrupts; registers as plain memory with the divider and DMA controller at
+once (sh2emu.py's model); 1ST's waits, loads and sound command answer 0 except as the function under test; only the
+unit under test is resident, so calls out of it run the original on both sides; the module's file written at its
+base before each run; the per-module options the Saturn tests used (X005's stack fill and debug byte, its one-argument
+callbacks; X006's, X012's; X032's backup-library argument counts). **PC rules:** VRAM and sound RAM compared by final bytes (memory on the PC); calls into
+1ST's compiler helpers not compared (in line on the PC); 8/16-bit returns compared in their width and arguments
+passed extended as the C declares them; with a stack fill the PC stack's top holds the word too; the original's own
+frames, not funcdiff's whole 16 KB window, are left out (X005's objects lie in that window); 1ST's callbacks compared
+by target (the C passes none); a hand-written ARGS_READ count for an export slot also holds for its code.
+
+**Results** (every captured call of 1ST, X002, X005; 2,000 of X003's 10,696 states; 200 states of each other module):
+
+| Module | Calls compared | Functions run (of those with C) | Equal | Differ: cause |
+|---|---|---|---|---|
+| 1ST | 24,182 | 306 (749) | 285 | 21: SGL_TAS (2, PC); the CD block never answering in funcdiff's model, error paths reading unset replies (17, capture; all equal with it answering); inner entries taking other registers (2, capture). 4 more only stopped (3 call a stubbed function directly, 1 a BIOS routine) |
+| X001 | 0 | 0 (2) | - | no captures (the Saturn tested its two endless loops with scripted runs) |
+| X002 | 20,352 | 37 (88) | 37 | - |
+| X003 | 51,681 | 69 (83) | 69 | - |
+| X005 | 22,734 | 79 (130) | 79 | - (with the module's stack fill on both stacks; without it 2 read unset locals: PC) |
+| X006-X049, 21 modules | 37,039 | 1,257 | 1,245 | 12: X012 1 and X017 1 (junk frame-start state, capture); X014 2 (unset screen points, PC); X039 5 (2 a void callee's value used, PC; 2 the SR's T bit, PC rule; 1 CD, capture); X049 3 (2 CD, capture; 1 an unset local passed on, PC) |
+
+**Found:**
+- **SGL_TAS** (`1st_sgl.h`) is `__atomic_test_and_set`: x86 stores 1 where the SH-2's `tas.b` sets bit 7 (0x80). SGL's
+  lock (0x060FFFB8) and the SMPC flag (0x060FFFB9) hold 1 on the PC. Their readers test zero or the sign of a non-zero
+  value, so behaviour holds today, but memory differs; a PLATFORM_PC form (`old = byte; byte |= 0x80; old != 0`) fixes it.
+- **Kept code with more than four arguments** (`kept.cpp`): its thunks pass R4-R7 only, so kept code called from the C
+  with a 5th argument on reads an empty frame at the R15 `run_at` gives it. The test met it with 1ST made non-resident
+  (X005's call of 0x06013A80, six arguments) and places the words there itself; whether play makes such a call into
+  kept code isn't checked.
+- **Unset locals the C reads as the original does:** X005's `x005_instance_draw` and `x005_ground_quad` and X014's
+  `x014_horizon` copy screen points 1ST leaves unwritten behind the near plane; X049's `mv_gfs_new_impl` passes on a
+  word it never sets (its comment says so). The Saturn build read the same stale stack slots as the original; on the
+  PC they are the PC stack's bytes (X005: 747 of 1,000 and 61 of 600 captured calls differed without the test's fill;
+  X014 is equal with one). Stand-ins in the C are needed for PC parity.
+- **A void callee's value used:** X039's `pcm_stop` and `pcm_finish` return what 0x060C644C leaves, which x039_p2.c's
+  CALLF declares `s32` but whose C is `void pcm_cd_wait_ready` (x039_p4.c): the original returns its last r0 (the
+  status register), the PC garbage.
+- **The status register's T bit** isn't live on the PC (`sf3_pc_sr_get`): X039's `pcm_tick` returns the SR, bit 0
+  apart (a PC rule; its callers use the level bits).
+- **1ST's CD error paths** read reply buffers never written (UB in C; the original reads its stale stack): harmless
+  while the CD block answers, which the test's model never does (with it answering, all 18 such functions are equal).
+
+```
+python -I tools/pc_funcdiff.py [--modules p1|all|1ST,X002,...] [--quick | --states N --per-fn N] [--self-test]
+python -I tools/nightly_pc.py OUT_DIR [--ref COMMIT]
+```

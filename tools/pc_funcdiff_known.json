@@ -24,5 +24,31 @@
   "0601E740": "capture: CD reply never written (GFS command queue)",
   "0601E800": "capture: CD reply never written (GFS)",
   "060211BC": "capture: calls a BIOS routine through its table (0x06000794): a platform function on the PC, not set up in the test"
+ },
+ "s3_x005": {
+  "0603CCCC": "PC: reads screen points 1ST leaves unwritten behind the near plane (unset locals v/out): the Saturn build read the original's stale slots, the PC reads its own stack; equal with funcdiff's stack fill 0607 on both stacks (the module's option), so listed for runs without it",
+  "0603D664": "PC: unset screen points, as 0603CCCC (the ground quad)"
+ },
+ "s3_x012": {
+  "06071868": "capture: a junk path list (frame-start state) overruns the original's stack buffer into the frames above its own (funcdiff's known case); the C's buffer is on the PC stack"
+ },
+ "s3_x014": {
+  "0608AC48": "PC: unset screen points after 1ST's point-to-screen behind the near plane (the horizon), as X005; equal with a stack fill on both stacks",
+  "06090630": "PC: unset screen points, as 0608AC48"
+ },
+ "s3_x017": {
+  "0608C810": "capture: a junk cursor (PART_SEL[0] = 61 at frame start) indexes a 4-byte local array; each side reads what lies beyond its frame"
+ },
+ "s3_x039": {
+  "060C0748": "PC rule: returns the status register (through pcm_tick); the PC's SR keeps no live T bit (bit 0: 1 on the original, 0 here)",
+  "060C2930": "PC rule: the status register's T bit, as 060C0748",
+  "060C3580": "PC: returns pcm_sync's value, which x039_p2.c declares s32 (CALLF 0x060C644C) though that function's C is void (pcm_cd_wait_ready, x039_p4.c): the original returns its last r0 (the SR), the PC garbage",
+  "060C422C": "PC: uses 0x060C644C's value as 060C3580 does (pcm3_c644C)",
+  "060C10B8": "capture: CD reply never written (GFS); equal with the CD answering"
+ },
+ "s3_x049": {
+  "060495F8": "capture: CD reply never written (GFS); equal with the CD answering",
+  "0604A170": "capture: CD reply never written (GFS); equal with the CD answering",
+  "0604A0F4": "PC: passes an unset local on (blk[12], as the original's frame has it; the C says so): the PC stack's bytes, not the original's stale slot"
  }
 }

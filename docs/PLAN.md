@@ -33,7 +33,9 @@ Effort in "sessions" (one focused working session); the ranges are rough, about 
 
 P1's status (26 Nov 2026, `PC_NATIVE.md` §11): the logic boot to the title's attract loop runs headless (the slave
 SH-2, the CD block under GFS, residency by file id, the hardware the boot uses); lockstep from power-on parts only at
-the start-up's random rolls, which follow the boot's frame count (the CD's time); PC funcdiff not started.
+the start-up's random rolls, which follow the boot's frame count (the CD's time). PC funcdiff (`PC_NATIVE.md` §12):
+X002, X003 and X005 equal on every captured function; 1ST equal apart from SGL's test-and-set (a PC difference to
+fix) and capture limitations; X001 has no captures; a nightly check (`tools/nightly_pc.py`).
 
 M1, video (26 Nov 2026, `runtime/app/README.md`): P2's "title screen navigable on Windows with a pad" is met: the
 SDL3 window draws each V-blank's snapshot through the GPU renderer at the game's rate, with the v1 display options

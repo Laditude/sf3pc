@@ -45,9 +45,14 @@ MODULE_OPTS = {
     's3_x005': dict(stackfill=0x0607, set={0x06023AC2: '00'}, nargs_default=1),
     's3_x006': dict(nargs_default=0),
     's3_x012': dict(stackfill=0x0607),
-    's3_x032': dict(stubs=[0x0007D600]),
-    'pd_x032': dict(stubs=[0x0007D600]),
+    # the backup library through the BIOS's table (0x06000354; the library at 0x0609B4F0): the counts the C's CALLFs
+    # on the table entries declare (x032.c: SelPart 2, Format 1, Stat 3, Write 4, Read 3, Delete 2, Dir 4, Verify 3,
+    # GetDate 2, SetDate 1; BUP_Init 3), as the Saturn test's --nargs; the BIOS's BUP_Init stubbed (not mapped)
+    's3_x032': dict(stubs=[0x0007D600], nargs={0x0007D600: 3, 0x0609B7B4: 2, 0x0609B89A: 1, 0x0609BB62: 3,
+                                                0x0609BF68: 4, 0x0609C84A: 3, 0x0609CBCC: 2, 0x0609CDA4: 4,
+                                                0x0609CFBC: 3, 0x0609D360: 2, 0x0609D454: 1}),
 }
+MODULE_OPTS['pd_x032'] = MODULE_OPTS['s3_x032']
 FOLDER_UNITS = {'st_': ['s3_1st'], 'sgl_': ['s3_1st'], 'lib1st_': ['s3_1st']}
 
 
@@ -299,6 +304,7 @@ def run_unit(exe, disc, build, unit, u, fd, args, out_dir):
                         args.slots)
     orig = original_bytes(u)
     opts = MODULE_OPTS.get(unit, {})
+    for a, n in opts.get('nargs', {}).items(): nargs[a] = (min(4, n), max(0, n - 4))
     swaps = []
     if args.self_test:                         # each function's cases on the next function's C (as many parameters)
         have = sorted({c['fn'] for c in cases})

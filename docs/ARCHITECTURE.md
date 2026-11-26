@@ -138,7 +138,9 @@ The C is already proven against the original on the Saturn side. The PC has to s
 the Saturn compile:
 
 1. **PC funcdiff** on the existing captures: each function's return, memory writes and hardware writes against the
-   original's run.
+   original's run (`tools/pc_funcdiff.py`, `sf3pc64 --funcdiff`: the original in the SH-2 interpreter and the unit's C
+   from the same capture state, by funcdiff's rules; `PC_NATIVE.md` §12). Nightly: `tools/nightly_pc.py` (an SF3Sync
+   commit built, booted to the attract loop, lockstep, the funcdiff quick set).
 2. **Lockstep** from power-on or from a real save with the same scripted input, comparing game-logic ranges at each
    frame synch (`p0/tools/lockstep_pc.py`: Beetle's and the PC's logs of the logic ranges, SF3Sync's sequence rule).
    From power-on the first difference is the start-up's character records: their stats are rolled from SGL's random
