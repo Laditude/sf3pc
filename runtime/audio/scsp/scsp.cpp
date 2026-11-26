@@ -274,47 +274,53 @@ void Scsp::eg_tick(int s)
     if (((u32)sample_ & 1) != EG_PHASE) return;
     if (fresh) return;                                               // a key event's own clock does not step
     u16 e1 = reg(s, W_EG1), e2 = reg(s, W_EG2);
-    int rr;
-    switch (sl.phase) {
-    case 0: rr = e1 & 31; break;
-    case 1: rr = (e1 >> 6) & 31; break;
-    case 2: rr = (e1 >> 11) & 31; break;
-    default: rr = e2 & 31; break;
-    }
-    int rate = eg_rate(s, rr);
     u32 clock = (u32)(sample_ >> 1);
-    bool step = false;
-    int up = 0;                                    // from 48: quarters of a doubling, plus one on doubled clocks
-    if (rate >= 2 && rate < 48) {
-        int k = rate >> 2;
-        u32 half = 1u << (11 - k);                 // Q/2 clocks
-        if ((clock & (half - 1)) == 0) {
-            u32 m = (clock >> (11 - k)) & 3;
-            step = (rate & 2) ? m != 0 : (m & 1) != 0;
+    // whether a rate steps on this clock, and by how much more from 48: quarters of a doubling, plus one on
+    // doubled clocks
+    auto steps = [&](int rate, int &up) {
+        up = 0;
+        if (rate >= 2 && rate < 48) {
+            int k = rate >> 2;
+            u32 half = 1u << (11 - k);             // Q/2 clocks
+            if ((clock & (half - 1)) == 0) {
+                u32 m = (clock >> (11 - k)) & 3;
+                return (rate & 2) ? m != 0 : (m & 1) != 0;
+            }
+            return false;
         }
-    } else if (rate >= 48) {
-        step = true;
-        up = ((rate - 48) >> 2) + ((rate & 2) && !(clock & 1) ? 1 : 0);
-    }
+        if (rate >= 48) { up = ((rate - 48) >> 2) + ((rate & 2) && !(clock & 1) ? 1 : 0); return true; }
+        return false;
+    };
+    int up;
     if (sl.phase == 0) {
         // (EGHOLD: the attack runs as usual, the output is held at full level meanwhile: slot_sample)
-        if (step) {
+        if (steps(eg_rate(s, e1 & 31), up)) {
             int sh = 4 - up;
             if (sh < 1) sh = 1;
             sl.eg -= (sl.eg >> sh) + 1;
             if (sl.eg < 0) sl.eg = 0;
         }
-        // at the top the attack ends; with LPSLNK not before the read point has passed the loop start
+        // at the top the attack ends, with LPSLNK not before the read point has passed the loop start
         if (sl.eg == 0 && (!(e2 & 0x4000) || sl.looped)) sl.phase = 1;
-    } else if (step) {
+        return;
+    }
+    int rr;
+    switch (sl.phase) {
+    case 1: rr = (e1 >> 6) & 31; break;
+    case 2: rr = (e1 >> 11) & 31; break;
+    default: rr = e2 & 31; break;
+    }
+    if (steps(eg_rate(s, rr), up)) {
         int inc = 1 << (up > 3 ? 3 : up);
         sl.eg += inc;
         if (sl.eg >= 0x3FF) sl.eg = 0x3FF;
         // the release ends a little before silence (the read point still moves one more step: measured, the
         // reference's stopped slot is one step further on, which FM's second read point of the slot before sees)
         if (sl.phase == 3 && sl.eg >= EG_END) { sl.active = false; sl.ending = 1; }
-        if (sl.phase == 1 && (sl.eg >> 5) >= ((e2 >> 5) & 31)) sl.phase = 2;
     }
+    // decay 1 ends at the decay level, checked on every clock, a step or not (measured: with DL 0 a slow D1R ends
+    // on the clock after the attack with no step of its own, a fast one after its first step)
+    if (sl.phase == 1 && (sl.eg >> 5) >= ((e2 >> 5) & 31)) sl.phase = 2;
 }
 
 // ---- the LFO ----------------------------------------------------------------------------------------------------------

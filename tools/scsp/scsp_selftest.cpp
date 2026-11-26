@@ -68,10 +68,11 @@ int main()
         s16 buf[2 * 64];
         c.render(buf, 64);
         CHECK(buf[2 * 40] == 13716 && buf[2 * 40 + 1] == 13716, "level %d %d", buf[80], buf[81]);
-        CHECK(c.slot_view(1).active && c.slot_view(1).phase == 1, "slot 1 phase %d", c.slot_view(1).phase);
+        // (DL 0: decay 1 goes straight on as decay 2)
+        CHECK(c.slot_view(1).active && c.slot_view(1).phase == 2, "slot 1 phase %d", c.slot_view(1).phase);
         // the monitor: MSLC 1, its envelope phase in bits 6-5
         c.write16(0x408, 1 << 11);
-        CHECK(((c.read16(0x408) >> 5) & 3) == 1, "monitor %04X", c.read16(0x408));
+        CHECK(((c.read16(0x408) >> 5) & 3) == 2, "monitor %04X", c.read16(0x408));
         // key off: released, then stopped
         c.write16(0x20, 0x1021);
         c.render(buf, 64);

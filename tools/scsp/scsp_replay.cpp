@@ -69,16 +69,12 @@ int main(int argc, char **argv)
     uint64_t length = strtoull(m.c_str() + m.find(':', k) + 1, nullptr, 10) + 2048;
 
     Scsp chip(cfg);
-    // the reference's sample counter at the case's start (meta "counter"), so the envelope's slow steps fall alike
+    // the envelope's slow steps follow the sample count: the reference's at the case's start is its state's
+    // GlobalCounter (meta "counter", 32 a sample) / 32, plus 1 (measured: one rule for every state, the unit and the
+    // song cases; it replaces stage 1's per-case fitted "counter_delta"); SCSP_COUNTER_K overrides the 1
     size_t kc = m.find("\"counter\"");
-    // plus meta "counter_delta" (tools/scsp/fit_counter.py fits it per case: the reference's envelope count is not the
-    // state's GlobalCounter plus a constant across states; 709 fitted the unit cases' state, the default);
-    // SCSP_COUNTER_DELTA overrides both
-    long long delta = 709;
-    size_t kd = m.find("\"counter_delta\"");
-    if (kd != std::string::npos) delta = atoll(m.c_str() + m.find(':', kd) + 1);
-    if (getenv("SCSP_COUNTER_DELTA")) delta = atoll(getenv("SCSP_COUNTER_DELTA"));
-    if (kc != std::string::npos) chip.set_samples(strtoull(m.c_str() + m.find(':', kc) + 1, nullptr, 10) + delta);
+    long long kk0 = getenv("SCSP_COUNTER_K") ? atoll(getenv("SCSP_COUNTER_K")) : 1;
+    if (kc != std::string::npos) chip.set_samples(strtoull(m.c_str() + m.find(':', kc) + 1, nullptr, 10) / 32 + kk0);
     // the registers as the case starts: stored as they are (no key events, no side effects)
     u16 *rf = chip.regs();
     for (int i = 0; i < 0x400; i += 2) rf[i >> 1] = (u16)(regs[i] << 8 | regs[i + 1]) & (((i & 0x1F) == 0) ? 0xEFFF : 0xFFFF);
