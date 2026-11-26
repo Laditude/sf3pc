@@ -105,8 +105,11 @@ slots, envelope generator, LFO, FM, timers, DMA, the effect DSP). Since 26 Nov (
   `Scsp::render` stops at that sample for the driver's interrupt (level-sensitive, through the C's own vector table);
   then one main-loop pass (the 68000 makes one every 50-80 us), which takes the game's commands and polls timer A. The
   SH-2 reaches the chip's registers through io.cpp and sound RAM directly. SNDON resets the driver when sound RAM holds
-  driver 2.2.0 (S2, S3, PD); 1ST's "nop; bra" program idles; anything else gets the silent stand-in
-  (`p0/src/sound_standin.cpp`). The movie library paces its pictures by the stream position the driver reports.
+  driver 2.2.0 (S2, S3, PD; its version string) or, in a program built for a SF3Sync builder image (`m3/build.py
+  --image`), the image's own driver build (the builder compiles the same C with the image's FIX_SND switches for the
+  68000; the program's driver is built with them too, its tables where that build put them, and recognises the build by a
+  CRC of its bytes: `DrvProfile`, PC_NATIVE §18); 1ST's "nop; bra" program idles; anything else gets the silent
+  stand-in (`p0/src/sound_standin.cpp`). The movie library paces its pictures by the stream position the driver reports.
 - **Output**: `audio_frame` (the sound's one call per V-blank-in) hands the frame's samples to SDL3 (`audio_out.cpp`:
   the default device, a 512-sample device buffer, a queue kept near 80 ms) and to a WAV file (`--wav`). Headless with
   `--audio` the device's clock paces the game thread. The window paces the frames by its own clock and turns the device

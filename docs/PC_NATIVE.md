@@ -1039,9 +1039,41 @@ Beetle's seed), SGL's random number steps once a game frame and the two machines
 differs from the next load on; the logic stays equal until the battle's AI draws from it. The AI's choices then follow
 other numbers: the drift the rule allows.
 
-Not done: the sound program on these images is the driver built from its C with six FIX_SND switches; the native driver
-checks for the original's version string and the silent stand-in takes the commands (no sound; the logic's comparison
-is unaffected). The PD Standalone has no builder recipe (`banks_build.py --scenario PD` by hand; the Saturn session's
+Sound on these images (27 Nov 2026, branch `img-sound`; `Work/sf3pc/imgsound_report.md`): the sound program on an
+image is the driver the builder built from its C with the image's `FIX_SND_*` switches (gcc, m68k), so its bytes are not
+the original's: no 'Ver-2.2.0' at 0x1020, the tables (pitch, squares, curve, presets, fade tables, the 'SEGA' tag) at
+the build's own addresses (`SOUND.ENV.syms.json`). The native driver is built to match, from the same C:
+`image_units.py` records the image's driver in `image.json` (`sound`: the built SOUND.ENV, its symbol file, the
+`FIX_SND_*` switches), `m3/build.py --image` hands it to `runtime/audio/drv/build_drv.py`, which compiles the driver C
+with those switches on (the way each game unit gets the image's flags), takes the data items' addresses (the same
+`drvdata.py` items) from the symbol file instead of the original's, and writes a `DrvProfile` into `drv_reg.cpp`:
+`image = 1`, the CRC-32 of SOUND.ENV from 0x1000 to the first variable (`drv_midi_log`: the text and the read-only
+tables) and the tag's address. `drv::image_ok` then recognises the image's driver by that CRC (and the 'SEGA' tag, the
+reset vector 0x1000) instead of the version string, and the native driver runs; a SOUND.ENV that is not this image's
+(another build, the original's) still gets the idle program or the silent stand-in. Without `--image` the profile is
+`image = 0` and everything is as before (the nightly passes; the original discs' driver is recognised by the version
+string, its tables at the original's addresses).
+
+**Measured against Beetle on the same images** (`Work/sf3pc/imgsound_report.md`; `tools/drv/audio_bands.py` for the
+octave bands, `tools/drv/audio_cmp.py` for sample comparison, `p5_story.py --wav` and `beetle_audio.py` for the WAVs):
+
+| | S1 | S2 |
+|---|---|---|
+| The film's sound, 13 s | 19 of 19 windows (0.5 s) sample for sample | 23 of 24 (one at the cut) |
+| The title's sounds, no input (S1 12.5 s, S2 29 s) | 19 of 19 windows identical, 0.00 dB in every octave band | 58 of 58 identical, 0.00 dB |
+| The film going on, 60 s | 119 of 119 identical | 120 of 120 identical |
+| The opening's music and effects (story run), per octave band | 0.68 dB worst band over 50 s | 0.86 dB over 60 s |
+| Battle 1's music and effects | 1.09 dB worst band over 30 s | 2.23 dB over 30 s |
+| The driver (the recorded command stream, the image's own 68000 driver in SF3Sync's m68kemu against the native build: every tick's chip writes, host interface, work area) | equal, 276,000 ticks (368 s, 695,395 chip writes, 8,051 key-ons) | equal, 225,000 ticks (300 s, through the battle: 665,984 chip writes, 11,063 key-ons) |
+
+The idle stretches (both sides play the same events in order) are sample for sample, better than S3's sequenced music
+(S3: spectrum within 0.1-0.5 dB, waveform not equal). The story runs part in time (the PC's CD reads at once, the
+story's rules act on frame counts), so their stretches compare the spectrum with effects' timing shifted: the S2
+battle's placement locks poorly (envelope correlation 0.31), its 2.2 dB is partly that; the driver and chip proofs
+above are the exact ones. A macro-driven opening and battle on both sides (waits on game state, as P5's media macros)
+would give sample-aligned stretches; not built. S1's battle is outside the bench's stream (368 s of 552).
+
+Not done (the rest of the early P6): The PD Standalone has no builder recipe (`banks_build.py --scenario PD` by hand; the Saturn session's
 image of 26 Nov has no build record, from the JP PD disc and a pre-merge commit): not tried. The player's own S1 and S2
 saves: the template's unified save (OPT_SAVE_UNIFIED) lists an original S1 file (0x3268 bytes, `su_refused` passes it)
 but X002 then reads S3's layout from it (`x002_save_data`, 0xF310 under the switch), so these images can't continue
