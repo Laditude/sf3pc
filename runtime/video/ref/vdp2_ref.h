@@ -19,6 +19,9 @@ struct Vdp2Options {
     // the VRAM banks RAMCTL's RDBS gives the rotation screen (while RBG0 is on) read as 0 for NBG0-3 (measured: S3's
     // spell effects E20, E40, E61 hide the battle's NBG0 background this way); false: read as any other bank
     bool rbg_bank_lock = true;
+    // with no VRAM bank given to coefficient data by RDBS, RBG0 reads its coefficient once per line: dKAx is not
+    // applied (measured: an S2 field frame turning its camera, see vdp2_ref.cpp coef_per_dot); false: always per dot
+    bool coef_needs_bank = true;
 };
 
 class Vdp2Ref {

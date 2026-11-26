@@ -189,6 +189,13 @@ void vdp2_setup(const VdpSnapshot &s, Vdp2Frame &f)
     // rotation parameters
     u32 rpta = (((u32)c.r(0xBC) & 7) << 16 | (c.r(0xBE) & 0xFFFE)) * 2;
     RotParams rp[2] = {read_params(c, rpta), read_params(c, rpta + 0x80)};
+    {   // no VRAM bank given to coefficient data (RDBS): the coefficient is read once per line (vdp2_ref.cpp coef_per_dot)
+        u16 ramctl = c.r(0x0E);
+        int rd[4] = {ramctl & 3, (ramctl >> 2) & 3, (ramctl >> 4) & 3, (ramctl >> 6) & 3};
+        if (!(ramctl & 0x100)) rd[1] = rd[0];
+        if (!(ramctl & 0x200)) rd[3] = rd[2];
+        if (rd[0] != 1 && rd[1] != 1 && rd[2] != 1 && rd[3] != 1) rp[0].dkax = rp[1].dkax = 0;
+    }
     fc[FC_KTCTL] = c.r(0xB4);
     fc[FC_KTAOF] = c.r(0xB6);
     fc[FC_RPMD] = c.r(0xB0) & 3;

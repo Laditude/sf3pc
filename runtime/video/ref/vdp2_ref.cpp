@@ -42,6 +42,25 @@ static u8 rbg_bank_lock(const VdpSnapshot &s)
     return m;
 }
 
+// Whether RBG0 can read its coefficient table per dot: only when RAMCTL's RDBS gives some VRAM bank to coefficient
+// data (field value 1; a bank pair without its partition bit follows its first field). Without one the coefficient
+// is read once per line, at KAst + dKAst * line, and dKAx is not applied. Measured: the S2 field (JP) keeps its
+// per-line perspective coefficients in bank A1 given to pattern names (RDBS 0x0B); turning the camera there gives
+// dKAx = -1/1024 for a few frames, and Beetle's frames show no step along the line (x13 and three frames from it
+// with R held: 1,681-2,113 dots one texel off with the step, 0 without), while the battles and spell effects that
+// give A1 to coefficients need the step (x19 and E62 at the same -1/1024: 135 and 270 dots off without it). Every
+// state measured keeps its table in A1, so "no bank for coefficients" and "not the table's bank" cannot be told
+// apart; the rule takes the first.
+static bool coef_per_dot(const VdpSnapshot &s)
+{
+    u16 ramctl = s.reg(0x0E);
+    int f[4] = {ramctl & 3, (ramctl >> 2) & 3, (ramctl >> 4) & 3, (ramctl >> 6) & 3};
+    if (!(ramctl & 0x100)) f[1] = f[0];
+    if (!(ramctl & 0x200)) f[3] = f[2];
+    for (int k = 0; k < 4; k++) if (f[k] == 1) return true;
+    return false;
+}
+
 struct Ctx {
     const VdpSnapshot &s;
     const u8 *vram, *cram;
@@ -449,6 +468,7 @@ void Vdp2Ref::compose(const VdpSnapshot &s, const u16 *sfb, std::vector<u8> &out
     // rotation parameters
     u32 rpta = (((u32)c.r(0xBC) & 7) << 16 | (c.r(0xBE) & 0xFFFE)) * 2;
     RotParams rpa = read_params(c, rpta), rpb = read_params(c, rpta + 0x80);
+    if (opt.coef_needs_bank && !coef_per_dot(s)) rpa.dkax = rpb.dkax = 0;
     u16 ktctl = c.r(0xB4);
     u32 ktaof = c.r(0xB6);
     int rpmd = c.r(0xB0) & 3;

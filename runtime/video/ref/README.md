@@ -127,6 +127,19 @@ the 65 test states did not cover: with them VDP2 alone is exact on all 69 (36 be
 The 65 test states, the 23 held-out ones and 36 further real-play states drawn at random (`Work/sf3pc/rpolish/extra`)
 are unchanged by both rules.
 
+- **The coefficient table with no bank given to coefficients** (P5 close, `Work/sf3pc/p5close/rot`). When RAMCTL's
+  RDBS gives no VRAM bank to coefficient data (field value 1; pairs as above), RBG0 reads its coefficient once per
+  line, at KAst + dKAst x line: dKAx is not applied along the line. The S2 field keeps its per-line perspective
+  coefficients in bank A1, given to pattern names (RDBS 0x0B); turning the camera gives dKAx = -1/1024 for a few
+  frames, and Beetle's frames show no step along the line. The S2 JP field state x13 (1,681 dots: RBG0 one texel off
+  on 68 lines with the step) and three frames from it with R held (1,718, 2,005 and 2,113 dots) are exact with the
+  rule. The battles and spell effects give A1 to coefficients and need the step at the same masked dKAx (x19: 135
+  dots off without it, E62: 270). The earlier candidate, dKAx truncated toward zero, broke E19, E22, E62 and x19.
+  Every measured state keeps its table in A1, so "no bank for coefficients" and "not the table's bank" cannot be told
+  apart; the rule takes the first. Of the gate sets' 177 states with a coefficient table, x13 is the only one with
+  dKAx != 0 and no coefficient bank; VDP2 alone is unchanged on all the others. `Vdp2Options::coef_needs_bank`;
+  `vdpreplay --coef-every-dot` for comparisons.
+
 ## Features no frame uses (not built)
 
 The survey (`tools/vdp_survey.py`) over 5,335 states (1,889 real-play states of S1 US/JP/debug and its mods, S2 T24/JP,
@@ -147,4 +160,9 @@ rewritten while the emulator's VDP1 drew, a buffer drawn before the state, a lis
 listed per state in `Work/sf3pc/vdp_ref2_report.md`. Round 3 (`Work/sf3pc/rpolish_report.md`): the 69 spell effects,
 VDP2 alone equal on 69, VDP1 on 61 (the other 8: commands whose words differ between the VRAM copies, rewritten while
 drawn); 36 further states, VDP2 alone equal on 35 (one S2 field frame: 1,681 rotation-screen dots one texel off, see
-the report), VDP1 on 31 (timing).
+the report), VDP1 on 31 (timing). P5 close (`Work/sf3pc/p5close_report.md`): that field frame is exact with the
+coefficient rule above (VDP2 alone 36 of 36). Two more effect captures with VDP1 apart from the P5 media run are the
+snapshot's timing too, with what the game rewrote while VDP1 drew found per command: E06 (Blaze level 2), two
+commands drawing a texture the game was rewriting (one with rows 39-43 already new, a later one with all of its new
+texture): 1,646 dots to 47 without any other oracle, the 47 all in the one texture row being written as VDP1 read it;
+E25, three commands drawn with their Gouraud tables of the frame before: 41 dots (with the oracles) to 0.
