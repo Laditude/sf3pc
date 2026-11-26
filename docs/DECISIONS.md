@@ -180,3 +180,36 @@ translation link, the port and bank tools) and one catalog, two front ends; the 
 emulator image, the PC installer prepares the install folder once and the PC's mod manager turns mods on at run time,
 running any pipeline step a mod needs when it is turned on; presets carry over by catalog id; this needs P8's runtime
 switches to cover every switch site). "Go with your recommendation, keep them separate"
+
+## 26 Nov 2026, round 3
+
+The owner's answers, verbatim (the questions in `Work/sf3pc/answers_3.md`).
+
+**Endless waits: a PC fallback.** (Recommended: give-ups only where the code after the wait is shown safe, and a PC
+escape hatch.) "If we know what causes the waits, for example it's only graphical and we know no flags can be
+affected". So PC-only give-ups only for waits shown to be graphical only, with no flags or state affected; the escape
+hatch (Return to Title, Load Last Save) goes to the options menu's review as a proposed PC row.
+
+**The ending's film clips** ((a) the Saturn's start delay for film streams, films only). "Go with A)"
+
+**CPU budget per frame** ((a) 4 in play, 1 in tests). "a)"
+
+**The 3D path above the Saturn's video memory** ((a) design the SGL-level hand-over now; the main session's C for
+SGL's slave dispatcher and polygon handlers). "I guess A for now, the quicker we can get to non-saturn restricted
+architecture, the better. Taking incremental steps might be wasting time when that's the end goal, unless they're
+necessary for learning."
+
+**Quicker enemy turns** (an option dropping the AI's own one-frame pauses). "A) - should be default on. It shouldn't
+be active in the Base version I guess, but the commitment to parity when it comes to frame timing should be
+considered as it's acceptable to have deviations that would be explained by any pause in play/random inputs advancing
+seed when it comes to the rng, just not actual issues that would affect the gameplay experience in any way that
+wouldn't appear to be random chance to the player."
+
+So, the parity rule for timing: a change in frame timing whose only effect is on the random draws (as a pause or a
+different input would shift them) is acceptable; anything a player would notice as other than random chance is not.
+
+**A disc the installer doesn't recognise.** "I'll supply any other discs I can find that are known, this isn't
+priority for the moment as the commonly available ones are accounted for."
+
+**All four discs in the install** ((a) keep them). "Make the install size as large as it needs to be for the best
+performance and moddability, anything under 10GB should be trivial as long as it's within reason. A)"
