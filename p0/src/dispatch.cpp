@@ -36,6 +36,7 @@ struct Unit {
     int file_id;                                 // its file's id on this disc (-1: none)
     u32 size;                                    // its range from the base
     u64 loads;                                   // times it was loaded
+    u64 patched;                                 // DATA_AT bytes written over its loads
 };
 static std::vector<Unit> g_units;
 static std::unordered_map<u32, std::vector<std::pair<int, void *>>> g_at;   // address -> (unit, function), registry order
@@ -61,7 +62,12 @@ void fatal(const char *fmt, ...)
     exit(2);
 }
 
-void disp_hle(u32 addr, hostfn f, const char *name) { g_hle[addr & 0x1FFFFFFF] = {f, name}; }
+void kept_hle(u32 addr, hostfn f);                         // kept.cpp: kept code reaches it too
+void disp_hle(u32 addr, hostfn f, const char *name)
+{
+    g_hle[addr & 0x1FFFFFFF] = {f, name};
+    kept_hle(addr & 0x1FFFFFFF, f);
+}
 
 const char *disp_name(u32 addr)
 {
@@ -119,6 +125,7 @@ void disp_init(void)
         m.file_id = -1;
         m.size = m.u->size;
         m.loads = 0;
+        m.patched = 0;
         u32 lba, fsize;
         int id;
         if (m.u->file && disc_file(m.u->file, &lba, &fsize, &id) && m.u->offset < fsize) {
@@ -184,7 +191,7 @@ void residency_load(int id, u32 pos, u32 to, u32 n)
         for (int i = 0; i < *u->patch_n; i++)
             for (u32 j = 0; j < u->patch[i].n; j++) {
                 u32 a = (u->patch[i].at + j) & 0x1FFFFFFF;
-                if (a >= to && a < to + n) bus_wr8(u->patch[i].at + j, u->patch[i].bytes[j]);
+                if (a >= to && a < to + n) { bus_wr8(u->patch[i].at + j, u->patch[i].bytes[j]); m.patched++; }
             }
     }
 }
@@ -213,7 +220,11 @@ void residency_report(FILE *f)
 {
     fprintf(f, "sf3pc: units loaded (name: loads):");
     for (const Unit &m : g_units)
-        if (m.loads) fprintf(f, " %s: %llu%s;", m.u->name, (unsigned long long)m.loads, m.resident ? " (resident)" : "");
+        if (m.loads) {
+            fprintf(f, " %s: %llu%s", m.u->name, (unsigned long long)m.loads, m.resident ? " (resident)" : "");
+            if (m.patched) fprintf(f, " [%llu DATA_AT bytes written]", (unsigned long long)m.patched);
+            fprintf(f, ";");
+        }
     fprintf(f, "\n");
 }
 

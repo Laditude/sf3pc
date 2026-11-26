@@ -1,8 +1,11 @@
 // Kept SH-2 code called from the game's C (P1; inventory §5.2): the small original pieces with no C (1ST's compiler
 // and library helpers 0x06020C6C-0x0602118F, SGL's hand-written entries, a scene's or effect block's ENTRY marks) run
 // from the player's own bytes in the SH-2 interpreter, as the master CPU: the C's arguments in R4-R7, the result from
-// R0, GBR shared with the C, a stack on the PC stack below the C's escaping slots. The interpreter's instructions go
-// onto the master's clock (one cycle each, as sh2emu.py counts them).
+// R0, GBR and the interrupt level shared with the C, a stack on the PC stack below the C's escaping slots. It runs in
+// slices of 2,048 instructions: between them its instructions go onto the master's clock (one cycle each, as
+// sh2emu.py counts them) and the master's interrupts are delivered (their handlers are the C's), so kept code may
+// wait for a frame as the original does. Platform functions it calls (the BIOS's routines, the backup library) are
+// hooks that call the host function (kept_hle).
 //
 // dispatch.cpp hands out a host thunk for any even work-RAM address that has no C (or platform) function: the call then
 // runs whatever the address holds, as on the Saturn. Each distinct address is reported once (SF3PC_DEBUG) and counted
@@ -39,7 +42,8 @@ struct MasterBus : sh2::Bus {
 MasterBus g_bus;
 sh2::Cpu *g_cpu;
 int g_depth;
-const u64 BUDGET = 200000000ull;
+const u64 BUDGET = 2000000000ull;                // a kept call that runs past this many instructions is a hang
+const u64 SLICE = 2048;
 
 struct Seen { u64 calls, steps; };
 std::map<u32, Seen> g_seen;
@@ -49,6 +53,22 @@ u32 g_thunk_addr[NTHUNK];
 int g_nthunk;
 std::map<u32, int> g_thunk_of;
 
+// host code runs from inside kept code (a hook, an interrupt between slices): the C's escaping slots go below the
+// interpreted frames (M3's PC stack), and come back after
+u32 host_enter(sh2::Cpu &cpu)
+{
+    if (!&pc_ssp) return 0;
+    u32 old = pc_ssp, below = (cpu.r[15] - 256) & ~15u;
+    if (below < pc_ssp) pc_ssp = below;
+    return old;
+}
+void host_leave(u32 old) { if (&pc_ssp) pc_ssp = old; }
+
+// SF3PC_KEPT_TRACE: the last 64 instructions' addresses kept, printed when kept code stops
+bool g_trace_on = getenv("SF3PC_KEPT_TRACE") != nullptr;
+u32 g_pcs[64], g_npc;
+void trace_pc(sh2::Cpu &, u32 pc, void *) { g_pcs[g_npc++ & 63] = pc; }
+
 u32 run_at(u32 addr, u32 a, u32 b, u32 c, u32 d)
 {
     if (!g_cpu) g_cpu = new sh2::Cpu(sh2_memory(), g_bus, 0);
@@ -57,26 +77,53 @@ u32 run_at(u32 addr, u32 a, u32 b, u32 c, u32 d)
     u32 save_r[16], save_pc = cpu.pc, save_pr = cpu.pr, save_gbr = cpu.gbr, save_sr = cpu.sr();
     u32 save_mach = cpu.mach, save_macl = cpu.macl;
     memcpy(save_r, cpu.r, sizeof save_r);
-    u32 sp = (g_depth ? cpu.r[15] : (&pc_ssp ? pc_ssp : 0x060FFB00u)) & ~3u;
-    cpu.r[15] = sp - 64;                         // below the C's slots (and the caller's frame when nested)
+    // the stack: below the C's slots on the PC stack (M3), where host code called from here (hooks, interrupts) puts
+    // its own slots below this code's frames again (host_enter); M2's C has no such slots
+    u32 sp = (&pc_ssp ? pc_ssp : g_depth ? cpu.r[15] : 0x060FFB00u) & ~3u;
+    cpu.r[15] = sp - 64;
     cpu.gbr = pc_gbr_get();
     cpu.set_sr(pc_sr_get());
-    u32 args[4] = {a, b, c, d};
-    u64 before = cpu.steps;
+    cpu.r[4] = a; cpu.r[5] = b; cpu.r[6] = c; cpu.r[7] = d;
+    cpu.pr = sh2::Cpu::MAGIC_RET;
+    cpu.pc = addr;
+    cpu.stop_pc = sh2::Cpu::MAGIC_RET;
+    u64 before = cpu.steps, done = 0;
     g_depth++;
-    u32 r0 = cpu.call(addr, args, 4, nullptr, nullptr, 0, BUDGET);
+    // in slices: between them the instructions go onto the master's clock and the master's interrupts are delivered
+    // (the handlers are the C's), with the status register the kept code has set, as the CPU would take them
+    sh2::Stop st;
+    for (;;) {
+        u64 s0 = cpu.steps;
+        st = g_trace_on ? cpu.run_traced(SLICE, trace_pc, nullptr) : cpu.run(SLICE);
+        u64 n = cpu.steps - s0;
+        done += n;
+        sched_cycles((u32)n);
+        if (st == sh2::RETURNED) break;
+        if (st != sh2::BUDGET || done > BUDGET) {
+            if (g_trace_on) {
+                fprintf(stderr, "sf3pc: the kept code's last instructions:");
+                for (u32 i = 64; i > 0; i--) fprintf(stderr, " %08X", g_pcs[(g_npc - i) & 63]);
+                fprintf(stderr, "\n");
+            }
+            fatal("kept SH-2 code at 0x%08X stopped (%d) at 0x%08X after %llu instructions", addr, (int)st, cpu.pc,
+                  (unsigned long long)done);
+        }
+        u32 gbr = cpu.gbr, ssp = host_enter(cpu);
+        pc_gbr_set(gbr);
+        pc_sr_set(cpu.sr());                      // a lowered level delivers what is pending (sched.cpp)
+        irq_check();
+        cpu.gbr = gbr;
+        host_leave(ssp);
+    }
     g_depth--;
-    u64 n = cpu.steps - before;
-    if (cpu.last_stop() != sh2::RETURNED)
-        fatal("kept SH-2 code at 0x%08X stopped (%d) at 0x%08X after %llu instructions", addr, (int)cpu.last_stop(),
-              cpu.pc, (unsigned long long)n);
+    u32 r0 = cpu.r[0];
     pc_gbr_set(cpu.gbr);
+    pc_sr_set((pc_sr_get() & ~0xF0u) | (cpu.sr() & 0xF0u));   // the level it leaves, as GBR, is the caller's now
     Seen &s = g_seen[addr];
-    s.calls++; s.steps += n;
+    s.calls++; s.steps += cpu.steps - before;
     memcpy(cpu.r, save_r, sizeof save_r);
     cpu.pc = save_pc; cpu.pr = save_pr; cpu.gbr = save_gbr; cpu.set_sr(save_sr);
     cpu.mach = save_mach; cpu.macl = save_macl;
-    pc_cyc_pending += (u32)(n > 0xFFFFFFFull ? 0xFFFFFFFu : n);
     return r0;
 }
 
@@ -87,6 +134,24 @@ template <int N, int... K> struct MakeThunks : MakeThunks<N - 1, N - 1, K...> {}
 template <int... K> struct MakeThunks<0, K...> : Thunks<K...> {};
 
 } // namespace
+
+// a platform function (dispatch.cpp's disp_hle: the BIOS's routines, the backup library, GFS's watched copy, the
+// runtime helpers) reached from code the interpreter runs: a hook at its address calls it with R4-R7 and puts its
+// result in R0 (kept code calls the BIOS's routines through the same pointers the C uses)
+static void hle_bridge(sh2::Cpu &cpu, void *ctx)
+{
+    u32 save_gbr = pc_gbr_get(), ssp = host_enter(cpu);
+    pc_gbr_set(cpu.gbr);
+    cpu.r[0] = ((u32 (*)(u32, u32, u32, u32))ctx)(cpu.r[4], cpu.r[5], cpu.r[6], cpu.r[7]);
+    cpu.gbr = pc_gbr_get();
+    pc_gbr_set(save_gbr);
+    host_leave(ssp);
+}
+
+void kept_hle(u32 addr, hostfn f)
+{
+    sh2_memory().set_hook(addr, hle_bridge, (void *)f, 1);
+}
 
 // the host function that runs the original code at addr (dispatch.cpp's last resort)
 void *kept_thunk(u32 addr)
