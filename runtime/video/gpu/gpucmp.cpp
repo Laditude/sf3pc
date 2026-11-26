@@ -391,7 +391,7 @@ int main(int argc, char **argv)
     if (!out.empty()) std::filesystem::create_directories(out);
     FILE *cf = csv.empty() ? nullptr : fopen(csv.c_str(), "w");
     const char *hdr = "name,w,h,fb_diff,fb_area,vdp2_diff,full_diff,area,commands,records,ec_lines,cpu_ms_1x,total_ms_1x,"
-                      "cpu_ms_4x,total_ms_4x,cpu_ms_8x,total_ms_8x,vram_lag,vram_split,vram_cmd,vram_copies";
+                      "cpu_ms_4x,total_ms_4x,cpu_ms_8x,total_ms_8x,vram_lag,vram_split,vram_cmd,vram_copies,min_ms_1x,min_ms_4x,min_ms_8x";
     printf("%s\n", hdr);
     if (cf) fprintf(cf, "%s\n", hdr);
     int pass = 0, n = 0;
@@ -505,7 +505,7 @@ int main(int argc, char **argv)
                     write_png((out + "/" + name + "_gpu" + std::to_string(sc) + "x.png").c_str(), g.out_w, g.out_h, hr.data());
             }
         }
-        double tm[3][2] = {{0, 0}, {0, 0}, {0, 0}};
+        double tm[3][3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}};   // setup median, frame median, frame minimum (ms)
         if (time_n > 0) {
             const int sc[3] = {1, 4, 8};
             for (int k = 0; k < 3; k++) {
@@ -518,14 +518,14 @@ int main(int argc, char **argv)
                     if (!gpu_frame(g, s, ot, &f2, &t)) break;
                     if (it >= 2) { cpu.push_back(f2.cpu_ms); tot.push_back(t); }
                 }
-                tm[k][0] = median(cpu); tm[k][1] = median(tot);
+                tm[k][0] = median(cpu); tm[k][1] = median(tot); tm[k][2] = tot.empty() ? 0 : *std::min_element(tot.begin(), tot.end());
                 if (verbose) { FrameInfo f3; gpu_frame(g, s, ot, &f3, nullptr); fprintf(stderr, "  %dx: records %d tile entries %d ec lines %d\n", sc[k], f3.records, f3.tile_entries, f3.ec_lines); }
             }
         }
         char line[512];
-        snprintf(line, sizeof line, "%s,%d,%d,%ld,%d,%ld,%ld,%d,%d,%d,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%d,%d", name.c_str(), w, h, fb_diff,
+        snprintf(line, sizeof line, "%s,%d,%d,%ld,%d,%ld,%ld,%d,%d,%d,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%d,%d,%.3f,%.3f,%.3f", name.c_str(), w, h, fb_diff,
                  512 * 256, vdp2_diff, full_diff, w * h, fi.commands, fi.records, fi.ec_lines, tm[0][0], tm[0][1], tm[1][0],
-                 tm[1][1], tm[2][0], tm[2][1], orc.lag, orc.split, orc.picks, (int)o.vram_copies.size());
+                 tm[1][1], tm[2][0], tm[2][1], orc.lag, orc.split, orc.picks, (int)o.vram_copies.size(), tm[0][2], tm[1][2], tm[2][2]);
         printf("%s\n", line);
         fflush(stdout);
         if (cf) fprintf(cf, "%s\n", line);
