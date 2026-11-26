@@ -304,12 +304,13 @@ def cmd_beetle(a):
                 hold = 8
                 pressed.append(dict(n=nxt - 1, retry=True, emu_frame=rel + 1, buttons=last_press[0]))
                 last_press = (last_press[0], s, rel)
-        # --free-after N: once the AI flags are on and no anchored press came for N frames (the runs parted, as an AI
-        # battle's do), A for 3 frames in every 20 on Beetle's own, as the PC's AI-vs-AI script taps, so its battle
-        # goes on to its own end
+        # --free-after N: once the AI flags are on, a battle is on (a character on the field) and no anchored press came
+        # for N frames (the runs parted, as an AI battle's do), A for 3 frames in every 20 on Beetle's own, as the PC's
+        # AI-vs-AI script taps, so its battle goes on to its own end
         if a.free_after and ai_on is not None and hold == 0:
             last_rel = max((x.get('emu_frame', 0) for x in pressed if 'pc_frame' in x or 'free' in x), default=0)
-            if free_on is None and rel - max(last_rel, ai_on) >= a.free_after:
+            if free_on is None and rel - max(last_rel, ai_on) >= a.free_after and \
+                    any(h.read(0x06033BE0 + 0xB0 * c + 0x99, 1)[0] for c in range(60)):
                 free_on = rel
                 pressed.append(dict(free=True, emu_frame=rel))
             if free_on is not None and (rel - free_on) % 20 == 10:
