@@ -111,6 +111,13 @@ the GPU, with GPU = CPU at 1x on every set on both backends; the window's two th
 100 % CPU no longer costs it frames (normal priority: 2-1,637 missed per 3,600, with audio dropouts; raised: 0-11, no
 dropouts); a fatal stop in the window writes a crash log and tells the player where it is.
 
+P5's exit met (26 Nov 2026): with SF3Sync main 783032ea (the story run's slips fixed there: X1SINKO's particle
+spawner, the blacksmith's message in 7 scenes, X026's deposit label in 15 HQs, X1BTL309, X1BTL328) the program builds
+(664 units), the nightly passes, and chapter 6's stretch (`story_ch6`) plays through X1SINKO to its end (scene
+119.13, battles 26-30) with no stop or hang; its only BIOS-area reads are X1BTL326's own (0x0C, 0x14, after a forced
+win). So S3 plays from a new game to the staff roll's end on the PC. Still on a branch in SF3Sync: EFFECT block 66's
+missing argument (request 20, O106; harmless on the PC).
+
 P6, early (26 Nov 2026, `Work/sf3pc/p6early_report.md`, `PC_NATIVE.md` §18; P6 proper waits for the banks' layout):
 the Definitive Standalone S1 and S2 images SF3Sync's builder makes run on the PC, built from the same SF3Sync commit
 as the program. Such an image's 1ST and modules are compiled with its switches and laid out afresh, so the program is
