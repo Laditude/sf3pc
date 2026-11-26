@@ -20,8 +20,12 @@
 //   SHIFTED >> 8 (EWT)
 //   memory  MRD / MWT at the word MADRS[MASA] + (TABLE ? 0 : MDEC_CT) + (ADREB ? ADRS_REG : 0) + NXADR, within the
 //           ring (TABLE 0) or 64K words (TABLE 1), from RBP; 16-bit words, floating point unless NOFL
-//           (sign, 4-bit exponent, 11-bit mantissa); the read's data reaches MEMS by IWT (MEMS[IWA] = the value read)
-// MDEC_CT counts down one a sample through the ring's length.
+//           (sign, 4-bit exponent, 11-bit mantissa; 0x6000 is zero, 0x0000 half scale); a read reaches IWT two
+//           steps later, a write lands a step later (the pipeline in run())
+// MDEC_CT counts down one a sample through the ring's length. In the chip: the DSP reads the input mixer's sums of
+// the sample before, and EFREG goes out in the sample it is written (Scsp::step). Checked: random programs state for
+// state against the reference (tools/scsp/dsp_ref.py fuzz: TEMP, MEMS, EFREG, MDEC_CT and all of sound RAM after a
+// frame), and through the chip's output (tools/scsp/dsp_cases.py, the game's DELAY.EXB among them).
 #include "scsp.h"
 #include "sat.h"            // the platform's accessors for Saturn memory (p0/src)
 #include <cstring>

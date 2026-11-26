@@ -153,6 +153,54 @@ int main()
         CHECK(total + 1 >= (u32)expect && total <= (u32)expect + 1, "600 fields %u samples (%.1f)", total, expect);
     }
 
+    // the effect DSP: a slot into MIXS 0 at IMXL 7 (direct send off) through a pass-through program (INPUTS times
+    // -4096 into TEMP, B = -TEMP, EFREG 0 = its top 16 bits) and back through slot 0's EFSDL 7 comes out as the direct
+    // path would (13716), one sample later than direct; and a delay line through the ring buffer (floating point)
+    {
+        Scsp c;
+        c.write16(0x400, 0x020F);
+        put_dc(0x10000, 0x4000, 64);
+        slot_setup(c, 1, 0x10000, 64, 0);
+        c.write16(0x20 + 0x16, 0x0000);                              // direct send off
+        c.write16(0x20 + 0x14, 0x0007);                              // ISEL 0, IMXL 7
+        c.write16(0x00 + 0x16, 0x00E0);                              // EFREG 0 back at EFSDL 7, centre
+        c.write16(0x402, 0x0020);                                    // the ring: 0x40000, 8K words
+        for (u32 i = 0; i < 0x4000; i += 2) wr16(RAM + 0x40000 + i, 0x6000);
+        c.write16(0x700, 0x8000);                                    // COEF 0 = -4096
+        c.write16(0x780, 0);                                         // MADRS 0: now
+        c.write16(0x782, 100);                                       // MADRS 1: 100 samples ago
+        const u16 prog[][4] = {
+            {0x0000, 0xA800, 0x0002, 0x0000},                       // ACC = MIXS 0 * COEF 0 (ZERO)
+            {0x0080, 0x0000, 0x0000, 0x0000},                       // TEMP[0] = -in
+            {0x0000, 0x0000, 0x0004, 0x0000},                       // ACC = -TEMP[0] (NEGB)
+            {0x0000, 0x0000, 0x1004, 0x0000},                       // EFREG 0 = in; ACC = -TEMP[0] again
+            {0x0000, 0x0000, 0x4000, 0x0000},                       // ring[MADRS 0 + MDEC] = in (float)
+            {0x0000, 0x0000, 0x2000, 0x0004},                       // read ring[MADRS 1 + MDEC]
+            {0x0000, 0x0000, 0x0000, 0x0000},
+            {0x0000, 0x0021, 0x0000, 0x0000},                       // MEMS 1 = it
+        };
+        for (int st = 0; st < 8; st++)
+            for (int k = 0; k < 4; k++) c.write16(0x800 + 8 * st + 2 * k, prog[st][k]);
+        c.write16(0x20, 0x0821);
+        c.write16(0x20, 0x1821);
+        s16 buf[2 * 256];
+        c.render(buf, 256);
+        CHECK(buf[2 * 40] == 13716 && buf[2 * 40 + 1] == 13716, "effect path %d %d", buf[80], buf[81]);
+        Scsp d;                                                      // the same note on the direct path
+        d.write16(0x400, 0x020F);
+        slot_setup(d, 1, 0x10000, 64, 0);
+        d.write16(0x20, 0x0821);
+        d.write16(0x20, 0x1821);
+        s16 dbuf[2 * 256];
+        d.render(dbuf, 256);
+        int late = 0;
+        for (int i = 0; i < 200; i++) late += buf[2 * (i + 1)] != dbuf[2 * i];
+        CHECK(late == 0, "the effect path is not the direct one a sample later (%d samples)", late);
+        // MEMS 1 (0xE04/0xE06) holds the input of 100 samples ago through the ring's floating point: 16256 << 8
+        s32 mems1 = (s32)(c.read16(0xE06) << 8 | (c.read16(0xE04) & 0xFF));
+        CHECK(mems1 == (16256 << 8), "delay line %X", (unsigned)mems1);
+    }
+
     // determinism
     CHECK(hash_run() == hash_run(), "two runs differ");
 

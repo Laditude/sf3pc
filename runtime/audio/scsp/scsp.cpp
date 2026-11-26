@@ -1,4 +1,4 @@
-// SF3PC: the SCSP model, stage 1 (scsp.h says what is modelled and where each constant comes from).
+// SF3PC: the SCSP model, stages 1 and 2 (scsp.h says what is modelled and where each constant comes from).
 #include "scsp.h"
 #include "sat.h"            // the platform's accessors for Saturn memory (p0/src)
 #include <cstring>

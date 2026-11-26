@@ -1,18 +1,17 @@
-// SF3PC: a model of the Saturn's sound chip (the SCSP), stage 1 (docs/ARCHITECTURE.md "Audio").
+// SF3PC: a model of the Saturn's sound chip (the SCSP), stages 1 and 2 (docs/ARCHITECTURE.md "Audio").
 //
 // What it models: the 32 slots (16- and 8-bit PCM from sound RAM, loop off / normal / reverse / alternating, pitch
 // from OCT and FNS with linear interpolation, the envelope generator with its four phases, key rate scaling, EGHOLD
 // and LPSLNK, the per-slot LFO on amplitude and pitch, FM through the sound stack, TL, SDIR, the direct send's level
-// and pan, the effect send into the DSP's mix stack), the timers A, B and C, both CPUs' interrupt registers and the
-// sound CPU's interrupt level, the chip's DMA, the slot monitor, the MIDI ports as a chip with nothing connected, and
-// the final mix (master volume, the effect returns). The effect DSP is stage 2: its registers are kept, its inputs
-// (MIXS, EXTS) are collected each sample and its outputs (EFREG) mixed back through the slots' EFSDL/EFPAN, through
-// the ScspDsp interface below; stage 1's DSP outputs silence.
+// and pan, the effect send into the DSP's input mixer), the effect DSP (stage 2, EffectDsp below and scsp_dsp.cpp:
+// the 128-step program, TEMP, MEMS, the ring buffer in sound RAM, EFREG back through slots 0-15's EFSDL/EFPAN, EXTS
+// through slots 16-17's), the timers A, B and C, both CPUs' interrupt registers and the sound CPU's interrupt level,
+// the chip's DMA, the slot monitor, the MIDI ports as a chip with nothing connected, and the final mix (master volume).
 //
 // Sources: Sega's SCSP user's manual (ST-077) for the register layout and behaviour, read as a lead only; every
 // constant the manual leaves open (envelope timing, the level and pan arithmetic, interpolation, LFO steps, the output
 // stage) was measured against the reference emulator with our own test program and waveforms (tools/scsp, report in
-// Work/sf3pc/scsp_report.md). Names are ours.
+// Work/sf3pc/scsp_report.md, scsp2_report.md). Names are ours.
 //
 // Memory: sound RAM is the platform's (Saturn byte order, 0x25A00000) and is read and written only through the
 // platform's accessors (p0/src/sat.h: rd8/rd16/wr16 on Saturn addresses), never through a host pointer.
@@ -90,6 +89,10 @@ public:
     explicit Scsp(const Config &c = Config());
     void reset();                                  // power-on: registers 0, slots off, timers stopped
     EffectDsp &dsp() { return dsp_; }              // the effect DSP's state (tools)
+    // the external inputs (EXTS: CD audio on the Saturn), as the platform's CD side delivers them for the next sample;
+    // they reach the mix through slots 16 and 17's EFSDL/EFPAN and the DSP through IRA 48-49 (not measured: the
+    // reference's CD input could not be driven in the tests)
+    void set_exts(s16 l, s16 r) { dsp_.exts[0] = l; dsp_.exts[1] = r; }
 
     // the registers, at offsets 0x000-0xFFF from the chip's base (the sound CPU's 0x100000, the SH-2's 0x25B00000);
     // values in the CPU's order. A long access is two word accesses, high first.
