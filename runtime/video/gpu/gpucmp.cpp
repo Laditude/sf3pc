@@ -1,11 +1,13 @@
 // vdpgpu: the GPU renderer against the CPU reference on VDP snapshots (tools/vdpsnap.py), the GPU path's gate:
 // GPU = CPU at 1x, dot for dot. Also timings per frame and pictures at higher internal resolutions.
 //
-//   vdpgpu SNAP.vdps... | --dir DIR  [--pick-vram] [--pick-fb] [--driver direct3d12|vulkan] [--debug]
+//   vdpgpu SNAP.vdps... | --dir DIR  [--pick-vram] [--pick-fb] [--pick-vram-split] [--pick-vram-cmd] [--vram K]
+//          [--max-cmds N] [--driver direct3d12|vulkan] [--debug] [--fuzz N [--seed S] [--fuzz-cmds K]]
 //          [--out DIR] [--scales 2,4,8] [--time N] [--csv FILE] [--verbose] [--filter] [--mesh]
 //
-// Per snapshot, the inputs are prepared as vdpreplay prepares them (--pick-vram, --pick-fb: the VDP1 VRAM and displayed
-// buffer the emulator's frame was made from, chosen with the CPU reference), then both renderers run on them:
+// Per snapshot, the inputs are prepared as vdpreplay prepares them (its test oracles --pick-vram, --pick-fb,
+// --pick-vram-split, --pick-vram-cmd: the VDP1 VRAM copies and displayed buffer the emulator's frame was made from, chosen
+// with the CPU reference), then both renderers run on the same inputs:
 //   fb    the GPU's VDP1 framebuffer against the CPU's (all 512 x 256 dots)
 //   vdp2  the GPU's VDP2 composing the CPU's framebuffer against the CPU's composition (VDP2 alone)
 //   full  the GPU frame (its own VDP1 + VDP2) against the CPU frame
@@ -20,6 +22,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -36,12 +40,27 @@ static long count_rgb_diff(const std::vector<u8> &a, const std::vector<u8> &b)
     return d;
 }
 
-// vdpreplay's input preparation (runtime/video/ref/replay.cpp)
-static void prepare(VdpSnapshot &s, bool pick_vram, bool pick_fb)
+// vdpreplay's input preparation and test oracles (runtime/video/ref/replay.cpp, same order and choices): they decide
+// which of the emulator's buffers and which VDP1 VRAM copies (whole, split in list order, per command) the CPU
+// reference draws from; the GPU then draws from exactly the same inputs. They measure the emulator's timing only.
+struct Oracle {
+    std::vector<u8> snap_vram;                  // the snapshot's own VDP1 VRAM (before --pick-vram)
+    std::map<u32, const u8 *> cmd_vram;         // per command address: the copy its words and data come from
+    std::map<u32, bool> cmd_vram_data;          // ... only its data
+    int max_cmds = 1 << 30;
+    int lag = 0, split = -100000, picks = 0;
+};
+
+struct PrepOpts {
+    bool pick_vram = false, pick_fb = false, split = false, cmd = false;
+    int force_vram = 2, max_cmds = 1 << 30;
+};
+
+static void prepare(VdpSnapshot &s, const PrepOpts &po, Oracle &orc)
 {
     int w, h;
     Vdp2Ref::frame_size(s, w, h);
-    if (pick_fb && !s.vdp1_fb.empty() && s.ref_w > 0) {
+    if (po.pick_fb && !s.vdp1_fb.empty() && s.ref_w > 0) {
         long best = -1;
         int pick = -1;
         for (int k = 0; k < 2; k++) {
@@ -63,17 +82,20 @@ static void prepare(VdpSnapshot &s, bool pick_vram, bool pick_fb)
         }
         s.display_override = pick;
     }
-    if (pick_vram && s.display_fb()) {
+    Vdp1Ref v1;
+    v1.max_cmds = orc.max_cmds = po.max_cmds;
+    std::vector<u16> fb(512 * 256);
+    int lag = 0;
+    orc.snap_vram = s.vdp1_vram;
+    const std::vector<u8> &snap_vram = orc.snap_vram;
+    if (po.pick_vram && s.display_fb()) {
         long best = -1;
-        int lag = 0;
         std::vector<u8> base = s.vdp1_vram;
         const u8 *dfb = s.display_fb();
-        std::vector<u16> fb(512 * 256);
         for (int k = -1; k <= 1; k++) {
             const std::vector<u8> &cand = k == 0 ? base : s.vdp1_vram_alt[k < 0 ? 0 : 1];
             if (cand.size() != 0x80000) continue;
             s.vdp1_vram = cand;
-            Vdp1Ref v1;
             v1.draw_frame(s, fb.data());
             long d = 0;
             for (int y = 0; y < std::min(h, 256); y++)
@@ -81,6 +103,141 @@ static void prepare(VdpSnapshot &s, bool pick_vram, bool pick_fb)
             if (best < 0 || d < best) { best = d; lag = k; }
         }
         s.vdp1_vram = lag == 0 ? base : s.vdp1_vram_alt[lag < 0 ? 0 : 1];
+    }
+    if (po.force_vram >= -1 && po.force_vram <= 1) {
+        if (po.force_vram && s.vdp1_vram_alt[po.force_vram < 0 ? 0 : 1].size() == 0x80000)
+            s.vdp1_vram = s.vdp1_vram_alt[po.force_vram < 0 ? 0 : 1];
+        lag = po.force_vram;
+    }
+    orc.lag = lag;
+    struct OracleTry { long d; std::map<u32, const u8 *> cv; std::map<u32, bool> cvd; int split, picks; };
+    std::vector<OracleTry> tries;
+    int attempts = (po.split && po.cmd) ? 2 : 1;
+    int vram_split = -100000, vram_cmd_picks = 0;
+    for (int attempt = 0; attempt < attempts; attempt++) {
+        bool use_split = po.split && attempt == 0, use_cmd = po.cmd;
+        v1.cmd_vram.clear(); v1.cmd_vram_data.clear(); vram_split = -100000; vram_cmd_picks = 0;
+        if (use_split && s.display_fb()) {
+            const u8 *dfb = s.display_fb();
+            auto diff_now = [&]() {
+                v1.draw_frame(s, fb.data());
+                long d = 0;
+                for (int y = 0; y < std::min(h, 256); y++)
+                    for (int x = 0; x < std::min(w, 512); x++) d += fb[y * 512 + x] != be16(dfb + 2 * (y * 512 + x));
+                return d;
+            };
+            long best = diff_now();
+            std::vector<u32> addrs = v1.cmd_addr;
+            int nc = (int)addrs.size();
+            std::vector<const u8 *> cands;
+            for (int k = -1; k <= 1; k++) {
+                if (k == lag) continue;
+                const std::vector<u8> &c = k == 0 ? snap_vram : s.vdp1_vram_alt[k < 0 ? 0 : 1];
+                if (c.size() == 0x80000) cands.push_back(c.data());
+            }
+            auto apply = [&](const u8 *cv, int S, bool tail) {
+                v1.cmd_vram.clear(); v1.cmd_vram_data.clear();
+                if (cv) for (int i = 0; i < nc; i++) if ((i >= S) == tail) v1.cmd_vram[addrs[i]] = cv;
+            };
+            const u8 *bcv = nullptr; int bS = 0; bool btail = true;
+            for (const u8 *cv : cands)
+                for (int tail = 0; tail < 2; tail++) {
+                    long lb = -1; int lS = 0;
+                    for (int S = 0; S <= nc; S += 8) { apply(cv, S, tail); long d = diff_now(); if (lb < 0 || d < lb) { lb = d; lS = S; } }
+                    for (int S = std::max(0, lS - 7); S <= std::min(nc, lS + 7); S++) {
+                        apply(cv, S, tail); long d = diff_now(); if (d < lb) { lb = d; lS = S; }
+                    }
+                    if (lb < best) { best = lb; bcv = cv; bS = lS; btail = tail; }
+                }
+            apply(bcv, bS, btail);
+            vram_split = bcv ? (btail ? bS : -bS - 1) : -100000;
+        }
+        if (use_cmd && s.display_fb()) {
+            const u8 *dfb = s.display_fb();
+            auto frame_diff = [&](long *per_cmd_bad, std::vector<int> *own) {
+                v1.owner = own;
+                v1.draw_frame(s, fb.data());
+                long d = 0;
+                for (int y = 0; y < std::min(h, 256); y++)
+                    for (int x = 0; x < std::min(w, 512); x++) {
+                        bool bad = fb[y * 512 + x] != be16(dfb + 2 * (y * 512 + x));
+                        d += bad;
+                        if (bad && own && per_cmd_bad && (*own)[y * 512 + x] >= 0) per_cmd_bad[(*own)[y * 512 + x]]++;
+                    }
+                v1.owner = nullptr;
+                return d;
+            };
+            std::vector<const u8 *> cands;
+            for (int k = -1; k <= 1; k++) {
+                if (k == lag) continue;
+                const std::vector<u8> &c = k == 0 ? snap_vram : s.vdp1_vram_alt[k < 0 ? 0 : 1];
+                if (c.size() == 0x80000) cands.push_back(c.data());
+            }
+            std::vector<int> own;
+            std::set<u32> picked_cmds;
+            for (int pass = 0; pass < 4; pass++) {
+                std::vector<long> bad(v1.cmd_addr.size() + 20000, 0);
+                long best = frame_diff(bad.data(), &own);
+                std::vector<std::pair<long, u32>> todo;
+                for (size_t i = 0; i < v1.cmd_addr.size(); i++)
+                    if (bad[i]) todo.push_back({bad[i], v1.cmd_addr[i]});
+                std::sort(todo.rbegin(), todo.rend());
+                bool changed = false;
+                for (auto &t : todo) {
+                    bool done = false;
+                    auto had = v1.cmd_vram.find(t.second);
+                    const u8 *prev = had == v1.cmd_vram.end() ? nullptr : had->second;
+                    bool prev_data = v1.cmd_vram_data.count(t.second) != 0;
+                    std::vector<const u8 *> opts = cands;
+                    opts.push_back(s.vdp1_vram.data());
+                    for (int data_only = 0; data_only < 2 && !done; data_only++)
+                        for (const u8 *cv : opts) {
+                            if (cv == prev && data_only == (int)prev_data) continue;
+                            v1.cmd_vram[t.second] = cv;
+                            v1.cmd_vram_data.erase(t.second);
+                            if (data_only) v1.cmd_vram_data[t.second] = true;
+                            long d = frame_diff(nullptr, nullptr);
+                            if (d < best) { best = d; done = changed = true; picked_cmds.insert(t.second); break; }
+                            if (prev) v1.cmd_vram[t.second] = prev; else v1.cmd_vram.erase(t.second);
+                            v1.cmd_vram_data.erase(t.second);
+                            if (prev_data) v1.cmd_vram_data[t.second] = true;
+                        }
+                }
+                if (!changed) break;
+            }
+            vram_cmd_picks = (int)picked_cmds.size();
+        }
+        if (attempts > 1 && s.display_fb()) {
+            const u8 *dfb = s.display_fb();
+            v1.draw_frame(s, fb.data());
+            long d = 0;
+            for (int y = 0; y < std::min(h, 256); y++)
+                for (int x = 0; x < std::min(w, 512); x++) d += fb[y * 512 + x] != be16(dfb + 2 * (y * 512 + x));
+            tries.push_back({d, v1.cmd_vram, v1.cmd_vram_data, vram_split, vram_cmd_picks});
+        }
+    }
+    if (tries.size() == 2) {
+        const OracleTry &t = tries[1].d < tries[0].d ? tries[1] : tries[0];
+        v1.cmd_vram = t.cv; v1.cmd_vram_data = t.cvd; vram_split = t.split; vram_cmd_picks = t.picks;
+    }
+    orc.cmd_vram = v1.cmd_vram;
+    orc.cmd_vram_data = v1.cmd_vram_data;
+    orc.split = vram_split;
+    orc.picks = vram_cmd_picks;
+}
+
+// the oracle's choices as the GPU renderer's inputs: the copies other than the VRAM drawn from, per command its copy
+static void oracle_gpu(const VdpSnapshot &s, const Oracle &orc, RenderOptions &o)
+{
+    o.vram_copies.clear();
+    o.cmd_copy.clear();
+    o.max_cmds = orc.max_cmds;
+    for (auto &e : orc.cmd_vram) {
+        if (e.second == s.vdp1_vram.data()) continue;       // the copy drawn from anyway
+        int idx = -1;
+        for (size_t i = 0; i < o.vram_copies.size(); i++) if (o.vram_copies[i] == e.second) idx = (int)i;
+        if (idx < 0) { o.vram_copies.push_back(e.second); idx = (int)o.vram_copies.size() - 1; }
+        o.cmd_copy[e.first] = {idx + 1, orc.cmd_vram_data.count(e.first) != 0};
     }
 }
 
@@ -187,7 +344,8 @@ int main(int argc, char **argv)
 {
     std::vector<std::string> snaps;
     std::string out, csv, driver;
-    bool pick_vram = false, pick_fb = false, debug = false, verbose = false, filter = false, mesh = false;
+    PrepOpts po;
+    bool debug = false, verbose = false, filter = false, mesh = false;
     std::vector<int> scales;
     int time_n = 0, fuzz = 0, fuzz_cmds = 200;
     uint32_t seed = 1;
@@ -196,8 +354,12 @@ int main(int argc, char **argv)
         if (a == "--out" && i + 1 < argc) out = argv[++i];
         else if (a == "--csv" && i + 1 < argc) csv = argv[++i];
         else if (a == "--driver" && i + 1 < argc) driver = argv[++i];
-        else if (a == "--pick-vram") pick_vram = true;
-        else if (a == "--pick-fb") pick_fb = true;
+        else if (a == "--pick-vram") po.pick_vram = true;
+        else if (a == "--pick-fb") po.pick_fb = true;
+        else if (a == "--pick-vram-split") po.split = true;
+        else if (a == "--pick-vram-cmd") po.cmd = true;
+        else if (a == "--vram" && i + 1 < argc) po.force_vram = atoi(argv[++i]);
+        else if (a == "--max-cmds" && i + 1 < argc) po.max_cmds = atoi(argv[++i]);
         else if (a == "--debug") debug = true;
         else if (a == "--verbose") verbose = true;
         else if (a == "--filter") filter = true;
@@ -229,7 +391,7 @@ int main(int argc, char **argv)
     if (!out.empty()) std::filesystem::create_directories(out);
     FILE *cf = csv.empty() ? nullptr : fopen(csv.c_str(), "w");
     const char *hdr = "name,w,h,fb_diff,fb_area,vdp2_diff,full_diff,area,commands,records,ec_lines,cpu_ms_1x,total_ms_1x,"
-                      "cpu_ms_4x,total_ms_4x,cpu_ms_8x,total_ms_8x";
+                      "cpu_ms_4x,total_ms_4x,cpu_ms_8x,total_ms_8x,vram_lag,vram_split,vram_cmd,vram_copies";
     printf("%s\n", hdr);
     if (cf) fprintf(cf, "%s\n", hdr);
     int pass = 0, n = 0;
@@ -245,10 +407,13 @@ int main(int argc, char **argv)
         if (job.second >= 0) {
             name = "fuzz_" + std::to_string(seed + (uint32_t)job.second);
             fuzz_vram(s, seed + (uint32_t)job.second, fuzz_cmds);
-        } else prepare(s, pick_vram, pick_fb);
+        }
+        Oracle orc;
+        if (job.second < 0) prepare(s, po, orc);
         // CPU reference
         std::vector<u16> cfb(512 * 256);
         Vdp1Ref r1;
+        r1.cmd_vram = orc.cmd_vram; r1.cmd_vram_data = orc.cmd_vram_data; r1.max_cmds = orc.max_cmds;
         std::vector<int> owner;
         if (verbose) r1.owner = &owner;
         r1.draw_frame(s, cfb.data());
@@ -258,6 +423,7 @@ int main(int argc, char **argv)
         int w = r2.width, h = r2.height;
         // GPU at 1x
         RenderOptions o;
+        oracle_gpu(s, orc, o);
         o.texture_filter = filter;
         o.mesh_transparency = mesh;
         FrameInfo fi;
@@ -357,9 +523,9 @@ int main(int argc, char **argv)
             }
         }
         char line[512];
-        snprintf(line, sizeof line, "%s,%d,%d,%ld,%d,%ld,%ld,%d,%d,%d,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f", name.c_str(), w, h, fb_diff,
+        snprintf(line, sizeof line, "%s,%d,%d,%ld,%d,%ld,%ld,%d,%d,%d,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%d,%d", name.c_str(), w, h, fb_diff,
                  512 * 256, vdp2_diff, full_diff, w * h, fi.commands, fi.records, fi.ec_lines, tm[0][0], tm[0][1], tm[1][0],
-                 tm[1][1], tm[2][0], tm[2][1]);
+                 tm[1][1], tm[2][0], tm[2][1], orc.lag, orc.split, orc.picks, (int)o.vram_copies.size());
         printf("%s\n", line);
         fflush(stdout);
         if (cf) fprintf(cf, "%s\n", line);

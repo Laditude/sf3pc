@@ -1,0 +1,98 @@
+# GPU renderer
+
+The Saturn's video hardware on the GPU through SDL3's GPU API (D3D12 or Vulkan; Metal later): a `VdpSnapshot`
+(`../ref/vdp_snapshot.h`) in, a composed frame out, at 1x equal dot for dot to the CPU reference (`../ref/`), and at
+2x-8x internal resolution with the output scaling, filters and CRT look of the v1 enhancements.
+
+| File | |
+|---|---|
+| `gpu_renderer.*` | device, pipelines, buffers, one frame's uploads and compute passes, readbacks, the output pass |
+| `vdp1_setup.*` | CPU: the command list walked (jumps, clipping, local coordinates) into one record per drawing command at the internal resolution; tile binning; the lines that need the end-code pass |
+| `vdp2_setup.*` | CPU: registers decoded into frame constants; per-line parameters (scroll and line scroll, line windows, back screen, line colour, rotation per line) |
+| `gpu_shared.h` | the record and parameter layouts, shared by C++ and HLSL |
+| `shaders/vdp1_rules.hlsli` | **every VDP1 drawing rule taken from the reference**, in one place |
+| `shaders/vdp1_common.hlsli`, `vdp1_ec.hlsl`, `vdp1_raster.hlsl` | VDP1 compute passes |
+| `shaders/vdp2_compose.hlsl` | VDP2 composition per output dot |
+| `shaders/present.hlsl` | output pass: scaling viewport, filters, CRT, mesh blend |
+| `gpucmp.cpp` | `vdpgpu`: GPU against CPU on snapshots (the gate), synthetic lists, timings, pictures |
+| `viewer.cpp` | `vdpview`: an SDL3 window over snapshots with the options switched live; screenshots |
+| `build.py` | DXC (HLSL to DXIL and SPIR-V, embedded) and clang++ |
+
+## Build and run
+
+    python -I runtime/video/gpu/build.py                 # Work/sf3pc/gpu/bin: vdpgpu.exe, vdpview.exe, SDL3.dll
+    vdpgpu --dir Work/sf3pc/vdp_ref/batch/snaps --pick-vram --pick-fb --pick-vram-split --pick-vram-cmd [--driver vulkan]
+    vdpgpu SNAP.vdps --fuzz 200                          # synthetic VDP1 lists (labelled fuzz_N)
+    vdpgpu SNAP.vdps --time 20 --scales 2,4,8 --out DIR  # timings at 1x/4x/8x, pictures
+    vdpview SNAP.vdps...                                 # keys: 1-8, S, F, C, [ ], M, T, Left/Right, P
+
+Toolchain: llvm-mingw clang, SDL3 3.4.20, DXC 1.9.2609 (`Toolchain/dxc-1.9.2609`); the shaders are compiled at build
+time and embedded, so the programs need only `SDL3.dll`. Snapshots, pictures and screenshots hold the game's
+graphics and stay under `Work/sf3pc`.
+
+## One frame
+
+1. CPU (about 0.1-0.6 ms): `vdp2_setup` and `vdp1_setup`; one upload of VDP1 VRAM, VDP2 VRAM and colour RAM (Saturn
+   byte order, read in the shaders through byte-swapping loads), the command records, tile lists, frame constants and
+   line parameters.
+2. VDP1 end codes (compute, only when a texture holds end codes): one thread per scan line finds the first dot not
+   drawn (the second distinct end-code texel), by texel columns on lines that enlarge, dot by dot on lines that shrink.
+3. VDP1 rasteriser (compute): one workgroup of 256 threads per 16 x 16 framebuffer tile.
+4. VDP2 composition (compute): one thread per output dot into an RGBA8 texture.
+5. Output pass (graphics): the texture into the target's viewport with the filter and CRT settings.
+
+### VDP1: why tiles
+
+VDP1 draws commands in list order, and half transparency, shadow and MSB-on read the dot below, so every dot must see
+its writes in order. The rasteriser keeps the order per tile: each tile starts from the erase value and runs its
+command list (binned by the CPU on the convex hull of each quad, in list order) through shared memory, so no command's
+dots cross workgroups. Inside a command, one scan line never writes a dot twice (one step along the major axis per
+dot; a gap-filling dot never lands on another dot of its line), so only different lines meet; the later line wins.
+Per command and tile:
+
+1. the command's lines are tested in chunks (one chunk per thread; the edge points move monotonically, so a chunk's box
+   is the box of its first and last lines' ends), giving the range of lines that reach the tile;
+2. one thread per line sets it up (edge points, texel row, Gouraud ends, the span of its dots inside the tile, the
+   end-code limit) into shared memory;
+3. one thread per dot (at most 18 per line) computes the position from the closed form of the Bresenham walk, the texel
+   and the Gouraud value, and combines it with shared-memory atomics: replace-like modes take an atomic maximum of
+   `(line + 1) << 16 | colour`, MSB-on a flag, shadow a count; half transparency takes colour and count, and a tile
+   where two lines of the command meet on a dot redoes the command line by line;
+4. each thread resolves its dots.
+
+Dots run in parallel rather than one line per thread because each dot waits on a VRAM read (the per-line version was
+1.6x slower at 8x). Binning plus a global ordered resolve was the alternative; it needs a sort or per-dot lists of
+writes, where the tiles need nothing beyond shared memory. 32 x 32 tiles were measured slower (8.6 against 7.9 ms at
+8x).
+
+### VDP2
+
+Ported from the reference's `compose()`: the per-line work runs on the CPU, the shader works per dot (cells and
+bitmaps, rotation with coefficient tables and parameter switching, sprite types, priorities, colour calculation,
+extended and line colour, shadow, colour offset, windows incl. the sprite window). The rotation screen's 16.16
+products need more than 32 bits; the shader carries them as two words (no 64-bit shader types are required by SDL's
+D3D12 or Vulkan devices).
+
+## Above 1x
+
+- VDP1 draws into an S-times larger framebuffer with the same walking rules. Axis-aligned rectangles (sprites,
+  windows, bars, one-dot lines) cover the scaled blocks of all the dots they covered, so tiles meet and texels stay
+  whole; other quads (3D geometry) keep their vertices at their dots' block centres, so meshes keep their shared edges
+  and slivers stay as thin as their geometry. Texel columns and rows step by dot centres; Gouraud and high-speed shrink
+  follow the same rules at the larger size; line commands are drawn S dots thick; mesh keeps the 1x dot pattern.
+- VDP2 samples each output dot at its centre inside the 1x dot (the hardware samples at the 1x dot's left edge), so
+  the scroll screens and the rotation plane gain detail and stay aligned with the VDP1 layer; windows, line parameters
+  and the back screen stay per 1x dot and line.
+- Options: bilinear texture filtering (VDP1's RGB textures; the scroll screens' colours at equal priority); mesh drawn
+  as transparency (the frame composed twice, mesh on the even and on the odd 1x dots, averaged in the output pass);
+  output scaling integer/fit (4:3)/stretch; filters sharp pixels, sharp bilinear (whole texels, one output dot of blend
+  at their edges), smooth; a CRT look (scanlines by the 1x line, an aperture mask, gamma) with a strength.
+
+## Exactness
+
+`vdpgpu` runs both renderers on the same inputs (the replay's test oracles choose them, as `vdpreplay` does) and
+compares the VDP1 framebuffer (all 512 x 256 dots), VDP2 alone (the GPU composing the CPU's framebuffer) and the full
+frame. `vdp1_rules.hlsli` follows `../ref/README.md`, "VDP1 rules as measured"; when the reference changes, the gate
+shows it. Debugging hooks (environment variables): `VDPGPU_DEBUG` 1/2 put the last writer's record or line + 1 in a
+dot's upper 16 bits, 3/4 replace colours by Gouraud or texel coordinates; `VDPGPU_PROBE=x,y;...` prints dots;
+`VDPGPU_SKIP` 1/2/4 skip VDP1, VDP2 or the end-code pass (timing); `VDPGPU_DUMP_EC=prefix` writes the end-code table.

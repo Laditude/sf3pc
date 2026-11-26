@@ -136,6 +136,7 @@ bool GpuRenderer::render(SDL_GPUCommandBuffer *cmd, const VdpSnapshot &s, const 
     else {
         Vdp1SetupOptions so;
         so.scale = S; so.disp_w = v2.width; so.disp_h = v2.height; so.filter = o.texture_filter;
+        so.vram_copies = o.vram_copies; so.cmd_copy = o.cmd_copy; so.max_cmds = o.max_cmds;
         vdp1_setup(s, so, v1);
     }
     double cpu_ms = (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
@@ -151,8 +152,18 @@ bool GpuRenderer::render(SDL_GPUCommandBuffer *cmd, const VdpSnapshot &s, const 
         fbo.resize((size_t)fb_w * fb_h);
         for (size_t i = 0; i < fbo.size(); i++) fbo[i] = o.fb_override[i];
     }
+    // VDP1 VRAM, followed by the test oracle's extra copies when there are any
+    std::vector<uint8_t> v1all;
+    const void *v1data = s.vdp1_vram.data();
+    uint32_t v1size = 0x80000;
+    if (!o.fb_override && !o.vram_copies.empty()) {
+        v1all.assign(s.vdp1_vram.begin(), s.vdp1_vram.end());
+        for (const uint8_t *cp : o.vram_copies) v1all.insert(v1all.end(), cp, cp + 0x80000);
+        v1data = v1all.data();
+        v1size = (uint32_t)v1all.size();
+    }
     Up ups[] = {
-        {B_VRAM1, s.vdp1_vram.data(), 0x80000},
+        {B_VRAM1, v1data, v1size},
         {B_VRAM2, s.vdp2_vram.data(), 0x80000},
         {B_CRAM, s.cram.data(), 0x1000},
         {B_CMDS, v1.cmds.data(), (uint32_t)(v1.cmds.size() * 4)},

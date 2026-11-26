@@ -1,5 +1,5 @@
 // VDP1 on the GPU: resources shared by the end-code pass and the rasteriser, command records, texel fetches in the
-// Saturn's byte order, scan-line setup and the closed form of a scan line's dot positions.
+// Saturn's byte order, scan-line setup and the closed form of a scan line's dot positions (rules: vdp1_rules.hlsli).
 #ifndef VDP1_COMMON_HLSLI
 #define VDP1_COMMON_HLSLI
 #include "../gpu_shared.h"
@@ -28,14 +28,15 @@ cbuffer Vdp1Params : register(b0, space2)
     uint p_pad3;
 };
 
-uint rd8(uint a)
+// reads from the VRAM copy at byte offset base (0: the snapshot's; others only for the replay's test oracle)
+uint rd8(uint base, uint a)
 {
-    a &= 0x7FFFF;
+    a = base + (a & 0x7FFFF);
     return (vram1.Load(a & ~3u) >> ((a & 3u) * 8)) & 0xFF;
 }
-uint rd16(uint a)
+uint rd16(uint base, uint a)
 {
-    a &= 0x7FFFE;
+    a = base + (a & 0x7FFFE);
     uint w = vram1.Load(a & ~3u);
     if ((a & 2u) != 0) w >>= 16;
     return ((w & 0xFF) << 8) | ((w >> 8) & 0xFF);
@@ -50,6 +51,7 @@ struct Cmd {
     int sysx1, sysy1, ux0, uy0, ux1, uy1;
     uint ecoff, flags;
     int nlines, thick;
+    uint vbase;
 };
 
 Cmd make_cmd(uint w[CMD_WORDS])
@@ -63,7 +65,7 @@ Cmd make_cmd(uint w[CMD_WORDS])
     c.g0 = w[C_G0]; c.g1 = w[C_G1]; c.g2 = w[C_G2]; c.g3 = w[C_G3];
     c.sysx1 = (int)w[C_SYSX1]; c.sysy1 = (int)w[C_SYSY1];
     c.ux0 = (int)w[C_UX0]; c.uy0 = (int)w[C_UY0]; c.ux1 = (int)w[C_UX1]; c.uy1 = (int)w[C_UY1];
-    c.ecoff = w[C_ECOFF]; c.flags = w[C_FLAGS]; c.nlines = (int)w[C_NLINES]; c.thick = (int)w[C_THICK];
+    c.ecoff = w[C_ECOFF]; c.flags = w[C_FLAGS]; c.nlines = (int)w[C_NLINES]; c.thick = (int)w[C_THICK]; c.vbase = w[C_VBASE];
     return c;
 }
 
@@ -74,7 +76,7 @@ Cmd load_cmd(uint index)
     return make_cmd(w);
 }
 
-// The texel at raw texture column u, row v (no flips): false when not drawn; end set on an end code
+// The texel at stored texture column u, row v: false when not drawn; end set on an end code
 bool texel_raw(Cmd c, int u, int v, out uint col, out bool end)
 {
     uint mode = (c.pmod >> 3) & 7;
@@ -83,15 +85,15 @@ bool texel_raw(Cmd c, int u, int v, out uint col, out bool end)
     col = 0;
     uint idx = (uint)(v * c.texw + u);
     if (mode <= 1) {
-        uint b = rd8(c.texbase + idx / 2);
+        uint b = rd8(c.vbase, c.texbase + idx / 2);
         uint nb = (u & 1) != 0 ? (b & 15) : (b >> 4);
         if (nb == 15 && !ecd) { end = true; return false; }
         if (nb == 0 && !spd) return false;
-        col = mode == 0 ? ((c.colr & 0xFFF0) | nb) : rd16(c.colr * 8 + nb * 2);
+        col = mode == 0 ? ((c.colr & 0xFFF0) | nb) : rd16(c.vbase, c.colr * 8 + nb * 2);
         return true;
     }
     if (mode <= 4) {
-        uint b = rd8(c.texbase + idx);
+        uint b = rd8(c.vbase, c.texbase + idx);
         if (b == 0xFF && !ecd) { end = true; return false; }
         if (b == 0 && !spd) return false;
         uint m = mode == 2 ? 0x3Fu : mode == 3 ? 0x7Fu : 0xFFu;
@@ -99,7 +101,7 @@ bool texel_raw(Cmd c, int u, int v, out uint col, out bool end)
         return true;
     }
     if (mode == 5) {
-        uint p = rd16(c.texbase + idx * 2);
+        uint p = rd16(c.vbase, c.texbase + idx * 2);
         if (p == 0x7FFF && !ecd) { end = true; return false; }
         if ((p & 0x8000) == 0 && !spd) return false;
         col = p;
@@ -108,15 +110,7 @@ bool texel_raw(Cmd c, int u, int v, out uint col, out bool end)
     return false;
 }
 
-// texel at (u, v) in the line's own terms: the command's flip bits applied first
-bool texel(Cmd c, int u, int v, out uint col, out bool end)
-{
-    if ((c.ctrl & 0x10) != 0) u = c.texw - 1 - u;
-    if ((c.ctrl & 0x20) != 0) v = c.texh - 1 - v;
-    return texel_raw(c, u, v, col, end);
-}
-
-// Bilinear filter of an RGB texture (mode 5) at raw texture position (s, t) in texels (centres at integers): the
+// Bilinear filter of an RGB texture (mode 5) at stored texture position (s, t) in texels (centres at integers): the
 // opaque taps weighted, the result opaque
 uint texel_filtered(Cmd c, float s, float t, uint nearest)
 {
@@ -127,7 +121,7 @@ uint texel_filtered(Cmd c, float s, float t, uint nearest)
     [unroll] for (int k = 0; k < 4; k++) {
         int u = clamp((int)s0 + (k & 1), 0, c.texw - 1), v = clamp((int)t0 + (k >> 1), 0, c.texh - 1);
         float w = ((k & 1) != 0 ? fs : 1 - fs) * ((k >> 1) != 0 ? ft : 1 - ft);
-        uint p = rd16(c.texbase + (uint)(v * c.texw + u) * 2);
+        uint p = rd16(c.vbase, c.texbase + (uint)(v * c.texw + u) * 2);
         bool opaque = (p & 0x8000) != 0 || ((c.pmod & 0x40) != 0 && p != 0x7FFF);
         if (opaque && w > 0) {
             acc += w * float3(p & 31, (p >> 5) & 31, (p >> 10) & 31);
@@ -142,11 +136,19 @@ uint texel_filtered(Cmd c, float s, float t, uint nearest)
 // One scan line of a command
 struct Line {
     int x0, y0, x1, y1;
-    int v;              // texel row (line's own terms; texel() applies the flip)
-    float tc;           // raw texture row, continuous (filtering)
+    int v;              // stored texel row (flip applied)
+    float tc;           // stored texel row, continuous (filtering)
     uint g0, g1;        // Gouraud at the ends
     bool skip;          // wholly outside the system clip
 };
+
+// the point of line i on a quad edge (the left edge A -> D or the right edge B -> C), with the Gouraud value there
+void quad_edge(int x0, int y0, int x1, int y1, uint ga, uint gb, int i, int n, out int ox, out int oy, out uint g)
+{
+    int k, L;
+    edge_point(x0, y0, x1, y1, i, n, ox, oy, k, L);
+    g = gramp(ga, gb, k, L);
+}
 
 Line line_setup(Cmd c, int i)
 {
@@ -155,19 +157,17 @@ Line line_setup(Cmd c, int i)
     bool hires = (c.flags & F_HIRES) != 0;
     if (c.kind == K_QUAD) {
         int n = c.n;
-        L.x0 = edge_at(c.xa, c.xd, i, n); L.y0 = edge_at(c.ya, c.yd, i, n);
-        L.x1 = edge_at(c.xb, c.xc, i, n); L.y1 = edge_at(c.yb, c.yc, i, n);
+        quad_edge(c.xa, c.ya, c.xd, c.yd, c.g0, c.g3, i, n, L.x0, L.y0, L.g0);
+        quad_edge(c.xb, c.yb, c.xc, c.yc, c.g1, c.g2, i, n, L.x1, L.y1, L.g1);
         if ((c.flags & F_TEXTURED) != 0) {
-            L.v = tex_row(i, n, c.texh, hires);
-            float t = (float)(2 * i + 1) * (float)c.texh / (float)(2 * n + 2) - 0.5;
-            L.tc = (c.ctrl & 0x20) != 0 ? (float)(c.texh - 1) - t : t;
+            int ii = (c.ctrl & 0x20) != 0 ? n - i : i;      // a vertically flipped texture steps from the far end
+            L.v = tex_step(ii, n, c.texh, hires);
+            L.tc = (float)(2 * ii + 1) * (float)c.texh / (float)(2 * n + 2) - 0.5f;
         }
-        L.g0 = glerp(c.g0, c.g3, i, n);
-        L.g1 = glerp(c.g1, c.g2, i, n);
     } else if (c.kind == K_NORMAL) {
         L.x0 = c.xa; L.y0 = c.ya + i; L.x1 = c.xa + c.texw - 1; L.y1 = L.y0;
-        L.v = i;
-        L.tc = (float)((c.ctrl & 0x20) != 0 ? c.texh - 1 - i : i);
+        L.v = (c.ctrl & 0x20) != 0 ? c.texh - 1 - i : i;
+        L.tc = (float)L.v;
         L.g0 = 0; L.g1 = 0;
     } else {
         // K_LINES: segment s of the line or polyline, drawn as c.thick parallel lines (S at scale S) that cover the
@@ -194,43 +194,16 @@ Line line_setup(Cmd c, int i)
     return L;
 }
 
-// floor((a * b + c) / d) and its remainder, for unsigned a, b, c, d (d > 0), without 64-bit types
-void divmod_wide(uint a, uint b, uint c, uint d, out uint q, out uint r)
-{
-    if ((a < 0x8000 && b < 0x10000) || (b < 0x8000 && a < 0x10000)) {
-        uint m = a * b + c;     // < 2^31 + c
-        q = m / d; r = m - q * d;
-        return;
-    }
-    // 32 x 32 -> 64 by 16-bit halves
-    uint al = a & 0xFFFF, ah = a >> 16, bl = b & 0xFFFF, bh = b >> 16;
-    uint ll = al * bl, lh = al * bh, hl = ah * bl, hh = ah * bh;
-    uint mid = (ll >> 16) + (lh & 0xFFFF) + (hl & 0xFFFF);
-    uint lo = (ll & 0xFFFF) | (mid << 16);
-    uint hi = hh + (lh >> 16) + (hl >> 16) + (mid >> 16);
-    uint lo2 = lo + c;
-    if (lo2 < lo) hi++;
-    lo = lo2;
-    // long division (the quotient fits 32 bits here, so hi < d)
-    uint rem = hi % d, quo = 0;
-    for (int bit = 31; bit >= 0; bit--) {
-        uint top = rem >> 31;
-        rem = (rem << 1) | ((lo >> bit) & 1);
-        quo <<= 1;
-        if (top != 0 || rem >= d) { rem -= d; quo |= 1; }
-    }
-    q = quo; r = rem;
-}
-
 // A scan line's walk in major/minor terms: dot j sits at major m0 + sm * j, minor n0 + sn * k(j) with
-// k(j) = floor((2 * amin * j + amaj) / (2 * amaj)); before the step after dot j the error term is rem(j) - 2 * amaj.
+// k(j) = floor((2 * amin * j + amaj - late) / (2 * amaj)) (late: line_late); r(j), the remainder of that division,
+// says whether the step into dot j moved the minor axis too (r(j) < 2 * amin).
 struct Walk {
-    int m0, n0, sm, sn, amaj, amin, n;
+    int m0, n0, sm, sn, amaj, amin, n, late;
     bool xmaj;
     int sx, sy;
 };
 
-Walk make_walk(Line L)
+Walk make_walk(Line L, bool quad_line)
 {
     Walk w;
     int dx = L.x1 - L.x0, dy = L.y1 - L.y0;
@@ -240,21 +213,21 @@ Walk make_walk(Line L)
     w.n = max(adx, ady);
     if (w.xmaj) { w.m0 = L.x0; w.n0 = L.y0; w.sm = w.sx; w.sn = w.sy; w.amaj = adx; w.amin = ady; }
     else { w.m0 = L.y0; w.n0 = L.x0; w.sm = w.sy; w.sn = w.sx; w.amaj = ady; w.amin = adx; }
+    w.late = line_late(quad_line, w.xmaj, w.sx, w.sy);
     return w;
 }
 
-// minor steps taken before dot j, and the error term at dot j
-void walk_at(Walk w, int j, out int k, out int err)
+// dot j's position, and whether the step into it was diagonal (a gap dot before it)
+int2 walk_dot(Walk w, int j, out bool diag)
 {
-    if (w.amaj == 0) { k = 0; err = 0; return; }
-    uint q, r;
-    divmod_wide(2u * (uint)w.amin, (uint)j, (uint)w.amaj, 2u * (uint)w.amaj, q, r);
-    k = (int)q;
-    err = (int)r - 2 * w.amaj;
-}
-
-int2 walk_pos(Walk w, int j, int k)
-{
+    diag = false;
+    int k = 0;
+    if (w.amaj > 0) {
+        uint q, r;
+        divmod_wide(2u * (uint)w.amin, (uint)j, (uint)(w.amaj - w.late), 2u * (uint)w.amaj, q, r);
+        k = (int)q;
+        diag = j > 0 && r < 2u * (uint)w.amin;
+    }
     int m = w.m0 + w.sm * j, nn = w.n0 + w.sn * k;
     return w.xmaj ? int2(m, nn) : int2(nn, m);
 }
@@ -276,48 +249,41 @@ void walk_range(Walk w, int bx0, int bx1, int by0, int by1, out int jlo, out int
         if (K0 > 0) jhi = -1;
         return;
     }
-    // k(j) >= K  <=>  j >= (2K - 1) * amaj / (2 * amin); float bounds, widened by two (positions are tested exactly)
+    // k(j) >= K  <=>  j >= ((2K - 1) * amaj + late) / (2 * amin); float bounds, widened by two (positions are exact)
     if (K0 > 0) {
-        float jf = ((2.0f * (float)K0 - 1.0f) * (float)w.amaj) / (2.0f * (float)w.amin);
+        float jf = ((2.0f * (float)K0 - 1.0f) * (float)w.amaj + (float)w.late) / (2.0f * (float)w.amin);
         jlo = max(jlo, (int)min(floor(jf) - 2.0f, 1.0e9f));
     }
-    float jf1 = ((2.0f * (float)(K1 + 1) - 1.0f) * (float)w.amaj) / (2.0f * (float)w.amin);
+    float jf1 = ((2.0f * (float)(K1 + 1) - 1.0f) * (float)w.amaj + (float)w.late) / (2.0f * (float)w.amin);
     jhi = min(jhi, (int)min(ceil(jf1) + 2.0f, 1.0e9f));
 }
 
-// The colour a dot j of line L draws: false when the texel is not drawn
+// The stored texel column dot j reads: texel columns step along the line; a horizontally flipped texture steps from
+// the line's far end; high-speed shrink on a shrinking line takes the even (EOS: odd) texels as a half-width texture
+int dot_column(Cmd c, Walk w, int j)
+{
+    if (c.kind == K_NORMAL) return (c.ctrl & 0x10) != 0 ? c.texw - 1 - j : j;
+    bool hires = (c.flags & F_HIRES) != 0;
+    int ii = (c.ctrl & 0x10) != 0 ? w.n - j : j;
+    if (hss_line(c.pmod, w.n, c.texw)) return 2 * tex_step(ii, w.n, c.texw / 2, hires) + (int)p_eos;
+    return tex_step(ii, w.n, c.texw, hires);
+}
+
+// The colour dot j of line L draws: false when its texel is not drawn
 bool dot_colour(Cmd c, Line L, Walk w, int j, out uint col, out uint g)
 {
-    g = glerp(L.g0, L.g1, j, w.n);
+    g = (c.kind == K_NORMAL) ? 0u : gramp(L.g0, L.g1, j, w.n);
     col = c.colr;
     if ((c.flags & F_TEXTURED) == 0) return true;
     bool end;
-    if (c.kind == K_NORMAL) return texel(c, j, L.v, col, end);
-    bool hires = (c.flags & F_HIRES) != 0;
-    bool flip = (c.ctrl & 0x10) != 0;
-    int ii = flip ? w.n - j : j;
-    int cu = tex_col(ii, w.n, c.texw, hires);
-    if (hss_line(c.pmod, w.n, c.texw)) cu = (2 * tex_col(ii, w.n, c.texw / 2, hires)) | (int)p_eos;
-    if (flip) cu = c.texw - 1 - cu;
-    bool ok = texel(c, cu, L.v, col, end);
-    if (ok && (c.flags & F_FILTER) != 0 && ((c.pmod >> 3) & 7) == 5) {
-        float s = (float)(2 * ii + 1) * (float)c.texw / (float)(2 * w.n + 2) - 0.5;
+    int cu = dot_column(c, w, j);
+    bool ok = texel_raw(c, cu, L.v, col, end);
+    if (ok && (c.flags & F_FILTER) != 0 && ((c.pmod >> 3) & 7) == 5 && c.kind != K_NORMAL) {
+        int ii = (c.ctrl & 0x10) != 0 ? w.n - j : j;
+        float s = (float)(2 * ii + 1) * (float)c.texw / (float)(2 * w.n + 2) - 0.5f;
         col = texel_filtered(c, s, L.tc, col);
     }
     return ok;
-}
-
-// The texel column dot j uses (for end-code counting)
-int dot_column(Cmd c, Walk w, int j)
-{
-    if (c.kind == K_NORMAL) return j;
-    bool hires = (c.flags & F_HIRES) != 0;
-    bool flip = (c.ctrl & 0x10) != 0;
-    int ii = flip ? w.n - j : j;
-    int cu = tex_col(ii, w.n, c.texw, hires);
-    if (hss_line(c.pmod, w.n, c.texw)) cu = (2 * tex_col(ii, w.n, c.texw / 2, hires)) | (int)p_eos;
-    if (flip) cu = c.texw - 1 - cu;
-    return cu;
 }
 
 // clipping and mesh for a dot at (x, y), inside the framebuffer area

@@ -14,7 +14,7 @@ bool is_end(Cmd c, int cu, int v)
 {
     uint col;
     bool end;
-    texel(c, cu, v, col, end);
+    texel_raw(c, cu, v, col, end);
     return end;
 }
 
@@ -26,7 +26,7 @@ void main(uint3 id : SV_DispatchThreadID)
     Cmd c = load_cmd(ec_line_cmd[e]);
     int i = (int)(e - c.ecoff);
     Line L = line_setup(c, i);
-    Walk w = make_walk(L);
+    Walk w = make_walk(L, c.kind != K_LINES);
     int endj = w.n + 1;
     if (!L.skip) {
         if (w.n + 1 >= c.texw) {

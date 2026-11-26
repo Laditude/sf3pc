@@ -10,6 +10,7 @@
 #include "vdp1_setup.h"
 #include "vdp2_setup.h"
 #include <SDL3/SDL.h>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -20,6 +21,10 @@ struct RenderOptions {
     bool mesh_transparency = false; // mesh drawn as 50% transparency (two compositions averaged by the output pass)
     bool texture_filter = false;    // bilinear filtering of VDP1's RGB textures
     const uint16_t *fb_override = nullptr;   // 1x only: compose over this 512 x 256 framebuffer (VDP1 skipped)
+    // the replay's test oracles only (see Vdp1SetupOptions): extra VDP1 VRAM copies, per-command copy, list cut-off
+    std::vector<const uint8_t *> vram_copies;
+    std::map<uint32_t, std::pair<int, bool>> cmd_copy;
+    int max_cmds = 1 << 30;
 };
 
 struct FrameInfo {

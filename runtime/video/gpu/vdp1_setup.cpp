@@ -18,35 +18,37 @@ struct Builder {
     const VdpSnapshot &s;
     const Vdp1SetupOptions &o;
     Vdp1Frame &f;
-    const u8 *vram;
+    const u8 *vram;                     // the list's VRAM
+    const u8 *dv;                       // the current command's data VRAM (vram, or an oracle copy)
+    u32 vbase = 0;                      // its byte offset in the GPU's VRAM buffer
     int S;
     // list state
     s32 sys_x1 = 319, sys_y1 = 239, usr_x0 = 0, usr_y0 = 0, usr_x1 = 319, usr_y1 = 239, loc_x = 0, loc_y = 0;
     std::vector<int> bb;                // per record: x0, y0, x1, y1 (clipped, inclusive)
-    std::map<std::tuple<u32, int, int, int>, bool> ec_cache;
+    std::map<std::tuple<u32, int, int, int, u32>, bool> ec_cache;
 
     Builder(const VdpSnapshot &snap, const Vdp1SetupOptions &opt, Vdp1Frame &frame)
-        : s(snap), o(opt), f(frame), vram(snap.vdp1_vram.data()), S(frame.scale) {}
+        : s(snap), o(opt), f(frame), vram(snap.vdp1_vram.data()), dv(vram), S(frame.scale) {}
 
-    u16 rd16(u32 a) const { return be16(vram + (a & 0x7FFFE)); }
+    u16 rd16(u32 a) const { return be16(dv + (a & 0x7FFFE)); }
     int lo(int v) const { return v * S; }
     int hi(int v) const { return v * S + S - 1; }
     static s32 coord(const u8 *c, int off) { s32 v = (int16_t)be16(c + off); return (s32)((u32)v << 19) >> 19; }  // 13 bits
 
     bool tex_has_endcode(u32 base, int w, int h, int mode)
     {
-        auto key = std::make_tuple(base, w, h, mode <= 1 ? 0 : mode <= 4 ? 2 : 5);
+        auto key = std::make_tuple(base, w, h, mode <= 1 ? 0 : mode <= 4 ? 2 : 5, vbase);
         auto it = ec_cache.find(key);
         if (it != ec_cache.end()) return it->second;
         bool has = false;
         size_t n = (size_t)w * h;
         if (mode <= 1) {
             for (size_t i = 0; i < n && !has; i++) {
-                u8 b = vram[(base + (u32)(i / 2)) & 0x7FFFF];
+                u8 b = dv[(base + (u32)(i / 2)) & 0x7FFFF];
                 has = ((i & 1) ? (b & 15) : (b >> 4)) == 15;
             }
         } else if (mode <= 4) {
-            for (size_t i = 0; i < n && !has; i++) has = vram[(base + (u32)i) & 0x7FFFF] == 0xFF;
+            for (size_t i = 0; i < n && !has; i++) has = dv[(base + (u32)i) & 0x7FFFF] == 0xFF;
         } else if (mode == 5) {
             for (size_t i = 0; i < n && !has; i++) has = rd16(base + (u32)i * 2) == 0x7FFF;
         }
@@ -65,6 +67,7 @@ struct Builder {
         r[C_UX0] = (u32)lo(usr_x0); r[C_UY0] = (u32)lo(usr_y0); r[C_UX1] = (u32)hi(usr_x1); r[C_UY1] = (u32)hi(usr_y1);
         r[C_ECOFF] = EC_NONE;
         r[C_THICK] = 1;
+        r[C_VBASE] = vbase;
         return r;
     }
 
@@ -237,7 +240,21 @@ struct Builder {
             u16 ct = be16(c);
             if (ct & 0x8000) break;
             int jp = (ct >> 12) & 7;
-            if (!(jp & 4)) { f.list_commands++; command(c); }
+            if (!(jp & 4)) {
+                if (f.list_commands >= o.max_cmds) break;
+                f.list_commands++;
+                auto ov = o.cmd_copy.find(a);
+                int ci = ov == o.cmd_copy.end() ? 0 : ov->second.first;
+                if (ci > 0 && ci <= (int)o.vram_copies.size()) {
+                    dv = o.vram_copies[ci - 1];
+                    vbase = (u32)ci * 0x80000;
+                    u8 cc[32];
+                    for (int k = 0; k < 32; k++) cc[k] = dv[(a + k) & 0x7FFFF];
+                    command(ov->second.second ? c : cc);
+                    dv = vram;
+                    vbase = 0;
+                } else command(c);
+            }
             u32 link = (u32)be16(c + 2) * 8 & 0x7FFFF;
             switch (jp & 3) {
             case 0: a = (a + 32) & 0x7FFFF; break;

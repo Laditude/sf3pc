@@ -94,11 +94,12 @@ bool chunk_reaches(Cmd c, int i0, int i1, int tx0, int ty0)
     if (c.kind == K_NORMAL) {
         x0 = c.xa; x1 = c.xa + c.texw - 1; y0 = c.ya + i0; y1 = c.ya + i1;
     } else {
-        int n = c.n;
-        int ax0 = edge_at(c.xa, c.xd, i0, n), ax1 = edge_at(c.xa, c.xd, i1, n);
-        int bx0 = edge_at(c.xb, c.xc, i0, n), bx1 = edge_at(c.xb, c.xc, i1, n);
-        int ay0 = edge_at(c.ya, c.yd, i0, n), ay1 = edge_at(c.ya, c.yd, i1, n);
-        int by0 = edge_at(c.yb, c.yc, i0, n), by1 = edge_at(c.yb, c.yc, i1, n);
+        int n = c.n, k, L;
+        int ax0, ay0, ax1, ay1, bx0, by0, bx1, by1;
+        edge_point(c.xa, c.ya, c.xd, c.yd, i0, n, ax0, ay0, k, L);
+        edge_point(c.xa, c.ya, c.xd, c.yd, i1, n, ax1, ay1, k, L);
+        edge_point(c.xb, c.yb, c.xc, c.yc, i0, n, bx0, by0, k, L);
+        edge_point(c.xb, c.yb, c.xc, c.yc, i1, n, bx1, by1, k, L);
         x0 = min(min(ax0, ax1), min(bx0, bx1)); x1 = max(max(ax0, ax1), max(bx0, bx1));
         y0 = min(min(ay0, ay1), min(by0, by1)); y1 = max(max(ay0, ay1), max(by0, by1));
     }
@@ -111,12 +112,10 @@ void dot_item(Cmd c, uint mode, int i, uint s, int j, int tx0, int ty0, uint fl)
     Line L;
     L.x0 = sl_x0[s]; L.y0 = sl_y0[s]; L.x1 = sl_x1[s]; L.y1 = sl_y1[s];
     L.v = sl_v[s]; L.tc = sl_tc[s]; L.g0 = sl_g0[s]; L.g1 = sl_g1[s]; L.skip = false;
-    Walk w = make_walk(L);
-    int k, err;
-    walk_at(w, j, k, err);
-    int2 p = walk_pos(w, j, k);
-    bool diag = j < w.n && err + 2 * w.amin >= 0;
-    int2 q = gap_dot(p.x, p.y, w.sx, w.sy);
+    Walk w = make_walk(L, c.kind != K_LINES);
+    bool diag;
+    int2 p = walk_dot(w, j, diag);
+    int2 q = gap_before(p.x, p.y, w.sx, w.sy);     // the gap dot before dot j takes dot j's values
     bool in_p = in_tile(p, tx0, ty0), in_q = (c.flags & F_AA) != 0 && diag && in_tile(q, tx0, ty0);
     if (!in_p && !in_q) return;
     uint col, g;
@@ -132,16 +131,14 @@ void dot_item(Cmd c, uint mode, int i, uint s, int j, int tx0, int ty0, uint fl)
 void seq_line(Cmd c, int i, int tx0, int ty0, uint gi)
 {
     Line L = line_setup(c, i);
-    Walk w = make_walk(L);
+    Walk w = make_walk(L, c.kind != K_LINES);
     int jlo, jhi;
     line_span(c, i, L, w, tx0, ty0, jlo, jhi);
     bool aa = (c.flags & F_AA) != 0;
     for (int j = jlo + (int)gi; j <= jhi; j += TN) {
-        int k, err;
-        walk_at(w, j, k, err);
-        int2 p = walk_pos(w, j, k);
-        bool diag = j < w.n && err + 2 * w.amin >= 0;
-        int2 q = gap_dot(p.x, p.y, w.sx, w.sy);
+        bool diag;
+        int2 p = walk_dot(w, j, diag);
+        int2 q = gap_before(p.x, p.y, w.sx, w.sy);
         bool in_p = in_tile(p, tx0, ty0) && plot_ok(c, p.x, p.y);
         bool in_q = aa && diag && in_tile(q, tx0, ty0) && plot_ok(c, q.x, q.y);
         if (in_p || in_q) {
@@ -213,7 +210,7 @@ void main(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
             int jlo = 1, jhi = 0;
             if (i <= hi) {
                 Line L = line_setup(c, i);
-                Walk w = make_walk(L);
+                Walk w = make_walk(L, c.kind != K_LINES);
                 line_span(c, i, L, w, tx0, ty0, jlo, jhi);
                 sl_x0[gi] = L.x0; sl_y0[gi] = L.y0; sl_x1[gi] = L.x1; sl_y1[gi] = L.y1;
                 sl_v[gi] = L.v; sl_tc[gi] = L.tc; sl_g0[gi] = L.g0; sl_g1[gi] = L.g1;

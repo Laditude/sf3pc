@@ -38,6 +38,8 @@
 #define C_NLINES    28  // line records of the command
 #define C_INDEX     29  // index in list order (debugging)
 #define C_THICK     30  // K_LINES: parallel copies per segment (the scale; 1 at 1x)
+#define C_VBASE     31  // byte offset of the VDP1 VRAM copy the command's texture and colour table are read from
+                        // (0; the replay's test oracle can give a command another copy)
 #define CMD_WORDS   32
 
 #define K_QUAD      0
