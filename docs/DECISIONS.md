@@ -160,3 +160,9 @@ PC, 16-bit ids where the layout allows, a static checker listing every site touc
 of the C). "this is perfect, 10s of thousands is more than enough. If that can be done stably as a PC only extension,
 that's ideal." So: the switches are PC-only (`PLATFORM_PC`), the Saturn builds unchanged; the C work is the main
 session's.
+
+**The caps** (26 Nov, in chat). The other ids at 16 bits: "Those limits for ID lengthening are all good, thanks -
+the character limit is excessive though, I think we can tone that down, anywhere from 800 would be fine, 2000 would be
+a ceiling, depends on breakpoints I guess". Offered 1,024 (10-bit ids, the friendship table stored sparsely on PC,
+spare bits in the unit number) or 2,048: "Sounds good, 1024 is fine as character step limit for PC, go with your
+recommendation."
