@@ -1,0 +1,436 @@
+// The GPU renderer (see gpu_renderer.h).
+#include "gpu_renderer.h"
+#include "gpu_shared.h"
+#include "shaders_gen.h"
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <cstdlib>
+#include <functional>
+
+namespace vdpgpu {
+using namespace vdpref;
+
+namespace {
+struct Vdp1Params {
+    uint32_t scale, area_w, area_h, tiles_x, er_x0, er_x1, er_y0, er_y1, ewdr, eos, mesh_parity, ec_lines, pad[4];
+};
+struct Vdp2Params {
+    uint32_t scale, out_w, out_h, fb_w, fb_h, filter, pad0, pad1;
+};
+struct PresentParams {
+    float src_w, src_h, base_w, base_h, dst_w, dst_h, crt, blend;
+    uint32_t filter, pad0, pad1, pad2;
+};
+const SDL_GPUBufferUsageFlags RO = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ;
+const SDL_GPUBufferUsageFlags RW = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
+}  // namespace
+
+const char *GpuRenderer::driver_name() const { return dev ? SDL_GetGPUDeviceDriver(dev) : "none"; }
+
+SDL_GPUComputePipeline *GpuRenderer::make_compute(const unsigned char *dxil, size_t dxil_n, const unsigned char *spv,
+                                                  size_t spv_n, int ro_bufs, int rw_bufs, int rw_tex, int tx,
+                                                  const char *name, std::string &err)
+{
+    SDL_GPUComputePipelineCreateInfo ci;
+    SDL_zero(ci);
+    if (fmt & SDL_GPU_SHADERFORMAT_DXIL) { ci.code = dxil; ci.code_size = dxil_n; ci.format = SDL_GPU_SHADERFORMAT_DXIL; }
+    else { ci.code = spv; ci.code_size = spv_n; ci.format = SDL_GPU_SHADERFORMAT_SPIRV; }
+    ci.entrypoint = "main";
+    ci.num_readonly_storage_buffers = (Uint32)ro_bufs;
+    ci.num_readwrite_storage_buffers = (Uint32)rw_bufs;
+    ci.num_readwrite_storage_textures = (Uint32)rw_tex;
+    ci.num_uniform_buffers = 1;
+    ci.threadcount_x = (Uint32)tx;
+    ci.threadcount_y = tx == 16 ? 16 : 1;
+    ci.threadcount_z = 1;
+    SDL_GPUComputePipeline *p = SDL_CreateGPUComputePipeline(dev, &ci);
+    if (!p) err = std::string(name) + ": " + SDL_GetError();
+    return p;
+}
+
+bool GpuRenderer::init(const char *driver, bool debug, std::string &err)
+{
+    dev = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_DXIL | SDL_GPU_SHADERFORMAT_SPIRV, debug, driver);
+    if (!dev) { err = std::string("SDL_CreateGPUDevice: ") + SDL_GetError(); return false; }
+    fmt = SDL_GetGPUShaderFormats(dev);
+    if (!SDL_GPUTextureSupportsFormat(dev, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTURETYPE_2D,
+                                      SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE)) {
+        err = "RGBA8 storage textures not supported";
+        return false;
+    }
+#define SH(n) sh_##n##_dxil, sizeof(sh_##n##_dxil), sh_##n##_spv, sizeof(sh_##n##_spv)
+    p_ec = make_compute(SH(vdp1_ec), 3, 1, 0, 64, "vdp1_ec", err);
+    if (!p_ec) return false;
+    p_raster = make_compute(SH(vdp1_raster), 5, 1, 0, TILE * TILE, "vdp1_raster", err);
+    if (!p_raster) return false;
+    p_compose = make_compute(SH(vdp2_compose), 5, 0, 1, 16, "vdp2_compose", err);
+    if (!p_compose) return false;
+    SDL_GPUSamplerCreateInfo si;
+    SDL_zero(si);
+    si.min_filter = SDL_GPU_FILTER_LINEAR;
+    si.mag_filter = SDL_GPU_FILTER_LINEAR;
+    si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+    si.address_mode_u = si.address_mode_v = si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    sampler = SDL_CreateGPUSampler(dev, &si);
+    if (!sampler) { err = std::string("sampler: ") + SDL_GetError(); return false; }
+    return true;
+}
+
+void GpuRenderer::shutdown()
+{
+    if (!dev) return;
+    SDL_WaitForGPUIdle(dev);
+    for (auto &b : bufs) if (b.b) { SDL_ReleaseGPUBuffer(dev, b.b); b = Buf(); }
+    for (auto &t : out_tex) if (t) { SDL_ReleaseGPUTexture(dev, t); t = nullptr; }
+    if (up) SDL_ReleaseGPUTransferBuffer(dev, up);
+    if (p_ec) SDL_ReleaseGPUComputePipeline(dev, p_ec);
+    if (p_raster) SDL_ReleaseGPUComputePipeline(dev, p_raster);
+    if (p_compose) SDL_ReleaseGPUComputePipeline(dev, p_compose);
+    if (p_present) SDL_ReleaseGPUGraphicsPipeline(dev, p_present);
+    if (sampler) SDL_ReleaseGPUSampler(dev, sampler);
+    SDL_DestroyGPUDevice(dev);
+    dev = nullptr;
+}
+
+bool GpuRenderer::ensure_buf(int i, uint32_t size, SDL_GPUBufferUsageFlags usage)
+{
+    size = std::max<uint32_t>(size, 16);
+    if (bufs[i].b && bufs[i].size >= size) return true;
+    if (bufs[i].b) SDL_ReleaseGPUBuffer(dev, bufs[i].b);
+    uint32_t n = std::max(size, bufs[i].size + bufs[i].size / 2);
+    SDL_GPUBufferCreateInfo bi;
+    SDL_zero(bi);
+    bi.usage = usage;
+    bi.size = n;
+    bufs[i].b = SDL_CreateGPUBuffer(dev, &bi);
+    bufs[i].size = bufs[i].b ? n : 0;
+    return bufs[i].b != nullptr;
+}
+
+bool GpuRenderer::ensure_out(int w, int h)
+{
+    if (out_tex[0] && tex_w == w && tex_h == h) return true;
+    for (auto &t : out_tex) if (t) { SDL_ReleaseGPUTexture(dev, t); t = nullptr; }
+    SDL_GPUTextureCreateInfo ti;
+    SDL_zero(ti);
+    ti.type = SDL_GPU_TEXTURETYPE_2D;
+    ti.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    ti.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+    ti.width = (Uint32)w;
+    ti.height = (Uint32)h;
+    ti.layer_count_or_depth = 1;
+    ti.num_levels = 1;
+    for (auto &t : out_tex) if (!(t = SDL_CreateGPUTexture(dev, &ti))) return false;
+    tex_w = w; tex_h = h;
+    return true;
+}
+
+bool GpuRenderer::render(SDL_GPUCommandBuffer *cmd, const VdpSnapshot &s, const RenderOptions &o, FrameInfo *info)
+{
+    Uint64 t0 = SDL_GetPerformanceCounter();
+    vdp2_setup(s, v2);
+    int S = std::clamp(o.scale, 1, 8);
+    if (o.fb_override) S = 1;
+    if (o.fb_override) { v1 = Vdp1Frame(); }
+    else {
+        Vdp1SetupOptions so;
+        so.scale = S; so.disp_w = v2.width; so.disp_h = v2.height; so.filter = o.texture_filter;
+        vdp1_setup(s, so, v1);
+    }
+    double cpu_ms = (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
+    base_w = v2.width; base_h = v2.height;
+    out_w = base_w * S; out_h = base_h * S;
+    fb_w = v1.area_w; fb_h = v1.area_h;
+    if (!ensure_out(out_w, out_h)) return false;
+
+    // storage buffers and one upload
+    struct Up { int buf; const void *data; uint32_t size; };
+    std::vector<uint32_t> fbo;
+    if (o.fb_override) {
+        fbo.resize((size_t)fb_w * fb_h);
+        for (size_t i = 0; i < fbo.size(); i++) fbo[i] = o.fb_override[i];
+    }
+    Up ups[] = {
+        {B_VRAM1, s.vdp1_vram.data(), 0x80000},
+        {B_VRAM2, s.vdp2_vram.data(), 0x80000},
+        {B_CRAM, s.cram.data(), 0x1000},
+        {B_CMDS, v1.cmds.data(), (uint32_t)(v1.cmds.size() * 4)},
+        {B_RANGES, v1.tile_ranges.data(), (uint32_t)(v1.tile_ranges.size() * 4)},
+        {B_TILECMDS, v1.tile_cmds.data(), (uint32_t)(v1.tile_cmds.size() * 4)},
+        {B_ECCMD, v1.ec_line_cmd.data(), (uint32_t)(v1.ec_line_cmd.size() * 4)},
+        {B_FC, v2.fc.data(), (uint32_t)(v2.fc.size() * 4)},
+        {B_LP, v2.lines.data(), (uint32_t)(v2.lines.size() * 4)},
+        {B_FB, fbo.data(), (uint32_t)(fbo.size() * 4)},
+    };
+    bool ok = true;
+    for (const Up &u : ups) ok &= ensure_buf(u.buf, u.size, u.buf == B_FB ? RW : RO);
+    ok &= ensure_buf(B_ECEND, (uint32_t)v1.ec_line_cmd.size() * 4, RW);
+    ok &= ensure_buf(B_FB, (uint32_t)fb_w * fb_h * 4, RW);
+    if (!ok) return false;
+    uint32_t total = 0;
+    for (const Up &u : ups) total += (u.size + 15) & ~15u;
+    if (!up || up_size < total) {
+        if (up) SDL_ReleaseGPUTransferBuffer(dev, up);
+        SDL_GPUTransferBufferCreateInfo ti;
+        SDL_zero(ti);
+        ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+        ti.size = total + total / 2;
+        up = SDL_CreateGPUTransferBuffer(dev, &ti);
+        if (!up) return false;
+        up_size = ti.size;
+    }
+    uint8_t *map = (uint8_t *)SDL_MapGPUTransferBuffer(dev, up, true);
+    if (!map) return false;
+    uint32_t off = 0;
+    std::vector<uint32_t> offs;
+    for (const Up &u : ups) {
+        offs.push_back(off);
+        if (u.size) memcpy(map + off, u.data, u.size);
+        off += (u.size + 15) & ~15u;
+    }
+    SDL_UnmapGPUTransferBuffer(dev, up);
+    SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+    for (size_t i = 0; i < sizeof ups / sizeof ups[0]; i++) {
+        if (!ups[i].size) continue;
+        SDL_GPUTransferBufferLocation src = {up, offs[i]};
+        SDL_GPUBufferRegion dst = {bufs[ups[i].buf].b, 0, ups[i].size};
+        SDL_UploadToGPUBuffer(cp, &src, &dst, true);
+    }
+    SDL_EndGPUCopyPass(cp);
+
+    if (!o.fb_override) run_vdp1(cmd, 0);
+    run_vdp2(cmd, 0, 0);
+    last_mesh_blend = o.mesh_transparency && v1.has_mesh && !o.fb_override;
+    if (last_mesh_blend) {
+        run_vdp1(cmd, 1);
+        run_vdp2(cmd, 1, 0);
+    }
+    if (info) {
+        info->cpu_ms = cpu_ms;
+        info->commands = v1.list_commands;
+        info->records = (int)(v1.cmds.size() / CMD_WORDS);
+        info->tile_entries = (int)v1.tile_cmds.size();
+        info->ec_lines = (int)v1.ec_line_cmd.size();
+        info->out_w = out_w; info->out_h = out_h; info->base_w = base_w; info->base_h = base_h;
+        info->mesh = v1.has_mesh;
+    }
+    return true;
+}
+
+void GpuRenderer::run_vdp1(SDL_GPUCommandBuffer *cmd, uint32_t mesh_parity)
+{
+    Vdp1Params P;
+    SDL_zero(P);
+    P.scale = (uint32_t)v1.scale; P.area_w = (uint32_t)v1.area_w; P.area_h = (uint32_t)v1.area_h;
+    P.tiles_x = (uint32_t)v1.tiles_x;
+    P.er_x0 = v1.er_x0; P.er_x1 = v1.er_x1; P.er_y0 = v1.er_y0; P.er_y1 = v1.er_y1; P.ewdr = v1.ewdr; P.eos = v1.eos;
+    P.mesh_parity = mesh_parity;
+    P.ec_lines = (uint32_t)v1.ec_line_cmd.size();
+    if (const char *d = getenv("VDPGPU_DEBUG")) P.pad[0] = (uint32_t)atoi(d);
+    if (P.ec_lines) {
+        SDL_GPUStorageBufferReadWriteBinding rw;
+        SDL_zero(rw);
+        rw.buffer = bufs[B_ECEND].b;
+        rw.cycle = false;
+        SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(cmd, nullptr, 0, &rw, 1);
+        SDL_BindGPUComputePipeline(pass, p_ec);
+        SDL_PushGPUComputeUniformData(cmd, 0, &P, sizeof P);
+        SDL_GPUBuffer *ro[3] = {bufs[B_VRAM1].b, bufs[B_CMDS].b, bufs[B_ECCMD].b};
+        SDL_BindGPUComputeStorageBuffers(pass, 0, ro, 3);
+        SDL_DispatchGPUCompute(pass, (P.ec_lines + 63) / 64, 1, 1);
+        SDL_EndGPUComputePass(pass);
+    }
+    SDL_GPUStorageBufferReadWriteBinding rw;
+    SDL_zero(rw);
+    rw.buffer = bufs[B_FB].b;
+    rw.cycle = true;
+    SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(cmd, nullptr, 0, &rw, 1);
+    SDL_BindGPUComputePipeline(pass, p_raster);
+    SDL_PushGPUComputeUniformData(cmd, 0, &P, sizeof P);
+    SDL_GPUBuffer *ro[5] = {bufs[B_VRAM1].b, bufs[B_CMDS].b, bufs[B_RANGES].b, bufs[B_TILECMDS].b, bufs[B_ECEND].b};
+    SDL_BindGPUComputeStorageBuffers(pass, 0, ro, 5);
+    SDL_DispatchGPUCompute(pass, (Uint32)v1.tiles_x, (Uint32)v1.tiles_y, 1);
+    SDL_EndGPUComputePass(pass);
+}
+
+void GpuRenderer::run_vdp2(SDL_GPUCommandBuffer *cmd, int which, uint32_t filter)
+{
+    Vdp2Params Q;
+    SDL_zero(Q);
+    Q.scale = (uint32_t)(out_w / std::max(1, base_w)); Q.out_w = (uint32_t)out_w; Q.out_h = (uint32_t)out_h;
+    Q.fb_w = (uint32_t)fb_w; Q.fb_h = (uint32_t)fb_h; Q.filter = filter;
+    SDL_GPUStorageTextureReadWriteBinding tb;
+    SDL_zero(tb);
+    tb.texture = out_tex[which];
+    tb.cycle = true;
+    SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(cmd, &tb, 1, nullptr, 0);
+    SDL_BindGPUComputePipeline(pass, p_compose);
+    SDL_PushGPUComputeUniformData(cmd, 0, &Q, sizeof Q);
+    SDL_GPUBuffer *ro[5] = {bufs[B_VRAM2].b, bufs[B_CRAM].b, bufs[B_FB].b, bufs[B_FC].b, bufs[B_LP].b};
+    SDL_BindGPUComputeStorageBuffers(pass, 0, ro, 5);
+    SDL_DispatchGPUCompute(pass, (Uint32)(out_w + 15) / 16, (Uint32)(out_h + 15) / 16, 1);
+    SDL_EndGPUComputePass(pass);
+}
+
+static bool download(SDL_GPUDevice *dev, uint32_t size, const std::function<void(SDL_GPUCopyPass *, SDL_GPUTransferBuffer *)> &rec,
+                     std::vector<uint8_t> &out)
+{
+    SDL_GPUTransferBufferCreateInfo ti;
+    SDL_zero(ti);
+    ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+    ti.size = size;
+    SDL_GPUTransferBuffer *dl = SDL_CreateGPUTransferBuffer(dev, &ti);
+    if (!dl) return false;
+    SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+    SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+    rec(cp, dl);
+    SDL_EndGPUCopyPass(cp);
+    SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    if (!fence) { SDL_ReleaseGPUTransferBuffer(dev, dl); return false; }
+    SDL_WaitForGPUFences(dev, true, &fence, 1);
+    SDL_ReleaseGPUFence(dev, fence);
+    const uint8_t *p = (const uint8_t *)SDL_MapGPUTransferBuffer(dev, dl, false);
+    if (p) out.assign(p, p + size);
+    SDL_UnmapGPUTransferBuffer(dev, dl);
+    SDL_ReleaseGPUTransferBuffer(dev, dl);
+    return p != nullptr;
+}
+
+bool GpuRenderer::read_output(std::vector<uint8_t> &rgb, int which)
+{
+    std::vector<uint8_t> raw;
+    SDL_GPUTexture *t = out_tex[which];
+    int w = out_w, h = out_h;
+    if (!download(dev, (uint32_t)(w * h * 4), [&](SDL_GPUCopyPass *cp, SDL_GPUTransferBuffer *dl) {
+            SDL_GPUTextureRegion src;
+            SDL_zero(src);
+            src.texture = t; src.w = (Uint32)w; src.h = (Uint32)h; src.d = 1;
+            SDL_GPUTextureTransferInfo dst;
+            SDL_zero(dst);
+            dst.transfer_buffer = dl; dst.pixels_per_row = (Uint32)w; dst.rows_per_layer = (Uint32)h;
+            SDL_DownloadFromGPUTexture(cp, &src, &dst);
+        }, raw)) return false;
+    rgb.resize((size_t)w * h * 3);
+    for (size_t i = 0; i < (size_t)w * h; i++) {
+        rgb[3 * i] = raw[4 * i]; rgb[3 * i + 1] = raw[4 * i + 1]; rgb[3 * i + 2] = raw[4 * i + 2];
+    }
+    return true;
+}
+
+bool GpuRenderer::read_fb(std::vector<uint16_t> &fb, int &w, int &h, std::vector<uint16_t> *fb_hi)
+{
+    if (fb_hi) fb_hi->assign((size_t)fb_w * fb_h, 0);
+    std::vector<uint8_t> raw;
+    w = fb_w; h = fb_h;
+    uint32_t size = (uint32_t)(fb_w * fb_h * 4);
+    if (!download(dev, size, [&](SDL_GPUCopyPass *cp, SDL_GPUTransferBuffer *dl) {
+            SDL_GPUBufferRegion src = {bufs[B_FB].b, 0, size};
+            SDL_GPUTransferBufferLocation dst = {dl, 0};
+            SDL_DownloadFromGPUBuffer(cp, &src, &dst);
+        }, raw)) return false;
+    fb.resize((size_t)fb_w * fb_h);
+    for (size_t i = 0; i < fb.size(); i++) { uint32_t v; memcpy(&v, &raw[4 * i], 4); fb[i] = (uint16_t)v; if (fb_hi) (*fb_hi)[i] = (uint16_t)(v >> 16); }
+    return true;
+}
+
+bool GpuRenderer::read_ec(std::vector<uint32_t> &ec)
+{
+    std::vector<uint8_t> raw;
+    uint32_t size = (uint32_t)v1.ec_line_cmd.size() * 4;
+    ec.clear();
+    if (!size) return true;
+    if (!download(dev, size, [&](SDL_GPUCopyPass *cp, SDL_GPUTransferBuffer *dl) {
+            SDL_GPUBufferRegion src = {bufs[B_ECEND].b, 0, size};
+            SDL_GPUTransferBufferLocation dst = {dl, 0};
+            SDL_DownloadFromGPUBuffer(cp, &src, &dst);
+        }, raw)) return false;
+    ec.resize(size / 4);
+    memcpy(ec.data(), raw.data(), size);
+    return true;
+}
+
+bool GpuRenderer::init_present(SDL_GPUTextureFormat target_format)
+{
+    SDL_GPUShaderCreateInfo vi, fi;
+    SDL_zero(vi);
+    SDL_zero(fi);
+    bool dx = (fmt & SDL_GPU_SHADERFORMAT_DXIL) != 0;
+    vi.code = dx ? sh_present_vs_dxil : sh_present_vs_spv;
+    vi.code_size = dx ? sizeof sh_present_vs_dxil : sizeof sh_present_vs_spv;
+    vi.entrypoint = "vs_main";
+    vi.format = dx ? SDL_GPU_SHADERFORMAT_DXIL : SDL_GPU_SHADERFORMAT_SPIRV;
+    vi.stage = SDL_GPU_SHADERSTAGE_VERTEX;
+    fi.code = dx ? sh_present_ps_dxil : sh_present_ps_spv;
+    fi.code_size = dx ? sizeof sh_present_ps_dxil : sizeof sh_present_ps_spv;
+    fi.entrypoint = "ps_main";
+    fi.format = vi.format;
+    fi.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+    fi.num_samplers = 2;
+    fi.num_uniform_buffers = 1;
+    SDL_GPUShader *vs = SDL_CreateGPUShader(dev, &vi), *ps = SDL_CreateGPUShader(dev, &fi);
+    if (!vs || !ps) {
+        SDL_Log("present shaders: %s", SDL_GetError());
+        return false;
+    }
+    SDL_GPUColorTargetDescription ctd;
+    SDL_zero(ctd);
+    ctd.format = target_format;
+    SDL_GPUGraphicsPipelineCreateInfo gi;
+    SDL_zero(gi);
+    gi.vertex_shader = vs;
+    gi.fragment_shader = ps;
+    gi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    gi.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+    gi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    gi.target_info.color_target_descriptions = &ctd;
+    gi.target_info.num_color_targets = 1;
+    p_present = SDL_CreateGPUGraphicsPipeline(dev, &gi);
+    SDL_ReleaseGPUShader(dev, vs);
+    SDL_ReleaseGPUShader(dev, ps);
+    if (!p_present) SDL_Log("present pipeline: %s", SDL_GetError());
+    return p_present != nullptr;
+}
+
+void GpuRenderer::viewport_for(int mode, int bw, int bh, uint32_t tw, uint32_t th, float vp[4])
+{
+    float w = (float)tw, h = (float)th;
+    if (mode == SCALE_INTEGER) {
+        int k = std::max(1, (int)std::min(tw / (uint32_t)std::max(1, bw), th / (uint32_t)std::max(1, bh)));
+        w = (float)(k * bw); h = (float)(k * bh);
+    } else if (mode == SCALE_FIT) {
+        // the Saturn's picture is 4:3
+        w = std::min((float)tw, (float)th * 4.0f / 3.0f);
+        h = w * 3.0f / 4.0f;
+    }
+    vp[0] = std::floor(((float)tw - w) / 2); vp[1] = std::floor(((float)th - h) / 2); vp[2] = w; vp[3] = h;
+}
+
+void GpuRenderer::present(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *target, uint32_t tw, uint32_t th,
+                          const PresentOptions &p)
+{
+    float vp[4];
+    viewport_for(p.scale_mode, base_w, base_h, tw, th, vp);
+    SDL_GPUColorTargetInfo ct;
+    SDL_zero(ct);
+    ct.texture = target;
+    ct.clear_color = {0, 0, 0, 1};
+    ct.load_op = SDL_GPU_LOADOP_CLEAR;
+    ct.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
+    SDL_GPUViewport v = {vp[0], vp[1], vp[2], vp[3], 0, 1};
+    SDL_SetGPUViewport(rp, &v);
+    SDL_BindGPUGraphicsPipeline(rp, p_present);
+    SDL_GPUTextureSamplerBinding tb[2] = {{out_tex[0], sampler}, {last_mesh_blend ? out_tex[1] : out_tex[0], sampler}};
+    SDL_BindGPUFragmentSamplers(rp, 0, tb, 2);
+    PresentParams pp;
+    SDL_zero(pp);
+    pp.src_w = (float)out_w; pp.src_h = (float)out_h; pp.base_w = (float)base_w; pp.base_h = (float)base_h;
+    pp.dst_w = vp[2]; pp.dst_h = vp[3]; pp.crt = p.crt; pp.blend = last_mesh_blend ? 1.0f : 0.0f;
+    pp.filter = (uint32_t)p.filter;
+    SDL_PushGPUFragmentUniformData(cmd, 0, &pp, sizeof pp);
+    SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0);
+    SDL_EndGPURenderPass(rp);
+}
+
+}  // namespace vdpgpu

@@ -1,0 +1,299 @@
+// CPU side of the GPU VDP1 (see vdp1_setup.h). The list walk and the command decoding follow
+// runtime/video/ref/vdp1_ref.cpp (draw_frame, command) with its default options.
+#include "vdp1_setup.h"
+#include "gpu_shared.h"
+#include <algorithm>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <tuple>
+
+namespace vdpgpu {
+using namespace vdpref;
+
+namespace {
+
+struct Builder {
+    const VdpSnapshot &s;
+    const Vdp1SetupOptions &o;
+    Vdp1Frame &f;
+    const u8 *vram;
+    int S;
+    // list state
+    s32 sys_x1 = 319, sys_y1 = 239, usr_x0 = 0, usr_y0 = 0, usr_x1 = 319, usr_y1 = 239, loc_x = 0, loc_y = 0;
+    std::vector<int> bb;                // per record: x0, y0, x1, y1 (clipped, inclusive)
+    std::map<std::tuple<u32, int, int, int>, bool> ec_cache;
+
+    Builder(const VdpSnapshot &snap, const Vdp1SetupOptions &opt, Vdp1Frame &frame)
+        : s(snap), o(opt), f(frame), vram(snap.vdp1_vram.data()), S(frame.scale) {}
+
+    u16 rd16(u32 a) const { return be16(vram + (a & 0x7FFFE)); }
+    int lo(int v) const { return v * S; }
+    int hi(int v) const { return v * S + S - 1; }
+    static s32 coord(const u8 *c, int off) { s32 v = (int16_t)be16(c + off); return (s32)((u32)v << 19) >> 19; }  // 13 bits
+
+    bool tex_has_endcode(u32 base, int w, int h, int mode)
+    {
+        auto key = std::make_tuple(base, w, h, mode <= 1 ? 0 : mode <= 4 ? 2 : 5);
+        auto it = ec_cache.find(key);
+        if (it != ec_cache.end()) return it->second;
+        bool has = false;
+        size_t n = (size_t)w * h;
+        if (mode <= 1) {
+            for (size_t i = 0; i < n && !has; i++) {
+                u8 b = vram[(base + (u32)(i / 2)) & 0x7FFFF];
+                has = ((i & 1) ? (b & 15) : (b >> 4)) == 15;
+            }
+        } else if (mode <= 4) {
+            for (size_t i = 0; i < n && !has; i++) has = vram[(base + (u32)i) & 0x7FFFF] == 0xFF;
+        } else if (mode == 5) {
+            for (size_t i = 0; i < n && !has; i++) has = rd16(base + (u32)i * 2) == 0x7FFF;
+        }
+        ec_cache[key] = has;
+        return has;
+    }
+
+    // a record with the fields every kind shares; returns false when the command can draw nothing
+    std::vector<u32> base_record(u16 ctrl, u16 pmod, u16 colr, u16 srca, int tw, int th, const u16 g[4])
+    {
+        std::vector<u32> r(CMD_WORDS, 0);
+        r[C_CTRL] = ctrl; r[C_PMOD] = pmod; r[C_COLR] = colr; r[C_TEXBASE] = (u32)srca * 8;
+        r[C_TEXW] = (u32)tw; r[C_TEXH] = (u32)th;
+        for (int i = 0; i < 4; i++) r[C_G0 + i] = g[i];
+        r[C_SYSX1] = (u32)hi(sys_x1); r[C_SYSY1] = (u32)hi(sys_y1);
+        r[C_UX0] = (u32)lo(usr_x0); r[C_UY0] = (u32)lo(usr_y0); r[C_UX1] = (u32)hi(usr_x1); r[C_UY1] = (u32)hi(usr_y1);
+        r[C_ECOFF] = EC_NONE;
+        r[C_THICK] = 1;
+        return r;
+    }
+
+    // clip the bounding box and store the record
+    void add(std::vector<u32> &r, int x0, int y0, int x1, int y1)
+    {
+        int sx1 = (int)r[C_SYSX1], sy1 = (int)r[C_SYSY1];
+        x0 = std::max(x0, 0); y0 = std::max(y0, 0);
+        x1 = std::min({x1, sx1, f.area_w - 1}); y1 = std::min({y1, sy1, f.area_h - 1});
+        u16 pmod = (u16)r[C_PMOD];
+        if ((pmod & 0x400) && !(pmod & 0x200)) {     // user clip, drawing inside only
+            x0 = std::max(x0, (int)r[C_UX0]); y0 = std::max(y0, (int)r[C_UY0]);
+            x1 = std::min(x1, (int)r[C_UX1]); y1 = std::min(y1, (int)r[C_UY1]);
+        }
+        if (x0 > x1 || y0 > y1) return;
+        if (r[C_FLAGS] & F_TEXTURED) {
+            int mode = (pmod >> 3) & 7;
+            if (mode >= 6) return;                   // such texels are never drawn
+            if (!(pmod & 0x80) && tex_has_endcode(r[C_TEXBASE], (int)r[C_TEXW], (int)r[C_TEXH], mode)) {
+                r[C_ECOFF] = (u32)f.ec_line_cmd.size();
+                f.ec_line_cmd.insert(f.ec_line_cmd.end(), r[C_NLINES], (u32)(f.cmds.size() / CMD_WORDS));
+            }
+        }
+        if (pmod & 0x100) f.has_mesh = true;
+        r[C_INDEX] = (u32)(f.cmds.size() / CMD_WORDS);
+        f.cmds.insert(f.cmds.end(), r.begin(), r.end());
+        bb.insert(bb.end(), {x0, y0, x1, y1});
+    }
+
+    // a quad A-B-C-D (1x coordinates, local offset added). Above 1x:
+    //  - an axis-aligned rectangle (sprites, windows, bars, 1-dot lines) covers the scaled blocks of all the dots it
+    //    covered: its far vertices move to the far side of their blocks, so tiles meet without gaps and texels stay whole;
+    //  - any other quad (3D geometry) keeps its vertices at their dots' block centres, so meshes keep their shared
+    //    edges and a sliver stays as thin as its geometry (moving those vertices outward made hidden slivers show)
+    void quad(std::vector<u32> &r, const s32 xs[4], const s32 ys[4])
+    {
+        int X[4], Y[4];
+        bool rect1 = xs[0] == xs[3] && xs[1] == xs[2] && ys[0] == ys[1] && ys[2] == ys[3];   // A-B horizontal
+        bool rect2 = xs[0] == xs[1] && xs[2] == xs[3] && ys[0] == ys[3] && ys[1] == ys[2];   // A-B vertical
+        for (int axis = 0; axis < 2; axis++) {
+            const s32 *v = axis ? ys : xs;
+            int *out = axis ? Y : X;
+            if (S == 1) { for (int i = 0; i < 4; i++) out[i] = v[i]; continue; }
+            if (!rect1 && !rect2) { for (int i = 0; i < 4; i++) out[i] = v[i] * S + (S - 1) / 2; continue; }
+            s32 mn = std::min({v[0], v[1], v[2], v[3]}), mx = std::max({v[0], v[1], v[2], v[3]});
+            for (int i = 0; i < 4; i++) {
+                bool far;
+                if (mn != mx) far = v[i] == mx;
+                else if (rect1) far = axis ? i >= 2 : (i == 1 || i == 2);      // degenerate: lines still span a block
+                else far = axis ? (i == 1 || i == 2) : i >= 2;
+                out[i] = v[i] * S + (far ? S - 1 : 0);
+            }
+        }
+        r[C_KIND] = K_QUAD;
+        r[C_XA] = (u32)X[0]; r[C_YA] = (u32)Y[0]; r[C_XB] = (u32)X[1]; r[C_YB] = (u32)Y[1];
+        r[C_XC] = (u32)X[2]; r[C_YC] = (u32)Y[2]; r[C_XD] = (u32)X[3]; r[C_YD] = (u32)Y[3];
+        int ln = std::max(std::abs(X[3] - X[0]), std::abs(Y[3] - Y[0])), rn = std::max(std::abs(X[2] - X[1]), std::abs(Y[2] - Y[1]));
+        int n = std::max(ln, rn);
+        r[C_N] = (u32)n;
+        r[C_NLINES] = (u32)(n + 1);
+        r[C_FLAGS] |= F_AA;
+        if (S > 1) r[C_FLAGS] |= F_HIRES;
+        add(r, std::min({X[0], X[1], X[2], X[3]}), std::min({Y[0], Y[1], Y[2], Y[3]}),
+            std::max({X[0], X[1], X[2], X[3]}), std::max({Y[0], Y[1], Y[2], Y[3]}));
+    }
+
+    void command(const u8 *c)
+    {
+        u16 ctrl = be16(c), pmod = be16(c + 4), colr = be16(c + 6), srca = be16(c + 8), size = be16(c + 10),
+            grda = be16(c + 0x1C);
+        int cmd = ctrl & 15;
+        int tw = ((size >> 8) & 0x3F) * 8, th = size & 0xFF;
+        u16 g[4] = {0, 0, 0, 0};
+        if ((pmod & 7) >= 4)
+            for (int i = 0; i < 4; i++) g[i] = rd16((u32)grda * 8 + 2 * i);
+        u32 tex_flags = F_TEXTURED | (o.filter ? F_FILTER : 0u);
+        switch (cmd) {
+        case 0: {               // normal sprite
+            if (!tw || !th) return;
+            s32 x = coord(c, 0x0C) + loc_x, y = coord(c, 0x0E) + loc_y;
+            static const u16 zero[4] = {0, 0, 0, 0};    // the reference draws normal sprites with Gouraud value 0
+            std::vector<u32> r = base_record(ctrl, pmod, colr, srca, tw, th, zero);
+            r[C_FLAGS] = tex_flags;
+            if (S == 1) {
+                r[C_KIND] = K_NORMAL;
+                r[C_XA] = (u32)x; r[C_YA] = (u32)y;
+                r[C_N] = (u32)(th - 1); r[C_NLINES] = (u32)th;
+                add(r, x, y, x + tw - 1, y + th - 1);
+            } else {
+                // above 1x: a scaled sprite over the same dots (texel stepping by dot centres keeps whole texels)
+                s32 xs[4] = {x, x + tw - 1, x + tw - 1, x}, ys[4] = {y, y, y + th - 1, y + th - 1};
+                quad(r, xs, ys);
+            }
+            return;
+        }
+        case 1: {               // scaled sprite
+            if (!tw || !th) return;
+            s32 xa = coord(c, 0x0C), ya = coord(c, 0x0E);
+            s32 x0, y0, x1, y1;
+            int zp = (ctrl >> 8) & 15;
+            if (!zp) {
+                x0 = xa; y0 = ya; x1 = coord(c, 0x14); y1 = coord(c, 0x16);
+            } else {
+                s32 w = coord(c, 0x10), h = coord(c, 0x12);
+                switch (zp & 3) {
+                case 2: x0 = xa - w / 2; x1 = xa + (w + 1) / 2; break;
+                case 3: x0 = xa - w; x1 = xa; break;
+                default: x0 = xa; x1 = xa + w; break;
+                }
+                switch (zp >> 2) {
+                case 2: y0 = ya - h / 2; y1 = ya + (h + 1) / 2; break;
+                case 3: y0 = ya - h; y1 = ya; break;
+                default: y0 = ya; y1 = ya + h; break;
+                }
+            }
+            std::vector<u32> r = base_record(ctrl, pmod, colr, srca, tw, th, g);
+            r[C_FLAGS] = tex_flags;
+            s32 xs[4] = {x0 + loc_x, x1 + loc_x, x1 + loc_x, x0 + loc_x}, ys[4] = {y0 + loc_y, y0 + loc_y, y1 + loc_y, y1 + loc_y};
+            quad(r, xs, ys);
+            return;
+        }
+        case 2: case 3: case 4: {   // distorted sprite, polygon
+            bool textured = cmd != 4;
+            if (textured && (!tw || !th)) return;
+            std::vector<u32> r = base_record(ctrl, pmod, colr, srca, tw, th, g);
+            r[C_FLAGS] = textured ? tex_flags : 0u;
+            s32 xs[4], ys[4];
+            for (int i = 0; i < 4; i++) { xs[i] = coord(c, 0x0C + 4 * i) + loc_x; ys[i] = coord(c, 0x0E + 4 * i) + loc_y; }
+            quad(r, xs, ys);
+            return;
+        }
+        case 5: case 6: case 7: {   // polyline, line
+            std::vector<u32> r = base_record(ctrl, pmod, colr, srca, tw, th, g);
+            r[C_KIND] = K_LINES;
+            bool poly = cmd != 6;
+            r[C_FLAGS] = poly ? F_POLYLINE : 0u;
+            s32 mnx = 1 << 30, mny = 1 << 30, mxx = -(1 << 30), mxy = -(1 << 30);
+            for (int i = 0; i < 4; i++) {
+                s32 x = coord(c, 0x0C + 4 * i) + loc_x, y = coord(c, 0x0E + 4 * i) + loc_y;
+                r[C_XA + 2 * i] = (u32)x; r[C_YA + 2 * i] = (u32)y;
+                if (poly || i < 2) { mnx = std::min(mnx, x); mxx = std::max(mxx, x); mny = std::min(mny, y); mxy = std::max(mxy, y); }
+            }
+            r[C_THICK] = (u32)S;
+            r[C_NLINES] = (u32)((poly ? 4 : 1) * S);
+            add(r, lo(mnx), lo(mny), hi(mxx), hi(mxy));
+            return;
+        }
+        case 8: case 11:            // user clipping
+            usr_x0 = be16(c + 0x0C) & 0x3FF; usr_y0 = be16(c + 0x0E) & 0x1FF;
+            usr_x1 = be16(c + 0x14) & 0x3FF; usr_y1 = be16(c + 0x16) & 0x1FF;
+            return;
+        case 9:                     // system clipping
+            sys_x1 = be16(c + 0x14) & 0x3FF; sys_y1 = be16(c + 0x16) & 0x1FF;
+            return;
+        case 10:                    // local coordinates
+            loc_x = coord(c, 0x0C); loc_y = coord(c, 0x0E);
+            return;
+        default:
+            return;
+        }
+    }
+
+    void run()
+    {
+        u32 a = 0, ret = 0;
+        bool have_ret = false;
+        u8 c[32];
+        for (int guard = 0; guard < 20000; guard++) {
+            for (int k = 0; k < 32; k++) c[k] = vram[(a + k) & 0x7FFFF];
+            u16 ct = be16(c);
+            if (ct & 0x8000) break;
+            int jp = (ct >> 12) & 7;
+            if (!(jp & 4)) { f.list_commands++; command(c); }
+            u32 link = (u32)be16(c + 2) * 8 & 0x7FFFF;
+            switch (jp & 3) {
+            case 0: a = (a + 32) & 0x7FFFF; break;
+            case 1: a = link; break;
+            case 2: if (!have_ret) { ret = (a + 32) & 0x7FFFF; have_ret = true; } a = link; break;
+            case 3: if (have_ret) { a = ret; have_ret = false; } else a = (a + 32) & 0x7FFFF; break;
+            }
+        }
+    }
+
+    void bin()
+    {
+        int nt = f.tiles_x * f.tiles_y;
+        std::vector<u32> cnt((size_t)nt, 0);
+        size_t nrec = bb.size() / 4;
+        for (size_t r = 0; r < nrec; r++)
+            for (int ty = bb[4 * r + 1] / TILE; ty <= bb[4 * r + 3] / TILE; ty++)
+                for (int tx = bb[4 * r] / TILE; tx <= bb[4 * r + 2] / TILE; tx++) cnt[(size_t)ty * f.tiles_x + tx]++;
+        f.tile_ranges.assign((size_t)nt * 2, 0);
+        u32 total = 0;
+        for (int t = 0; t < nt; t++) { f.tile_ranges[2 * t] = total; total += cnt[t]; }
+        f.tile_cmds.assign(total, 0);
+        std::vector<u32> fill((size_t)nt, 0);
+        for (size_t r = 0; r < nrec; r++)
+            for (int ty = bb[4 * r + 1] / TILE; ty <= bb[4 * r + 3] / TILE; ty++)
+                for (int tx = bb[4 * r] / TILE; tx <= bb[4 * r + 2] / TILE; tx++) {
+                    size_t t = (size_t)ty * f.tiles_x + tx;
+                    f.tile_cmds[f.tile_ranges[2 * t] + fill[t]++] = (u32)r;
+                }
+        for (int t = 0; t < nt; t++) f.tile_ranges[2 * t + 1] = cnt[t];
+    }
+};
+
+}  // namespace
+
+void vdp1_setup(const VdpSnapshot &s, const Vdp1SetupOptions &o, Vdp1Frame &f)
+{
+    f = Vdp1Frame();
+    f.scale = std::clamp(o.scale, 1, 8);
+    int S = f.scale;
+    if (S == 1) { f.area_w = 512; f.area_h = 256; }
+    else { f.area_w = std::min(o.disp_w, 512) * S; f.area_h = std::min(o.disp_h, 256) * S; }
+    f.tiles_x = (f.area_w + TILE - 1) / TILE;
+    f.tiles_y = (f.area_h + TILE - 1) / TILE;
+    f.eos = (s.v1.fbcr >> 4) & 1;
+    // erase window: EWLR (x1 / 8 in 14-9, y1 in 8-0), EWRR (x3 / 8 in 15-9, y3 in 8-0); x from x1 below x3, y from y1
+    // to y3 inclusive (16-bit framebuffer)
+    int x1 = ((s.v1.ewlr >> 9) & 0x3F) * 8, y1 = s.v1.ewlr & 0x1FF;
+    int x3 = ((s.v1.ewrr >> 9) & 0x7F) * 8, y3 = s.v1.ewrr & 0x1FF;
+    int ex = std::min(x3, 512), ey = std::min(y3, 255) + 1;
+    if (ex > x1 && ey > y1) {
+        f.er_x0 = (u32)(x1 * S); f.er_x1 = (u32)(ex * S); f.er_y0 = (u32)(y1 * S); f.er_y1 = (u32)(ey * S);
+    }
+    f.ewdr = s.v1.ewdr;
+    Builder b(s, o, f);
+    b.run();
+    b.bin();
+}
+
+}  // namespace vdpgpu

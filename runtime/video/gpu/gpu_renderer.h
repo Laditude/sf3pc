@@ -1,0 +1,91 @@
+// The GPU renderer (SDL3 GPU API: D3D12 or Vulkan): a VdpSnapshot in, a composed frame out (an RGBA8 texture at the
+// internal resolution), then an output pass that scales it into a target with filters and a CRT look.
+//
+// Per frame: the CPU walks the VDP1 command list and bins it into tiles (vdp1_setup), decodes VDP2's registers and
+// per-line parameters (vdp2_setup) and uploads them with VDP1 VRAM, VDP2 VRAM and colour RAM (Saturn byte order) as
+// storage buffers; three compute passes follow: VDP1 end codes (only when a texture holds end codes), the VDP1 tile
+// rasteriser, VDP2 composition. See README.md.
+#pragma once
+#include "../ref/vdp_snapshot.h"
+#include "vdp1_setup.h"
+#include "vdp2_setup.h"
+#include <SDL3/SDL.h>
+#include <string>
+#include <vector>
+
+namespace vdpgpu {
+
+struct RenderOptions {
+    int scale = 1;                  // internal resolution 1-8
+    bool mesh_transparency = false; // mesh drawn as 50% transparency (two compositions averaged by the output pass)
+    bool texture_filter = false;    // bilinear filtering of VDP1's RGB textures
+    const uint16_t *fb_override = nullptr;   // 1x only: compose over this 512 x 256 framebuffer (VDP1 skipped)
+};
+
+struct FrameInfo {
+    double cpu_ms = 0;              // command list, binning, VDP2 decode
+    int commands = 0, records = 0, tile_entries = 0, ec_lines = 0;
+    int out_w = 0, out_h = 0, base_w = 0, base_h = 0;
+    bool mesh = false;
+};
+
+enum ScaleMode { SCALE_INTEGER = 0, SCALE_FIT = 1, SCALE_STRETCH = 2 };
+enum FilterMode { FILTER_SHARP = 0, FILTER_SHARP_BILINEAR = 1, FILTER_SMOOTH = 2 };
+
+struct PresentOptions {
+    int scale_mode = SCALE_INTEGER;
+    int filter = FILTER_SHARP;
+    float crt = 0;                  // CRT strength 0..1
+};
+
+class GpuRenderer {
+public:
+    // driver: nullptr (SDL's choice), "direct3d12" or "vulkan"
+    bool init(const char *driver, bool debug, std::string &err);
+    void shutdown();
+    SDL_GPUDevice *device() const { return dev; }
+    const char *driver_name() const;
+
+    // records uploads and the compute passes for one frame into cmd
+    bool render(SDL_GPUCommandBuffer *cmd, const vdpref::VdpSnapshot &s, const RenderOptions &o, FrameInfo *info);
+    SDL_GPUTexture *output(int i) const { return out_tex[i]; }
+    bool output_blended() const { return last_mesh_blend; }
+    int out_w = 0, out_h = 0, base_w = 0, base_h = 0;
+
+    // synchronous readbacks of the last frame (own command buffers): RGB 8 bits per channel; the framebuffer
+    bool read_output(std::vector<uint8_t> &rgb, int which = 0);
+    bool read_fb(std::vector<uint16_t> &fb, int &w, int &h, std::vector<uint16_t> *fb_hi = nullptr);
+    bool read_ec(std::vector<uint32_t> &ec);     // debugging: the end-code table of the last frame
+
+    // output pass into target (RGBA8 or the format given to init_present) of tw x th
+    bool init_present(SDL_GPUTextureFormat target_format);
+    void present(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *target, uint32_t tw, uint32_t th, const PresentOptions &p);
+    static void viewport_for(int mode, int base_w, int base_h, uint32_t tw, uint32_t th, float vp[4]);
+
+private:
+    SDL_GPUDevice *dev = nullptr;
+    SDL_GPUShaderFormat fmt = 0;
+    SDL_GPUComputePipeline *p_ec = nullptr, *p_raster = nullptr, *p_compose = nullptr;
+    SDL_GPUGraphicsPipeline *p_present = nullptr;
+    SDL_GPUSampler *sampler = nullptr;
+    struct Buf { SDL_GPUBuffer *b = nullptr; uint32_t size = 0; };
+    enum { B_VRAM1, B_VRAM2, B_CRAM, B_CMDS, B_RANGES, B_TILECMDS, B_ECCMD, B_ECEND, B_FB, B_FC, B_LP, B_COUNT };
+    Buf bufs[B_COUNT];
+    SDL_GPUTransferBuffer *up = nullptr;
+    uint32_t up_size = 0;
+    SDL_GPUTexture *out_tex[2] = {nullptr, nullptr};
+    int tex_w = 0, tex_h = 0;
+    int fb_w = 0, fb_h = 0;
+    bool last_mesh_blend = false;
+    Vdp1Frame v1;
+    Vdp2Frame v2;
+
+    SDL_GPUComputePipeline *make_compute(const unsigned char *dxil, size_t dxil_n, const unsigned char *spv, size_t spv_n,
+                                         int ro_bufs, int rw_bufs, int rw_tex, int tx, const char *name, std::string &err);
+    bool ensure_buf(int i, uint32_t size, SDL_GPUBufferUsageFlags usage);
+    bool ensure_out(int w, int h);
+    void run_vdp1(SDL_GPUCommandBuffer *cmd, uint32_t mesh_parity);
+    void run_vdp2(SDL_GPUCommandBuffer *cmd, int which, uint32_t filter);
+};
+
+}  // namespace vdpgpu

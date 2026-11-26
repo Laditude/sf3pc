@@ -1,0 +1,139 @@
+// Layouts shared by the C++ side and the HLSL shaders (both include this file): the VDP1 command records, the VDP2
+// frame constants and the VDP2 per-line parameters. Everything is an array of 32-bit words at fixed indices, so the
+// two languages agree without struct packing rules.
+#ifndef VDPGPU_SHARED_H
+#define VDPGPU_SHARED_H
+
+// ---- VDP1 ------------------------------------------------------------------------------------------------------------
+// One record per drawing command, in list order, with the state the list had at that command (local coordinates added,
+// clipping rectangles, Gouraud table read) and the coordinates already at the internal resolution.
+#define C_KIND      0   // K_QUAD, K_NORMAL, K_LINES
+#define C_CTRL      1   // control word (flip bits 4-5)
+#define C_PMOD      2   // draw mode word
+#define C_COLR      3   // colour word
+#define C_TEXBASE   4   // texture byte address in VDP1 VRAM
+#define C_TEXW      5
+#define C_TEXH      6
+#define C_XA        7   // vertices A-D (x, y); K_NORMAL: A = top left; K_LINES: the line ends
+#define C_YA        8
+#define C_XB        9
+#define C_YB        10
+#define C_XC        11
+#define C_YC        12
+#define C_XD        13
+#define C_YD        14
+#define C_N         15  // K_QUAD: steps along the edges (lines - 1); K_NORMAL: rows - 1
+#define C_G0        16  // Gouraud values A-D (5:5:5)
+#define C_G1        17
+#define C_G2        18
+#define C_G3        19
+#define C_SYSX1     20  // system clip (inclusive), at the internal resolution
+#define C_SYSY1     21
+#define C_UX0       22  // user clip (inclusive), at the internal resolution
+#define C_UY0       23
+#define C_UX1       24
+#define C_UY1       25
+#define C_ECOFF     26  // first entry of this command's lines in the end-code table, or EC_NONE
+#define C_FLAGS     27  // F_* bits
+#define C_NLINES    28  // line records of the command
+#define C_INDEX     29  // index in list order (debugging)
+#define C_THICK     30  // K_LINES: parallel copies per segment (the scale; 1 at 1x)
+#define CMD_WORDS   32
+
+#define K_QUAD      0
+#define K_NORMAL    1
+#define K_LINES     2
+
+#define F_TEXTURED  1u
+#define F_AA        2u   // scan lines get the gap-filling dot
+#define F_HIRES     4u   // drawn above 1x: texel stepping by dot centres
+#define F_POLYLINE  8u   // K_LINES: four segments A-B-C-D-A (else one, A-B)
+#define F_FILTER    16u  // bilinear texture filtering (RGB textures, above 1x or when asked)
+
+// end-code table: per line of a command that can meet end codes, the first dot not drawn
+#define EC_NONE     0xFFFFFFFFu
+
+#define TILE        16   // VDP1 tiles are TILE x TILE dots, one workgroup each
+
+// ---- VDP2 ------------------------------------------------------------------------------------------------------------
+// Frame constants: five layer blocks (NBG0-3, RBG0) then the globals.
+#define LY_ON       0
+#define LY_CHCN     1
+#define LY_BITMAP   2
+#define LY_BMSZ     3
+#define LY_CH2      4
+#define LY_PND1     5
+#define LY_CNSM     6
+#define LY_SPLT     7
+#define LY_SCN      8
+#define LY_SPRSUP   9
+#define LY_SCCSUP   10
+#define LY_PLSZ     11
+#define LY_MPOF     12
+#define LY_CAOS     13
+#define LY_TPON     14
+#define LY_PRIO     15
+#define LY_SFPRM    16
+#define LY_SFCCM    17
+#define LY_CCEN     18
+#define LY_RATIO    19
+#define LY_BMPAL    20
+#define LY_BMPR     21
+#define LY_BMCC     22
+#define LY_PLANESW  23
+#define LY_PLANESH  24
+#define LY_WCTL     25
+#define LY_ZY       26  // vertical step per line (8 fraction bits), for sampling between lines above 1x
+#define LY_MP       32  // 16 map entries
+#define LY_WORDS    48
+
+#define FC_LAYER(l) ((l) * LY_WORDS)
+#define FC_G        (5 * LY_WORDS)
+#define FC_DISPON   (FC_G + 0)
+#define FC_WIDTH    (FC_G + 1)
+#define FC_HEIGHT   (FC_G + 2)
+#define FC_CRAMMODE (FC_G + 3)
+#define FC_SFSEL    (FC_G + 4)
+#define FC_SFCODE   (FC_G + 5)
+#define FC_SPTYPE   (FC_G + 6)
+#define FC_SPMIXED  (FC_G + 7)
+#define FC_SPCCN    (FC_G + 8)
+#define FC_SPCCCS   (FC_G + 9)
+#define FC_SPCCEN   (FC_G + 10)
+#define FC_SPCAOS   (FC_G + 11)
+#define FC_SPWINEN  (FC_G + 12)
+#define FC_WCTLSPR  (FC_G + 13)
+#define FC_WCTLCC   (FC_G + 14)
+#define FC_CCCTL    (FC_G + 15)
+#define FC_LNCL     (FC_G + 16)
+#define FC_LCRATIO  (FC_G + 17)
+#define FC_BKRATIO  (FC_G + 18)
+#define FC_CLOFEN   (FC_G + 19)
+#define FC_CLOFSL   (FC_G + 20)
+#define FC_SDCTL    (FC_G + 21)
+#define FC_KTCTL    (FC_G + 22)
+#define FC_KTAOF    (FC_G + 23)
+#define FC_RPMD     (FC_G + 24)
+#define FC_ROVR     (FC_G + 25)
+#define FC_KX0      (FC_G + 26)   // rotation parameter sets A and B: kx, ky, dkax (3 words apart)
+#define FC_KY0      (FC_G + 27)
+#define FC_DKAX0    (FC_G + 28)
+#define FC_SPRIO    (FC_G + 32)   // 8 sprite priorities
+#define FC_SRATIO   (FC_G + 40)   // 8 sprite ratios
+#define FC_OFF      (FC_G + 48)   // colour offsets A and B: 6 signed values (k * 3 + channel)
+#define FC_WORDS    (FC_G + 64)
+
+// Per-line parameters (one record per line of the 1x frame)
+#define LP_SX(n)    ((n) * 3 + 0)  // NBG n: horizontal scroll at x = 0 (8 fraction bits), line scroll included
+#define LP_PY(n)    ((n) * 3 + 1)  // NBG n: vertical position of the line (8 fraction bits)
+#define LP_STEP(n)  ((n) * 3 + 2)  // NBG n: horizontal step per dot (8 fraction bits)
+#define LP_W0X0     12             // windows W0, W1 on this line: [x0, x1] (empty when x0 > x1)
+#define LP_W0X1     13
+#define LP_W1X0     14
+#define LP_W1X1     15
+#define LP_BACK     16             // back screen colour (0x00BBGGRR)
+#define LP_LC       17             // line colour screen colour (0x00BBGGRR)
+#define LP_ROT(k)   (18 + (k) * 14)  // rotation set k: xsp, ysp, xp, yp, dX, dY, ka as 64-bit (lo, hi) pairs
+#define LP_WORDS    48
+
+#endif
