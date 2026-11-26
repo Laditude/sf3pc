@@ -7,7 +7,7 @@ Passes when writes to the purge area (0x40000000-0x5FFFFFFF) and the address arr
 memory and are not reported as unmapped, ordinary stores land, and the data array (0xC0000000) keeps its bytes.
 m3: x86-64, m3/src/memmap.cpp, m3/tools/ir_m3.py (v1). m2: i686, p0/src/memmap.cpp, p0/tools/ir_be.py (the cross-check).
 """
-import os, sys, argparse, subprocess, importlib.util
+import os, re, sys, argparse, subprocess, importlib.util
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -27,15 +27,23 @@ def build(model, out, env):
             os.path.join(HERE, 'cache_areas.c'), '-o', ll], env=env)
     tool = os.path.join(REPO, 'm3', 'tools', 'ir_m3.py') if m3 else os.path.join(REPO, 'p0', 'tools', 'ir_be.py')
     p0.run([sys.executable, '-I', tool, ll, rw, '--module', 'CTEST'], env=env)
+    if m3:   # since P1 the rewrite makes every definition internal (units sharing names): the test's own entries out again
+        t = open(rw, encoding='utf-8').read()
+        t = re.sub(r'^define internal (.*@ct_)', r'define \1', t, flags=re.M)
+        open(rw, 'w', encoding='utf-8', newline='\n').write(t)
     p0.run([cc, '-O2', '-Wno-everything', '-c', rw, '-o', o], env=env)
     objs = [o]
     plat = [os.path.join(SRC, f) for f in sorted(os.listdir(SRC)) if f.endswith('.cpp') and f != 'main.cpp'
             and not (m3 and f == 'memmap.cpp')]
     if m3: plat.append(os.path.join(REPO, 'm3', 'src', 'memmap.cpp'))
-    plat.append(os.path.join(HERE, 'cache_areas_main.cpp'))
+    sh2 = os.path.join(REPO, 'runtime', 'sh2')                # the SH-2 interpreter (the platform's slave, kept code)
+    reg = os.path.join(out, 'units_reg.cpp')                  # dispatch.cpp's unit registry (since P1): none here
+    open(reg, 'w', newline='\n').write('#include "units.h"\nextern "C" { extern const PcUnit pc_units[1] = {}; '
+                                       'extern const int pc_units_n = 0; }\n')
+    plat += [os.path.join(sh2, 'sh2.cpp'), reg, os.path.join(HERE, 'cache_areas_main.cpp')]
     for f in plat:
         po = os.path.join(out, os.path.basename(os.path.dirname(f)) + '_' + os.path.basename(f)[:-4] + '.o')
-        p0.run([cxx, '-O2', '-std=c++17', '-w', '-I', SRC, '-c', f, '-o', po], env=env)
+        p0.run([cxx, '-O2', '-std=c++17', '-w', '-I', SRC, '-I', sh2, '-c', f, '-o', po], env=env)
         objs.append(po)
     exe = os.path.join(out, 'cache_areas.exe')
     link = ['-static'] if m3 else ['-static', '-Wl,--image-base,0x10000000', '-Wl,--disable-dynamicbase',
