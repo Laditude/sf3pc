@@ -1,0 +1,28 @@
+{
+ "_about": "Known PC funcdiff differences (tools/pc_funcdiff.py --known): by unit and function address, the cause. A listed function that differs fails no run; one that becomes the same in every case is reported. Causes: 'PC:' a difference in the PC's compile to fix; 'capture:' the test's inputs or model can't show the original's behaviour. Work/sf3pc/pc_tests_report.md has the evidence (26 Nov 2026).",
+ "s3_1st": {
+  "06004440": "PC: SGL_TAS (1st_sgl.h) is __atomic_test_and_set, which stores 1 on x86; the original's tas.b sets bit 7 (0x80). Needs a PLATFORM_PC form",
+  "06005488": "PC: SGL_TAS, as 06004440 (the SMPC interrupt's flag at 0x060FFFB9)",
+  "0600DFB0": "capture: the original takes its record in GBR/r0 and values in r2, r3 (its callers are C); captured r4-r7 aren't its inputs",
+  "0601571C": "capture: an inner entry whose original takes its column in another register (0x0601571A falls into it); captured r4/r5 aren't its inputs",
+  "060041D4": "capture: the CD block never answers in funcdiff's register model; the load job's buffer-size reply is never written and the error path reads it (original: stale stack, C: its own frame)",
+  "06011CA0": "capture: CD reply never written, as 060041D4 (the load job)",
+  "06012238": "capture: CD reply never written (the queue's GFS calls)",
+  "0601A188": "capture: CD reply never written (GFS)",
+  "0601A294": "capture: CD reply never written (GFS)",
+  "0601B150": "capture: CD reply never written (GFS)",
+  "0601B20C": "capture: CD reply never written (GFS)",
+  "0601B2D0": "capture: CD reply never written: fs_cmd_run_resp fails and the reply buffer is read unset",
+  "0601B354": "capture: CD reply never written (CDC command 0x51)",
+  "0601B448": "capture: CD reply never written (CDC)",
+  "0601B8D8": "capture: CD reply never written (CDC status)",
+  "0601BDC0": "capture: CD reply never written (CDC)",
+  "0601C0C0": "capture: CD reply never written (GFS)",
+  "0601DAE8": "capture: CD reply never written (GFS)",
+  "0601DCCC": "capture: CD reply never written (GFS)",
+  "0601DE18": "capture: CD reply never written (GFS)",
+  "0601E740": "capture: CD reply never written (GFS command queue)",
+  "0601E800": "capture: CD reply never written (GFS)",
+  "060211BC": "capture: calls a BIOS routine through its table (0x06000794): a platform function on the PC, not set up in the test"
+ }
+}

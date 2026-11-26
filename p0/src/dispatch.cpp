@@ -47,9 +47,19 @@ static std::unordered_map<u32, Hle> g_hle;
 static std::unordered_map<u32, const char *> g_names;
 void trace_last(int n);                                    // sched.cpp
 
+// TEST HOOK (tests/pc_funcdiff): a fatal stop's message to the test first (it may end the test case instead of the run)
+void (*g_test_fatal)(const char *msg);
+
 void fatal(const char *fmt, ...)
 {
     va_list ap;
+    if (g_test_fatal) {
+        char msg[512];
+        va_start(ap, fmt);
+        vsnprintf(msg, sizeof msg, fmt, ap);
+        va_end(ap);
+        g_test_fatal(msg);
+    }
     va_start(ap, fmt);
     fprintf(stderr, "sf3pc: ");
     vfprintf(stderr, fmt, ap);
@@ -164,6 +174,19 @@ static bool resident(const Unit &m)
     return m.always || m.resident;
 }
 
+// TEST HOOK (tests/pc_funcdiff): unit k alone resident (no other unit's C runs: calls out of it run the original code
+// in the interpreter, as funcdiff's runs do), or -1: none
+void disp_test_resident_only(int k)
+{
+    for (size_t i = 0; i < g_units.size(); i++) {
+        g_units[i].always = false;
+        g_units[i].resident = (int)i == k;
+    }
+}
+// TEST HOOK (tests/pc_funcdiff): every call by address of the game's C, with the host function found (0: none); the
+// test may answer another (a recording thunk, a stub)
+void *(*g_test_pcfn)(u32 addr, void *f);
+
 // the file layer: bytes [pos, pos + n) of file `id` are now at [to, to + n)
 void residency_load(int id, u32 pos, u32 to, u32 n)
 {
@@ -255,6 +278,7 @@ extern "C" void *pc_fn(u32 a)
     u32 m = a & 0x1FFFFFFF;
     if (!f && !(m & 1) && ((m >= 0x06004000 && m < 0x06100000) || (m >= 0x00200000 && m < 0x00300000)))
         f = kept_thunk(m);
+    if (g_test_pcfn) f = g_test_pcfn(a, f);                // TEST HOOK
     if (!f) {
         const char *where = unit_resident_at(a);
         fatal("a call to 0x%08X, which has no host function (%s)", a, where ? where : "nothing resident there");

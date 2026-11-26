@@ -4,7 +4,7 @@ files of S3, S1, S2 and the PD; read from the SF3Sync checkout named by SF3SYNC_
 with m3/src/memmap.cpp in place of M2's fixed-address map).
 
     python -I m3/build.py [--out DIR] [--units all|boot|NAME,...] [-g] [--jobs N] [--keep-going] [--clean] [--regen]
-                          [--relink]
+                          [--relink] [--units-dir DIR]
 
 Steps (output in DIR, default Work/pc_p1/build):
 1. **Units.** m3/tools/units.py writes the units and their symbol-address tables (Work/pc_p1/units) when they are
@@ -19,7 +19,10 @@ Steps (output in DIR, default Work/pc_p1/build):
 6. **Objects.** x86_64 clang -O2 (-O0 with -g) per unit; clang++ -O2 the platform layer.
 7. **Link.** One relocatable 64-bit program; DIR/units_reg.cpp lists every unit (dispatch table, PC functions, data,
    the disc file its code is resident from) for p0/src/dispatch.cpp. The platform layer is p0/src (with m3/src/memmap.cpp)
-   and the SH-2 interpreter (runtime/sh2/sh2.cpp: the slave CPU, P1).
+   and the SH-2 interpreter (runtime/sh2/sh2.cpp: the slave CPU, P1), and the test entries linked into the program
+   (tests/pc_funcdiff: `sf3pc64.exe --funcdiff`, tools/pc_funcdiff.py).
+--units-dir DIR: the units and their tables there instead of Work/pc_p1/units (a build from another SF3Sync checkout,
+such as tools/nightly_pc.py's, keeps its own).
 --relink: steps 1-6 skipped; the platform layer is compiled again and linked with the units' objects of the last build
 in DIR (its link.rsp, units_reg.cpp and opts.cpp), for work on the platform alone.
 DIR/results.json: per unit the step it reached and the first error. --units boot builds only 1ST, X001 and X002 (P0's
@@ -128,6 +131,7 @@ def main():
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 8)
     ap.add_argument('-g', dest='debug', action='store_true')
     ap.add_argument('--relink', action='store_true', help="the platform layer only, linked with the last build's units")
+    ap.add_argument('--units-dir', help='the units and their tables (default Work/pc_p1/units)')
     ap.add_argument('--preset', help='the switches on (decomp/presets/<NAME>.txt or a file): compiled in as the Saturn '
                     'build does (-DOPT_X=N), and the runtime flags\' values')
     a = ap.parse_args()
@@ -145,7 +149,7 @@ def main():
         return link(a, out, env, g, time.time(), None, 0)
     preset = preset_values(a.preset)
     opt_flags = [f'-DOPT_{k}={v}' for k, v in sorted(preset.items())]
-    units_dir = UNITS_DIR + ('_' + os.path.splitext(os.path.basename(a.preset))[0] if a.preset else '')
+    units_dir = (a.units_dir or UNITS_DIR) + ('_' + os.path.splitext(os.path.basename(a.preset))[0] if a.preset else '')
     man = gen_units(a.regen, units_dir, ' '.join(opt_flags))
     t_units = time.time() - t0
     nopt = gen_opts(out, preset)
@@ -287,6 +291,7 @@ def link(a, out, env, g, t0, info, nopt, nunits=None):
     and the link with the units' objects listed in DIR/link.rsp"""
     t3 = time.time()
     sh2 = os.path.join(REPO, 'runtime', 'sh2')
+    tests = os.path.join(REPO, 'tests', 'pc_funcdiff')       # test entries linked into the program (--funcdiff)
     plat = [os.path.join(REPO, 'p0', 'src', f) for f in sorted(os.listdir(os.path.join(REPO, 'p0', 'src')))
             if f.endswith('.cpp') and f != 'memmap.cpp'] + [os.path.join(HERE, 'src', 'memmap.cpp'),
                                                             os.path.join(sh2, 'sh2.cpp'),
@@ -302,6 +307,7 @@ def link(a, out, env, g, t0, info, nopt, nunits=None):
     vid_t = max([os.path.getmtime(os.path.join(d, f)) for d in (os.path.join(vid, 'gpu'), os.path.join(vid, 'ref'))
                  for f in os.listdir(d) if os.path.isfile(os.path.join(d, f))]
                 + [os.path.getmtime(os.path.join(gen, 'shaders_gen.h'))])
+    if os.path.isdir(tests): plat += [os.path.join(tests, f) for f in sorted(os.listdir(tests)) if f.endswith('.cpp')]
 
     def plat_obj(f):
         if f in fe:

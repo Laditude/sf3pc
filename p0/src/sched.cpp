@@ -36,6 +36,11 @@ void (*g_fe_vblank_in)(u32 frame);            // the front end's hooks (frontend
 void (*g_fe_finish)(const char *why);
 extern u32 g_seed_addr;                       // harness.cpp: --rng-seed's function (0: none)
 void harness_seed_entry(void);
+// TEST HOOK (tests/pc_funcdiff): with g_test_frozen the clock moves no lines and delivers no interrupts (functions run
+// as sh2emu.py runs them: no time, no interrupts); g_test_enter sees every C function's entry (its address) and every
+// loop back edge (0)
+bool g_test_frozen;
+void (*g_test_enter)(u32 addr);
 
 extern "C" u32 pc_gbr_get(void) { return g_gbr; }
 extern "C" void pc_gbr_set(u32 gbr) { g_gbr = gbr; }
@@ -170,6 +175,7 @@ void sched_cycles(u32 n)
     n += pc_cyc_pending;
     pc_cyc_pending = 0;
     g_cyc += n;
+    if (g_test_frozen) return;                                // TEST HOOK
     onchip_frc_tick(n);
     u32 line = (u32)((g_cyc / CYC_LINE) % LINES);
     while (g_line != line) {
@@ -191,6 +197,7 @@ extern bool g_in_slave;                                       // slave.cpp
 void irq_check(void)
 {
     if (g_in_slave) return;                                   // the master's interrupts wait for the slave's run's end
+    if (g_test_frozen) return;                                // TEST HOOK
     for (;;) {
         u32 mask = (g_sr >> 4) & 15;
         u32 pend = scu_ist() & ~scu_ims() & 0x3FFF;
@@ -224,6 +231,7 @@ void irq_call(void (*h)(void), int level)
 extern "C" void pc_enter(u32 addr)
 {
     if (addr == g_seed_addr) harness_seed_entry();
+    if (g_test_enter) g_test_enter(addr);                     // TEST HOOK
     if (addr == g_stop_addr && ++g_stop_seen == g_stop_nth) {
         dump_ram(g_dump);
         if (g_trace) fwrite(&addr, 4, 1, g_trace);
@@ -244,6 +252,7 @@ void sched_init(void) { g_cyc = 0; g_line = 0; }
 // a loop's back edge in the game's C (pc/tools/ir_be.py): the memory accesses' cycles onto the clock, interrupts
 extern "C" void pc_tick(void)
 {
+    if (g_test_enter) g_test_enter(0);                        // TEST HOOK
     sched_cycles(4);
     irq_check();
 }

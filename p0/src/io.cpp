@@ -204,8 +204,13 @@ static void smpc_command(u8 c)
 
 // ---- dispatch by area ----
 u32 g_io_last_read;                                     // the register read last (the stall report, sched.cpp)
+// TEST HOOK (tests/pc_funcdiff): when set, every register access goes to the test's model instead (sh2emu.py's: the
+// registers as plain memory, the SH-2's divider and DMA controller at once), from the game's C and the interpreter alike
+u32 (*g_test_io_rd)(u32 a, int size);
+void (*g_test_io_wr)(u32 a, u32 v, int size);
 static u32 io_read(u32 a, int size)
 {
+    if (g_test_io_rd) return g_test_io_rd(a, size);    // TEST HOOK
     io_cycles();
     g_io_last_read = a;
     u32 m = a & 0x1FFFFFFF;
@@ -246,6 +251,7 @@ static u32 io_read(u32 a, int size)
 
 static void io_write(u32 a, u32 v, int size)
 {
+    if (g_test_io_wr) { g_test_io_wr(a, v, size); return; }   // TEST HOOK
     io_cycles();
     u32 m = a & 0x1FFFFFFF;
     if (a >= 0xFFFFFE00) { g_onchip[0].wr(a - 0xFFFFFE00, v, size); return; }

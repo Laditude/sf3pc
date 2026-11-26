@@ -76,8 +76,13 @@ static void *start_game(void)
     return CreateThread(NULL, 32u << 20, game_thread, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
 }
 
+// TEST HOOK: a test entry linked into the program (tests/pc_funcdiff) sets this; it answers -1 for a command line
+// that isn't its own
+int (*g_test_main)(int argc, char **argv);
+
 int main(int argc, char **argv)
 {
+    if (g_test_main) { int r = g_test_main(argc, argv); if (r >= 0) return r; }   // TEST HOOK
     setvbuf(stdout, NULL, _IONBF, 0);
     SetUnhandledExceptionFilter(on_fault);
     const char *disc = 0, *dump = "pc", *vdp2 = 0, *dump_at = 0, *logic_log = 0, *logic = "";
