@@ -13,7 +13,9 @@
 // V-blank, the pacing's sleep, the renderer's CPU setup and the frame's render time (setup, upload, passes, output
 // pass, submit to fence), the interval between new frames on screen, the wait for a swapchain image, the display lock
 // (refreshes per game frame, 0: own clock), the display's refresh rate, the refreshes that showed the previous frame
-// again before this one while locked). --virtual-pad FILE (tests): an SDL
+// again before this one while locked; then where the time went: the game's thread's wake after the window's tick,
+// the window's event and input pass, its wait for the frame, the render up to the submit, the wait for its fence).
+// --virtual-pad FILE (tests): an SDL
 // virtual gamepad pressed by a script, so the whole gamepad path runs (SDL's gamepad state, the mapping file, the SMPC):
 // lines "FRAME[-LAST] BUTTONS", BUTTONS SDL gamepad button names (south, east, start, dpdown, ...) joined by + or
 // spaces, held while the game's newest frame is in the range. --no-save: hotkey changes are not written back.
@@ -81,6 +83,37 @@ void on_finish(const char *why)                     // game thread (sched.cpp's 
 {
     g_finish_why = why;
     g_ctl.parked = true;
+    for (;;) Sleep(1000);
+}
+
+// A fatal stop with a window (dispatch.cpp's fatal, through g_fe_fatal): the report is already in the crash log; the
+// player is shown the message and the log's path in a message box, then the process ends (exit code 2, as headless).
+// The box belongs to the window's thread: the game's thread hands it over and parks; if the window's thread does not
+// take it within 3 s (stuck), the game's thread shows it itself, with no parent window.
+std::string g_fatal_text;
+std::atomic<bool> g_fatal_pending{false}, g_fatal_taken{false};
+DWORD g_main_tid;
+SDL_Window *g_win;
+
+[[noreturn]] void fatal_box(SDL_Window *parent)
+{
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "SF3PC", g_fatal_text.c_str(), parent);
+    fflush(stdout);
+    fflush(stderr);
+    _exit(2);
+}
+
+void on_fatal(const char *msg, const char *log_path)
+{
+    g_fatal_text = std::string("The game stopped because of an error:\n\n") + msg + "\n\n" +
+                   (*log_path ? std::string("A report was written to\n") + log_path
+                              : std::string("The report could not be written to a file (it went to the console)."));
+    printf("sf3pc: crash log %s\n", *log_path ? log_path : "(not written)");
+    if (GetCurrentThreadId() == g_main_tid) fatal_box(g_win);
+    g_ctl.parked = true;
+    g_fatal_pending = true;
+    for (int i = 0; i < 300 && !g_fatal_taken; i++) Sleep(10);
+    if (!g_fatal_taken) fatal_box(nullptr);
     for (;;) Sleep(1000);
 }
 
@@ -255,6 +288,32 @@ double warm_up(GpuRenderer &g, SDL_GPUDevice *dev, SDL_Window *win, int scale)
     if (sc) SDL_ReleaseGPUTexture(dev, sc);
     return (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
 }
+
+}  // namespace
+
+// The threads' scheduling. Once a frame the window's thread (events, render, present) and the game's thread each wait
+// for the other (the hand-over, the display lock's tick); when every core is busy with other programs, a thread of
+// normal priority that wakes waits behind their normal threads for its turn, and frames are missed (P5 media: 193 of
+// 3,420 at 88-100 % CPU). Raised above normal, they run when they wake. Both wait for most of each frame, so this takes
+// little from other programs. SF3PC_PRIORITY (a test switch): high (THREAD_PRIORITY_HIGHEST, the default), mmcss (the
+// Multimedia Class Scheduler's "Games" task), normal (as before).
+void app::thread_priority_raise(const char *who)
+{
+    const char *m = getenv("SF3PC_PRIORITY");
+    std::string mode = m && *m ? m : "high";
+    bool ok = true;
+    if (mode == "high") ok = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+    else if (mode == "mmcss") {
+        HMODULE av = LoadLibraryA("avrt.dll");
+        using AvSet = HANDLE(WINAPI *)(LPCWSTR, LPDWORD);
+        AvSet set = av ? (AvSet)(void *)GetProcAddress(av, "AvSetMmThreadCharacteristicsW") : nullptr;
+        DWORD idx = 0;
+        ok = set && set(L"Games", &idx) != nullptr;
+    } else mode = "normal";
+    printf("sf3pc: %s thread priority %s%s\n", who, mode.c_str(), ok ? "" : " (refused)");
+}
+
+namespace {
 
 // ---- settings ----
 void load_settings(const std::string &path)
@@ -456,14 +515,27 @@ int frontend_run(const char *disc, void *(*start_game)(void))
     if (!g_cl.frame_log.empty()) {
         flog = fopen(g_cl.frame_log.c_str(), "w");
         if (flog) fprintf(flog, "frame,game_frame,pad,vdp1_change,skipped,work_ms,sleep_ms,setup_ms,frame_gpu_ms,interval_ms,"
-                                "acquire_ms,scale,out_w,out_h,commands,lock,refresh_hz,repeats\n");
+                                "acquire_ms,scale,out_w,out_h,commands,lock,refresh_hz,repeats,wake_ms,poll_ms,take_ms,"
+                                "submit_ms,fence_ms\n");
     }
     printf("sf3pc: window: %s, settings %s, pad mapping %s\n%s", g.driver_name(), cfg.c_str(), imap.c_str(), log.c_str());
     log.clear();
     printf("%s", HOTKEYS);
     g_ctl.pacing = g_set.pacing;
+    thread_priority_raise("window");
     latch_install();
     g_fe_finish = on_finish;
+    // crash logs (a fatal stop): SDL's per-user folder (%APPDATA%\SF3Sync\SF3PC on Windows, the default save folder's
+    // parent; SDL creates it), else next to the program
+    {
+        char *pp = SDL_GetPrefPath("SF3Sync", "SF3PC");
+        std::string cd = pp ? pp : dir;
+        if (pp) SDL_free(pp);
+        snprintf(g_fe_crash_dir, sizeof g_fe_crash_dir, "%s", cd.c_str());
+    }
+    g_main_tid = GetCurrentThreadId();
+    g_win = win;
+    g_fe_fatal = on_fatal;
     HANDLE game = (HANDLE)start_game();
     if (!game) { fprintf(stderr, "sf3pc: no game thread\n"); return 1; }
 
@@ -479,6 +551,8 @@ int frontend_run(const char *disc, void *(*start_game)(void))
     double fps = 0;
     const double freq = (double)SDL_GetPerformanceFrequency();
     while (!quit) {
+        if (g_fatal_pending) { g_fatal_taken = true; fatal_box(win); }
+        Uint64 tl0 = SDL_GetPerformanceCounter();
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             switch (e.type) {
@@ -539,7 +613,10 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         // late, the frame on screen is presented again and counted as a repeat
         bool locked = lock_k > 0 && g_ctl.display_lock && !g_ctl.fast && !g_ctl.paused && !hidden;
         bool due = !locked || presents % (u32)lock_k == 0;
+        Uint64 tt0 = SDL_GetPerformanceCounter();
         FrameOut *f = g_handover.take(!cur ? 10 : locked ? (due ? 12 : 0) : 3);
+        Uint64 tt1 = SDL_GetPerformanceCounter();
+        double poll_ms = (double)(tt0 - tl0) * 1000.0 / freq, take_ms = (double)(tt1 - tt0) * 1000.0 / freq;
         if (f) {
             cur = f;
             redraw = rerender = true;
@@ -579,6 +656,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         bi.filter = SDL_GPU_FILTER_NEAREST;
         SDL_BlitGPUTexture(cmd, &bi);
         SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        Uint64 tsub = SDL_GetPerformanceCounter();
         if (fence) { SDL_WaitForGPUFences(dev, true, &fence, 1); SDL_ReleaseGPUFence(dev, fence); }
         Uint64 t1 = SDL_GetPerformanceCounter();
         presents++;
@@ -593,10 +671,12 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         if (flog && cur->frame != last_drawn) {
             char pb[64];
             pad_format(cur->pad, pb, sizeof pb);
-            fprintf(flog, "%u,%u,%s,%d,%u,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%d,%d,%d,%.2f,%u\n", cur->frame, cur->game_frame,
-                    pb, cur->vdp1_change ? 1 : 0, last_drawn && cur->frame > last_drawn ? cur->frame - last_drawn - 1 : 0,
-                    cur->emu_ms, cur->sleep_ms, fi.cpu_ms, render_ms, interval, acquire_ms, g_set.scale, fi.out_w,
-                    fi.out_h, fi.commands, locked ? lock_k : 0, refresh, repeats);
+            fprintf(flog, "%u,%u,%s,%d,%u,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%d,%d,%d,%.2f,%u,%.3f,%.3f,%.3f,%.3f,%.3f\n",
+                    cur->frame, cur->game_frame, pb, cur->vdp1_change ? 1 : 0,
+                    last_drawn && cur->frame > last_drawn ? cur->frame - last_drawn - 1 : 0, cur->emu_ms, cur->sleep_ms,
+                    fi.cpu_ms, render_ms, interval, acquire_ms, g_set.scale, fi.out_w, fi.out_h, fi.commands,
+                    locked ? lock_k : 0, refresh, repeats, cur->wake_ms, poll_ms, take_ms,
+                    (double)(tsub - t0) * 1000.0 / freq, (double)(t1 - tsub) * 1000.0 / freq);
         }
         repeats = 0;
         last_drawn = cur->frame;

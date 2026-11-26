@@ -10,6 +10,11 @@ extern void (*g_fe_vblank_in)(u32 frame);      // each V-blank-in, after the har
 extern void (*g_fe_vdp1_write)(u32 off, u16 v); // a write to VDP1's registers (offset 0-0x16), after it is kept (io.cpp)
 extern void (*g_fe_finish)(const char *why);   // the run ends (--frames, --stop): the front end closes the window and
                                                // ends the process from its own thread; it does not return
+extern void (*g_fe_fatal)(const char *msg, const char *log_path);   // a fatal stop (dispatch.cpp fatal, any thread):
+                                               // the report is in the crash log (log_path, "" when it could not be
+                                               // written); the front end shows the player the message and the path
+                                               // and ends the process; it does not return
+extern char g_fe_crash_dir[600];               // where the crash logs go (with its trailing separator), set by the front end
 double sched_frame_seconds(void);              // one V-blank period of the counted clock, in seconds (sched.cpp)
 
 // ---- VDP1's frame buffers as the CPU sees them (vdp1fb.cpp; game thread) ----

@@ -36,9 +36,13 @@
 #include <cstdarg>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <map>
 #include <unordered_map>
 #include <vector>
+#ifdef _WIN32
+#include <io.h>
+#endif
 
 struct Unit {
     const PcUnit *u;
@@ -64,6 +68,54 @@ void trace_last(int n);                                    // sched.cpp
 
 // TEST HOOK (tests/pc_funcdiff): a fatal stop's message to the test first (it may end the test case instead of the run)
 void (*g_test_fatal)(const char *msg);
+// the window's (frontend.h): set while a window runs; null headless, in M2 and in the tests
+void (*g_fe_fatal)(const char *msg, const char *log_path);
+char g_fe_crash_dir[600];
+
+// With a window, a fatal stop's report (the message, the last calls, what the run's parts did: what a headless run
+// prints) goes into a crash log in g_fe_crash_dir, crash_YYYYMMDD-HHMMSS.log, and from there to the console as well;
+// the window then shows the player the message and the log's path and ends the process. Returns false when the log
+// cannot be written (the report then goes to the console as without a window).
+static bool fatal_log(const char *msg, char *path, size_t n)
+{
+#ifdef _WIN32
+    time_t t = time(nullptr);
+    struct tm lt;
+    localtime_s(&lt, &t);
+    snprintf(path, n, "%scrash_%04d%02d%02d-%02d%02d%02d.log", g_fe_crash_dir, lt.tm_year + 1900, lt.tm_mon + 1,
+             lt.tm_mday, lt.tm_hour, lt.tm_min, lt.tm_sec);
+    FILE *f = fopen(path, "w+");
+    if (!f) return false;
+    fprintf(f, "SF3PC stopped with an error (%04d-%02d-%02d %02d:%02d:%02d)\n", lt.tm_year + 1900, lt.tm_mon + 1,
+            lt.tm_mday, lt.tm_hour, lt.tm_min, lt.tm_sec);
+    fflush(f);
+    fflush(stdout);
+    fflush(stderr);
+    int o1 = _dup(1), o2 = _dup(2);
+    _dup2(_fileno(f), 1);
+    _dup2(_fileno(f), 2);
+    fprintf(stderr, "sf3pc: %s\n", msg);
+    trace_last(24);
+    void run_report(void);                                 // sched.cpp
+    run_report();
+    fflush(stdout);
+    fflush(stderr);
+    _dup2(o1, 1);
+    _dup2(o2, 2);
+    _close(o1);
+    _close(o2);
+    rewind(f);                                             // the same report on the console
+    char buf[4096];
+    size_t k;
+    while ((k = fread(buf, 1, sizeof buf, f)) > 0) fwrite(buf, 1, k, stderr);
+    fclose(f);
+    fflush(stderr);
+    return true;
+#else
+    (void)msg; (void)path; (void)n;
+    return false;
+#endif
+}
 
 void fatal(const char *fmt, ...)
 {
@@ -74,6 +126,19 @@ void fatal(const char *fmt, ...)
         vsnprintf(msg, sizeof msg, fmt, ap);
         va_end(ap);
         g_test_fatal(msg);
+    }
+    if (g_fe_fatal) {
+        char msg[1024], path[700];
+        va_start(ap, fmt);
+        vsnprintf(msg, sizeof msg, fmt, ap);
+        va_end(ap);
+        if (fatal_log(msg, path, sizeof path)) g_fe_fatal(msg, path);        // does not return
+        fprintf(stderr, "sf3pc: %s\n", msg);
+        trace_last(24);
+        void run_report(void);
+        run_report();
+        fflush(stdout);
+        g_fe_fatal(msg, "");
     }
     va_start(ap, fmt);
     fprintf(stderr, "sf3pc: ");

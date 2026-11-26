@@ -63,6 +63,10 @@ std::condition_variable g_park_cv;
 std::mutex g_tick_m;                // display lock: the window's ticks (at most one waiting)
 std::condition_variable g_tick_cv;
 int g_ticks;
+std::atomic<Uint64> g_tick_at{0};   // when the window's last tick came
+double g_wake_ms;
+bool g_raised;
+u32 g_fatal_at;
 
 void capture(V1Copy &c)
 {
@@ -92,6 +96,13 @@ void park(void)
 
 void on_vblank_in(u32 frame)
 {
+    if (!g_raised) {
+        g_raised = true;
+        thread_priority_raise("game");
+        if (const char *e = getenv("SF3PC_TEST_FATAL")) g_fatal_at = (u32)strtoul(e, nullptr, 10);
+    }
+    // TEST SWITCH: SF3PC_TEST_FATAL=FRAME forces a fatal stop at that V-blank (the crash log and the message box)
+    if (g_fatal_at && frame >= g_fatal_at) fatal("test: a fatal stop forced at frame %u (SF3PC_TEST_FATAL)", frame);
     Uint64 t0 = SDL_GetPerformanceCounter();
     double emu_ms = g_last_vblank ? (double)(t0 - g_last_vblank) * 1000.0 / (double)g_freq : 0;   // (after the sleep)
     // VDP1: the frame-buffer change (the platform's decision: p0/src/vdp1fb.cpp, which also swaps the CPU's view)
@@ -117,6 +128,7 @@ void on_vblank_in(u32 frame)
     o->vdp1_change = change;
     o->emu_ms = emu_ms;
     o->sleep_ms = g_sleep_ms;
+    o->wake_ms = g_wake_ms;
     g_handover.publish();
     if (g_ctl.quit) park();
     while (g_ctl.paused && !g_ctl.quit) {
@@ -129,6 +141,7 @@ void on_vblank_in(u32 frame)
     Uint64 now = SDL_GetPerformanceCounter();
     Uint64 period = (Uint64)(sched_frame_seconds() * (double)g_freq);
     g_sleep_ms = 0;
+    g_wake_ms = 0;
     if (g_ctl.pacing && !g_ctl.fast) {
         if (!g_target || now > g_target + period * 6) g_target = now;
         g_target += period;
@@ -146,6 +159,8 @@ void on_vblank_in(u32 frame)
             if (g_ticks) {
                 g_ticks--;
                 g_target = SDL_GetPerformanceCounter();      // the own clock follows the display
+                Uint64 at = g_tick_at.load();
+                if (at && g_target > at) g_wake_ms = (double)(g_target - at) * 1000.0 / (double)g_freq;
             }
             g_sleep_ms = ms_since(now);
         } else if (now < g_target) {
@@ -174,6 +189,7 @@ void latch_wake(void) { g_park_cv.notify_all(); g_tick_cv.notify_all(); }
 
 void latch_tick(void)
 {
+    g_tick_at = SDL_GetPerformanceCounter();
     {
         std::lock_guard<std::mutex> lk(g_tick_m);
         g_ticks = 1;

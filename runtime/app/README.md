@@ -23,6 +23,19 @@ came, renders it and presents it. Neither side waits for the other: the window m
 on the window. The counted clock is unchanged, so a window run takes the same steps as a headless one with the same
 input.
 
+**Priority.** Both threads wait for most of each frame (the window for the hand-over, the swapchain and its fence; the
+game for its tick or its clock), so on a machine whose cores are all busy with other programs the time goes to
+scheduling, not work: a normal-priority thread loses its core while it runs and waits for one after it wakes. The
+window's and the game's thread therefore run at `THREAD_PRIORITY_HIGHEST`, each set by the thread itself at its start
+(`thread_priority_raise`, `frontend.cpp`; the log prints it). Measured (P5 close, `Work/sf3pc/p5close/window`, the
+opening film from power-on, 3,600 frames, 16 busy processes of normal priority started and stopped by the test, with
+and without a GPU job beside them, priorities interleaved): normal priority missed 2, 1,637, 103 and 636 frames, with
+audio underruns or dropped samples in three of the four runs, the game's 3 ms of work stretched to 18-22 ms (99th
+percentile) and the window's fence wait to 123-143 ms; raised, 11, 1, 0 and 4, no underrun, work 4.3 ms and the
+fence 14-18 ms at the 99th percentile. `SF3PC_PRIORITY=normal|high|mmcss` (a test switch: as before; the default;
+the Multimedia Class Scheduler's "Games" task, 1 and 1 missed in two runs). Nothing spins; the waits were already on
+the right events. While Tab (fast forward) is held, the game's thread runs without pause at that priority.
+
 **Presentation locked to the display.** At 59.8 frames a second against a 60 Hz display, one refresh in about 300
 showed the previous frame again. With vsync on and a display refresh within 1% of a whole multiple of 59.8 Hz (60 Hz:
 1; 120 Hz: 2), the window presents at every refresh and ticks the game's thread once per frame it shows
@@ -42,6 +55,17 @@ window waits for its events. The log prints the warm-up's time.
 **Screenshots** are read back on the main thread (a fence wait) and compressed and written by a thread of their own
 with SDL's PNG writer (deflate: 74 KB for a 1280 x 960 frame of the opening, against 3.7 MB uncompressed before).
 
+**A fatal stop** (`fatal()` in `p0/src/dispatch.cpp`: a call with no host function, a bad disc, ...) used to end a
+window run with nothing on screen. With a window (the hook `g_fe_fatal`, `p0/src/frontend.h`) the report a headless run
+prints (the message, the last 24 calls with the frame and line, what the run's parts did) is written to a crash log,
+`crash_YYYYMMDD-HHMMSS.log` in SDL's per-user folder (`%APPDATA%\SF3Sync\SF3PC\` on Windows, the default save folder's
+parent; next to the program if SDL has none), and copied to the console; the window then shows a message box with
+the message and the log's path, and the process ends with exit code 2 once it is closed. The box belongs to the
+window's thread: the game's thread hands it over and parks (if the window's thread does not take it within 3 s, the
+game's thread shows it with no parent). Headless runs, M2 and the tests (`g_test_fatal`) are as before. Test switch:
+`SF3PC_TEST_FATAL=FRAME` forces a fatal stop at that V-blank (`Work/sf3pc/p5close/fatal/forced.py` reads the box,
+closes it and checks the exit code and the log).
+
 **VDP1 as the hardware shows it.** The platform does not draw VDP1; the renderer draws its command list. So the latch
 copies VDP1 VRAM and registers where VDP1 would start drawing (a frame-buffer change while PTMR is 2, or a write of
 PTMR 1) and shows that copy from the next change on. Changes happen at the V-blank-in: every one in one-cycle mode, else
@@ -59,6 +83,12 @@ Options: `--config FILE`, `--input-map FILE`, `--scale 1-8`, `--vsync 0|1`, `--p
 `--mode windowed|borderless|fullscreen`, `--size WxH`, `--driver direct3d12|vulkan`, `--shots DIR`,
 `--shot-at N[,N-M...]`, `--frame-log FILE`, `--virtual-pad FILE`, `--no-save`; the platform's `--input FILE`
 (scripted pad), `--frames N`, `--rng-seed SEED[@ADDR]`.
+
+`--frame-log FILE`: one CSV line per frame shown (the columns are listed at the top of `frontend.cpp`); the last five,
+added in P5 close, say where a frame's time went: `wake_ms` (the game's thread from the window's tick to running
+again), `poll_ms` (the window's event and input pass), `take_ms` (its wait for the frame), `submit_ms` (render up to
+the submit) and `fence_ms` (the wait for the frame's fence, which with vsync includes the wait for the refresh).
+`Work/sf3pc/p5close/window/load.py` runs the window under a synthetic load it starts and stops and sums these up.
 
 Hotkeys: F2 / Shift+F2 internal resolution, Ctrl+1..8; F3 scaling (integer, fit 4:3, stretch); F4 filter (sharp,
 sharp bilinear, smooth); F5 CRT, F6 / F7 its strength; F8 mesh as transparency; F9 texture filtering; F10 vsync; F11

@@ -30,6 +30,7 @@ struct FrameOut {
     bool vdp1_change = false;       // VDP1 changed frame buffers at this V-blank-in
     double emu_ms = 0;              // the game's thread since the last V-blank-in, its sleep left out
     double sleep_ms = 0;            // the pacing's sleep before this frame
+    double wake_ms = 0;             // display lock: from the window's tick to the game's thread running again
 };
 
 // a triple buffer: the game's thread fills one slot while the window reads another; the newest whole frame waits in
@@ -72,6 +73,9 @@ extern LatchControl g_ctl;
 void latch_install(void);                   // sets the platform's hooks (before the game's thread starts)
 void latch_wake(void);                      // un-pause / quit: wakes a paused game thread
 void latch_tick(void);                      // window (display lock): one frame shown, the game may run the next
+// the threads' scheduling (frontend.cpp): the window's and the game's thread are raised above other programs' normal
+// threads so a busy machine delays them less (SF3PC_PRIORITY=normal|high|mmcss, a test switch; default high)
+void thread_priority_raise(const char *who);
 
 // ---- input (input.cpp) ----
 struct InputMap;
