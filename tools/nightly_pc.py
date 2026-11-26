@@ -3,6 +3,7 @@ through the PC's gates, with a one-page summary.
 
     python -I tools/nightly_pc.py OUT_DIR [--ref main] [--sf3sync REPO] [--disc S3.cue] [--frames 15500]
                                   [--reference EMU.logic] [--jobs N] [--skip-build BUILD_DIR]
+                                  [--runs quick|all|none] [--runs-jobs N]
 
 Steps (each timed; the first failure doesn't stop the later steps that can still run):
 1. export: SF3Sync's tree at --ref (default main's HEAD) by `git archive`
@@ -18,11 +19,17 @@ Steps (each timed; the first failure doesn't stop the later steps that can still
    the film (14,471 on 26 Nov 2026);
 4. lockstep: its game-logic log against the stored Beetle reference (p0/tools/lockstep_pc.py compare): EQUAL, or
    equal apart from stretches where the runs part and meet again (the reset's halfway states);
-5. funcdiff: the PC funcdiff quick set (tools/pc_funcdiff.py --quick on the P1 modules).
+5. funcdiff: the PC funcdiff quick set (tools/pc_funcdiff.py --quick on the P1 modules);
+6. runs (P5): tools/m2_runs.py's scripted runs headless, checked for faults (stops, crashes, unmapped accesses: a
+   warning) and hangs, with the hang detector's own check: --runs quick (default: the opening's battle AI vs AI from
+   power-on, the Destonia town walk, battle 10 AI vs AI from the player's Ch3 save, selftest_cd_stall; about 4 minutes
+   with 4 jobs), all (every run in tools/m2_runs.json: 33, about 30 minutes) or none. A run whose input isn't there
+   (the player's saves are never in git) is skipped and listed, not failed.
 OUT_DIR/summary.txt (one page: pass or fail per step, its time, the first difference) and summary.json, with the
 build's log, the boot's log, lockstep's verdict and the funcdiff output. The build itself is kept in
 Work/pc_tests/nightly/build between runs (the window's renderer objects are compiled again only when they change).
-Exit 0 when every step passed, 1 otherwise.
+Exit 0 when every step passed, 1 otherwise (a skipped run is not a failure; a run with a fault, a hang, or a hang
+self-check that saw none fails step 6).
 
 --reference: the Beetle logic log from power-on (default Work/pc_tests/ref/emu_20000.logic, with its seed in
 emu_20000.logic.seed; make both with `python -I p0/tools/lockstep_pc.py beetle S3.cue OUT.logic --frames 20000`, about
@@ -95,6 +102,9 @@ def main():
     ap.add_argument('--reference', default=REFERENCE)
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 8)
     ap.add_argument('--skip-build', help='an existing build folder (steps 1-2 skipped)')
+    ap.add_argument('--runs', choices=['quick', 'all', 'none'], default='quick',
+                    help="step 6: tools/m2_runs.py's quick set (default), every run, or none")
+    ap.add_argument('--runs-jobs', type=int, default=4, help='runs at once in step 6')
     a = ap.parse_args()
     out = os.path.abspath(a.out)
     os.makedirs(out, exist_ok=True)
@@ -218,6 +228,39 @@ def main():
         step('funcdiff', ok, secs, detail)
     else:
         step('funcdiff', False, 0, 'no program to run')
+    # 6. the scripted runs: faults and hangs (tools/m2_runs.py)
+    if a.runs != 'none':
+        if have_exe and root:
+            ro = os.path.join(out, 'runs')
+            t = time.time()
+            try:
+                r, secs = sh([sys.executable, '-I', os.path.join(HERE, 'm2_runs.py'), ro, '--exe', exe, '--set', a.runs,
+                              '--jobs', str(a.runs_jobs), '--slim'], env=env, timeout=7200 if a.runs == 'all' else 1800)
+            except subprocess.TimeoutExpired:
+                r, secs = subprocess.CompletedProcess([], 1, '', 'the runs step timed out'), time.time() - t
+            try:
+                res = json.load(open(os.path.join(ro, 'summary.json'), encoding='utf-8'))
+                runs = res['runs']
+            except (OSError, ValueError, KeyError):
+                res, runs = {}, []
+            count = {}
+            for x in runs: count[x['result']] = count.get(x['result'], 0) + 1
+            ok = r.returncode == 0 and bool(runs) and res.get('ok', False)
+            detail = f'{a.runs} set: ' + (', '.join(f'{v} {k}' for k, v in sorted(count.items())) or 'no runs')
+            bad = [x for x in runs if x['result'] not in ('PASS', 'WARN', 'SKIP')]
+            warn = [x for x in runs if x['result'] == 'WARN']
+            if bad:
+                first = bad[0]
+                what = '; '.join(f'{f["kind"]}: {f["what"]}' for f in first.get('faults', [])) or first['result']
+                detail += f'; {first["name"]}: {what}'[:300]
+                first_diff.append(f'runs: {first["name"]}: {what}'[:400])
+            elif warn:
+                detail += '; warnings: ' + '; '.join(f'{x["name"]}: ' + ', '.join(f["what"][:60] for f in x['faults'])
+                                                     for x in warn)[:250]
+            if not runs: detail += '; ' + (r.stdout + r.stderr).strip()[-200:]
+            step('runs', ok, secs, detail)
+        else:
+            step('runs', False, 0, 'no program to run')
     # summary
     if build and os.path.exists(os.path.join(build, 'build_info.json')) and not a.skip_build:
         shutil.copy2(os.path.join(build, 'build_info.json'), out)
@@ -232,7 +275,7 @@ def main():
         L.append(f'{s["step"]:<10} {"PASS" if s["ok"] else "FAIL":<6} {s["seconds"]:>6.0f}s  {s["detail"]}')
     L += ['', 'First difference: ' + (first_diff[0] if first_diff else 'none')]
     for x in first_diff[1:]: L.append('                  ' + x)
-    L += ['', f'Logs: {out} (build.log, boot.log, lockstep.json, funcdiff/summary.txt)']
+    L += ['', f'Logs: {out} (build.log, boot.log, lockstep.json, funcdiff/summary.txt, runs/summary.txt)']
     open(os.path.join(out, 'summary.txt'), 'w', encoding='utf-8').write('\n'.join(L) + '\n')
     json.dump(dict(info, ok=ok, seconds=round(total), steps=steps, first_difference=first_diff),
               open(os.path.join(out, 'summary.json'), 'w', encoding='utf-8'), indent=1)

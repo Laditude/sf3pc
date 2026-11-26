@@ -2,7 +2,7 @@
 step, as tools/nightly_pc.py runs its own).
 
     python -I tools/m2_runs.py OUT_DIR [--exe BUILD\\sf3pc64.exe] [--runs tools/m2_runs.json] [--only NAME,...]
-                               [--set quick|all] [--jobs N] [--beetle] [--frames-scale X]
+                               [--set quick|all] [--jobs N] [--beetle] [--frames-scale X] [--slim]
 
 Each run (tools/m2_runs.json) is a pad script from power-on (`--input`), optionally from one of the player's saves
 (an emulator backup image and the record kept: only that record is imported, so Gabriel's Continue loads it), with the
@@ -100,8 +100,18 @@ def course(path, ai_from):
     return dict(scenes=scenes, battle=battle, last_frame=recs[-1][0] if recs else 0)
 
 
-FATAL = re.compile(r'^sf3pc: (?!units loaded|sound|CD |disc:|slave CPU|kept SH-2 code run|frames done|BIOS routine|'
+FATAL = re.compile(r'^sf3pc: (?!units loaded|sound|CD |disc:|slave CPU|kept SH-2 code run|frames done|BIOS routine|BIOS-range|'
                    r'--rng-seed|CD buffer|read of|write of|SMPC|import|  )(.*)$')
+
+
+def bios_reads(text):
+    """sf3pc64 --low-log's first sightings: [address, size, frame, the functions entered last] per distinct read"""
+    out = []
+    for m in re.finditer(r'^sf3pc: BIOS-range (read|write) of 0x([0-9A-F]+) \(size (\d)[^)]*\) at frame (\d+), calls ([0-9A-F ]+)',
+                         text, re.M):
+        out.append(dict(kind=m.group(1), addr=m.group(2), size=int(m.group(3)), frame=int(m.group(4)),
+                        calls=m.group(5).split()))
+    return out
 
 
 def faults(text, code):
@@ -205,9 +215,69 @@ def what_is(a):
     return f'{a:#010x}'
 
 
+P5 = os.path.join(HERE, 'p5_story.py')
+
+
+def run_story(a, spec, exe):
+    """a run of tools/p5_story.py (P5: a story stretch from one of the player's saves to a scene, or a walk plan): its
+    faults, hangs and course; with --beetle (runs marked "beetle") the same rules on Beetle and the comparison"""
+    name = spec['name']
+    d = os.path.join(a.out, name)
+    shutil.rmtree(d, ignore_errors=True); os.makedirs(d)
+    res = dict(name=name, what=spec.get('what', ''), expect=spec.get('expect'), kind='story')
+    args = [subst(x) for x in spec['story']]
+    need = [x for x in args if os.sep in os.path.normpath(x) and x.lower().endswith(('.bin', '.bcr', '.bkr'))]
+    missing = [p for p in need if not os.path.exists(p)]
+    if missing:
+        res.update(result='SKIP', why='missing: ' + ', '.join(missing)); return res
+    cmp_ = a.beetle and spec.get('beetle')
+    pc_extra = ['--logic', '--seed', spec.get('seed', '1AD5FE49@0602BBB4'), '--low-read', '50=20,51=00'] if cmp_ else []
+    t = time.time()
+    try:
+        r = subprocess.run([sys.executable, '-I', P5, d, '--exe', exe] + args + pc_extra, capture_output=True,
+                           text=True, timeout=spec.get('timeout_s', 3600))
+        open(os.path.join(d, 'story_stdout.txt'), 'w', encoding='utf-8').write(r.stdout + r.stderr)
+    except subprocess.TimeoutExpired:
+        res['faults'] = [dict(kind='hang', what=f'wall-clock time-out ({spec.get("timeout_s", 3600)} s)')]
+    res['pc_seconds'] = round(time.time() - t, 1)
+    try:
+        st = json.load(open(os.path.join(d, 'story.json'), encoding='utf-8'))
+    except (OSError, ValueError):
+        st = None
+    if st:
+        res['faults'] = st['faults']
+        res['bios'] = st.get('bios', [])
+        res['exit'] = st['exit']
+        res['course'] = dict(scenes=[[x['frame'], f"{x['scene']}.{x['entry']}"] for x in st['steps']], battle=None,
+                             last_frame=st['frames'], why=st['why'],
+                             battles=[f"{x['scene']}" + (' forced' if x.get('forced_win') else '') for x in st['battles']],
+                             saves=st['saves'])
+        if st['why'] not in ('until', 'plan', 'frames') and not any(f['kind'] in ('stop', 'crash', 'hang')
+                                                                     for f in res['faults']):
+            res['faults'].append(dict(kind='stop', what=f"the run ended: {st['why']}"))
+        if spec.get('until_required') and st['why'] != 'until':
+            res['faults'].append(dict(kind='stuck', what=f"--until not reached ({st['why']} at frame {st['frames']})"))
+    elif 'faults' not in res:
+        res['faults'] = [dict(kind='crash', what='no story.json: ' + (r.stdout + r.stderr)[-300:])]
+    if cmp_ and not any(f['kind'] in ('stop', 'crash', 'hang') for f in res['faults']):
+        t = time.time()
+        frames = next((int(args[i + 1]) for i, x in enumerate(args) if x == '--frames'), 30000)
+        bargs = [x for x in args]
+        if '--frames' in bargs: bargs[bargs.index('--frames') + 1] = str(frames + spec.get('beetle_extra', 3000))
+        rb = subprocess.run([sys.executable, '-I', P5, d, '--exe', exe, '--host', 'beetle', '--logic'] + bargs,
+                            capture_output=True, text=True, timeout=spec.get('beetle_timeout_s', 7200))
+        open(os.path.join(d, 'beetle_stdout.txt'), 'w', encoding='utf-8').write(rb.stdout + rb.stderr)
+        res['beetle_seconds'] = round(time.time() - t, 1)
+        res['parity'] = classify(d)
+    res['result'] = verdict(res)
+    json.dump(res, open(os.path.join(d, 'result.json'), 'w'), indent=1)
+    return res
+
+
 def run_one(a, spec, exe):
     name = spec['name']
     d = os.path.join(a.out, name)
+    if 'story' in spec and not a.beetle_only: return run_story(a, spec, exe)
     if a.beetle_only:                                         # the PC part as it ran before: Beetle's part only
         if not spec.get('beetle') or not os.path.exists(os.path.join(d, 'result.json')):
             f = os.path.join(d, 'result.json')
@@ -232,7 +302,8 @@ def run_one(a, spec, exe):
     script = os.path.join(d, 'script.txt')
     if 'script' in spec: shutil.copyfile(subst(spec['script']), script)
     else: script_continue_ai(script, frames)
-    cmd += [script, d, '--frames', str(frames), f'--pc-arg=--hang-frames', f'--pc-arg={spec.get("hang_frames", 3600)}']
+    cmd += [script, d, '--frames', str(frames), f'--pc-arg=--hang-frames', f'--pc-arg={spec.get("hang_frames", 3600)}',
+            '--pc-arg=--low-log']
     save = None
     if 'save' in spec:
         save, dev = one_record(exe, subst(spec['save']), spec['record'], os.path.join(d, 'save'))
@@ -257,6 +328,7 @@ def run_one(a, spec, exe):
         ex = re.search(r'"exit": (-?\d+)', r.stdout)
         code = int(ex.group(1)) if ex else code
         res['faults'] = faults(text, code)
+    res['bios'] = bios_reads(text)
     res['exit'] = code
     if os.path.exists(os.path.join(d, 'pc_full.logic')):
         res['course'] = course(os.path.join(d, 'pc_full.logic'), spec.get('ai_from'))
@@ -264,6 +336,12 @@ def run_one(a, spec, exe):
         beetle_part(a, spec, res, d, disc, frames, save)
     res['result'] = verdict(res)
     json.dump(res, open(os.path.join(d, 'result.json'), 'w'), indent=1)
+    if a.slim and res['result'] in ('PASS', 'WARN') and 'parity' not in res:
+        # the nightly's runs: the logic logs (up to 1 GB a battle run) and the save folders only for runs to look at
+        for f in ('pc_full.logic', 'pc.logic'):
+            try: os.remove(os.path.join(d, f))
+            except OSError: pass
+        shutil.rmtree(os.path.join(d, 'saves'), ignore_errors=True)
     return res
 
 
@@ -272,7 +350,7 @@ def verdict(res):
     unmapped access), PASS"""
     if res.get('expect') == 'hang':                           # the detector's own check: the hang must be seen
         return 'PASS' if any(f['kind'] == 'hang' for f in res['faults']) else 'FAULT'
-    if any(f['kind'] in ('stop', 'crash', 'hang') for f in res['faults']): return 'FAULT'
+    if any(f['kind'] in ('stop', 'crash', 'hang', 'stuck') for f in res['faults']): return 'FAULT'
     if res.get('parity', {}).get('class') == 'split': return 'SPLIT'
     return 'WARN' if res['faults'] else 'PASS'
 
@@ -301,9 +379,14 @@ def line(res):
         s += (f"battle {b['scene'][0]}.{b['scene'][1]} {e['outcome']} at frame {e['frame']} (to {e['to']})" if e else
               f"battle {b['scene'][0]}.{b['scene'][1]}: budget reached (frame {c['last_frame']}, standing "
               f"{b.get('last', b['start'])[0]} v {b.get('last', b['start'])[2]})")
+    elif c.get('why'):                                        # a story run (tools/p5_story.py)
+        s += (f"{len(c['scenes'])} scenes, last {c['scenes'][-1][1] if c['scenes'] else '-'}, {c['why']} at frame "
+              f"{c['last_frame']}; battles {' '.join(c['battles']) or '-'}")
     elif c:
         s += 'scenes ' + ' '.join(x[1] for x in c['scenes'][-4:]) + f" (to frame {c['last_frame']})"
     for f in res['faults']: s += f"; {f['kind'].upper()}: {f['what']}"
+    other = sorted({x['addr'] for x in res.get('bios', []) if x['addr'] not in ('00000050', '00000051')})
+    if other: s += '; BIOS-area reads besides 0x50/0x51: ' + ', '.join('0x' + x for x in other)
     p = res.get('parity')
     if p:
         s += f"; Beetle: {p.get('class', p['verdict'])}"
@@ -326,6 +409,7 @@ def main():
     ap.add_argument('--beetle', action='store_true')
     ap.add_argument('--frames-scale', type=float, default=1.0)
     ap.add_argument('--beetle-only', action='store_true', help="the runs' Beetle part only (their PC runs kept)")
+    ap.add_argument('--slim', action='store_true', help="a passing run's logic logs and save folder removed (nightly)")
     ap.add_argument('--summarize', action='store_true', help="no runs: OUT_DIR's results classified and summed up again")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
@@ -340,7 +424,7 @@ def main():
             f = os.path.join(a.out, s['name'], 'result.json')
             if not os.path.exists(f): continue
             r = json.load(open(f))
-            if os.path.exists(os.path.join(a.out, s['name'], 'pc_full.logic')):
+            if r.get('kind') != 'story' and os.path.exists(os.path.join(a.out, s['name'], 'pc_full.logic')):
                 r['course'] = course(os.path.join(a.out, s['name'], 'pc_full.logic'), s.get('ai_from'))
             if os.path.exists(os.path.join(a.out, s['name'], 'emu.logic')):
                 r['parity'] = classify(os.path.join(a.out, s['name']))

@@ -261,6 +261,41 @@ void io_low_read(const char *spec)
         p = *e ? e + 1 : e;
     }
 }
+// --low-log (test only; the coordinator's question after X012's null-slot fix): every read (and write) of the BIOS's
+// area 0x00000000-0x0007FFFF, or of an address the Saturn's bus would decode there (A27/A28 not decoded: 0x08000000,
+// 0x10000000, 0x18000000 up, when nothing on the PC answers), logged: each distinct (access, address, size, function
+// entered last) once at its first frame with the last four functions entered (the ring's entries: the reader is the
+// last one unless it called others before the read), then counted; the counts at the run's end (io_low_report).
+static bool g_low_log;
+struct LowKey { u32 a, fn; u8 size, wr; bool operator<(const LowKey &o) const {
+    return a != o.a ? a < o.a : fn != o.fn ? fn < o.fn : size != o.size ? size < o.size : wr < o.wr; } };
+#include <map>
+static std::map<LowKey, std::pair<u32, u32>> g_low_seen;      // -> (count, first frame)
+u32 sched_ring(int back);                                      // sched.cpp: the k-th function entered back (0: last)
+void io_low_log(void) { g_low_log = true; }
+static void low_note(u32 a, u32 m, int size, bool wr)
+{
+    if (!g_low_log) return;
+    u32 b = m & 0x07FFFFFF;
+    if (b >= 0x00080000 || (m >= 0x00080000 && m < 0x08000000)) return;
+    LowKey k{a, sched_ring(0), (u8)size, (u8)wr};
+    auto it = g_low_seen.find(k);
+    if (it != g_low_seen.end()) { it->second.first++; return; }
+    g_low_seen[k] = {1, g_frames};
+    printf("sf3pc: BIOS-range %s of 0x%08X (size %d; the Saturn's BIOS byte 0x%05X) at frame %u, calls %08X %08X %08X %08X "
+           "(last first)\n", wr ? "write" : "read", a, size, b, g_frames, sched_ring(0), sched_ring(1), sched_ring(2),
+           sched_ring(3));
+}
+void io_low_report(void)
+{
+    if (!g_low_log) return;
+    printf("sf3pc: BIOS-range accesses: %zu distinct", g_low_seen.size());
+    for (auto &e : g_low_seen)
+        printf("; %s 0x%08X/%u in %08X x%u from frame %u", e.first.wr ? "write" : "read", e.first.a, e.first.size,
+               e.first.fn, e.second.first, e.second.second);
+    printf("\n");
+}
+
 static bool low_read(u32 m, int size, u32 *v)
 {
     if (!g_low_n || m >= 0x00100000) return false;
@@ -323,6 +358,7 @@ static u32 io_read(u32 a, int size)
     }
     if (m >= 0x02000000 && m < 0x05000000) return size == 1 ? 0xFF : size == 2 ? 0xFFFF : 0xFFFFFFFF;   // no cartridge
     u32 lv;
+    low_note(a, m, size, false);                          // TEST HOOK (--low-log)
     if (low_read(m, size, &lv)) return lv;                // TEST HOOK
     if (!g_unknown_logged[a >> 20]++) unmapped_log("read", a);
     return 0;
@@ -377,6 +413,7 @@ static void io_write(u32 a, u32 v, int size)
         return;
     }
     if (m >= 0x02000000 && m < 0x05000000) return;    // no cartridge
+    low_note(a, m, size, true);                       // TEST HOOK (--low-log)
     if (!g_unknown_logged[a >> 20]++) unmapped_log("write", a);
 }
 

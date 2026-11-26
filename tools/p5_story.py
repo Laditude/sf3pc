@@ -1,0 +1,807 @@
+"""S3's story on the PC (P5, docs/PLAN.md "the story run"): the game driven as a player would drive it, headless,
+from power-on through one of the player's saves (or a new game) to a chosen scene, checked for stops, crashes,
+unmapped accesses and hangs on the way.
+
+    python -I tools/p5_story.py OUT_DIR --exe BUILD\\sf3pc64.exe [--save IMAGE --record SFORCE33_NN | --new-game]
+                                [--until SCENE[.ENTRY][,...] [--until-after SCENE]] [--frames N] [--ai N] [--no-visit] [--shots]
+                                [--pc-arg=ARG ...]
+
+The PC program runs under tools/pc_host.py (sf3pc64 --control: a stop at every frame's end, the pad and test-only
+writes from here). The rules (SF3Sync's story runner's method, emu/story_run.py, written again for the PC host;
+the room visits are SF3Sync's emu/npc_visit.py, imported read-only from SF3SYNC_ROOT):
+- boot: Start at the title; in Gabriel's room A (his lines, the file menu: Continue is first when a save is there,
+  Begin when none), Start for the name entry's Done, B to the two questions a confirm would answer wrongly (0x96E,
+  0x99E); the save's own scene follows Gabriel's farewell;
+- cutscenes, dialogue and battle menus: A for 4 frames in every 40;
+- battles (a scene whose row in X002's table has a battle id): the force AI-controlled (sf3pc64 --ai-vs-ai 1, test
+  only); after --ai frames without an end, every enemy on the field drops to 0 HP (a forced win, logged), so the
+  battle's aftermath plays; a battle lost (its scene left with enemies standing, no forced win) is fought again: the
+  run moves back to it (below) when the field gives no way on, with the forced win at half the time;
+- a field where the player has control (A opened the field menu and no new message came for 600 frames): first
+  every talk target of the room is visited once (npc_visit: the player placed beside each person, counter, altar and
+  chest as the game's own set-position does, the talk button, the text read, menus backed out of: talk-triggered
+  story steps, shops' and churches' menus), then the room's exits are taken as a player walking onto them (the exit
+  id in the field's region word 4, so the game's own warp rules and story guards apply), unvisited destinations
+  first, never one that leads past a story battle still to play; when no exit moves the game on, the run moves to the
+  next story battle (one of the scene's own warp words rewritten to lead there, as the debug scene select does;
+  logged as a forced move).
+Stops at the first scene of --until (after 600 frames there), at --frames, or when the program ends.
+
+OUT_DIR: story.md (the steps: frame, scene, file, battle, how reached, result), story.json, pc_stdout.txt /
+pc_stderr.txt (the program's own output), saves/ (the run's save folder: the game's own saves on the way), shots/
+(with --shots: a VDP snapshot 240 frames into each scene, rendered by runtime/video's vdpreplay). Exit 0 when the run
+reached --until (or its frames) with no fault and no hang, 1 otherwise.
+"""
+import os, re, sys, json, time, struct, shutil, argparse, subprocess
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+PROJECT = os.path.normpath(os.environ.get('SF3_PROJECT') or os.path.join(REPO, '..'))
+WORK = os.environ.get('SF3_WORK', os.path.join(PROJECT, 'Work'))
+SF3SYNC = os.environ.get('SF3SYNC_ROOT', os.path.join(PROJECT, 'SF3Sync', 'sf3sync'))
+DISC = os.path.join(PROJECT, 'SF3Sync', 'Shining Force III - Scenario 3 - Hyouheki no Jashinguu (Japan).cue')
+sys.path.insert(0, HERE)
+from pc_host import PcHost
+import m2_runs as M2
+
+GS_PTR, GS = 0x0602A054, 0x06030C50
+MSG = 0x06023B04
+WINDOWS = 0x0603BEC0                      # X003's window table (12 x 56)
+FIELD = 0x060304B0                        # the field's state: +0x0B the field menu open
+REGIONS_PTR = 0x0602A06C                  # X002's region words: +4 an exit request
+SCENE_HDR = 0x0605E000                    # the scene file: +0x18 its warp table
+FLAGS = 0x06030FA0
+CHARS, MONS, REC = 0x06033BE0, 0x060312A0, 0xB0
+SCENE_TABLE = 0x0602F7D0                  # X002's scene table in RAM (16-byte rows: +2 the X1 file id, +4 the battle)
+DREAM = (1, 2, 163)                       # Gabriel's room (X1DREAM)
+ENDING = (3, 124, 164)                    # X1ENDING (the staff roll), X1FEDEND, X1EPILOG
+CHURCHES = ('X1FNKA01', 'X1FNKA6', 'X1BEERCH', 'X1LECHA')   # where a lost battle wakes the force, besides *_C rooms
+WATCH = [(GS, 0x350), (FLAGS, 0x200), (MSG, 4), (WINDOWS, 12 * 56), (FIELD, 0x20), (0x0602A050, 0x20),
+         (0x06023AB0, 4), (0x06023AD0, 12), (SCENE_HDR, 0x20), (0x0603C160, 96), (0x0606A5D4, 4), (0x06029A18, 4),
+         (0x060FFC10, 8), (0x060FFF3C, 4)]
+
+
+class Retro:
+    """npc_visit's host: its RetroPad buttons (SF3Sync's libretro_host.PAD) as the Saturn's (the project's map)"""
+    MAP = {4: 'UP', 5: 'DOWN', 6: 'LEFT', 7: 'RIGHT', 3: 'START', 0: 'A', 8: 'B', 11: 'C', 1: 'X', 9: 'Y', 10: 'Z',
+           12: 'L', 13: 'R'}
+
+    def __init__(self, h): self.h = h
+    def read(self, a, n): return self.h.read(a, n)
+    def write(self, a, d): return self.h.write(a, d)
+    def r16(self, a): return self.h.r16(a)
+    def r32(self, a): return self.h.r32(a)
+    @property
+    def buttons(self): return set()
+    @buttons.setter
+    def buttons(self, ids): self.h.buttons = {self.MAP[i] for i in ids if i in self.MAP}
+
+
+def scene_rows(h):
+    """{scene: (X1 file name, battle id)} from X002's table in RAM and the disc's directory"""
+    sys.path.insert(0, os.path.join(SF3SYNC, 'tools', 'disc'))
+    from iso import Iso
+    track = DISC[:-4] + ' (Track 1).bin'
+    by = {e['dirindex']: e['name'] for e in Iso(track).walk()}
+    t = h.r32(0x06030260)
+    if not 0x06000000 <= t < 0x06100000: t = SCENE_TABLE
+    d = h.read(t, 16 * 169)
+    out = {}
+    for k in range(169):
+        r = struct.unpack_from('>8H', d, 16 * k)
+        out[k] = (by.get(r[1], '?')[:-4], r[2])
+    return out
+
+
+STORY_BATTLES = range(4, 33)              # scenes 4-32 (X1BTL301-329): battles 1-27, 28-30 (the three parties', one
+                                          # scene, 31), 31; 33-42 are the ruins' battles (the hero's tests)
+
+
+def story_battles(rows):
+    """S3's story battles in order: (scene, file, battle id)"""
+    return [(k, rows[k][0], rows[k][1]) for k in STORY_BATTLES if rows.get(k, ('', 0))[1]]
+
+
+LOGIC_FULL = [(CHARS, 60 * REC), (MONS, 60 * REC), (GS, 0x350), (FLAGS, 0x200), (0x060FFF3C, 4)]   # lockstep's
+NL = sum(n for _, n in LOGIC_FULL[:4])    # LOGIC ranges (SF3Sync emu/lockstep.py), then SGL's random state
+
+
+def write_header(f, ranges):
+    f.write(b'SF3LOGIC' + struct.pack('<I', len(ranges)) + b''.join(struct.pack('<II', a, n) for a, n in ranges))
+
+
+def cut_logic(full, out):
+    """a full log (LOGIC + the random state) cut to LOGIC, a record when LOGIC changed (lockstep_pc.py compare's)"""
+    ranges, recs = M2.read_log(full)
+    with open(out, 'wb') as f:
+        write_header(f, ranges[:4])
+        last = None
+        for fr, gf, b in recs:
+            if b[:NL] != last: f.write(struct.pack('<II', fr, gf) + b[:NL]); last = b[:NL]
+
+
+class Story:
+    def __init__(self, a):
+        self.a = a
+        self.out = os.path.abspath(a.out)
+        os.makedirs(self.out, exist_ok=True)
+        self.f0 = time.time()
+        self.steps, self.events = [], []
+        self.side = 'pc' if a.host == 'pc' else 'emu'
+        self.saves = os.path.join(self.out, 'saves' if a.host == 'pc' else 'bram')
+        shutil.rmtree(self.saves, ignore_errors=True); os.makedirs(self.saves)
+        self.logf = None
+        dev = None
+        if a.save:
+            img, dev = M2.one_record(a.exe, a.save, a.record, os.path.join(self.out, 'save'))
+        if a.host == 'pc':
+            args = ['--saves', self.saves, '--hang-frames', str(a.hang_frames), '--ai-vs-ai', '1', '--low-log']
+            if a.save:
+                r = subprocess.run([a.exe, '--saves', self.saves, '--import-saves', img], capture_output=True, text=True)
+                if r.returncode: raise SystemExit(f'import {img}: {r.stdout}{r.stderr}')
+            args += ['--cartridge', '1' if dev == 'cartridge' else '0']
+            if a.seed: args += ['--rng-seed', a.seed]
+            if a.low_read: args += ['--low-read', a.low_read]
+            if a.logic:
+                args += ['--logic-log', os.path.join(self.out, 'pc_full.logic'), '--logic',
+                         ','.join(f'{x:08X}:{n:X}' for x, n in LOGIC_FULL)]
+            args += a.pc_arg or []
+            self.h = PcHost(a.exe, DISC, self.out, args=args, watch=WATCH)
+        else:
+            from pc_host import BeetleHost
+            if a.save:                                       # the save under the disc's name: Beetle's backup memory
+                base = os.path.splitext(os.path.basename(DISC))[0]
+                shutil.copyfile(img, os.path.join(self.saves, base + ('.bcr' if dev == 'cartridge' else '.bkr')))
+            self.h = BeetleHost(DISC, SF3SYNC, saves=self.saves, cart='backup' if dev == 'cartridge' else None)
+            self.h.frame_hook = self.emu_frame
+            if a.probe is not None: self.h.watch_fn(0x06060B98)
+            if a.logic:
+                self.logf = open(os.path.join(self.out, 'emu_full.logic'), 'wb')
+                write_header(self.logf, LOGIC_FULL)
+                self.last_logic = None
+        self.rv = Retro(self.h)
+        self.say_f = open(os.path.join(self.out, f'story_{self.side}.log'), 'w', encoding='utf-8')
+
+    def probe_words(self):
+        """--probe SCENE --probe-words ADDR[:LEN],...: those bytes logged whenever they change in that scene"""
+        cur = []
+        for w in self.a.probe_words.split(','):
+            ad, _, n = w.partition(':')
+            ad, n = int(ad, 16), int(n or '4', 16)
+            cur.append(f'{ad:08X}={self.h.read(ad, n).hex()}')
+        if cur != getattr(self, '_probe_last', None):
+            self._probe_last = cur
+            self.say('  words: ' + ' '.join(cur))
+
+    def probe_pool(self):
+        """--probe SCENE: X005's object pool (80 objects of 0x74 bytes at 0x060FA000) in that scene, every 10 frames, by
+        script; on Beetle also whether X1SINKO's 31-object spawner (0x06060B98) was entered"""
+        h = self.h
+        hit = getattr(h, 'hits', set())
+        b98 = 0x06060B98 in hit
+        if h.frame % (1 if self.a.probe_script else 10) and not b98: return
+        pool = h.read(0x060FA000, 80 * 0x74)
+        by = {}
+        for i in range(80):
+            sc = struct.unpack_from('>I', pool, 0x74 * i)[0]
+            if sc: by[sc] = by.get(sc, 0) + 1
+        self.say(f'  pool: {sum(by.values())} used ' + ' '.join(f'{k:08X}:{v}' for k, v in sorted(by.items()))
+                 + (' ENTERED 0x06060B98' if b98 else ''))
+        if self.a.probe_script:                              # the first object running that script, whole
+            for i in range(80):
+                o = pool[0x74 * i:0x74 * i + 0x74]
+                if struct.unpack_from('>I', o, 0)[0] == self.a.probe_script:
+                    self.say(f'    obj {i}: {o.hex()}'); break
+
+    def emu_frame(self):
+        """Beetle after each frame: the PC's --ai-vs-ai rule (the force's units on a field AI-controlled), the logic log"""
+        h = self.h
+        recs = h.read(CHARS, 60 * REC)
+        for i in range(60):
+            o = REC * i
+            if recs[o + 0x99] and recs[o + 0x97] == 0 and (recs[o + 0x82] or recs[o + 0x83]) and recs[o + 0x96] != 1:
+                h.write(CHARS + o + 0x96, b'\x01')
+        if self.logf:
+            b = b''.join(h.read(x, n) for x, n in LOGIC_FULL)
+            if b != self.last_logic:
+                self.logf.write(struct.pack('<II', h.frame, h.gf) + b); self.last_logic = b
+
+    def say(self, t):
+        line = f'[{self.h.frame} {time.time() - self.f0:.0f}s] {t}'
+        print(line, flush=True)
+        self.say_f.write(line + '\n'); self.say_f.flush()
+
+    # the game's state
+    def scene(self):
+        g = self.h.r32(GS_PTR)
+        return (self.h.r16(g + 0x10), self.h.r16(g + 0x12)) if 0x06000000 <= g < 0x06100000 else (None, None)
+
+    def tick(self, buttons=()):
+        self.h.buttons = set(buttons)
+        return self.h.run(1)
+
+    def windows_open(self):
+        t = self.h.read(WINDOWS, 12 * 56)
+        return any(t[56 * i:56 * i + 4] != bytes(4) for i in range(12))
+
+    def enemies(self):
+        out = []
+        recs = self.h.read(MONS, 60 * REC)
+        for i in range(60):
+            o = REC * i
+            if recs[o + 0x99] and recs[o + 0x97] != 0 and (recs[o + 0x82] or recs[o + 0x83]): out.append(MONS + o)
+        return out
+
+    def force_standing(self):
+        recs = self.h.read(CHARS, 60 * REC)
+        return sum(1 for i in range(60) if recs[REC * i + 0x99] and recs[REC * i + 0x97] == 0 and
+                   (recs[REC * i + 0x82] or recs[REC * i + 0x83]))
+
+    def flag(self, n): return self.h.read(FLAGS + (n >> 3), 1)[0] >> (n & 7) & 1
+
+    def shot(self, name):
+        if self.a.shots:
+            os.makedirs(os.path.join(self.out, 'shots'), exist_ok=True)
+            self.h._cmd(f'v {os.path.join(self.out, "shots", name)}.vdps')
+
+    # boot: power-on to the save's scene (or the new game's first)
+    def boot(self):
+        h = self.h
+        title_seen, dream_seen, left = False, False, None
+        while h.alive and h.frame < 40000:
+            sc, en = self.scene()
+            if (sc, en) == (0, 1): title_seen = True                    # the title (X1OPMOV), after the attract
+            if title_seen and sc in DREAM: dream_seen = True
+            m = h.r32(MSG)
+            f = h.frame
+            if dream_seen and sc in DREAM:
+                b = {'A'} if f % 40 in range(20, 24) else {'START'} if f % 120 in range(80, 84) else set()
+                if b == {'A'} and m in (0x96F, 0x99F): b = {'B'}         # "remind me...?", "name the rest?": No
+            else:
+                b = {'START'} if f > 900 and f % 120 in range(60, 64) else set()
+            self.tick(b)
+            sc2 = self.scene()[0]
+            if dream_seen and sc2 is not None and sc2 not in DREAM + (0,):
+                if left is None: left = h.frame; self.say(f'left Gabriel\'s room for scene {sc2}.{self.scene()[1]}')
+            if left is not None and h.frame - left > 120: return True
+        return False
+
+    def next_exit(self, sc, tried, later, next_b, visited, rows):
+        """(exit id, destination) of the scene's next untried open exit (the warp table: sections headed by the scene
+        number, bits 14..9 zero; entries {entry 31..27, guard flag 26..15 (set = closed; 0x7FF/0xFFF none), exit id
+        14..9, scene 8..0}), unvisited destinations first, none that can lead past a story battle still to play and
+        none into a battle's scene other than the next story battle's (an exit into a battle already fought, or a
+        ruin's, starts that battle again)"""
+        h = self.h
+        p = h.r32(SCENE_HDR + 0x18)
+        if not SCENE_HDR <= p < 0x06068000: return None
+        words = h.read(p, 4000)
+        cands, cur, ahead = [], None, set()
+        for k in range(1000):
+            w = struct.unpack_from('>I', words, 4 * k)[0]
+            if w == 0xFFFFFFFF: break
+            if (w >> 9) & 0x3F == 0:
+                cur = w & 0x1FF
+                if cur == 0x1FF: break
+                continue
+            g, ex, dst = (w >> 15) & 0xFFF, (w >> 9) & 0x3F, w & 0x1FF
+            if cur != sc: continue
+            if later.get(dst, -1) > next_b: ahead.add(ex)
+            if rows.get(dst, ('', 0))[1] and later.get(dst) != next_b: ahead.add(ex)
+            if ex not in tried.get(sc, set()) and (g in (0x7FF, 0xFFF) or not self.flag(g)):
+                cands.append((ex, dst))
+        cands = [c for c in cands if c[0] not in ahead]
+        cands.sort(key=lambda e: (e[1] in visited, e[0]))
+        return cands[0] if cands else None
+
+    def goto(self, s, e):
+        """to scene s, entry e: the first warp word of the current scene's section rewritten to lead there and its
+        exit requested (a field); elsewhere X002's mode 999 (the debug scene select's way)"""
+        h = self.h
+        g = h.r32(GS_PTR); cur = h.r16(g + 0x10)
+        p = h.r32(SCENE_HDR + 0x18)
+        r = h.r32(REGIONS_PTR)
+        if SCENE_HDR <= p < 0x06068000 and not h.r16(g + 0x18):
+            words = h.read(p, 4000)
+            sec = None
+            for k in range(1000):
+                w = struct.unpack_from('>I', words, 4 * k)[0]
+                if w in (0x1FF, 0xFFFFFFFF): break
+                if (w >> 9) & 0x3F == 0: sec = w & 0x1FF; continue
+                if sec == cur:
+                    ex = (w >> 9) & 0x3F
+                    h.write(p + 4 * k, struct.pack('>I', e << 27 | 0xFFF << 15 | ex << 9 | s))
+                    h.write(r + 4, struct.pack('>I', ex))
+                    return 'warp'
+        h.write(g + 0x10, struct.pack('>HH', s, e)); h.write(r + 4, struct.pack('>I', 999))
+        return '999'
+
+    def visit_room(self):
+        """npc_visit over the room once: every talk target, then back to the story rules"""
+        import npc_visit as V
+        st = V.Visit()
+        start, key = self.h.frame, self.scene()
+        while self.h.alive and self.h.frame - start < self.a.visit_frames:
+            V.step(self.rv, self.h.frame, st)
+            self.h.run(1)
+            if self.scene() != key: break
+            if st.phase == 'auto' or st.passes >= 2: break
+            if st.phase == 'wait' and not st.log and self.h.frame - start > 1500: break   # the field never idles
+        self.h.buttons = set()
+        return st
+
+    def run(self):
+        a, h = self.a, self.h
+        if not self.boot():
+            self.say('the boot did not reach the game'); return self.finish('boot')
+        rows = scene_rows(h)
+        battles = story_battles(rows)
+        later = {k: i for i, (k, fn, b) in enumerate(battles)}
+        until = [tuple(int(x) for x in u.split('.')) for u in a.until.split(',')] if a.until else []
+        sc0 = self.scene()[0]
+        next_b = later[sc0] if sc0 in later else (a.next_battle or 0)
+        self.say(f'{len(battles)} story battles; the next {battles[next_b][1] if next_b < len(battles) else "-"}')
+        last, since, msgs, menu_at = None, 0, set(), None
+        in_battle, b_start, forced, ai_frames = False, 0, False, a.ai
+        tried, visited, rooms_visited = {}, set(), set()
+        reached = None
+        while h.alive and h.frame < a.frames:
+            sc, en = self.scene()
+            cur = (sc, en)
+            if cur != last and sc is not None:
+                name, bid = rows.get(sc, ('?', 0))
+                how = self.steps[-1].get('next', 'moved on by itself') if self.steps else 'start'
+                if self.steps:
+                    prev = self.steps[-1]
+                    prev.setdefault('result', 'moved on by itself')
+                    if prev.get('battle') and not prev.get('forced_win') and sc != prev['scene']:
+                        # the battle's scene left: won (no enemy standing) or lost / ended by the story
+                        e = prev.get('enemies_left')
+                        prev['outcome'] = 'won' if e == 0 else 'left with enemies standing' if e else '?'
+                        if e and sc not in later and prev['scene'] in later and later[prev['scene']] < next_b and \
+                                (name.endswith('_C') or name in CHURCHES):
+                            next_b = later[prev['scene']]; ai_frames = a.ai // 2
+                            self.say(f'  battle {prev["file"]} lost: to be fought again')
+                self.steps.append(dict(frame=h.frame, scene=sc, entry=en, file=name, battle=bid, how=how,
+                                       leader=h.read(h.r32(GS_PTR) + 0x100, 1)[0]))
+                self.say(f'scene {sc}.{en} {name}' + (f' BATTLE {bid}' if bid else '') + f' ({how})')
+                visited.add(sc); msgs = {h.r32(MSG)}; menu_at = None
+                last, since = cur, 0
+                in_battle, b_start, forced = bool(bid), h.frame, False
+                if bid:
+                    tried.clear()
+                    if sc in later: next_b = max(next_b, later[sc] + 1)
+                if not reached and (cur in until or (sc,) in until) and (a.until_after is None or a.until_after in visited):
+                    reached = h.frame; self.say(f'reached {sc}.{en}')
+                self.shot_at = h.frame + 240
+            if reached and h.frame - reached >= 600: break
+            if getattr(self, 'shot_at', None) == h.frame: self.shot(f'{len(self.steps):03d}_{sc}_{en}')
+            elif a.shot_every and h.frame % a.shot_every == 0: self.shot(f'f{h.frame:06d}_{sc}_{en}')
+            b = {'A'} if h.frame % 40 in range(20, 24) else set()
+            if sc in DREAM and h.r32(MSG) in (0x96F, 0x99F) and b: b = {'B'}
+            self.tick(b)
+            if a.probe is not None and self.scene()[0] == a.probe:
+                if a.probe_words: self.probe_words()
+                else: self.probe_pool()
+            m = h.r32(MSG)
+            moved = m not in msgs or self.scene() != last
+            if m not in msgs: msgs.add(m)
+            since = 0 if moved else since + 1
+            if since == 3000:                                  # a stall: the screen and memory kept for a look
+                os.makedirs(os.path.join(self.out, 'shots'), exist_ok=True)
+                self.h._cmd(f'd {os.path.join(self.out, "shots", f"stall_{h.frame}")}') if a.host == 'pc' else None
+                self.say(f'  no new message or scene for 3000 frames (message {m:#x}): screen and RAM kept')
+            if moved: menu_at = None
+            elif not in_battle and menu_at is None and h.read(FIELD + 0x0B, 1)[0]: menu_at = h.frame
+            if in_battle and h.frame % 60 == 0:
+                e = self.enemies()
+                self.steps[-1]['enemies_left'] = len(e)
+                self.steps[-1]['force_left'] = self.force_standing()
+                if not forced and h.frame - b_start > ai_frames and e and h.frame % 300 == 0:
+                    for r in e: h.write(r + 0x82, b'\x00\x00')
+                    forced = True; since = 0
+                    self.steps[-1]['forced_win'] = len(e)
+                    self.say(f'  forced win ({len(e)} enemies to 0 HP after {h.frame - b_start} frames)')
+            control = menu_at is not None and h.frame - menu_at > 600
+            if since <= a.stuck and not control: continue
+            if not in_battle:
+                key = (sc, h.r32(0x06023AB0))
+                if a.visit and control and key not in rooms_visited:
+                    rooms_visited.add(key)
+                    for k in range(90): self.tick({'B'} if k % 30 in range(10, 14) else set())
+                    for k in range(30): self.tick()
+                    st = self.visit_room()
+                    self.say(f'  visited the room: {st.summary()}')
+                    self.events.append(dict(frame=h.frame, scene=sc, visit=st.summary(),
+                                            log=[list(map(str, x)) for x in st.log][:200]))
+                    menu_at, since = None, 0
+                    continue
+                took = False
+                while not took and (ex := self.next_exit(sc, tried, later, next_b, visited, rows)) is not None:
+                    tried.setdefault(sc, set()).add(ex[0])
+                    for k in range(90): self.tick({'B'} if k % 30 in range(10, 14) else set())
+                    for k in range(60): self.tick()
+                    r = h.r32(REGIONS_PTR)
+                    h.write(r + 4, struct.pack('>I', ex[0]))
+                    for k in range(600):
+                        self.tick()
+                        if self.scene() != cur or h.r32(MSG) not in msgs: took = True; break
+                    if not took: h.write(h.r32(REGIONS_PTR) + 4, bytes(4))
+                    if took:
+                        self.steps[-1]['result'] = 'player control'
+                        self.steps[-1]['next'] = f'exit {ex[0]} (to scene {ex[1]})'
+                        self.say(f'  took exit {ex[0]} toward scene {ex[1]}')
+                menu_at = None
+                if took: since = 0; continue
+                if control and since <= a.stuck: continue
+            if next_b >= len(battles):
+                # no story battle left: the ending and its staff roll take minutes without a message (the run goes on
+                # to --until or --frames; a field with no way on ends after three --stuck periods)
+                if until and not reached and not (in_battle or sc in ENDING) and since > 3 * a.stuck:
+                    self.say('  stuck, no story battle left'); self.steps[-1]['result'] = 'stuck'; break
+                continue
+            k, fn, bid = battles[next_b]
+            self.steps[-1]['result'] = 'battle did not end' if in_battle else 'stuck, no exit moved the game on'
+            self.steps[-1]['next'] = f'forced move to story battle {fn} (scene {k})'
+            self.say(f'  {self.steps[-1]["result"]}: forced move to {fn} (scene {k})')
+            if not in_battle:
+                for j in range(90): self.tick({'B'} if j % 30 in range(10, 14) else set())
+                for j in range(60): self.tick()
+            next_b += 1
+            if self.goto(k, 0) == 'warp':
+                for j in range(600):
+                    if self.scene() != cur: break
+                    self.tick()
+                else:
+                    g = h.r32(GS_PTR); h.write(g + 0x10, struct.pack('>HH', k, 0))
+                    h.write(h.r32(REGIONS_PTR) + 4, struct.pack('>I', 999))
+            since = 0
+        return self.finish('until' if reached else 'frames' if h.alive else 'ended')
+
+    # --plan: a walk a player would make, steered by the leader's place on either machine (held routes with feedback:
+    # the walk keeps to its route whatever frame the presses land on, so PC and Beetle stay comparable past each talk)
+    DIRMAP = {'UP': 0x6000, 'DOWN': 0xE000, 'RIGHT': 0xA000, 'LEFT': 0x2000}   # the field camera's diagonal (M2's
+                                                                               # measure in the Destonia church)
+
+    def lead(self):
+        import npc_visit as V
+        u, o = V.leader(self.h)
+        if u is None or not o: return None
+        b = self.h.read(o, V.OBJ)
+        return dict(x=V._s32(V._w(b, 12)) / 65536, z=V._s32(V._w(b, 20)) / 65536, a=V._h(b, 8))
+
+    def heading(self, ang):
+        import npc_visit as V
+        names, best = list(self.DIRMAP), None
+        cands = [(n,) for n in names] + [(x, y) for i, x in enumerate(names) for y in names[i + 1:]
+                                          if {x, y} not in ({'UP', 'DOWN'}, {'LEFT', 'RIGHT'})]
+        for c in cands:
+            if len(c) == 1: hd = self.DIRMAP[c[0]]
+            else:
+                a1, a2 = self.DIRMAP[c[0]], self.DIRMAP[c[1]]
+                hd = (a1 + V._s16(a2 - a1) // 2) & 0xFFFF
+            d = abs(V._s16(hd - ang))
+            if best is None or d < best[0]: best = (d, c)
+        return set(best[1])
+
+    def idle_wait(self, n=8, limit=900):
+        import npc_visit as V
+        k = 0
+        for _ in range(limit):
+            k = k + 1 if V.is_idle(self.rv) else 0
+            if k >= n: return True
+            self.tick()
+        return False
+
+    def path(self, goal, open_goal=False):
+        """an 8-unit grid walk (npc_visit's reach raster: walls, blocking objects, triggers) from the leader to goal"""
+        import npc_visit as V
+        from collections import deque
+        r = V.Room(self.rv); r.reach(); g = bytearray(r._blk)
+        L = self.lead()
+        si, sj = int(L['x'] // V.GRID), int(L['z'] // V.GRID)
+        for x in range(si - 3, si + 4):                      # the party around the leader blocks its own start
+            for y in range(sj - 3, sj + 4):                  # (not a trigger cell: an exit beside the door)
+                if 0 <= x < V.N and 0 <= y < V.N and \
+                        r.emap[(y * V.GRID // 32) * 64 + x * V.GRID // 32] >> 4 not in V.TRIGGERS:
+                    g[y * V.N + x] = 0
+        gi, gj = int(goal[0] // V.GRID), int(goal[1] // V.GRID)
+        if open_goal:                                        # an exit: every trigger cell open (a door's step-on
+            walls = self.wall_nodes(r)                       # cells can run far before it), walls and objects kept
+            for c in range(64 * 64):
+                if r.emap[c] >> 4 in V.TRIGGERS:
+                    cx, cz = (c % 64) * 32 // V.GRID, (c // 64) * 32 // V.GRID
+                    for y in range(cz, cz + 32 // V.GRID):
+                        for x in range(cx, cx + 32 // V.GRID):
+                            if not walls[y * V.N + x]: g[y * V.N + x] = 0
+        prev, q = {(si, sj): None}, deque([(si, sj)])
+        while q:
+            i, j = q.popleft()
+            if (i, j) == (gi, gj): break
+            for x, y in ((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1), (i + 1, j + 1), (i - 1, j - 1), (i + 1, j - 1),
+                         (i - 1, j + 1)):
+                if not (0 <= x < V.N and 0 <= y < V.N) or (x, y) in prev or g[y * V.N + x]: continue
+                if x != i and y != j and (g[j * V.N + x] or g[y * V.N + i]): continue
+                prev[(x, y)] = (i, j); q.append((x, y))
+        if (gi, gj) not in prev: return None
+        pts, c = [], (gi, gj)
+        while c: pts.append(c); c = prev[c]
+        pts.reverse()
+        return [(i * V.GRID + V.GRID / 2, j * V.GRID + V.GRID / 2) for i, j in pts[1:]] + [goal]
+
+    def wall_nodes(self, r):
+        """the nodes the walls block (npc_visit's rule, WALL_GAP around each wall), without the trigger cells"""
+        import math, npc_visit as V
+        g = bytearray(V.N * V.N)
+        for ax, az, bx, bz in r.walls():
+            lo_i, hi_i = max(0, int((min(ax, bx) - V.WALL_GAP) // V.GRID)), min(V.N - 1, int((max(ax, bx) + V.WALL_GAP) // V.GRID) + 1)
+            lo_j, hi_j = max(0, int((min(az, bz) - V.WALL_GAP) // V.GRID)), min(V.N - 1, int((max(az, bz) + V.WALL_GAP) // V.GRID) + 1)
+            dx, dz = bx - ax, bz - az
+            ll = dx * dx + dz * dz
+            for j in range(lo_j, hi_j + 1):
+                pz = j * V.GRID + V.GRID / 2
+                for i in range(lo_i, hi_i + 1):
+                    px = i * V.GRID + V.GRID / 2
+                    t = 0 if not ll else max(0.0, min(1.0, ((px - ax) * dx + (pz - az) * dz) / ll))
+                    if math.hypot(px - ax - t * dx, pz - az - t * dz) <= V.WALL_GAP: g[j * V.N + i] = 1
+        return g
+
+    def walk_to(self, goal, tol=4.0, limit=1500, open_goal=False):
+        import math, npc_visit as V
+        pts = self.path(goal, open_goal)
+        if pts is None: self.say(f'  walk: no path to {goal}'); return False
+        sc = self.scene()
+        k, stuck, last = 0, 0, None
+        for _ in range(limit):
+            L = self.lead()
+            if self.scene() != sc or L is None: return True
+            near = min(range(k, len(pts)), key=lambda i: math.hypot(pts[i][0] - L['x'], pts[i][1] - L['z']))
+            k = max(k, near)
+            while k < len(pts) - 1 and math.hypot(pts[k][0] - L['x'], pts[k][1] - L['z']) < 10: k += 1
+            tx, tz = pts[k]
+            if k == len(pts) - 1 and math.hypot(tx - L['x'], tz - L['z']) < tol:
+                for _ in range(6): self.tick()
+                return True
+            self.tick(self.heading(V.angle_to(int((tx - L['x']) * 65536), int((tz - L['z']) * 65536))))
+            pos = (round(L['x'], 1), round(L['z'], 1))
+            stuck = stuck + 1 if pos == last else 0
+            last = pos
+            if stuck > 40: self.say(f'  walk: stuck at {pos} for {goal}'); return False
+        self.say(f'  walk: frame limit for {goal}'); return False
+
+    def face(self, ang):
+        for _ in range(2): self.tick(self.heading(ang))
+        for _ in range(4): self.tick()
+
+    def talk(self, back='B', limit=2400, press=True):
+        """C; then C while text waits, `back` out of icon menus, until the field idles"""
+        import npc_visit as V
+        if press:
+            for _ in range(3): self.tick({'C'})
+            for _ in range(5): self.tick()
+        spins, menu, last_spin, spin_at = set(), not press, None, -999
+        for i in range(limit):
+            idle = V.is_idle(self.rv)
+            if idle and i > 30 and self.idle_wait(): return menu
+            spin = self.h.read(V.SPIN_T, 4)[3]
+            if spin != last_spin: spin_at = i
+            last_spin = spin
+            spins.add(spin)
+            if len(spins) > 3: menu = True
+            if i % 20 == 10 and not idle:
+                ts = V.text_state(self.rv)
+                if ts: b = 'C'                                  # text typing or waiting: on
+                elif i - spin_at < 3: b = back                  # an icon menu waits: out
+                else:
+                    # nothing known waits: A opens the field menu when the player has control (the field state
+                    # +0x0B), and B closes it again: the walk can go on (is_idle may not see it: a room's own words)
+                    for _ in range(3): self.tick({'A'})
+                    for _ in range(12): self.tick()
+                    if self.h.read(FIELD + 0x0B, 1)[0]:
+                        for _ in range(3): self.tick({'B'})
+                        for _ in range(20): self.tick()
+                        return menu
+                    continue
+                for _ in range(3): self.tick({b})
+            else: self.tick()
+        return menu
+
+    def ready(self, gap=30, limit=600):
+        """before a menu press: no text typing, and `gap` frames since the last press"""
+        import npc_visit as V
+        for _ in range(limit):
+            if V.text_state(self.rv) != 'typing': break
+            self.tick()
+        for _ in range(gap): self.tick()
+
+    def target(self, kind, ident):
+        import npc_visit as V
+        r = V.Room(self.rv)
+        t = next((t for t in V.targets(self.rv, r) if t['kind'] == kind and t['id'] == ident), None)
+        return (t, V.spot(self.rv, t, r)) if t else (None, None)
+
+    def run_plan(self, plan):
+        """the plan's steps (';'): actor N (walk there, talk), cell XX (walk there, C: a counter's or an altar's menu
+        stays open), exit [N] (walk onto exit cell N, else the nearest, and into the next room), press BUTTONS [GAP]
+        (a menu press once the text is typed: hold 3 frames), wait N, idle, shot NAME, note TEXT"""
+        import math, npc_visit as V
+        for n, step in enumerate(x.strip() for x in plan.split(';')):
+            if not step or not self.h.alive: continue
+            kind, _, arg = step.partition(' ')
+            sc = self.scene()
+            if kind == 'idle': self.idle_wait()
+            elif kind == 'wait':
+                for _ in range(int(arg)): self.tick()
+            elif kind == 'shot': self.shot(f'p{n:02d}_{arg}'); self.tick()
+            elif kind == 'press':
+                b, _, gap = arg.partition(' ')
+                self.ready(int(gap or 30))
+                for _ in range(3): self.tick(set(b.split('+')))
+            elif kind in ('actor', 'cell'):
+                t, sp = self.target(kind, int(arg) if kind == 'actor' else int(arg, 16))
+                if sp is None: self.say(f'  {step}: no spot'); self.events.append(dict(step=step, result='no spot')); continue
+                ok = self.walk_to((sp[0], sp[1]))
+                self.face(sp[2])
+                L = self.lead()
+                if kind == 'actor':
+                    menu = self.talk()
+                    res = f'reached {ok}, at {round(L["x"], 1)},{round(L["z"], 1)}; talked' + (', a menu' if menu else '')
+                else:
+                    for _ in range(3): self.tick({'C'})
+                    for _ in range(60): self.tick()
+                    res = f'reached {ok}, at {round(L["x"], 1)},{round(L["z"], 1)}; C on the cell'
+                self.say(f'  {step}: {res}')
+                self.events.append(dict(step=step, frame=self.h.frame, result=res))
+            elif kind == 'exit':
+                r = V.Room(self.rv)
+                L = self.lead()
+                want = int(arg) if arg else None
+                cells = [(c % 64, c // 64) for c in range(64 * 64) if r.emap[c] >> 4 == 1 and
+                         (want is None or r.emap[c] & 15 == want)]
+                cells.sort(key=lambda c: math.hypot(c[0] * 32 + 16 - L['x'], c[1] * 32 + 16 - L['z']))
+                for c in cells[:8]:
+                    if self.walk_to((c[0] * 32 + 16, c[1] * 32 + 16), limit=900, open_goal=True) and self.scene() != sc:
+                        break
+                for _ in range(900):
+                    if self.scene() != sc and V.is_idle(self.rv): break
+                    self.tick()
+                self.idle_wait()
+                self.say(f'  {step}: now scene {self.scene()}')
+                self.events.append(dict(step=step, frame=self.h.frame, result=f'scene {self.scene()}'))
+            elif kind == 'note': self.say(f'  note: {arg}')
+            elif kind == 'place':                              # put beside a target as the game's set-position does
+                k2, _, ident = arg.partition(' ')                # (npc_visit.place: test only), then C on it
+                r = V.Room(self.rv)
+                want = int(ident) if k2 == 'actor' else int(ident, 16)
+                t = next((t for t in V.targets(self.rv, r) if t['kind'] == k2 and t['id'] == want), None)
+                sp = V.place(self.rv, t, r) if t else None
+                for _ in range(4): self.tick()
+                for _ in range(3): self.tick({'C'})
+                for _ in range(30): self.tick()
+                self.say(f'  {step}: placed at {sp and sp[:3]}')
+            elif kind == 'warp':                               # an exit taken as the story runs take them: its id in
+                r = self.h.r32(REGIONS_PTR)                    # the region word (the game's own warp rules apply)
+                self.h.write(r + 4, struct.pack('>I', int(arg)))
+                for _ in range(900):
+                    if self.scene() != sc and V.is_idle(self.rv): break
+                    self.tick()
+                self.idle_wait()
+                L = self.lead() or {}
+                self.say(f'  {step}: now scene {self.scene()}, the leader at {round(L.get("x", 0))},{round(L.get("z", 0))}')
+            elif kind == 'back':                               # out of the menus and the text, to the idle field
+                self.talk(press=False)
+                self.say(f'  back: idle in scene {self.scene()}')
+            elif kind == 'targets':                            # the room's talk targets (to write a plan)
+                r = V.Room(self.rv)
+                for t in V.targets(self.rv, r):
+                    self.say(f'  target {V.name(t)}: kind {t["kind"]} id {t["id"]:#x} at {round(t["x"])},{round(t["z"])} '
+                             f'action {t["action"]:#x} spot {V.spot(self.rv, t, r)}')
+                L = self.lead()
+                cells = sorted({r.emap[c] for c in range(64 * 64) if r.emap[c] >> 4 == 1})
+                self.say(f'  leader at {L}, scene {self.scene()}, exit cells {[hex(c) for c in cells]}')
+            else: self.say(f'  unknown step {step}')
+            self.steps.append(dict(frame=self.h.frame, scene=self.scene()[0], entry=self.scene()[1], file='', battle=0,
+                                   how=step, result=''))
+
+    def run_walk(self):
+        if not self.boot():
+            self.say('the boot did not reach the game'); return self.finish('boot')
+        for _ in range(60): self.tick({'B'} if _ % 30 in range(10, 14) else set())   # the field menu closed
+        self.idle_wait()
+        self.run_plan(self.a.plan)
+        for _ in range(self.a.tail): self.tick()
+        return self.finish('plan' if self.h.alive else 'ended')
+
+    def finish(self, why):
+        h = self.h
+        h.close()
+        pc = self.a.host == 'pc'
+        text = h.text() if pc else ''
+        code = h.exit if pc else 0
+        m = re.search(r'frames done \(frame (\d+)', text)
+        faults = M2.faults(text, 0 if m and code == 0 else (code if code is not None else 0)) if pc else []
+        if self.steps: self.steps[-1].setdefault('result', 'run ended')
+        if self.logf: self.logf.close()
+        full = os.path.join(self.out, f'{self.side}_full.logic')
+        if os.path.exists(full): cut_logic(full, os.path.join(self.out, f'{self.side}.logic'))
+        saves = sorted(os.path.relpath(os.path.join(d, f), self.saves) for d, _, fs in os.walk(self.saves) for f in fs)
+        res = dict(host=self.a.host, why=why, frames=h.frame, seconds=round(time.time() - self.f0), exit=code,
+                   faults=faults, bios=M2.bios_reads(text), steps=self.steps, rooms=self.events, saves=saves,
+                   battles=[s for s in self.steps if s.get('battle')])
+        tag = '' if pc else '_emu'
+        json.dump(res, open(os.path.join(self.out, f'story{tag}.json'), 'w', encoding='utf-8'), indent=1, default=str)
+        L = [f'# Story run on {"the PC" if pc else "Beetle"}: {os.path.basename(self.out)} ({h.frame} frames, '
+             f'{res["seconds"]} s, ended: {why})', '',
+             f'Faults: ' + ('; '.join(f'{x["kind"]}: {x["what"]}' for x in faults) if faults else 'none'), '',
+             '| # | Frame | Scene | File | Battle | Reached by | Result |', '|---|---|---|---|---|---|---|']
+        for i, s in enumerate(self.steps):
+            r = s.get('result', '')
+            if s.get('battle'):
+                r += f"; {s.get('outcome', '')}" + (f"; forced win ({s['forced_win']})" if s.get('forced_win') else '')
+            L.append(f"| {i + 1} | {s['frame']} | {s['scene']}.{s['entry']} | {s['file']} | {s['battle'] or ''} | "
+                     f"{s['how']} | {r} |")
+        L += ['', 'Rooms visited / plan steps:'] + [f"- {json.dumps({k: v for k, v in e.items() if k != 'log'}, ensure_ascii=False)}"
+                                                    for e in self.events]
+        L += ['', 'Saves written by the game: ' + (', '.join(saves) or 'none')]
+        L += ['', 'Reads of the BIOS area (--low-log): ' + ('; '.join(f"{x['kind']} 0x{x['addr']}/{x['size']} at frame "
+              f"{x['frame']} (calls {' '.join(x['calls'])})" for x in res['bios']) or 'none')]
+        open(os.path.join(self.out, f'story{tag}.md'), 'w', encoding='utf-8').write('\n'.join(L) + '\n')
+        ok = not any(x['kind'] in ('stop', 'crash', 'hang') for x in faults) and why in ('until', 'frames', 'plan')
+        self.say(f'{"PASS" if ok else "FAIL"}: {why}, {len(self.steps)} steps, faults: '
+                 + ('; '.join(f'{x["kind"]}: {x["what"]}' for x in faults) or 'none'))
+        if self.a.shots: self.render_shots()
+        return 0 if ok else 1
+
+    def render_shots(self):
+        exe = self.a.vdpreplay
+        d = os.path.join(self.out, 'shots')
+        if not exe or not os.path.exists(exe) or not os.path.isdir(d): return
+        for f in sorted(os.listdir(d)):
+            if f.endswith('.vdps') and not os.path.exists(os.path.join(d, f[:-5] + '.png')):
+                subprocess.run([exe, os.path.join(d, f), '--out', d], capture_output=True)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('out')
+    ap.add_argument('--exe', default=os.path.join(WORK, 'pc_tests', 'nightly', 'build', 'sf3pc64.exe'))
+    ap.add_argument('--save'); ap.add_argument('--record')
+    ap.add_argument('--new-game', action='store_true')
+    ap.add_argument('--seed', help='--rng-seed for the PC (lockstep from power-on with Beetle)')
+    ap.add_argument('--until', help='SCENE[.ENTRY][,...]: the run ends 600 frames after reaching one')
+    ap.add_argument('--until-after', type=int, help='--until counts only once this scene was entered (a battle)')
+    ap.add_argument('--frames', type=int, default=300000)
+    ap.add_argument('--ai', type=int, default=4000, help='frames of AI vs AI before a forced win')
+    ap.add_argument('--stuck', type=int, default=9000)
+    ap.add_argument('--hang-frames', type=int, default=3600)
+    ap.add_argument('--next-battle', type=int, help='the index of the next story battle from a field save')
+    ap.add_argument('--no-visit', dest='visit', action='store_false')
+    ap.add_argument('--visit-frames', type=int, default=20000, help='frames at most for one room\'s visit')
+    ap.add_argument('--shots', action='store_true')
+    ap.add_argument('--shot-every', type=int, default=0, help='with --shots: a snapshot every N frames too')
+    ap.add_argument('--vdpreplay', default=os.path.join(WORK, 'sf3pc', 'm2', 'vref', 'vdpreplay.exe'))
+    ap.add_argument('--pc-arg', action='append')
+    ap.add_argument('--host', choices=['pc', 'beetle'], default='pc', help='beetle: the same rules on Beetle (the oracle)')
+    ap.add_argument('--logic', action='store_true', help="the logic log (lockstep's ranges and the random state) for a "
+                    'comparison: OUT/pc.logic or OUT/emu.logic')
+    ap.add_argument('--low-read', help='sf3pc64 --low-read (test only)')
+    ap.add_argument('--plan', help='a walk instead of the story rules (Story.run_plan)')
+    ap.add_argument('--tail', type=int, default=300, help='frames after the plan')
+    ap.add_argument('--probe-words', help='with --probe: ADDR[:LEN],... logged when they change (hex)')
+    ap.add_argument('--probe-script', type=lambda v: int(v, 16), help='with --probe: an object script to show whole')
+    ap.add_argument('--probe', type=int, help='SCENE: the object pool logged in that scene (a look at a stall)')
+    ap.add_argument('--compare', action='store_true', help="no run: OUT's pc.logic against emu.logic (m2_runs.classify)")
+    a = ap.parse_args()
+    if a.compare:
+        r = M2.classify(os.path.abspath(a.out))
+        json.dump(r, open(os.path.join(a.out, 'parity.json'), 'w'), indent=1)
+        print(json.dumps(r, indent=1))
+        return 0 if r.get('class') != 'split' else 1
+    a.exe = os.path.abspath(a.exe)
+    if a.save and not a.record: ap.error('--save needs --record')
+    sys.path.insert(0, os.path.join(SF3SYNC, 'emu'))
+    st = Story(a)
+    return st.run_walk() if a.plan else st.run()
+
+
+if __name__ == '__main__':
+    sys.exit(main())

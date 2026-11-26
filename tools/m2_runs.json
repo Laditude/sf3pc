@@ -371,6 +371,310 @@
    "ai_from": 1,
    "quick": false,
    "beetle": false
+  },
+  {
+   "name": "story_ch1",
+   "what": "S3 chapter 1 from power-on (new game): the opening, battles 1-4, Destonia, to chapter 2's start (Destonia HQ, 53) and its save",
+   "story": [
+    "--new-game",
+    "--until",
+    "53",
+    "--until-after",
+    "7",
+    "--frames",
+    "250000"
+   ],
+   "quick": false,
+   "beetle": false,
+   "timeout_s": 3600,
+   "until_required": true
+  },
+  {
+   "name": "story_ch2",
+   "what": "chapter 2 from the player's Ch2 start (SFORCE33_14, Destonia HQ): battles 5-8 to chapter 3's start (70)",
+   "story": [
+    "--save",
+    "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch2.bin",
+    "--record",
+    "SFORCE33_14",
+    "--next-battle",
+    "4",
+    "--until",
+    "70",
+    "--until-after",
+    "11",
+    "--frames",
+    "250000"
+   ],
+   "quick": false,
+   "beetle": false,
+   "timeout_s": 3600,
+   "until_required": true
+  },
+  {
+   "name": "story_ch3",
+   "what": "chapter 3 from the player's Ch3 start (SFORCE33_15, 70): battles 9-13 to chapter 4's start (73)",
+   "story": [
+    "--save",
+    "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch3.bin",
+    "--record",
+    "SFORCE33_15",
+    "--next-battle",
+    "8",
+    "--until",
+    "73",
+    "--until-after",
+    "16",
+    "--frames",
+    "250000"
+   ],
+   "quick": false,
+   "beetle": false,
+   "timeout_s": 3600,
+   "until_required": true
+  },
+  {
+   "name": "story_ch4",
+   "what": "chapter 4 from the player's Ch4 start (SFORCE33_12, 73): battles 14-17 to chapter 5's start (99)",
+   "story": [
+    "--save",
+    "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch4.bin",
+    "--record",
+    "SFORCE33_12",
+    "--next-battle",
+    "13",
+    "--until",
+    "99",
+    "--until-after",
+    "20",
+    "--frames",
+    "250000"
+   ],
+   "quick": false,
+   "beetle": false,
+   "timeout_s": 3600,
+   "until_required": true
+  },
+  {
+   "name": "story_ch5",
+   "what": "chapter 5 from the player's Ch5 start (SFORCE33_13, 99): battles 18-22 to chapter 6's start (146)",
+   "story": [
+    "--save",
+    "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch5.bin",
+    "--record",
+    "SFORCE33_13",
+    "--next-battle",
+    "17",
+    "--until",
+    "146",
+    "--until-after",
+    "25",
+    "--frames",
+    "250000"
+   ],
+   "quick": false,
+   "beetle": false,
+   "timeout_s": 3600,
+   "until_required": true
+  },
+  {
+   "name": "story_ch6",
+   "what": "chapter 6 from the player's Ch6 start (SFORCE33_15, 146): battles 23-27 to the final chapter's start (119); hangs in X1SINKO 147.5 until the game C's particle positions are fixed (P5 report)",
+   "story": [
+    "--save",
+    "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch6.bin",
+    "--record",
+    "SFORCE33_15",
+    "--next-battle",
+    "22",
+    "--until",
+    "119",
+    "--until-after",
+    "30",
+    "--frames",
+    "250000"
+   ],
+   "quick": false,
+   "beetle": false,
+   "timeout_s": 3600,
+   "until_required": true
+  },
+  {
+   "name": "story_ch6_dormant",
+   "what": "chapter 6's rest from the player's Dormant church save (SFORCE33_08, 105, after X1SINKO): battles 25-27 to the final chapter (119)",
+   "story": [
+    "--save",
+    "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch6.bin",
+    "--record",
+    "SFORCE33_08",
+    "--next-battle",
+    "24",
+    "--until",
+    "119",
+    "--until-after",
+    "30",
+    "--frames",
+    "250000"
+   ],
+   "quick": false,
+   "beetle": false,
+   "timeout_s": 3600,
+   "until_required": true
+  },
+  {
+   "name": "story_ch7",
+   "what": "the final chapter from the player's save (SFORCE33_17, 119): battles 28-31 to the last battle's aftermath (157)",
+   "story": [
+    "--save",
+    "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch7.bin",
+    "--record",
+    "SFORCE33_17",
+    "--next-battle",
+    "27",
+    "--until",
+    "157",
+    "--until-after",
+    "32",
+    "--frames",
+    "250000"
+   ],
+   "quick": false,
+   "beetle": false,
+   "timeout_s": 3600,
+   "until_required": true
+  },
+  {
+   "name": "story_ending",
+   "what": "the last battle (SFORCE33_12, battle 31) to the ending, the staff roll's end and Gabriel's room (2.10)",
+   "story": [
+    "--save",
+    "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch7.bin",
+    "--record",
+    "SFORCE33_12",
+    "--until",
+    "0,2.10",
+    "--until-after",
+    "3",
+    "--frames",
+    "160000"
+   ],
+   "quick": false,
+   "beetle": false,
+   "timeout_s": 3600,
+   "until_required": true
+  },
+  {
+   "name": "walk_destonia",
+   "what": "the Destonia church save: walks steered by the leader's place (the same on Beetle): talk to the man at the pews, the priest's menu, two more talks; against Beetle past every talk",
+   "story": [
+    "--save",
+    "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch1.bin",
+    "--record",
+    "SFORCE33_06",
+    "--plan",
+    "actor 43; cell 31; wait 90; back; actor 63; actor 64",
+    "--tail",
+    "300"
+   ],
+   "quick": false,
+   "beetle": true,
+   "timeout_s": 1800
+  },
+  {
+   "name": "shop_destonia",
+   "what": "the Destonia weapon shop: a weapon sold, one bought (the gold 6772, 7897, 7647)",
+   "story": [
+    "--save",
+    "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch1.bin",
+    "--record",
+    "SFORCE33_06",
+    "--shots",
+    "--plan",
+    "warp 1; warp 4; place cell 31; wait 120; press LEFT 10; press A 10; wait 60; press A 10; wait 60; press A 10; wait 90; press C 10; wait 120; shot a_sold; press C 10; wait 90; press B 10; wait 60; press B 10; wait 90; press UP 10; press A 10; wait 90; press A 10; wait 90; press A 10; wait 120; shot d_bought; press B 10; wait 120; back"
+   ],
+   "quick": false,
+   "timeout_s": 1800
+  },
+  {
+   "name": "church_dormant",
+   "what": "the Dormant church (SFORCE33_08): Donhort promoted (Paladin to Holy Knight), then the record saved at the priest",
+   "story": [
+    "--save",
+    "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch6.bin",
+    "--record",
+    "SFORCE33_08",
+    "--shots",
+    "--plan",
+    "place cell 31; wait 150; press RIGHT 10; wait 20; press A 10; wait 150; press DOWN 10; press DOWN 10; wait 30; press A 10; wait 150; press C 10; wait 400; shot promoted; back; place cell 31; wait 150; press DOWN 10; wait 20; press A 10; wait 150; press C 10; wait 150; press C 10; wait 250; shot saved; press C 10; wait 250; back"
+   ],
+   "quick": false,
+   "timeout_s": 1800
+  },
+  {
+   "name": "item_field",
+   "what": "an item used from the field menu (Julian's antidote herb, the Destonia church)",
+   "story": [
+    "--save",
+    "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch1.bin",
+    "--record",
+    "SFORCE33_06",
+    "--shots",
+    "--plan",
+    "press A 10; wait 40; press RIGHT 10; wait 20; press A 10; wait 60; press A 10; wait 60; press A 10; wait 60; press DOWN 10; wait 30; press A 10; wait 90; press A 10; wait 150; shot used; press C 10; wait 150; back"
+   ],
+   "quick": false,
+   "timeout_s": 1800
+  },
+  {
+   "name": "cmp_story_ch2",
+   "what": "against Beetle: chapter 2's start (Destonia HQ) to its first battle, the same story rules on both",
+   "story": [
+    "--save",
+    "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch2.bin",
+    "--record",
+    "SFORCE33_14",
+    "--next-battle",
+    "4",
+    "--frames",
+    "20000"
+   ],
+   "quick": false,
+   "beetle": true,
+   "timeout_s": 3600
+  },
+  {
+   "name": "cmp_story_ch4",
+   "what": "against Beetle: chapter 4's start (Aspia) through the castle town's story to its first battle",
+   "story": [
+    "--save",
+    "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch4.bin",
+    "--record",
+    "SFORCE33_12",
+    "--next-battle",
+    "13",
+    "--frames",
+    "42000"
+   ],
+   "quick": false,
+   "beetle": true,
+   "timeout_s": 3600
+  },
+  {
+   "name": "cmp_story_ch7",
+   "what": "against Beetle: the final chapter's start (the Remotest temple) to its first battle",
+   "story": [
+    "--save",
+    "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch7.bin",
+    "--record",
+    "SFORCE33_17",
+    "--next-battle",
+    "27",
+    "--frames",
+    "40000"
+   ],
+   "quick": false,
+   "beetle": true,
+   "timeout_s": 3600
   }
  ]
 }

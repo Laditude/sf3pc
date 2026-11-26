@@ -83,6 +83,8 @@ void stop_at(u32 addr, u32 nth, const char *prefix)
 }
 
 void sched_frames(u32 n, const char *vdp2_dir) { g_max_frames = n; g_vdp2_dir = vdp2_dir; }
+void sched_quit_at(u32 frame) { g_max_frames = frame; }
+u32 sched_ring(int back) { return g_ring_n > (u32)back ? g_ring[(g_ring_n - 1 - back) & 63] : 0; }   // io.cpp --low-log      // harness.cpp --control: the run ends at this frame
 
 void dump_ram(const char *prefix)
 {
@@ -112,7 +114,9 @@ void harness_close(void);
 void run_report(void)
 {
     void residency_report(FILE *f);                           // dispatch.cpp
+    void io_low_report(void);                                 // io.cpp (--low-log)
     fflush(stderr);
+    io_low_report();
     residency_report(stdout);
     sound_report();
     cd_report();

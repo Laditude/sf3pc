@@ -12,12 +12,15 @@
 //   distinct states.
 #include "sat.h"
 #include "frontend.h"
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
 #include <set>
 #include <vector>
+#include <fcntl.h>
+#include <io.h>
 
 static std::set<u32> g_dump_frames;
 static std::string g_dump_prefix = "pc";
@@ -198,6 +201,121 @@ void harness_logic(const char *path, const char *ranges)
     for (auto &r : g_ranges) { fwrite(&r.first, 4, 1, g_logic); fwrite(&r.second, 4, 1, g_logic); }
 }
 
+// --control LOG [--control-watch ADDR:LEN,...] (test only; P5, tools/pc_host.py): another program drives the run
+// frame by frame, as a test drives an emulator through its host (tools/p5_story.py's story runs: taps that answer the
+// screen, the force's battles, a field's exits, walks steered by the leader's place). The program's own output goes to
+// LOG; the original stdout carries the reports, stdin the commands. At the end of each frame where a stop is due (the
+// first frame, then as the last `c` asked), after the run's own checks (pokes, AI flags, the hang check, the logic
+// log) and before the pad's latch, the program writes a report: "FCTL", u32 frame, u32 1ST's game-frame counter, u32 N,
+// then the N bytes of the watched ranges (the Saturn's byte order), and reads command lines until a `c`:
+//   c N            go on, the next stop at the end of frame + N (N >= 1)
+//   r ADDR LEN     read (hex): "RCTL", u32 LEN, the bytes
+//   w ADDR HEX     write the bytes (work RAM: a test's own change, as --poke)
+//   b PORT BITS    the pad PORT (1, 2) holds BITS (hex, pad.cpp's PAD_* bits) from this latch on, until changed
+//   s RANGES       the watched ranges (ADDR:LEN, hex, comma-separated)
+//   d PREFIX       work RAM and the VDP snapshot now (PREFIX.l.bin, .h.bin, .vdps: as --dump-at)
+//   v PATH         the VDP snapshot alone (a screenshot to render: runtime/video's vdpreplay)
+//   q              the run ends here ("frames done")
+// End of input ends the run as `q`. The game's time is the counted clock throughout: a stop costs no game time, so a
+// controlled run is the run a script giving the same presses at the same frames would make.
+static FILE *g_ctl_out;
+static u32 g_ctl_next = 1;
+static std::vector<std::pair<u32, u32>> g_ctl_watch;
+
+static void ranges_parse(const char *p, std::vector<std::pair<u32, u32>> &out)
+{
+    out.clear();
+    while (*p == ' ') p++;
+    while (*p && *p != '\n' && *p != '\r') {
+        char *e;
+        u32 a = strtoul(p, &e, 16), n = 0;
+        if (*e == ':') n = strtoul(e + 1, &e, 16);
+        if (n) out.push_back({a, n});
+        if (e == p) break;
+        p = *e == ',' ? e + 1 : e;
+    }
+}
+
+void harness_control(const char *log)
+{
+    fflush(stdout);
+    int fd = _dup(1);
+    if (fd < 0) fatal("--control: no stdout to report on");
+    _setmode(fd, _O_BINARY);
+    _setmode(0, _O_BINARY);
+    g_ctl_out = _fdopen(fd, "wb");
+    if (!freopen(log, "w", stdout)) fatal("--control: cannot write %s", log);
+    setvbuf(stdout, NULL, _IONBF, 0);
+}
+
+void harness_control_watch(const char *ranges) { ranges_parse(ranges, g_ctl_watch); }
+
+void sched_quit_at(u32 frame);                       // sched.cpp
+void dump_ram(const char *prefix);
+
+static void control_stop(u32 frame)
+{
+    u32 n = 0;
+    for (auto &r : g_ctl_watch) n += r.second;
+    u32 hdr[4] = {0x4C544346u, frame, rd32(0x06029A18), n};          // "FCTL"
+    fwrite(hdr, 4, 4, g_ctl_out);
+    for (auto &r : g_ctl_watch) fwrite(sat_ptr(r.first), 1, r.second, g_ctl_out);
+    fflush(g_ctl_out);
+    static char line[1 << 16];
+    for (;;) {
+        if (!fgets(line, sizeof line, stdin)) { sched_quit_at(frame); return; }
+        char *e;
+        switch (line[0]) {
+        case 'c': {
+            u32 k = strtoul(line + 1, &e, 10);
+            g_ctl_next = frame + (k ? k : 1);
+            return;
+        }
+        case 'r': {
+            u32 a = strtoul(line + 1, &e, 16), len = strtoul(e, &e, 16);
+            u32 h2[2] = {0x4C544352u, len};                           // "RCTL"
+            fwrite(h2, 4, 2, g_ctl_out);
+            if (len) fwrite(sat_ptr(a), 1, len, g_ctl_out);
+            fflush(g_ctl_out);
+            break;
+        }
+        case 'w': {
+            u32 a = strtoul(line + 1, &e, 16);
+            while (*e == ' ') e++;
+            for (; isxdigit((unsigned char)e[0]) && isxdigit((unsigned char)e[1]); e += 2, a++) {
+                char hx[3] = {e[0], e[1], 0};
+                wr8(a, (u8)strtoul(hx, 0, 16));
+            }
+            break;
+        }
+        case 'b': {
+            int port = (int)strtoul(line + 1, &e, 10);
+            pad_set_live(port == 2 ? 1 : 0, (u16)strtoul(e, &e, 16));
+            break;
+        }
+        case 's': ranges_parse(line + 1, g_ctl_watch); break;
+        case 'd': {
+            char *p = line + 1;
+            while (*p == ' ') p++;
+            p[strcspn(p, "\r\n")] = 0;
+            dump_ram(p);
+            std::string v = std::string(p) + ".vdps";
+            vdps_write(v.c_str(), frame);
+            break;
+        }
+        case 'v': {
+            char *p = line + 1;
+            while (*p == ' ') p++;
+            p[strcspn(p, "\r\n")] = 0;
+            vdps_write(p, frame);
+            break;
+        }
+        case 'q': sched_quit_at(frame); return;
+        default: break;
+        }
+    }
+}
+
 // the V-blank-in that ends frame `frame` (sched.cpp)
 void harness_frame(u32 frame)
 {
@@ -239,6 +357,7 @@ void harness_frame(u32 frame)
         snprintf(p, sizeof p, "%s_f%05u.vdps", g_dump_prefix.c_str(), frame);
         vdps_write(p, frame);
     }
+    if (g_ctl_out && frame >= g_ctl_next) control_stop(frame);
 }
 
 void harness_close(void)
