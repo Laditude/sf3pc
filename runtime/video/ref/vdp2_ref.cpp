@@ -22,14 +22,36 @@ struct Dot {
 static inline s32 sext(u32 v, int bits) { int sh = 32 - bits; return (s32)(v << sh) >> sh; }
 static inline u32 rgb555(u32 c) { return (c & 31) << 3 | ((c >> 5) & 31) << 11 | ((c >> 10) & 31) << 19; }
 
+// The VRAM banks (A0, A1, B0, B1: 128 KB each, bit k of the mask) that RAMCTL's rotation data bank select (RDBS) gives
+// the rotation screen while RBG0 is on. The normal scroll screens get no access to them (the bank's cycle pattern
+// register no longer applies): what they read there is 0, so a bitmap or cell dot there is dot 0 (shown as its
+// palette's colour 0 when the screen's transparency is off) and a pattern name there is 0. Without the partition bit
+// (VRAMD for A, VRBMD for B) a bank pair is one bank and its first field (RDBSA0 / RDBSB0) decides. Measured: S3's
+// spell effects E20, E40 and E61 give bank B1, where the battle's NBG0 bitmap is, to RBG0 while they play; Beetle's
+// frames show NBG0 as colour 0 everywhere (with E61's colour offset: a flat slate blue), exact with the rule, where the
+// battle background showed without it. (Dots made transparent instead left E61's tint out.)
+static u8 rbg_bank_lock(const VdpSnapshot &s)
+{
+    u16 ramctl = s.reg(0x0E), bgon = s.reg(0x20);
+    if (!(bgon & 0x10)) return 0;
+    int f[4] = {ramctl & 3, (ramctl >> 2) & 3, (ramctl >> 4) & 3, (ramctl >> 6) & 3};
+    if (!(ramctl & 0x100)) f[1] = f[0];
+    if (!(ramctl & 0x200)) f[3] = f[2];
+    u8 m = 0;
+    for (int k = 0; k < 4; k++) if (f[k]) m |= (u8)(1 << k);
+    return m;
+}
+
 struct Ctx {
     const VdpSnapshot &s;
     const u8 *vram, *cram;
     int cram_mode;
+    u8 nbg_lock = 0;                // banks the normal scroll screens cannot read (rbg_bank_lock)
     explicit Ctx(const VdpSnapshot &snap) : s(snap), vram(snap.vdp2_vram.data()), cram(snap.cram.data())
     {
         cram_mode = (s.reg(0x0E) >> 12) & 3;
     }
+    bool locked(u32 a) const { return nbg_lock >> ((a >> 17) & 3) & 1; }
     u16 r(u32 off) const { return s.reg(off); }
     u8 v8(u32 a) const { return vram[a & 0x7FFFF]; }
     u16 v16(u32 a) const { return be16(vram + (a & 0x7FFFE)); }
@@ -94,6 +116,10 @@ static void dot_bits(int chcn, int &bpp) { static const int b[] = {4, 8, 16, 16,
 // the dot of a scroll screen at plane coordinates (x, y), already wrapped; false: transparent
 static bool scroll_dot(const Ctx &c, const Scroll &l, u32 x, u32 y, Dot &d)
 {
+    // the normal scroll screens read 0 from the banks the rotation screen has (rbg_bank_lock)
+    bool nbg = l.id < 4;
+    auto RD8 = [&](u32 a) -> u32 { return nbg && c.locked(a & 0x7FFFF) ? 0u : c.v8(a); };
+    auto RD16 = [&](u32 a) -> u32 { return nbg && c.locked(a & 0x7FFFF) ? 0u : c.v16(a); };
     int bpp;
     dot_bits(l.chcn, bpp);
     u32 pal = 0, dot = 0;
@@ -122,13 +148,13 @@ static bool scroll_dot(const Ctx &c, const Scroll &l, u32 x, u32 y, Dot &d)
         u32 cn;
         bool hf, vf;
         if (!l.pnd1) {
-            u16 w0 = c.v16(a), w1 = c.v16(a + 2);
+            u16 w0 = RD16(a), w1 = RD16(a + 2);
             vf = w0 & 0x8000; hf = w0 & 0x4000; spr = w0 & 0x2000; scc = w0 & 0x1000;
             pal = (w0 & 0x7F) << 4;
             if (l.chcn) pal = (w0 & 0x70) << 4;
             cn = w1 & 0x7FFF;
         } else {
-            u16 w = c.v16(a);
+            u16 w = RD16(a);
             pal = l.chcn == 0 ? ((u32)l.splt << 4 | (w >> 12)) << 4 : ((w >> 12) & 7) << 8;
             spr = l.spr_sup; scc = l.scc_sup;
             if (!l.cnsm) {
@@ -155,7 +181,7 @@ static bool scroll_dot(const Ctx &c, const Scroll &l, u32 x, u32 y, Dot &d)
     bool msb = false;
     switch (l.chcn) {
     case 0: {
-        u8 b = c.v8(cell_addr);
+        u8 b = (u8)RD8(cell_addr);
         u32 xx = l.bitmap ? x : (u32)dx;
         dot = (xx & 1) ? (b & 15) : (b >> 4);
         if (!dot && !l.tpon) return false;
@@ -163,24 +189,24 @@ static bool scroll_dot(const Ctx &c, const Scroll &l, u32 x, u32 y, Dot &d)
         break;
     }
     case 1:
-        dot = c.v8(cell_addr);
+        dot = RD8(cell_addr);
         if (!dot && !l.tpon) return false;
         rgb = c.colour(((pal & 0x700) | dot) + ((u32)l.caos << 8), &msb);
         break;
     case 2:
-        dot = c.v16(cell_addr) & 0x7FF;
+        dot = RD16(cell_addr) & 0x7FF;
         if (!dot && !l.tpon) return false;
         rgb = c.colour(dot + ((u32)l.caos << 8), &msb);
         break;
     case 3: {
-        u16 p = c.v16(cell_addr);
+        u16 p = (u16)RD16(cell_addr);
         if (!(p & 0x8000) && !l.tpon) return false;
         rgb = rgb555(p); msb = true;
         dot = p;
         break;
     }
     case 4: {
-        u32 p = c.v32(cell_addr);
+        u32 p = (RD16(cell_addr) << 16) | RD16(cell_addr + 2);
         if (!(p & 0x80000000) && !l.tpon) return false;
         rgb = p & 0xFFFFFF; msb = true;
         dot = p;
@@ -356,6 +382,7 @@ void Vdp2Ref::frame_size(const VdpSnapshot &s, int &w, int &h)
 void Vdp2Ref::compose(const VdpSnapshot &s, const u16 *sfb, std::vector<u8> &out)
 {
     Ctx c(s);
+    if (opt.rbg_bank_lock) c.nbg_lock = rbg_bank_lock(s);
     frame_size(s, width, height);
     out.assign((size_t)width * height * 3, 0);
     u16 tvmd = c.r(0);
@@ -563,12 +590,14 @@ void Vdp2Ref::compose(const VdpSnapshot &s, const u16 *sfb, std::vector<u8> &out
                 if (spmixed && (p & 0x8000)) {
                     d.rgb = rgb555(p); msb = true; d.direct = true;
                 } else {
+                    // a palette dot is transparent only when the whole word is 0: colour code 0 with priority or
+                    // colour calculation bits set shows the palette's colour 0 (measured: S3's spell effects E21 and
+                    // E22, sprites over their 0x4800-0x5400 dots)
                     u32 dc = p & t.dm;
                     if (!p) continue;
                     pri_i = (p >> t.psh) & t.pm;
                     cc_i = (p >> t.csh) & t.cm;
                     if (dc == (u32)t.dm - 1) { d.shadow = true; }
-                    else if (!dc) continue;
                     d.rgb = c.colour(dc + ((u32)spcaos << 8), &msb);
                 }
                 d.prio = (u8)sprio[pri_i];

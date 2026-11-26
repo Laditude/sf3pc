@@ -11,6 +11,7 @@
 //   a header "SF3LOGIC", u32 range count, {u32 addr, u32 len} per range. Lockstep's rule compares the sequences of
 //   distinct states.
 #include "sat.h"
+#include "frontend.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -82,18 +83,23 @@ void vdps_write(const char *path, u32 frame)
     FILE *f = fopen(path, "wb");
     if (!f) fatal("cannot write %s", path);
     fwrite("SF3VDPS1", 1, 8, f);
-    u8 cnt[4] = {5, 0, 0, 0};
+    u8 cnt[4] = {6, 0, 0, 0};
     fwrite(cnt, 1, 4, f);
     wr_block(f, "V1RM", sat_ptr(0x25C00000), 0x80000);
-    // (no V1FB: the platform doesn't draw VDP1; the renderers draw the snapshot's command list themselves)
+    // V1FB: the two frame buffers as the CPU sees them (vdp1fb.cpp: what the CPU wrote and the erase left; the
+    // platform doesn't draw VDP1, the renderers draw the snapshot's command list themselves)
+    std::vector<u8> fb(vdp1fb_buffer(0), vdp1fb_buffer(0) + 0x40000);
+    fb.insert(fb.end(), vdp1fb_buffer(1), vdp1fb_buffer(1) + 0x40000);
+    wr_block(f, "V1FB", fb.data(), (u32)fb.size());
     wr_block(f, "V2RM", sat_ptr(0x25E00000), 0x80000);
     wr_block(f, "V2CR", sat_ptr(0x25F00000), 0x1000);
     wr_block(f, "V2RG", sat_ptr(0x25F80000), 0x200);
     char meta[512];
     int n = snprintf(meta, sizeof meta,
-                     "tvmr=%u\nfbcr=%u\nptmr=%u\newdr=%u\newlr=%u\newrr=%u\nfb_draw=0\nsource=sf3pc\nframe=%u\n",
+                     "tvmr=%u\nfbcr=%u\nptmr=%u\newdr=%u\newlr=%u\newrr=%u\nfb_draw=%d\nsource=sf3pc\nframe=%u\n"
+                     "fb_changes=%u\n",
                      rd16(0x25D00000), rd16(0x25D00002), rd16(0x25D00004), rd16(0x25D00006), rd16(0x25D00008),
-                     rd16(0x25D0000A), frame);
+                     rd16(0x25D0000A), vdp1fb_draw_index(), frame, vdp1fb_change_count());
     wr_block(f, "META", meta, (u32)n);
     fclose(f);
 }

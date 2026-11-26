@@ -322,6 +322,8 @@ struct Builder {
                 }
             }
         for (int t = 0; t < nt; t++) f.tile_ranges[2 * t + 1] = cnt[t];
+        f.tile_list.clear();
+        for (int t = 0; t < nt; t++) if (cnt[t]) f.tile_list.push_back((u32)t);
     }
 };
 
@@ -350,6 +352,11 @@ void vdp1_setup(const VdpSnapshot &s, const Vdp1SetupOptions &o, Vdp1Frame &f)
     Builder b(s, o, f);
     b.run();
     b.bin();
+    size_t nrec = f.cmds.size() / CMD_WORDS;
+    f.line_base.resize(nrec + 1);
+    u32 total = 0;
+    for (size_t r = 0; r < nrec; r++) { f.line_base[r] = total; total += f.cmds[r * CMD_WORDS + C_NLINES]; }
+    f.line_base[nrec] = total;
 }
 
 }  // namespace vdpgpu

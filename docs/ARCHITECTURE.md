@@ -79,8 +79,11 @@ later, Q2, Q4).
 - **v1 enhancements (decided: the first four):** internal resolution 1x-8x; output scaling and filters with a CRT
   shader; mesh drawn as transparency; optional texture filtering. Later: higher-precision Gouraud, widescreen, 60 fps
   and perspective-correct 3D (needs the SGL-level path), HD texture packs.
-- **Framebuffer access by the CPU** is served from a 1x shadow at higher internal resolutions: the game always sees
-  Saturn-sized data.
+- **Framebuffer access by the CPU** is served from a 1x shadow at any internal resolution: the game always sees
+  Saturn-sized data. The game's only reads (1ST's frame-buffer copy, which X007 uses to park 96 KB of work RAM across
+  a combat scene, and the two buffers' tag words) are of dots VDP1 never draws or erases, so the shadow is VDP1's two
+  buffers as the CPU wrote them, swapped at each frame change, with the erase the hardware makes
+  (`p0/src/vdp1fb.cpp`); it needs no VDP1 drawing pass.
 - **Verification:** snapshot replay of the project's Beetle states through both paths; GPU equal to CPU at 1x;
   feature tests; live pixel diffs in lockstep runs. Above 1x: same layers and primitives, then review by eye.
 

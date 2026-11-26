@@ -1,4 +1,5 @@
-// VDP1 rasteriser: one workgroup (256 threads) per TILE x TILE framebuffer tile (TILE 16 or 32). The CPU bins the commands by bounding box; each
+// VDP1 rasteriser: one workgroup (256 threads) per TILE x TILE framebuffer tile that has commands (TILE 16 or 32; the
+// others only hold the erase value: vdp1_fill.hlsl). The CPU bins the commands by bounding box; each
 // tile starts from the erase value and applies its commands in list order, so every dot sees the writes in the
 // order the hardware makes them.
 //
@@ -17,11 +18,14 @@
 //                                           is redone line by line (one barrier per line), as order matters there;
 //   4. each thread resolves its own framebuffer dots.
 // Dots run in parallel rather than one line per thread because a line's dots each wait on a VRAM read.
+#define VDP1_LINES_REG t6
+#define VDP1_LINEBASE_REG t7
 #include "vdp1_common.hlsli"
 
 StructuredBuffer<uint> tile_ranges : register(t2, space0);   // per tile: first entry, count
 StructuredBuffer<uint> tile_cmds : register(t3, space0);     // command indices, in list order per tile
 StructuredBuffer<uint> ec_end : register(t4, space0);        // end-code table (vdp1_ec.hlsl)
+StructuredBuffer<uint> tile_list : register(t5, space0);     // the tiles with commands, one workgroup each
 RWStructuredBuffer<uint> fb : register(u0, space1);          // the framebuffer, one 16-bit value per word
 
 #define TN 256                 // threads
@@ -94,14 +98,10 @@ bool chunk_reaches(Cmd c, int i0, int i1, int tx0, int ty0)
     if (c.kind == K_NORMAL) {
         x0 = c.xa; x1 = c.xa + c.texw - 1; y0 = c.ya + i0; y1 = c.ya + i1;
     } else {
-        int n = c.n, k, L;
-        int ax0, ay0, ax1, ay1, bx0, by0, bx1, by1;
-        edge_point(c.xa, c.ya, c.xd, c.yd, i0, n, ax0, ay0, k, L);
-        edge_point(c.xa, c.ya, c.xd, c.yd, i1, n, ax1, ay1, k, L);
-        edge_point(c.xb, c.yb, c.xc, c.yc, i0, n, bx0, by0, k, L);
-        edge_point(c.xb, c.yb, c.xc, c.yc, i1, n, bx1, by1, k, L);
-        x0 = min(min(ax0, ax1), min(bx0, bx1)); x1 = max(max(ax0, ax1), max(bx0, bx1));
-        y0 = min(min(ay0, ay1), min(by0, by1)); y1 = max(max(ay0, ay1), max(by0, by1));
+        // the first and the last line's ends are the edge points (the lines' records)
+        Line a = load_line(c, i0), b = load_line(c, i1);
+        x0 = min(min(a.x0, b.x0), min(a.x1, b.x1)); x1 = max(max(a.x0, b.x0), max(a.x1, b.x1));
+        y0 = min(min(a.y0, b.y0), min(a.y1, b.y1)); y1 = max(max(a.y0, b.y0), max(a.y1, b.y1));
     }
     return !(x1 < tx0 - 1 || x0 > tx0 + TILE || y1 < ty0 - 1 || y0 > ty0 + TILE);
 }
@@ -130,7 +130,7 @@ void dot_item(Cmd c, uint mode, int i, uint s, int j, int tx0, int ty0, uint fl)
 // line i applied directly to the tile, one dot per thread (the order-dependent path)
 void seq_line(Cmd c, int i, int tx0, int ty0, uint gi)
 {
-    Line L = line_setup(c, i);
+    Line L = load_line(c, i);
     Walk w = make_walk(L, c.kind != K_LINES);
     int jlo, jhi;
     line_span(c, i, L, w, tx0, ty0, jlo, jhi);
@@ -176,8 +176,8 @@ Cmd shared_cmd(uint b)
 [numthreads(TN, 1, 1)]
 void main(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
 {
-    uint tile = gid.y * p_tiles_x + gid.x;
-    int tx0 = (int)gid.x * TILE, ty0 = (int)gid.y * TILE;
+    uint tile = tile_list[gid.x];
+    int tx0 = (int)(tile % p_tiles_x) * TILE, ty0 = (int)(tile / p_tiles_x) * TILE;
     for (uint d0 = gi; d0 < TP; d0 += TN) {
         int px = tx0 + (int)(d0 % TILE), py = ty0 + (int)(d0 / TILE);
         bool er = (uint)px >= p_er_x0 && (uint)px < p_er_x1 && (uint)py >= p_er_y0 && (uint)py < p_er_y1;
@@ -209,7 +209,7 @@ void main(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
             int i = base + (int)gi;
             int jlo = 1, jhi = 0;
             if (i <= hi) {
-                Line L = line_setup(c, i);
+                Line L = load_line(c, i);
                 Walk w = make_walk(L, c.kind != K_LINES);
                 line_span(c, i, L, w, tx0, ty0, jlo, jhi);
                 sl_x0[gi] = L.x0; sl_y0[gi] = L.y0; sl_x1[gi] = L.x1; sl_y1[gi] = L.y1;

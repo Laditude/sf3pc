@@ -12,6 +12,8 @@
 #include <cstdlib>
 
 void (*g_fe_vdp1_write)(u32 off, u16 v);                // the front end's VDP1 latch (frontend.h): null when headless
+void vdp1fb_reg_write(u32 off, u16 v);                  // vdp1fb.cpp: VDP1's frame buffers as the CPU sees them
+void vdp1fb_vblank_in(void);
 void io_cycles(void);                                   // sched.cpp
 void irq_onchip(int vector, int level);
 static u8 g_cache_data[0x1000];                         // the cache's data array (0xC0000000)
@@ -114,6 +116,7 @@ void io_scu_dma_event(int factor)
 void io_frame_end(void)
 {
     wr16(0x25D00010, 3);                         // VDP1: drawing ended (nothing is drawn in P0)
+    vdp1fb_vblank_in();                          // its frame-buffer change: the CPU's view of the buffers (vdp1fb.cpp)
 }
 
 static u32 scu_rd(u32 o)
@@ -330,10 +333,12 @@ static void io_write(u32 a, u32 v, int size)
     if (mem_mapped(ua) || mem_mapped(m)) {
         u32 p = mem_mapped(ua) ? ua : m;
         if (size == 1) wr8(p, (u8)v); else if (size == 2) wr16(p, (u16)v); else wr32(p, v);
-        if (g_fe_vdp1_write && m >= 0x05D00000 && m < 0x05D00018) {   // VDP1's registers: the window's VDP1 latch
+        if (m >= 0x05D00000 && m < 0x05D00018) {      // VDP1's registers: its frame-buffer changes, the window's latch
             u32 o = m & 0x1E;
-            g_fe_vdp1_write(o, rd16(0x25D00000 + o));
-            if (size == 4) g_fe_vdp1_write(o + 2, rd16(0x25D00000 + o + 2));
+            for (u32 k = 0; k < (size == 4 ? 2u : 1u); k++) {
+                vdp1fb_reg_write(o + 2 * k, rd16(0x25D00000 + o + 2 * k));
+                if (g_fe_vdp1_write) g_fe_vdp1_write(o + 2 * k, rd16(0x25D00000 + o + 2 * k));
+            }
         }
         return;
     }

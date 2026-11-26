@@ -24,9 +24,12 @@ REF = os.path.normpath(os.path.join(HERE, '..', 'ref'))
 
 # (name, source, entry, profile, defines)
 SHADERS = [
+    ('vdp1_lines', 'vdp1_lines.hlsl', 'main', 'cs_6_0', []),
     ('vdp1_ec', 'vdp1_ec.hlsl', 'main', 'cs_6_0', []),
     ('vdp1_raster', 'vdp1_raster.hlsl', 'main', 'cs_6_0', []),
+    ('vdp1_fill', 'vdp1_fill.hlsl', 'main', 'cs_6_0', []),
     ('vdp2_compose', 'vdp2_compose.hlsl', 'main', 'cs_6_0', []),
+    ('vdp2_prep', 'vdp2_prep.hlsl', 'main', 'cs_6_0', []),
     ('present_vs', 'present.hlsl', 'vs_main', 'vs_6_0', []),
     ('present_ps', 'present.hlsl', 'ps_main', 'ps_6_0', []),
 ]

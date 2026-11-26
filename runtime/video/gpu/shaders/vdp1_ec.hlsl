@@ -5,6 +5,8 @@
 // A line with at least as many dots as texels visits every texel column between its first and last one, in order
 // (each step moves the column by at most one), so it is scanned by columns and the ending dot found by bisection;
 // a shrinking line is scanned dot by dot.
+#define VDP1_LINES_REG t3
+#define VDP1_LINEBASE_REG t4
 #include "vdp1_common.hlsli"
 
 StructuredBuffer<uint> ec_line_cmd : register(t2, space0);   // per table entry: its command
@@ -25,7 +27,7 @@ void main(uint3 id : SV_DispatchThreadID)
     if (e >= p_ec_lines) return;
     Cmd c = load_cmd(ec_line_cmd[e]);
     int i = (int)(e - c.ecoff);
-    Line L = line_setup(c, i);
+    Line L = load_line(c, i);
     Walk w = make_walk(L, c.kind != K_LINES);
     int endj = w.n + 1;
     if (!L.skip) {

@@ -57,11 +57,21 @@ struct LatchControl {
     std::atomic<bool> paused{false};
     std::atomic<bool> quit{false};          // the window closes: the game's thread parks at its next V-blank
     std::atomic<bool> parked{false};
+    // presentation locked to the display (vsync on, the display's refresh a whole multiple of the game's 59.8 Hz):
+    // the window ticks once per frame it shows (latch_tick) and the game's thread runs one V-blank per tick instead
+    // of sleeping to its own clock, so every refresh shows a new frame. The counted time is unchanged (one V-blank
+    // of game per frame); only the wall-clock rate follows the display (60 Hz: 0.33% faster). Without ticks the
+    // game's own clock takes over within half a period.
+    std::atomic<bool> display_lock{false};
+    // the game's wall-clock rate against its own clock while locked (display refresh / k / 59.8; 1 otherwise): the
+    // ratio a sound stream drained at a fixed sample rate is to be played faster by (SDL_SetAudioStreamFrequencyRatio)
+    std::atomic<float> rate_ratio{1.0f};
 };
 extern Handover g_handover;
 extern LatchControl g_ctl;
 void latch_install(void);                   // sets the platform's hooks (before the game's thread starts)
 void latch_wake(void);                      // un-pause / quit: wakes a paused game thread
+void latch_tick(void);                      // window (display lock): one frame shown, the game may run the next
 
 // ---- input (input.cpp) ----
 struct InputMap;

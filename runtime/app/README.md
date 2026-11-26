@@ -23,6 +23,25 @@ came, renders it and presents it. Neither side waits for the other: the window m
 on the window. The counted clock is unchanged, so a window run takes the same steps as a headless one with the same
 input.
 
+**Presentation locked to the display.** At 59.8 frames a second against a 60 Hz display, one refresh in about 300
+showed the previous frame again. With vsync on and a display refresh within 1% of a whole multiple of 59.8 Hz (60 Hz:
+1; 120 Hz: 2), the window presents at every refresh and ticks the game's thread once per frame it shows
+(`latch_tick`); the game's thread then runs one V-blank per tick instead of sleeping to its own clock, so every
+refresh shows a new frame. The game's counted time is unchanged (one V-blank of game per frame); its wall-clock rate
+follows the display (60 Hz: 0.33% faster; a sound stream drained at a fixed sample rate needs the same ratio:
+`g_ctl.rate_ratio` in `app.h`). Without a tick within half a period of the own clock's time (the window being dragged, a slow frame, a
+minimised window) the own clock paces the game. Vsync off, `pacing = 0`, fast forward and pause use the own clock.
+The title bar shows "locked 60.00 Hz"; the log prints the decision at the start and after each change of mode or
+display.
+
+**The window shows when the GPU is ready.** It is made hidden; one frame goes through every pipeline it uses (the
+renderer's passes at the set resolution, the output pass, SDL's blit into the swapchain's format, which SDL creates on
+first use) and only then does it show, so the driver's pipeline work (6.6 s once under load in M1) happens while no
+window waits for its events. The log prints the warm-up's time.
+
+**Screenshots** are read back on the main thread (a fence wait) and compressed and written by a thread of their own
+with SDL's PNG writer (deflate: 74 KB for a 1280 x 960 frame of the opening, against 3.7 MB uncompressed before).
+
 **VDP1 as the hardware shows it.** The platform does not draw VDP1; the renderer draws its command list. So the latch
 copies VDP1 VRAM and registers where VDP1 would start drawing (a frame-buffer change while PTMR is 2, or a write of
 PTMR 1) and shows that copy from the next change on. Changes happen at the V-blank-in: every one in one-cycle mode, else

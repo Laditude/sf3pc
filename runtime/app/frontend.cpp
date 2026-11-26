@@ -11,7 +11,9 @@
 // each of those frame numbers. --frame-log: one CSV line per frame drawn (the frame, the game's own frame counter, the
 // pad the game reads, VDP1's frame-buffer change, the frames the window skipped, the game thread's work since its last
 // V-blank, the pacing's sleep, the renderer's CPU setup and the frame's render time (setup, upload, passes, output
-// pass, submit to fence), the interval between frames on screen, the wait for a swapchain image). --virtual-pad FILE (tests): an SDL
+// pass, submit to fence), the interval between new frames on screen, the wait for a swapchain image, the display lock
+// (refreshes per game frame, 0: own clock), the display's refresh rate, the refreshes that showed the previous frame
+// again before this one while locked). --virtual-pad FILE (tests): an SDL
 // virtual gamepad pressed by a script, so the whole gamepad path runs (SDL's gamepad state, the mapping file, the SMPC):
 // lines "FRAME[-LAST] BUTTONS", BUTTONS SDL gamepad button names (south, east, start, dpdown, ...) joined by + or
 // spaces, held while the game's newest frame is in the range. --no-save: hotkey changes are not written back.
@@ -23,11 +25,13 @@
 #include "app_defaults_gen.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <sstream>
+#include <thread>
 #include <windows.h>
 
 using namespace app;
@@ -146,6 +150,11 @@ SDL_GPUTexture *make_target(SDL_GPUDevice *dev, uint32_t w, uint32_t h)
     return SDL_CreateGPUTexture(dev, &ti);
 }
 
+// Screenshots: the target is read back here (a fence wait of a millisecond or two), then compressed and written by a
+// thread of its own with SDL's PNG writer (deflate; a 1280 x 960 frame takes about 0.1 s), so the window keeps
+// pumping its events and presenting. g_shots_busy counts the writers still running; the end waits for them.
+std::atomic<int> g_shots_busy{0};
+
 bool save_target(SDL_GPUDevice *dev, SDL_GPUTexture *t, uint32_t w, uint32_t h, const std::string &path)
 {
     SDL_GPUTransferBufferCreateInfo ti;
@@ -168,15 +177,83 @@ bool save_target(SDL_GPUDevice *dev, SDL_GPUTexture *t, uint32_t w, uint32_t h, 
     SDL_WaitForGPUFences(dev, true, &f, 1);
     SDL_ReleaseGPUFence(dev, f);
     const uint8_t *p = (const uint8_t *)SDL_MapGPUTransferBuffer(dev, dl, false);
-    bool ok = false;
-    if (p) {
-        std::vector<uint8_t> rgb((size_t)w * h * 3);
-        for (size_t i = 0; i < (size_t)w * h; i++) { rgb[3 * i] = p[4 * i]; rgb[3 * i + 1] = p[4 * i + 1]; rgb[3 * i + 2] = p[4 * i + 2]; }
-        ok = vdpref::write_png(path.c_str(), (int)w, (int)h, rgb.data());
-    }
+    std::vector<uint8_t> rgba;
+    if (p) rgba.assign(p, p + (size_t)w * h * 4);
     SDL_UnmapGPUTransferBuffer(dev, dl);
     SDL_ReleaseGPUTransferBuffer(dev, dl);
-    return ok;
+    if (rgba.empty()) return false;
+    g_shots_busy++;
+    std::thread([rgba = std::move(rgba), w, h, path]() mutable {
+        // opaque: the target's alpha is 1 everywhere; RGB24 keeps the file small
+        std::vector<uint8_t> rgb((size_t)w * h * 3);
+        for (size_t i = 0; i < (size_t)w * h; i++) { rgb[3 * i] = rgba[4 * i]; rgb[3 * i + 1] = rgba[4 * i + 1]; rgb[3 * i + 2] = rgba[4 * i + 2]; }
+        SDL_Surface *s = SDL_CreateSurfaceFrom((int)w, (int)h, SDL_PIXELFORMAT_RGB24, rgb.data(), (int)w * 3);
+        bool ok = s && SDL_SavePNG(s, path.c_str());
+        if (s) SDL_DestroySurface(s);
+        if (!ok) ok = vdpref::write_png(path.c_str(), (int)w, (int)h, rgb.data());   // (uncompressed, as before)
+        printf("sf3pc: %s %s\n", ok ? "screenshot" : "screenshot failed:", path.c_str());
+        g_shots_busy--;
+    }).detach();
+    return true;
+}
+
+// The swapchain's refresh against the game's 59.8 Hz: k > 0 when the display shows k refreshes per game frame within
+// 1% (60 Hz: 1; 120 Hz: 2), else 0 (own clock)
+int lock_ratio(SDL_Window *win, float *hz)
+{
+    const SDL_DisplayMode *dm = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(win));
+    float r = dm ? dm->refresh_rate : 0;
+    if (dm && dm->refresh_rate_numerator > 0 && dm->refresh_rate_denominator > 0)
+        r = (float)dm->refresh_rate_numerator / (float)dm->refresh_rate_denominator;
+    *hz = r;
+    double game = 1.0 / sched_frame_seconds();
+    for (int k = 1; k <= 4; k++)
+        if (r > 0 && std::fabs(r / k - game) / game < 0.01) return k;
+    return 0;
+}
+
+// Before the window shows: one frame through every pipeline the window uses (the renderer's passes at the set
+// internal resolution, the output pass, and SDL's blit into the swapchain's format, whose pipeline SDL makes on
+// first use), so the driver's pipeline work (6.6 s once under load, M1) happens while no window waits for its events
+double warm_up(GpuRenderer &g, SDL_GPUDevice *dev, SDL_Window *win, int scale)
+{
+    Uint64 t0 = SDL_GetPerformanceCounter();
+    vdpref::VdpSnapshot s;
+    s.vdp1_vram.assign(0x80000, 0);
+    s.vdp1_vram[0] = 0x80;                                    // a list that ends at once
+    s.vdp2_vram.assign(0x80000, 0);
+    s.cram.assign(0x1000, 0);
+    s.vdp2_regs.assign(0x200, 0);
+    s.vdp2_regs[0] = 0x80;                                    // display on, 320 x 224
+    SDL_GPUTexture *t = make_target(dev, 320, 240);
+    SDL_GPUTextureCreateInfo ti;
+    SDL_zero(ti);
+    ti.type = SDL_GPU_TEXTURETYPE_2D;
+    ti.format = SDL_GetGPUSwapchainTextureFormat(dev, win);
+    ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+    ti.width = 320; ti.height = 240; ti.layer_count_or_depth = 1; ti.num_levels = 1;
+    SDL_GPUTexture *sc = SDL_CreateGPUTexture(dev, &ti);
+    SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+    RenderOptions o;
+    o.scale = scale;
+    FrameInfo fi;
+    g.render(cmd, s, o, &fi);
+    PresentOptions po;
+    if (t) g.present(cmd, t, 320, 240, po);
+    if (t && sc) {
+        SDL_GPUBlitInfo bi;
+        SDL_zero(bi);
+        bi.source.texture = t; bi.source.w = 320; bi.source.h = 240;
+        bi.destination.texture = sc; bi.destination.w = 320; bi.destination.h = 240;
+        bi.load_op = SDL_GPU_LOADOP_DONT_CARE;
+        bi.filter = SDL_GPU_FILTER_NEAREST;
+        SDL_BlitGPUTexture(cmd, &bi);
+    }
+    SDL_GPUFence *f = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    if (f) { SDL_WaitForGPUFences(dev, true, &f, 1); SDL_ReleaseGPUFence(dev, f); }
+    if (t) SDL_ReleaseGPUTexture(dev, t);
+    if (sc) SDL_ReleaseGPUTexture(dev, sc);
+    return (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
 }
 
 // ---- settings ----
@@ -351,16 +428,35 @@ int frontend_run(const char *disc, void *(*start_game)(void))
     }
     SDL_GPUDevice *dev = g.device();
     if (!g.init_present(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM)) { fprintf(stderr, "sf3pc: present pipeline failed\n"); return 1; }
-    SDL_Window *win = SDL_CreateWindow("SF3PC", g_set.w, g_set.h, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    // the window is made hidden and shown only after a first frame went through every pipeline (warm_up)
+    SDL_Window *win = SDL_CreateWindow("SF3PC", g_set.w, g_set.h,
+                                       SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
     if (!win || !SDL_ClaimWindowForGPUDevice(dev, win)) { fprintf(stderr, "sf3pc: window: %s\n", SDL_GetError()); return 1; }
     apply_vsync(dev, win, g_set.vsync);
+    double warm_ms = warm_up(g, dev, win, g_set.scale);
+    SDL_ShowWindow(win);
     if (g_set.mode != MODE_WINDOWED) apply_mode(win, g_set.mode);
+    printf("sf3pc: GPU warm-up %.0f ms before the window showed\n", warm_ms);
+    float refresh = 0;
+    int lock_k = 0;                                     // display lock: refreshes per game frame (0: own clock)
+    auto relock = [&](const char *why) {
+        lock_k = g_set.vsync && g_set.pacing ? lock_ratio(win, &refresh) : 0;
+        if (!g_set.vsync || !g_set.pacing) lock_ratio(win, &refresh);
+        g_ctl.display_lock = lock_k > 0;
+        g_ctl.rate_ratio = lock_k ? (float)(refresh / lock_k * sched_frame_seconds()) : 1.0f;
+        printf("sf3pc: presentation (%s): display %.2f Hz, %s\n", why, refresh,
+               lock_k ? fmt("locked, one game frame per %d refresh%s (the game's wall-clock rate %.2f%% %s)", lock_k,
+                            lock_k > 1 ? "es" : "", std::fabs(refresh / lock_k * sched_frame_seconds() - 1) * 100,
+                            refresh / lock_k * sched_frame_seconds() >= 1 ? "faster" : "slower").c_str()
+                      : "the game's own clock");
+    };
+    relock("start");
     std::string shots = g_set.shots.empty() ? dir + "screenshots" : g_set.shots;
     FILE *flog = nullptr;
     if (!g_cl.frame_log.empty()) {
         flog = fopen(g_cl.frame_log.c_str(), "w");
         if (flog) fprintf(flog, "frame,game_frame,pad,vdp1_change,skipped,work_ms,sleep_ms,setup_ms,frame_gpu_ms,interval_ms,"
-                                "acquire_ms,scale,out_w,out_h,commands\n");
+                                "acquire_ms,scale,out_w,out_h,commands,lock,refresh_hz,repeats\n");
     }
     printf("sf3pc: window: %s, settings %s, pad mapping %s\n%s", g.driver_name(), cfg.c_str(), imap.c_str(), log.c_str());
     log.clear();
@@ -374,12 +470,12 @@ int frontend_run(const char *disc, void *(*start_game)(void))
     SDL_GPUTexture *target = nullptr;
     uint32_t tw = 0, th = 0;
     FrameOut *cur = nullptr;
-    bool quit = false, redraw = false, want_shot = false, finishing = false;
+    bool quit = false, redraw = false, rerender = false, want_shot = false, finishing = false, hidden = false;
     size_t next_shot = 0;
     FrameInfo fi;
     double render_ms = 0;
-    Uint64 last_present = 0, last_title = 0, fps_t0 = SDL_GetPerformanceCounter();
-    u32 fps_f0 = 0, last_drawn = 0;
+    Uint64 last_new = 0, last_title = 0, fps_t0 = SDL_GetPerformanceCounter();
+    u32 fps_f0 = 0, last_drawn = 0, repeats = 0, presents = 0;
     double fps = 0;
     const double freq = (double)SDL_GetPerformanceFrequency();
     while (!quit) {
@@ -391,6 +487,14 @@ int frontend_run(const char *disc, void *(*start_game)(void))
             case SDL_EVENT_GAMEPAD_REMOVED: input_gamepad_removed(imp, e.gdevice.which); break;
             case SDL_EVENT_GAMEPAD_BUTTON_DOWN: input_pad_button_down(imp, e.gbutton.button); break;
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: case SDL_EVENT_WINDOW_EXPOSED: redraw = true; break;
+            // nothing to present to: the own clock paces the game until the window shows again
+            case SDL_EVENT_WINDOW_MINIMIZED: case SDL_EVENT_WINDOW_HIDDEN: case SDL_EVENT_WINDOW_OCCLUDED:
+                hidden = true; g_ctl.display_lock = false; g_ctl.rate_ratio = 1.0f; break;
+            case SDL_EVENT_WINDOW_RESTORED: case SDL_EVENT_WINDOW_SHOWN:
+                if (hidden) { hidden = false; relock("shown again"); }
+                redraw = true;
+                break;
+            case SDL_EVENT_WINDOW_DISPLAY_CHANGED: relock("display changed"); break;
             case SDL_EVENT_KEY_DOWN: {
                 SDL_Keycode k = e.key.key;
                 SDL_Keymod mod = e.key.mod;
@@ -408,13 +512,17 @@ int frontend_run(const char *disc, void *(*start_game)(void))
                     if (g_set.crt > 0) g_set.crt = g_set.crt_level;
                 } else if (k == SDLK_F8) g_set.mesh = !g_set.mesh;
                 else if (k == SDLK_F9) g_set.tex = !g_set.tex;
-                else if (k == SDLK_F10) { g_set.vsync = !g_set.vsync; apply_vsync(dev, win, g_set.vsync); }
-                else if (k == SDLK_F11 || (alt && k == SDLK_RETURN)) { g_set.mode = (g_set.mode + 1) % 3; apply_mode(win, g_set.mode); }
-                else if (k == SDLK_ESCAPE && g_set.mode != MODE_WINDOWED) { g_set.mode = MODE_WINDOWED; apply_mode(win, g_set.mode); }
+                else if (k == SDLK_F10) { g_set.vsync = !g_set.vsync; apply_vsync(dev, win, g_set.vsync); relock("vsync"); }
+                else if (k == SDLK_F11 || (alt && k == SDLK_RETURN)) { g_set.mode = (g_set.mode + 1) % 3; apply_mode(win, g_set.mode); relock(MODE_NAMES[g_set.mode]); }
+                else if (k == SDLK_ESCAPE && g_set.mode != MODE_WINDOWED) { g_set.mode = MODE_WINDOWED; apply_mode(win, g_set.mode); relock(MODE_NAMES[g_set.mode]); }
                 else if (k == SDLK_F12) want_shot = true, changed = false;
                 else if (k == SDLK_PAUSE || (ctrl && k == SDLK_P)) { g_ctl.paused = !g_ctl.paused; latch_wake(); }
                 else changed = false;
-                if (changed) redraw = true;
+                if (changed) redraw = rerender = true;
+                if (changed) printf("sf3pc: key %s: %dx %s %s CRT %.1f%s%s%s %s\n", SDL_GetKeyName(k), g_set.scale,
+                                    SCALING_NAMES[g_set.scaling], FILTER_NAMES[g_set.filter], g_set.crt,
+                                    g_set.mesh ? " mesh=transparency" : "", g_set.tex ? " texture-filter" : "",
+                                    g_set.vsync ? "" : " no-vsync", MODE_NAMES[g_set.mode]);
                 break;
             }
             default: break;
@@ -426,13 +534,18 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         vpad_step(g_handover.newest_frame());
         input_frame(imp);
         if (g_finish_why && !finishing) finishing = true;      // the run's end: draw what is left, then close
-        FrameOut *f = g_handover.take(cur ? 3 : 10);
+        // display lock: a present at every refresh; a new game frame is due at the first of each lock_k refreshes
+        // (the game's thread was ticked after the last one and runs a V-blank in about a millisecond); when it is
+        // late, the frame on screen is presented again and counted as a repeat
+        bool locked = lock_k > 0 && g_ctl.display_lock && !g_ctl.fast && !g_ctl.paused && !hidden;
+        bool due = !locked || presents % (u32)lock_k == 0;
+        FrameOut *f = g_handover.take(locked ? (due && cur ? 12 : 0) : (cur ? 3 : 10));
         if (f) {
             cur = f;
-            redraw = true;
+            redraw = rerender = true;
         } else if (finishing) quit = true;
         if (WaitForSingleObject(game, 0) == WAIT_OBJECT_0 && !f) quit = true;
-        if (!redraw || !cur) continue;
+        if (!cur || (!redraw && !locked)) continue;
         redraw = false;
         // one frame: the renderer's passes into the target at the window's size, then onto the swapchain
         SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
@@ -441,6 +554,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         Uint64 ta = SDL_GetPerformanceCounter();
         if (!SDL_WaitAndAcquireGPUSwapchainTexture(cmd, win, &sc, &sw, &sh) || !sc) {
             SDL_SubmitGPUCommandBuffer(cmd);
+            if (locked) SDL_Delay(1);
             continue;
         }
         double acquire_ms = (double)(SDL_GetPerformanceCounter() - ta) * 1000.0 / freq;
@@ -454,7 +568,8 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         o.scale = g_set.scale; o.mesh_transparency = g_set.mesh; o.texture_filter = g_set.tex;
         PresentOptions po;
         po.scale_mode = g_set.scaling; po.filter = g_set.filter; po.crt = g_set.crt;
-        g.render(cmd, cur->snap, o, &fi);
+        if (rerender) g.render(cmd, cur->snap, o, &fi);         // a repeat only presents the last frame again
+        rerender = false;
         g.present(cmd, target, tw, th, po);
         SDL_GPUBlitInfo bi;
         SDL_zero(bi);
@@ -466,17 +581,24 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
         if (fence) { SDL_WaitForGPUFences(dev, true, &fence, 1); SDL_ReleaseGPUFence(dev, fence); }
         Uint64 t1 = SDL_GetPerformanceCounter();
+        presents++;
+        if (locked && presents % (u32)lock_k == 0) latch_tick();
+        if (!f) {
+            if (locked && due) repeats++;
+            continue;
+        }
         render_ms = (double)(t1 - t0) * 1000.0 / freq;
-        double interval = last_present ? (double)(t1 - last_present) * 1000.0 / freq : 0;
-        last_present = t1;
+        double interval = last_new ? (double)(t1 - last_new) * 1000.0 / freq : 0;
+        last_new = t1;
         if (flog && cur->frame != last_drawn) {
             char pb[64];
             pad_format(cur->pad, pb, sizeof pb);
-            fprintf(flog, "%u,%u,%s,%d,%u,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%d,%d\n", cur->frame, cur->game_frame, pb,
-                    cur->vdp1_change ? 1 : 0, last_drawn && cur->frame > last_drawn ? cur->frame - last_drawn - 1 : 0,
+            fprintf(flog, "%u,%u,%s,%d,%u,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%d,%d,%d,%.2f,%u\n", cur->frame, cur->game_frame,
+                    pb, cur->vdp1_change ? 1 : 0, last_drawn && cur->frame > last_drawn ? cur->frame - last_drawn - 1 : 0,
                     cur->emu_ms, cur->sleep_ms, fi.cpu_ms, render_ms, interval, acquire_ms, g_set.scale, fi.out_w,
-                    fi.out_h, fi.commands);
+                    fi.out_h, fi.commands, locked ? lock_k : 0, refresh, repeats);
         }
+        repeats = 0;
         last_drawn = cur->frame;
         bool auto_shot = false;
         while (next_shot < g_cl.shot_at.size() && g_cl.shot_at[next_shot] <= cur->frame) { next_shot++; auto_shot = true; }
@@ -487,25 +609,28 @@ int frontend_run(const char *disc, void *(*start_game)(void))
                                                  SCALING_NAMES[g_set.scaling], FILTER_NAMES[g_set.filter],
                                                  (int)(g_set.crt * 10 + 0.5f), g_set.mesh ? "_meshT" : "",
                                                  g_set.tex ? "_texf" : "");
-            printf("sf3pc: %s %s\n", save_target(dev, target, tw, th, path) ? "screenshot" : "screenshot failed:", path.c_str());
+            if (!save_target(dev, target, tw, th, path)) printf("sf3pc: screenshot failed: %s\n", path.c_str());
         }
         Uint64 nowt = SDL_GetTicks();
         if (nowt - last_title > 250) {
             double dt = (double)(t1 - fps_t0) / freq;
             if (dt > 0.5) { fps = (cur->frame - fps_f0) / dt; fps_t0 = t1; fps_f0 = cur->frame; }
             last_title = nowt;
-            std::string t = fmt("SF3PC  |  %dx (%dx%d)  %s  %s  CRT %.1f%s%s%s  |  frame %u  %.1f fps  render %.2f ms  [%s]%s%s",
+            std::string t = fmt("SF3PC  |  %dx (%dx%d)  %s  %s  CRT %.1f%s%s%s  |  frame %u  %.1f fps  render %.2f ms  [%s]%s%s%s",
                                 g_set.scale, fi.out_w, fi.out_h, SCALING_NAMES[g_set.scaling], FILTER_NAMES[g_set.filter],
                                 g_set.crt, g_set.mesh ? "  mesh=transparency" : "", g_set.tex ? "  texture filter" : "",
                                 g_set.vsync ? "" : "  no vsync", cur->frame, fps, render_ms, g.driver_name(),
-                                g_ctl.paused ? "  PAUSED" : "", g_ctl.fast ? "  FAST" : "");
+                                locked ? fmt("  locked %.2f Hz", refresh).c_str() : "", g_ctl.paused ? "  PAUSED" : "",
+                                g_ctl.fast ? "  FAST" : "");
             SDL_SetWindowTitle(win, t.c_str());
         }
     }
     // the end: the game's thread parks at its next V-blank (or already has), then the process ends from here
     g_ctl.quit = true;
+    g_ctl.display_lock = false;
     latch_wake();
     for (int i = 0; i < 200 && !g_ctl.parked && WaitForSingleObject(game, 0) != WAIT_OBJECT_0; i++) Sleep(10);
+    for (int i = 0; i < 500 && g_shots_busy > 0; i++) Sleep(10);      // screenshots still being written
     if (g_set.save) save_settings(cfg, win);
     if (flog) fclose(flog);
     printf("sf3pc: window closed%s%s\n", g_finish_why ? ": " : "", g_finish_why ? (const char *)g_finish_why : "");

@@ -176,6 +176,15 @@ void vdp2_setup(const VdpSnapshot &s, Vdp2Frame &f)
     for (int k = 0; k < 2; k++)
         for (int ch = 0; ch < 3; ch++) fc[FC_OFF + 3 * k + ch] = (u32)sext(c.r(0x114 + 6 * k + 2 * ch) & 0x1FF, 9);
     fc[FC_SDCTL] = c.r(0xE2);
+    // the VRAM banks RAMCTL's RDBS gives the rotation screen while RBG0 is on: the normal scroll screens read 0 there
+    // (vdp2_ref.cpp, rbg_bank_lock)
+    if (c.r(0x20) & 0x10) {
+        u16 ramctl = c.r(0x0E);
+        int f[4] = {ramctl & 3, (ramctl >> 2) & 3, (ramctl >> 4) & 3, (ramctl >> 6) & 3};
+        if (!(ramctl & 0x100)) f[1] = f[0];
+        if (!(ramctl & 0x200)) f[3] = f[2];
+        for (int k = 0; k < 4; k++) if (f[k]) fc[FC_NBGLOCK] |= 1u << k;
+    }
 
     // rotation parameters
     u32 rpta = (((u32)c.r(0xBC) & 7) << 16 | (c.r(0xBE) & 0xFFFE)) * 2;

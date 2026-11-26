@@ -110,10 +110,41 @@ the halves go. Texel coordinates follow the same principle: a flipped texture is
   alternatives, default as without high-speed shrink.
 - 8-bit and rotation framebuffers, double interlace: not used by the game.
 
+## VDP2 rules as measured (round 3, the spell effects)
+
+The two rules below came from S3's spell effects (`Work/runs/effect/cap`, one frame of each of the 69 effects), which
+the 65 test states did not cover: with them VDP2 alone is exact on all 69 (36 before).
+
+- **The rotation screen's VRAM banks.** While RBG0 is on, the banks RAMCTL's rotation data bank select (RDBS) gives
+  it (A0, A1, B0, B1; without the partition bit VRAMD / VRBMD a pair is one bank and its first field decides) are not
+  readable by NBG0-3: every pattern name, cell and bitmap dot they read there is 0. A dot 0 is drawn as its palette's
+  colour 0 when the screen's transparency is off. 31 of the 69 effects give NBG0's bank B1 to RBG0 while they play,
+  which hides the battle background (E61 shows it as a flat colour through its colour offset). `Vdp2Options::
+  rbg_bank_lock`; `vdpreplay --no-bank-lock` for comparisons. Making the dots transparent instead leaves E61 wrong.
+- **Sprite dots of colour code 0.** A palette sprite dot is transparent only when its whole 16-bit word is 0: colour
+  code 0 with priority or colour-calculation bits set is drawn with the palette's colour 0 (E21, E22).
+
+The 65 test states, the 23 held-out ones and 36 further real-play states drawn at random (`Work/sf3pc/rpolish/extra`)
+are unchanged by both rules.
+
+## Features no frame uses (not built)
+
+The survey (`tools/vdp_survey.py`) over 5,335 states (1,889 real-play states of S1 US/JP/debug and its mods, S2 T24/JP,
+S3, the unified builds with the PD bank, and up to six states of each of the 664 `Work/runs` folders; 114 more were not
+Beetle states) finds none of these, which are not built: mosaic on a displayed screen, RBG1, vertical cell scroll,
+hi-res (640/704) or 352-dot modes, interlace or double interlace, 8-bit or rotation VDP1 frame buffers, sprite types
+8-15, the rotation parameter window (RPMD 3), screen-over modes 1 and 3, coefficient tables in colour RAM or with line
+colour data, gradation. Built from the manuals but met by no frame either: VDP2 shadow, the sprite window, special
+priority. Two states set the mosaic, shadow and sprite-window registers with no screen on (not game frames; garbage
+command lists). Counts per group: `Work/sf3pc/rpolish/survey`.
+
 ## Results (Beetle as reference)
 
 `Work/sf3pc/vdp_ref/batch/results.md` (the 65 test states) and `Work/sf3pc/vdp_ref2/holdout/results.md` (23 states
 not used in fitting). VDP1 framebuffer equal on 59 of 65 and 20 of 23, full frame on 60 and 20; without the
 `--pick-vram-split` / `--pick-vram-cmd` oracles, 42 and 14. Every remaining difference is the snapshot's timing (VRAM
 rewritten while the emulator's VDP1 drew, a buffer drawn before the state, a list the emulator had not finished),
-listed per state in `Work/sf3pc/vdp_ref2_report.md`.
+listed per state in `Work/sf3pc/vdp_ref2_report.md`. Round 3 (`Work/sf3pc/rpolish_report.md`): the 69 spell effects,
+VDP2 alone equal on 69, VDP1 on 61 (the other 8: commands whose words differ between the VRAM copies, rewritten while
+drawn); 36 further states, VDP2 alone equal on 35 (one S2 field frame: 1,681 rotation-screen dots one texel off, see
+the report), VDP1 on 31 (timing).

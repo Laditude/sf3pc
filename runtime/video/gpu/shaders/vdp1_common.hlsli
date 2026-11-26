@@ -52,6 +52,7 @@ struct Cmd {
     uint ecoff, flags;
     int nlines, thick;
     uint vbase;
+    uint index;         // the record's index (list order)
 };
 
 Cmd make_cmd(uint w[CMD_WORDS])
@@ -66,6 +67,7 @@ Cmd make_cmd(uint w[CMD_WORDS])
     c.sysx1 = (int)w[C_SYSX1]; c.sysy1 = (int)w[C_SYSY1];
     c.ux0 = (int)w[C_UX0]; c.uy0 = (int)w[C_UY0]; c.ux1 = (int)w[C_UX1]; c.uy1 = (int)w[C_UY1];
     c.ecoff = w[C_ECOFF]; c.flags = w[C_FLAGS]; c.nlines = (int)w[C_NLINES]; c.thick = (int)w[C_THICK]; c.vbase = w[C_VBASE];
+    c.index = w[C_INDEX];
     return c;
 }
 
@@ -193,6 +195,23 @@ Line line_setup(Cmd c, int i)
              (L.y0 > c.sysy1 && L.y1 > c.sysy1);
     return L;
 }
+
+#ifdef VDP1_LINES_REG
+// the lines set up by vdp1_lines.hlsl: record r's line i is entry line_base[r] + i
+StructuredBuffer<uint> lines : register(VDP1_LINES_REG, space0);
+StructuredBuffer<uint> line_base : register(VDP1_LINEBASE_REG, space0);
+Line load_line(Cmd c, int i)
+{
+    uint b = (line_base[c.index] + (uint)i) * LN_WORDS;
+    Line L;
+    L.x0 = (int)lines[b + LN_X0]; L.y0 = (int)lines[b + LN_Y0]; L.x1 = (int)lines[b + LN_X1]; L.y1 = (int)lines[b + LN_Y1];
+    uint v = lines[b + LN_V], g = lines[b + LN_G];
+    L.v = (int)(v & 0x7FFFFFFF); L.skip = (v >> 31) != 0;
+    L.g0 = g & 0xFFFF; L.g1 = g >> 16;
+    L.tc = asfloat(lines[b + LN_TC]);
+    return L;
+}
+#endif
 
 // A scan line's walk in major/minor terms: dot j sits at major m0 + sm * j, minor n0 + sn * k(j) with
 // k(j) = floor((2 * amin * j + amaj - late) / (2 * amaj)) (late: line_late); r(j), the remainder of that division,

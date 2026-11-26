@@ -30,6 +30,7 @@ struct RenderOptions {
 struct FrameInfo {
     double cpu_ms = 0;              // command list, binning, VDP2 decode
     int commands = 0, records = 0, tile_entries = 0, ec_lines = 0;
+    uint32_t upload_bytes = 0;      // bytes uploaded (the memories' changed pages and the frame's own data)
     int out_w = 0, out_h = 0, base_w = 0, base_h = 0;
     bool mesh = false;
 };
@@ -50,6 +51,8 @@ public:
     void shutdown();
     SDL_GPUDevice *device() const { return dev; }
     const char *driver_name() const;
+    // upload only the changed pages of VRAM and colour RAM (default); false: everything every frame (comparisons)
+    bool partial_uploads = true;
 
     // records uploads and the compute passes for one frame into cmd
     bool render(SDL_GPUCommandBuffer *cmd, const vdpref::VdpSnapshot &s, const RenderOptions &o, FrameInfo *info);
@@ -70,11 +73,14 @@ public:
 private:
     SDL_GPUDevice *dev = nullptr;
     SDL_GPUShaderFormat fmt = 0;
-    SDL_GPUComputePipeline *p_ec = nullptr, *p_raster = nullptr, *p_compose = nullptr;
+    SDL_GPUComputePipeline *p_lines = nullptr, *p_ec = nullptr, *p_raster = nullptr, *p_fill = nullptr, *p_compose = nullptr, *p_prep = nullptr;
     SDL_GPUGraphicsPipeline *p_present = nullptr;
     SDL_GPUSampler *sampler = nullptr;
-    struct Buf { SDL_GPUBuffer *b = nullptr; uint32_t size = 0; };
-    enum { B_VRAM1, B_VRAM2, B_CRAM, B_CMDS, B_RANGES, B_TILECMDS, B_ECCMD, B_ECEND, B_FB, B_FC, B_LP, B_COUNT };
+    struct Buf { SDL_GPUBuffer *b = nullptr; uint32_t size = 0; bool fresh = false; };
+    std::vector<uint8_t> shadow[3];     // VDP1 VRAM, VDP2 VRAM, colour RAM as last uploaded (partial uploads)
+    uint32_t upload_bytes = 0;
+    enum { B_VRAM1, B_VRAM2, B_CRAM, B_CMDS, B_RANGES, B_TILECMDS, B_TILELIST, B_ECCMD, B_ECEND, B_LINEBASE, B_LINES, B_FB, B_FC,
+           B_LP, B_PREP, B_COUNT };
     Buf bufs[B_COUNT];
     SDL_GPUTransferBuffer *up = nullptr;
     uint32_t up_size = 0;

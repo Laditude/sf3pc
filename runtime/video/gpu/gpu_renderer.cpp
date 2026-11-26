@@ -60,12 +60,18 @@ bool GpuRenderer::init(const char *driver, bool debug, std::string &err)
         return false;
     }
 #define SH(n) sh_##n##_dxil, sizeof(sh_##n##_dxil), sh_##n##_spv, sizeof(sh_##n##_spv)
-    p_ec = make_compute(SH(vdp1_ec), 3, 1, 0, 64, "vdp1_ec", err);
+    p_lines = make_compute(SH(vdp1_lines), 3, 1, 0, 64, "vdp1_lines", err);
+    if (!p_lines) return false;
+    p_ec = make_compute(SH(vdp1_ec), 5, 1, 0, 64, "vdp1_ec", err);
     if (!p_ec) return false;
-    p_raster = make_compute(SH(vdp1_raster), 5, 1, 0, 256, "vdp1_raster", err);
+    p_raster = make_compute(SH(vdp1_raster), 8, 1, 0, 256, "vdp1_raster", err);
     if (!p_raster) return false;
-    p_compose = make_compute(SH(vdp2_compose), 5, 0, 1, 16, "vdp2_compose", err);
+    p_fill = make_compute(SH(vdp1_fill), 3, 1, 0, 64, "vdp1_fill", err);
+    if (!p_fill) return false;
+    p_compose = make_compute(SH(vdp2_compose), 6, 0, 1, 16, "vdp2_compose", err);
     if (!p_compose) return false;
+    p_prep = make_compute(SH(vdp2_prep), 5, 1, 0, 16, "vdp2_prep", err);
+    if (!p_prep) return false;
     SDL_GPUSamplerCreateInfo si;
     SDL_zero(si);
     si.min_filter = SDL_GPU_FILTER_LINEAR;
@@ -85,8 +91,11 @@ void GpuRenderer::shutdown()
     for (auto &t : out_tex) if (t) { SDL_ReleaseGPUTexture(dev, t); t = nullptr; }
     if (up) SDL_ReleaseGPUTransferBuffer(dev, up);
     if (p_ec) SDL_ReleaseGPUComputePipeline(dev, p_ec);
+    if (p_lines) SDL_ReleaseGPUComputePipeline(dev, p_lines);
     if (p_raster) SDL_ReleaseGPUComputePipeline(dev, p_raster);
+    if (p_fill) SDL_ReleaseGPUComputePipeline(dev, p_fill);
     if (p_compose) SDL_ReleaseGPUComputePipeline(dev, p_compose);
+    if (p_prep) SDL_ReleaseGPUComputePipeline(dev, p_prep);
     if (p_present) SDL_ReleaseGPUGraphicsPipeline(dev, p_present);
     if (sampler) SDL_ReleaseGPUSampler(dev, sampler);
     SDL_DestroyGPUDevice(dev);
@@ -105,6 +114,7 @@ bool GpuRenderer::ensure_buf(int i, uint32_t size, SDL_GPUBufferUsageFlags usage
     bi.size = n;
     bufs[i].b = SDL_CreateGPUBuffer(dev, &bi);
     bufs[i].size = bufs[i].b ? n : 0;
+    bufs[i].fresh = true;
     return bufs[i].b != nullptr;
 }
 
@@ -169,7 +179,9 @@ bool GpuRenderer::render(SDL_GPUCommandBuffer *cmd, const VdpSnapshot &s, const 
         {B_CMDS, v1.cmds.data(), (uint32_t)(v1.cmds.size() * 4)},
         {B_RANGES, v1.tile_ranges.data(), (uint32_t)(v1.tile_ranges.size() * 4)},
         {B_TILECMDS, v1.tile_cmds.data(), (uint32_t)(v1.tile_cmds.size() * 4)},
+        {B_TILELIST, v1.tile_list.data(), (uint32_t)(v1.tile_list.size() * 4)},
         {B_ECCMD, v1.ec_line_cmd.data(), (uint32_t)(v1.ec_line_cmd.size() * 4)},
+        {B_LINEBASE, v1.line_base.data(), (uint32_t)(v1.line_base.size() * 4)},
         {B_FC, v2.fc.data(), (uint32_t)(v2.fc.size() * 4)},
         {B_LP, v2.lines.data(), (uint32_t)(v2.lines.size() * 4)},
         {B_FB, fbo.data(), (uint32_t)(fbo.size() * 4)},
@@ -177,38 +189,71 @@ bool GpuRenderer::render(SDL_GPUCommandBuffer *cmd, const VdpSnapshot &s, const 
     bool ok = true;
     for (const Up &u : ups) ok &= ensure_buf(u.buf, u.size, u.buf == B_FB ? RW : RO);
     ok &= ensure_buf(B_ECEND, (uint32_t)v1.ec_line_cmd.size() * 4, RW);
+    ok &= ensure_buf(B_LINES, (v1.line_base.empty() ? 0u : v1.line_base.back()) * LN_WORDS * 4, RW);
     ok &= ensure_buf(B_FB, (uint32_t)fb_w * fb_h * 4, RW);
+    ok &= ensure_buf(B_PREP, S > 1 ? (uint32_t)(base_w * base_h * PR_WORDS * 4) : 16, RW);
     if (!ok) return false;
+    // The three memories (VDP1 VRAM, VDP2 VRAM, colour RAM) go up as the 4 KB pages that changed since the last frame
+    // only (a game frame changes a few: the command list, some textures and tables); their buffers keep the rest, as
+    // both callers wait for a frame's fence before the next render. Everything else goes up whole.
+    struct Range { int buf; const uint8_t *src; uint32_t dst, size; bool cycle; };
+    std::vector<Range> ranges;
     uint32_t total = 0;
-    for (const Up &u : ups) total += (u.size + 15) & ~15u;
+    for (const Up &u : ups) {
+        if (!u.size) continue;
+        int k = u.buf == B_VRAM1 ? 0 : u.buf == B_VRAM2 ? 1 : u.buf == B_CRAM ? 2 : -1;
+        const uint8_t *d = (const uint8_t *)u.data;
+        if (k < 0) { ranges.push_back({u.buf, d, 0, u.size, true}); total += (u.size + 15) & ~15u; continue; }
+        std::vector<uint8_t> &last = shadow[k];
+        bool whole = bufs[u.buf].fresh || last.size() != u.size || !partial_uploads;
+        bufs[u.buf].fresh = false;
+        const uint32_t PG = 0x1000;
+        for (uint32_t a = 0; a < u.size;) {
+            uint32_t n = std::min(PG, u.size - a);
+            if (!whole && !memcmp(&last[a], d + a, n)) { a += n; continue; }
+            uint32_t b = a + n;                                   // a run of changed pages
+            while (!whole && b < u.size) {
+                uint32_t m = std::min(PG, u.size - b);
+                if (!memcmp(&last[b], d + b, m)) break;
+                b += m;
+            }
+            if (whole) b = u.size;
+            ranges.push_back({u.buf, d + a, a, b - a, false});
+            total += (b - a + 15) & ~15u;
+            a = b;
+        }
+        last.assign(d, d + u.size);
+    }
+    upload_bytes = total;
     if (!up || up_size < total) {
         if (up) SDL_ReleaseGPUTransferBuffer(dev, up);
         SDL_GPUTransferBufferCreateInfo ti;
         SDL_zero(ti);
         ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-        ti.size = total + total / 2;
+        ti.size = std::max<uint32_t>(total + total / 2, 0x120000);
         up = SDL_CreateGPUTransferBuffer(dev, &ti);
         if (!up) return false;
         up_size = ti.size;
     }
-    uint8_t *map = (uint8_t *)SDL_MapGPUTransferBuffer(dev, up, true);
-    if (!map) return false;
-    uint32_t off = 0;
-    std::vector<uint32_t> offs;
-    for (const Up &u : ups) {
-        offs.push_back(off);
-        if (u.size) memcpy(map + off, u.data, u.size);
-        off += (u.size + 15) & ~15u;
+    if (!ranges.empty()) {
+        uint8_t *map = (uint8_t *)SDL_MapGPUTransferBuffer(dev, up, true);
+        if (!map) return false;
+        uint32_t off = 0;
+        std::vector<uint32_t> offs;
+        for (const Range &r : ranges) {
+            offs.push_back(off);
+            memcpy(map + off, r.src, r.size);
+            off += (r.size + 15) & ~15u;
+        }
+        SDL_UnmapGPUTransferBuffer(dev, up);
+        SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+        for (size_t i = 0; i < ranges.size(); i++) {
+            SDL_GPUTransferBufferLocation src = {up, offs[i]};
+            SDL_GPUBufferRegion dst = {bufs[ranges[i].buf].b, ranges[i].dst, ranges[i].size};
+            SDL_UploadToGPUBuffer(cp, &src, &dst, ranges[i].cycle);
+        }
+        SDL_EndGPUCopyPass(cp);
     }
-    SDL_UnmapGPUTransferBuffer(dev, up);
-    SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
-    for (size_t i = 0; i < sizeof ups / sizeof ups[0]; i++) {
-        if (!ups[i].size) continue;
-        SDL_GPUTransferBufferLocation src = {up, offs[i]};
-        SDL_GPUBufferRegion dst = {bufs[ups[i].buf].b, 0, ups[i].size};
-        SDL_UploadToGPUBuffer(cp, &src, &dst, true);
-    }
-    SDL_EndGPUCopyPass(cp);
 
     int skip = getenv("VDPGPU_SKIP") ? atoi(getenv("VDPGPU_SKIP")) : 0;     // profiling: 1 skips VDP1, 2 skips VDP2
     if (!o.fb_override && skip != 1) run_vdp1(cmd, 0);
@@ -224,6 +269,7 @@ bool GpuRenderer::render(SDL_GPUCommandBuffer *cmd, const VdpSnapshot &s, const 
         info->records = (int)(v1.cmds.size() / CMD_WORDS);
         info->tile_entries = (int)v1.tile_cmds.size();
         info->ec_lines = (int)v1.ec_line_cmd.size();
+        info->upload_bytes = upload_bytes;
         info->out_w = out_w; info->out_h = out_h; info->base_w = base_w; info->base_h = base_h;
         info->mesh = v1.has_mesh;
     }
@@ -240,6 +286,22 @@ void GpuRenderer::run_vdp1(SDL_GPUCommandBuffer *cmd, uint32_t mesh_parity)
     P.mesh_parity = mesh_parity;
     P.ec_lines = (uint32_t)v1.ec_line_cmd.size();
     if (const char *d = getenv("VDPGPU_DEBUG")) P.pad[0] = (uint32_t)atoi(d);
+    uint32_t nrec = (uint32_t)(v1.cmds.size() / CMD_WORDS), nlines = v1.line_base.empty() ? 0u : v1.line_base.back();
+    P.pad[1] = nlines; P.pad[2] = nrec;
+    if (nlines && mesh_parity == 0) {
+        // every scan line set up once (vdp1_lines.hlsl; the mesh pass's second VDP1 run reuses them)
+        SDL_GPUStorageBufferReadWriteBinding lw;
+        SDL_zero(lw);
+        lw.buffer = bufs[B_LINES].b;
+        lw.cycle = true;
+        SDL_GPUComputePass *lp = SDL_BeginGPUComputePass(cmd, nullptr, 0, &lw, 1);
+        SDL_BindGPUComputePipeline(lp, p_lines);
+        SDL_PushGPUComputeUniformData(cmd, 0, &P, sizeof P);
+        SDL_GPUBuffer *lro[3] = {bufs[B_VRAM1].b, bufs[B_CMDS].b, bufs[B_LINEBASE].b};
+        SDL_BindGPUComputeStorageBuffers(lp, 0, lro, 3);
+        SDL_DispatchGPUCompute(lp, (nlines + 63) / 64, 1, 1);
+        SDL_EndGPUComputePass(lp);
+    }
     if (P.ec_lines && !(getenv("VDPGPU_SKIP") && atoi(getenv("VDPGPU_SKIP")) == 4)) {
         SDL_GPUStorageBufferReadWriteBinding rw;
         SDL_zero(rw);
@@ -248,8 +310,8 @@ void GpuRenderer::run_vdp1(SDL_GPUCommandBuffer *cmd, uint32_t mesh_parity)
         SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(cmd, nullptr, 0, &rw, 1);
         SDL_BindGPUComputePipeline(pass, p_ec);
         SDL_PushGPUComputeUniformData(cmd, 0, &P, sizeof P);
-        SDL_GPUBuffer *ro[3] = {bufs[B_VRAM1].b, bufs[B_CMDS].b, bufs[B_ECCMD].b};
-        SDL_BindGPUComputeStorageBuffers(pass, 0, ro, 3);
+        SDL_GPUBuffer *ro[5] = {bufs[B_VRAM1].b, bufs[B_CMDS].b, bufs[B_ECCMD].b, bufs[B_LINES].b, bufs[B_LINEBASE].b};
+        SDL_BindGPUComputeStorageBuffers(pass, 0, ro, 5);
         SDL_DispatchGPUCompute(pass, (P.ec_lines + 63) / 64, 1, 1);
         SDL_EndGPUComputePass(pass);
     }
@@ -258,11 +320,24 @@ void GpuRenderer::run_vdp1(SDL_GPUCommandBuffer *cmd, uint32_t mesh_parity)
     rw.buffer = bufs[B_FB].b;
     rw.cycle = true;
     SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(cmd, nullptr, 0, &rw, 1);
-    SDL_BindGPUComputePipeline(pass, p_raster);
-    SDL_PushGPUComputeUniformData(cmd, 0, &P, sizeof P);
-    SDL_GPUBuffer *ro[5] = {bufs[B_VRAM1].b, bufs[B_CMDS].b, bufs[B_RANGES].b, bufs[B_TILECMDS].b, bufs[B_ECEND].b};
-    SDL_BindGPUComputeStorageBuffers(pass, 0, ro, 5);
-    SDL_DispatchGPUCompute(pass, (Uint32)v1.tiles_x, (Uint32)v1.tiles_y, 1);
+    // the tiles no command reaches: the erase value, one thread per dot
+    uint32_t ndots = (uint32_t)(v1.area_w * v1.area_h);
+    if (v1.tile_list.size() < (size_t)v1.tiles_x * v1.tiles_y) {
+        SDL_BindGPUComputePipeline(pass, p_fill);
+        SDL_PushGPUComputeUniformData(cmd, 0, &P, sizeof P);
+        SDL_GPUBuffer *fro[3] = {bufs[B_VRAM1].b, bufs[B_CMDS].b, bufs[B_RANGES].b};
+        SDL_BindGPUComputeStorageBuffers(pass, 0, fro, 3);
+        SDL_DispatchGPUCompute(pass, (ndots + 63) / 64, 1, 1);
+    }
+    // the tiles with commands: one workgroup each
+    if (!v1.tile_list.empty()) {
+        SDL_BindGPUComputePipeline(pass, p_raster);
+        SDL_PushGPUComputeUniformData(cmd, 0, &P, sizeof P);
+        SDL_GPUBuffer *ro[8] = {bufs[B_VRAM1].b, bufs[B_CMDS].b, bufs[B_RANGES].b, bufs[B_TILECMDS].b, bufs[B_ECEND].b,
+                                bufs[B_TILELIST].b, bufs[B_LINES].b, bufs[B_LINEBASE].b};
+        SDL_BindGPUComputeStorageBuffers(pass, 0, ro, 8);
+        SDL_DispatchGPUCompute(pass, (Uint32)v1.tile_list.size(), 1, 1);
+    }
     SDL_EndGPUComputePass(pass);
 }
 
@@ -272,6 +347,21 @@ void GpuRenderer::run_vdp2(SDL_GPUCommandBuffer *cmd, int which, uint32_t filter
     SDL_zero(Q);
     Q.scale = (uint32_t)(out_w / std::max(1, base_w)); Q.out_w = (uint32_t)out_w; Q.out_h = (uint32_t)out_h;
     Q.fb_w = (uint32_t)fb_w; Q.fb_h = (uint32_t)fb_h; Q.filter = filter;
+    if (Q.scale > 1 && !filter && which == 0 && !(getenv("VDPGPU_SKIP") && atoi(getenv("VDPGPU_SKIP")) == 8)) {
+        // above 1x: the 1x pre-pass (per 1x dot: flat scroll screens' dots, the rotation screen's position)
+        SDL_GPUStorageBufferReadWriteBinding rw;
+        SDL_zero(rw);
+        rw.buffer = bufs[B_PREP].b;
+        rw.cycle = true;
+        SDL_GPUComputePass *pp = SDL_BeginGPUComputePass(cmd, nullptr, 0, &rw, 1);
+        SDL_BindGPUComputePipeline(pp, p_prep);
+        SDL_PushGPUComputeUniformData(cmd, 0, &Q, sizeof Q);
+        SDL_GPUBuffer *pro[5] = {bufs[B_VRAM2].b, bufs[B_CRAM].b, bufs[B_FB].b, bufs[B_FC].b, bufs[B_LP].b};
+        SDL_BindGPUComputeStorageBuffers(pp, 0, pro, 5);
+        SDL_DispatchGPUCompute(pp, (Uint32)(base_w + 15) / 16, (Uint32)(base_h + 15) / 16, 1);
+        SDL_EndGPUComputePass(pp);
+    }
+    if (getenv("VDPGPU_SKIP") && atoi(getenv("VDPGPU_SKIP")) == 8) Q.pad0 = 1;     // (timing: the pre-pass off)
     SDL_GPUStorageTextureReadWriteBinding tb;
     SDL_zero(tb);
     tb.texture = out_tex[which];
@@ -279,8 +369,8 @@ void GpuRenderer::run_vdp2(SDL_GPUCommandBuffer *cmd, int which, uint32_t filter
     SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(cmd, &tb, 1, nullptr, 0);
     SDL_BindGPUComputePipeline(pass, p_compose);
     SDL_PushGPUComputeUniformData(cmd, 0, &Q, sizeof Q);
-    SDL_GPUBuffer *ro[5] = {bufs[B_VRAM2].b, bufs[B_CRAM].b, bufs[B_FB].b, bufs[B_FC].b, bufs[B_LP].b};
-    SDL_BindGPUComputeStorageBuffers(pass, 0, ro, 5);
+    SDL_GPUBuffer *ro[6] = {bufs[B_VRAM2].b, bufs[B_CRAM].b, bufs[B_FB].b, bufs[B_FC].b, bufs[B_LP].b, bufs[B_PREP].b};
+    SDL_BindGPUComputeStorageBuffers(pass, 0, ro, 6);
     SDL_DispatchGPUCompute(pass, (Uint32)(out_w + 15) / 16, (Uint32)(out_h + 15) / 16, 1);
     SDL_EndGPUComputePass(pass);
 }

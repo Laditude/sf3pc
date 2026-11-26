@@ -12,6 +12,12 @@ extern void (*g_fe_finish)(const char *why);   // the run ends (--frames, --stop
                                                // ends the process from its own thread; it does not return
 double sched_frame_seconds(void);              // one V-blank period of the counted clock, in seconds (sched.cpp)
 
+// ---- VDP1's frame buffers as the CPU sees them (vdp1fb.cpp; game thread) ----
+bool vdp1fb_changed(void);                     // the last V-blank-in changed VDP1's frame buffers
+int vdp1fb_draw_index(void);                   // the hardware buffer (0 / 1) the CPU and VDP1's drawing reach now
+const u8 *vdp1fb_buffer(int k);                // buffer k (256 KB, the Saturn's byte order) as the CPU left it
+u32 vdp1fb_change_count(void);
+
 // ---- the Saturn pad (pad.cpp), fed to the SMPC's INTBACK answer (io.cpp) ----
 // Buttons in the digital pad's data order (the word SGL keeps at 0x060214AC), active high here; the SMPC answers with
 // them inverted (a pressed button reads 0).

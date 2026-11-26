@@ -30,7 +30,9 @@ struct Vdp1Frame {
     std::vector<uint32_t> cmds;         // CMD_WORDS per command
     std::vector<uint32_t> tile_ranges;  // per tile: first entry in tile_cmds, count
     std::vector<uint32_t> tile_cmds;
+    std::vector<uint32_t> tile_list;    // the tiles with commands (the rasteriser's workgroups; vdp1_fill erases the rest)
     std::vector<uint32_t> ec_line_cmd;  // per end-code table entry: its command
+    std::vector<uint32_t> line_base;    // per record: its first scan line in the line records (vdp1_lines.hlsl); + total
     uint32_t er_x0 = 0, er_x1 = 0, er_y0 = 0, er_y1 = 0, ewdr = 0;   // erase window (internal resolution)
     uint32_t eos = 0;
     int list_commands = 0;              // commands the list ran (all kinds)

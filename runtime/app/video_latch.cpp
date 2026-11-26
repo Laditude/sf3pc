@@ -55,12 +55,14 @@ struct V1Copy {
 
 V1Copy g_drawing, g_shown;          // the list VDP1 draws now; the one the buffer on screen was drawn from
 bool g_drawing_valid;
-bool g_change_pending;              // FBCR written with FCM and FCT set: a change at the next V-blank-in
 FILE *g_log;
 Uint64 g_last_vblank, g_freq, g_target;
 double g_sleep_ms;
 std::mutex g_park_m;
 std::condition_variable g_park_cv;
+std::mutex g_tick_m;                // display lock: the window's ticks (at most one waiting)
+std::condition_variable g_tick_cv;
+int g_ticks;
 
 void capture(V1Copy &c)
 {
@@ -72,7 +74,6 @@ void capture(V1Copy &c)
 void on_vdp1_write(u32 off, u16 v)
 {
     if (g_log) fprintf(g_log, "%u %u w %02X %04X\n", g_frames, sched_line(), off, v);
-    if (off == 2 && (v & 3) == 3) g_change_pending = true;
     if (off == 4 && (v & 3) == 1) {                 // PTMR 1: drawing starts now, into the buffer not on screen
         capture(g_drawing);
         g_drawing_valid = true;
@@ -93,10 +94,9 @@ void on_vblank_in(u32 frame)
 {
     Uint64 t0 = SDL_GetPerformanceCounter();
     double emu_ms = g_last_vblank ? (double)(t0 - g_last_vblank) * 1000.0 / (double)g_freq : 0;   // (after the sleep)
-    // VDP1: the frame-buffer change
+    // VDP1: the frame-buffer change (the platform's decision: p0/src/vdp1fb.cpp, which also swaps the CPU's view)
     u16 fbcr = rd16(0x25D00002), ptmr = rd16(0x25D00004);
-    bool change = !(fbcr & 2) || g_change_pending;
-    g_change_pending = false;
+    bool change = vdp1fb_changed();
     if (change) {
         if (g_drawing_valid) std::swap(g_shown, g_drawing);
         g_drawing_valid = (ptmr & 3) == 2;
@@ -132,7 +132,23 @@ void on_vblank_in(u32 frame)
     if (g_ctl.pacing && !g_ctl.fast) {
         if (!g_target || now > g_target + period * 6) g_target = now;
         g_target += period;
-        if (now < g_target) {
+        if (g_ctl.display_lock) {
+            // locked to the display: the next V-blank when the window has shown this frame (its tick), at the latest
+            // half a period after the own clock's time (a window that stops ticking, e.g. while Windows moves it,
+            // hands the pacing back to the own clock)
+            Uint64 deadline = g_target + period / 2;
+            std::unique_lock<std::mutex> lk(g_tick_m);
+            while (!g_ticks && !g_ctl.quit && g_ctl.display_lock) {
+                Uint64 t = SDL_GetPerformanceCounter();
+                if (t >= deadline) break;
+                g_tick_cv.wait_for(lk, std::chrono::microseconds((deadline - t) * 1000000ull / g_freq + 1));
+            }
+            if (g_ticks) {
+                g_ticks--;
+                g_target = SDL_GetPerformanceCounter();      // the own clock follows the display
+            }
+            g_sleep_ms = ms_since(now);
+        } else if (now < g_target) {
             Uint64 ns = (g_target - now) * 1000000000ull / g_freq;
             SDL_DelayPrecise(ns);
             g_sleep_ms = ms_since(now);
@@ -154,6 +170,15 @@ void latch_install(void)
     g_fe_vblank_in = on_vblank_in;
 }
 
-void latch_wake(void) { g_park_cv.notify_all(); }
+void latch_wake(void) { g_park_cv.notify_all(); g_tick_cv.notify_all(); }
+
+void latch_tick(void)
+{
+    {
+        std::lock_guard<std::mutex> lk(g_tick_m);
+        g_ticks = 1;
+    }
+    g_tick_cv.notify_one();
+}
 
 }  // namespace app

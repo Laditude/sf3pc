@@ -96,6 +96,7 @@ int main(int argc, char **argv)
         else if (a == "--pick-fb") pick_fb = true;
         else if (a == "--hss-ec" && i + 1 < argc) v1.opt.hss_ec = atoi(argv[++i]);
         else if (a == "--line-y-rel") v2.opt.line_y_absolute = false;
+        else if (a == "--no-bank-lock") v2.opt.rbg_bank_lock = false;
         else if (a == "--ratio1") v2.opt.ratio_top_weight = 1;
         else if (a == "--coord-bits" && i + 1 < argc) v1.opt.coord_bits = atoi(argv[++i]);
         else if (a == "--quiet") quiet = true;

@@ -52,6 +52,17 @@
 #define F_POLYLINE  8u   // K_LINES: four segments A-B-C-D-A (else one, A-B)
 #define F_FILTER    16u  // bilinear texture filtering (RGB textures, above 1x or when asked)
 
+// Scan-line records (vdp1_lines.hlsl): every line of every record set up once per frame, read by the end-code pass and
+// the rasteriser's tiles (which set each line up again per tile before)
+#define LN_X0       0   // the line's first and last points
+#define LN_Y0       1
+#define LN_X1       2
+#define LN_Y1       3
+#define LN_V        4   // the stored texel row; bit 31: the line lies wholly outside the system clip
+#define LN_G        5   // Gouraud at the ends (5:5:5 each, the last in the upper half)
+#define LN_TC       6   // the texel row, continuous (texture filtering; float bits)
+#define LN_WORDS    7
+
 // end-code table: per line of a command that can meet end codes, the first dot not drawn
 #define EC_NONE     0xFFFFFFFFu
 
@@ -127,6 +138,7 @@
 #define FC_SPRIO    (FC_G + 32)   // 8 sprite priorities
 #define FC_SRATIO   (FC_G + 40)   // 8 sprite ratios
 #define FC_OFF      (FC_G + 48)   // colour offsets A and B: 6 signed values (k * 3 + channel)
+#define FC_NBGLOCK  (FC_G + 54)   // VRAM banks (bit 0 A0 .. bit 3 B1) the rotation screen takes: NBG0-3 read 0 there
 #define FC_WORDS    (FC_G + 64)
 
 // Per-line parameters (one record per line of the 1x frame)
@@ -141,5 +153,23 @@
 #define LP_LC       17             // line colour screen colour (0x00BBGGRR)
 #define LP_ROT(k)   (18 + (k) * 14)  // rotation set k: xsp, ysp, xp, yp, dX, dY, ka as 64-bit (lo, hi) pairs
 #define LP_WORDS    48
+
+// Above 1x: the VDP2 pre-pass's record per 1x dot (vdp2_prep.hlsl)
+#define PR_NBG(n)   (n)            // NBG n: PR_FLAT when every output dot of the 1x dot samples the same plane dot; then
+                                   // PR_ON when that dot is drawn, with its colour (0x00BBGGRR), priority (bits 24-26),
+                                   // colour calculation and RGB-data flags
+#define PR_RFLAGS   4              // RBG0: bit 0 computed, bit 1 transparent (coefficient)
+#define PR_RX       5              // RBG0 position at the 1x dot: integer parts, then the fractions (16 bits each)
+#define PR_RY       6
+#define PR_RFRAC    7
+#define PR_RDXX     8              // its change to the next dot (x, y) and to the next line (x, y), floats
+#define PR_RDYX     9
+#define PR_RDXY     10
+#define PR_RDYY     11
+#define PR_WORDS    12
+#define PR_FLAT     0x80000000u
+#define PR_ON       0x40000000u
+#define PR_DIRECT   0x10000000u
+#define PR_CC       0x08000000u
 
 #endif

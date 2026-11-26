@@ -11,8 +11,8 @@ The Saturn's video hardware on the GPU through SDL3's GPU API (D3D12 or Vulkan; 
 | `vdp2_setup.*` | CPU: registers decoded into frame constants; per-line parameters (scroll and line scroll, line windows, back screen, line colour, rotation per line) |
 | `gpu_shared.h` | the record and parameter layouts, shared by C++ and HLSL |
 | `shaders/vdp1_rules.hlsli` | **every VDP1 drawing rule taken from the reference**, in one place |
-| `shaders/vdp1_common.hlsli`, `vdp1_ec.hlsl`, `vdp1_raster.hlsl` | VDP1 compute passes |
-| `shaders/vdp2_compose.hlsl` | VDP2 composition per output dot |
+| `shaders/vdp1_common.hlsli`, `vdp1_lines.hlsl`, `vdp1_ec.hlsl`, `vdp1_fill.hlsl`, `vdp1_raster.hlsl` | VDP1 compute passes |
+| `shaders/vdp2_common.hlsli`, `vdp2_prep.hlsl`, `vdp2_compose.hlsl` | VDP2: the shared per-dot functions, the 1x pre-pass above 1x, the composition per output dot |
 | `shaders/present.hlsl` | output pass: scaling viewport, filters, CRT, mesh blend |
 | `gpucmp.cpp` | `vdpgpu`: GPU against CPU on snapshots (the gate), synthetic lists, timings, pictures |
 | `viewer.cpp` | `vdpview`: an SDL3 window over snapshots with the options switched live; screenshots |
@@ -32,14 +32,21 @@ graphics and stay under `Work/sf3pc`.
 
 ## One frame
 
-1. CPU (about 0.1-0.6 ms): `vdp2_setup` and `vdp1_setup`; one upload of VDP1 VRAM, VDP2 VRAM and colour RAM (Saturn
-   byte order, read in the shaders through byte-swapping loads), the command records, tile lists, frame constants and
-   line parameters.
-2. VDP1 end codes (compute, only when a texture holds end codes): one thread per scan line finds the first dot not
+1. CPU (about 0.1-0.6 ms): `vdp2_setup` and `vdp1_setup`; one upload: of VDP1 VRAM, VDP2 VRAM and colour RAM (Saturn
+   byte order, read in the shaders through byte-swapping loads) only the 4 KB pages that changed since the last frame
+   (`GpuRenderer::partial_uploads`; the buffers keep the rest, as the callers wait for each frame's fence), and the
+   frame's own data whole: the command records, tile lists, line bases, frame constants and line parameters.
+2. VDP1 scan lines (compute, `vdp1_lines.hlsl`): every line of every record set up once (edge points, texel row,
+   Gouraud at the ends), one thread per line; the next passes read these records.
+3. VDP1 end codes (compute, only when a texture holds end codes): one thread per scan line finds the first dot not
    drawn (the second distinct end-code texel), by texel columns on lines that enlarge, dot by dot on lines that shrink.
-3. VDP1 rasteriser (compute): one workgroup of 256 threads per 16 x 16 framebuffer tile.
-4. VDP2 composition (compute): one thread per output dot into an RGBA8 texture.
-5. Output pass (graphics): the texture into the target's viewport with the filter and CRT settings.
+4. VDP1: tiles no command reaches get the erase value (`vdp1_fill.hlsl`, one thread per dot); the rasteriser runs one
+   workgroup of 256 threads per 16 x 16 tile that has commands (the CPU lists them).
+5. VDP2 above 1x without filtering: a pre-pass at 1x (`vdp2_prep.hlsl`) stores per 1x dot what all its output dots
+   share: the dot of each scroll screen whose sample points all fall on one plane dot, and the rotation screen's
+   position with its changes to the next dot and line.
+6. VDP2 composition (compute): one thread per output dot into an RGBA8 texture.
+7. Output pass (graphics): the texture into the target's viewport with the filter and CRT settings.
 
 ### VDP1: why tiles
 
@@ -69,9 +76,11 @@ writes, where the tiles need nothing beyond shared memory. 32 x 32 tiles were me
 
 Ported from the reference's `compose()`: the per-line work runs on the CPU, the shader works per dot (cells and
 bitmaps, rotation with coefficient tables and parameter switching, sprite types, priorities, colour calculation,
-extended and line colour, shadow, colour offset, windows incl. the sprite window). The rotation screen's 16.16
-products need more than 32 bits; the shader carries them as two words (no 64-bit shader types are required by SDL's
-D3D12 or Vulkan devices).
+extended and line colour, shadow, colour offset, windows incl. the sprite window, the VRAM banks the rotation screen
+takes from the normal ones). The rotation screen's 16.16 products need more than 32 bits; the shader carries them as
+two words (no 64-bit shader types are required by SDL's D3D12 or Vulkan devices). The three highest layers of a dot are
+chosen with fixed indices only: indexing the six-layer array with a loop variable made both drivers keep it in local
+memory, which was most of the composition's cost above 1x (2.6 of 3.8 ms at 8x on an almost empty frame).
 
 ## Above 1x
 
