@@ -96,6 +96,10 @@ def main():
     writes = [(K.SND_RAM, ram), (K.SND_RAM + PLAYER_AT, player_bin())]
     writes += [(K.SND_RAM + ad, d) for ad, d in first]
     blob = bytearray(state_patch.patch(bytes(blob), writes))
+    if 'dsp' in meta:                    # an effect case: the DSP starts cleared (scsp_case.py "dsp")
+        for n in K.DSP_CLEAR + (() if meta['dsp'].get('keep_program') else K.DSP_PROGRAM):
+            o, ln = offs[('SCSP', n)]; blob[o:o + ln] = bytes(ln)
+        o, ln = offs[('SCSP', 'DSP.MDEC_CT')]; blob[o:o + 2] = struct.pack('<H', meta['dsp'].get('mdec', 0))
     o = offs[('M68K', 'PC')][0]; blob[o:o + 4] = struct.pack('<I', PLAYER_AT)
     o = offs[('M68K', 'SRHB')][0]; blob[o] = 0x27
     o = offs[('M68K', 'XPending')][0]; blob[o:o + 4] = bytes(4)

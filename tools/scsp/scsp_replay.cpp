@@ -84,6 +84,16 @@ int main(int argc, char **argv)
     for (int i = 0; i < 0x400; i += 2) rf[i >> 1] = (u16)(regs[i] << 8 | regs[i + 1]) & (((i & 0x1F) == 0) ? 0xEFFF : 0xFFFF);
     rf[0x200] = (u16)(regs[0x400] << 8 | regs[0x401]);
     rf[0x201] = (u16)(regs[0x402] << 8 | regs[0x403]);
+    // an effect case (meta "dsp"): MDEC_CT as given, and with "keep_program" the state's DSP program and constants
+    // (0x700-0xBFF of regs.bin); the DSP's own storage starts cleared (as the reference's state is patched)
+    size_t kdsp = m.find("\"dsp\"");
+    if (kdsp != std::string::npos) {
+        size_t km = m.find("\"mdec\"", kdsp);
+        if (km != std::string::npos) chip.dsp().mdec = (u32)strtoul(m.c_str() + m.find(':', km) + 1, nullptr, 10);
+        size_t kk = m.find("\"keep_program\"", kdsp);
+        if (kk != std::string::npos && m.compare(m.find(':', kk) + 1, 5, " true") == 0)
+            for (int i = 0x700; i < 0xC00; i += 2) rf[i >> 1] = (u16)(regs[i] << 8 | regs[i + 1]);
+    }
 
     KeyLog kl{fopen((dir + "/model_keys.csv").c_str(), "w"), chip.samples()};
     fprintf(kl.f, "sample,slot,on\n");

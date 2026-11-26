@@ -5,7 +5,11 @@ own disc) with:
   meta.json      the Beetle state it starts from, its length in samples, notes
   ram.bin        sound RAM at the start (512 KB, Saturn byte order): the state's, plus the case's patches
   regs.bin       the chip's registers at the start (0x1000 bytes, big-endian words): the state's slot registers and
-                 the common ones the slots use (MVOL, MEM4MB, DAC18B, RBP, RBL)
+                 the common ones the slots use (MVOL, MEM4MB, DAC18B, RBP, RBL), and the effect DSP's program and
+                 constants (COEF, MADRS, MPRO at 0x700-0xBFF, from the state's DSP)
+  meta.json "dsp" (effect cases, stage 2): {"mdec": MDEC_CT at the start, "keep_program": the state's DSP program
+                 runs from the start (else COEF, MADRS and MPRO start cleared)}; both sides start with TEMP, MEMS,
+                 MIXS, EFREG and the DSP's pipeline cleared (beetle_ref.py patches the state, scsp_replay starts so)
   timeline.bin   the register writes, one per record: <u32 sample> <u16 address | 0x1000 for a byte write> <u16 value>
                  (little-endian), samples strictly increasing; both the reference (tools/scsp/beetle_ref.py) and the
                  model (scsp_replay) apply record k during sample tick t_k
@@ -51,7 +55,30 @@ def state_sound(blob):
     mvol, dac18, mem4 = g('MVOL')[0], g('DAC18bit')[0], g('Mem4Mb')[0]
     struct.pack_into('>H', regs, 0x400, (mem4 & 1) << 9 | (dac18 & 1) << 8 | (mvol & 15))
     struct.pack_into('>H', regs, 0x402, (g('RBL')[0] & 3) << 7 | (g('RBP')[0] & 0x7F))
+    # the effect DSP's program and constants (Beetle keeps COEF as its 13 bits, MPRO as 64-bit words)
+    coef = struct.unpack('<64H', g('DSP.COEF'))
+    for i, c in enumerate(coef): struct.pack_into('>H', regs, 0x700 + 2 * i, (c << 3) & 0xFFF8)
+    madrs = struct.unpack('<32H', g('DSP.MADRS'))
+    for i, m in enumerate(madrs): struct.pack_into('>H', regs, 0x780 + 2 * i, m)
+    mpro = struct.unpack('<128Q', g('DSP.MPROG'))
+    for i, x in enumerate(mpro): struct.pack_into('>Q', regs, 0x800 + 8 * i, x)
     return bytes(ram), bytes(regs)
+
+
+# the effect DSP's variables in a Beetle state cleared for an effect case (beetle_ref.py); MDEC_CT set
+DSP_CLEAR = ('DSP.TEMP', 'DSP.MEMS', 'DSP.MIXS', 'DSP.EFREG', 'DSP.INPUTS', 'DSP.SFT_REG', 'DSP.FRC_REG', 'DSP.Y_REG',
+             'DSP.ADRS_REG', 'DSP.RWAddr', 'DSP.WritePending', 'DSP.WriteValue', 'DSP.ReadPending', 'DSP.ReadValue')
+DSP_PROGRAM = ('DSP.MPROG', 'DSP.COEF', 'DSP.MADRS')
+
+
+def ring_fill(ram, regs, word=0x6000):
+    """sound RAM with the DSP's ring buffer (RBP, RBL in regs) filled with `word` (0x6000: zero in the ring's
+    floating point, as the sound driver fills it), so neither side hears the state's old echoes"""
+    v = reg16(regs, 0x402)
+    base, n = (v & 0x7F) << 13, 0x4000 << ((v >> 7) & 3)
+    ram = bytearray(ram)
+    ram[base:base + n] = struct.pack('>H', word) * (n // 2)
+    return bytes(ram)
 
 
 def state_counter(blob):
@@ -88,6 +115,17 @@ def init_writes(regs):
     for s in range(32):
         w.append((s * 0x20 + 0x12, 2, reg16(regs, s * 0x20 + 0x12) & 0x7FFF, 0))
     return [x[:3] for x in w]
+
+
+def init_writes_dsp(regs):
+    """the set-up for an effect case: as init_writes, but the DSP's program and EFREG are left alone (the state
+    patch clears what the case needs cleared) and the effect returns off until the case sets them"""
+    return [w for w in init_writes(regs) if not (0x800 <= w[0] < 0xC00 or 0xEC0 <= w[0] < 0xEE0)]
+
+
+def init_count(meta):
+    """how many of a case's first records are the set-up (init_writes, or init_writes_dsp for an effect case)"""
+    return len(init_writes_dsp(bytes(0x1000)) if 'dsp' in meta else init_writes(bytes(0x1000)))
 
 
 def dry(writes):

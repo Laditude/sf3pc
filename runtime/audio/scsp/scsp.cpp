@@ -54,7 +54,7 @@ inline void send(s32 v, int sdl, int pan, s32 &l, s32 &r)
 
 }  // namespace
 
-Scsp::Scsp(const Config &c) : cfg_(c), dsp_(&null_dsp_) { reset(); }
+Scsp::Scsp(const Config &c) : cfg_(c) { reset(); }
 
 void Scsp::reset()
 {
@@ -62,8 +62,6 @@ void Scsp::reset()
     memset(slot_, 0, sizeof slot_);
     for (Slot &s : slot_) { s.eg = 0x3FF; s.phase = 3; s.dir = 1; }
     memset(stack_, 0, sizeof stack_);
-    memset(mixs_, 0, sizeof mixs_);
-    memset(&io_, 0, sizeof io_);
     stack_base_ = 0;
     pend_n_ = pend_done_ = 0;
     scieb_ = scipd_ = mcieb_ = mcipd_ = 0;
@@ -75,7 +73,7 @@ void Scsp::reset()
     sample_ = 0;
     frame_acc_ = 0;
     last_irq_ = 0;
-    dsp_->reset();
+    dsp_.reset();
 }
 
 // ---- registers ----------------------------------------------------------------------------------------------------
@@ -106,6 +104,8 @@ u16 Scsp::read16(u32 off)
     case 0x42C: return mcipd_;
     }
     if (off >= 0x600 && off < 0x680) return (u16)stack_[(off - 0x600) >> 1];
+    if (off >= 0xC00 && off < 0xEE0) return dsp_.read(off);       // TEMP, MEMS, MIXS, EFREG: the DSP's own
+    if (off >= 0xEE0) return 0;                                      // EXTS: not readable
     return reg_[off >> 1];
 }
 
@@ -149,6 +149,8 @@ void Scsp::write(u32 off, u16 v, u16 mask)
         return;
     }
     if (off >= 0x600 && off < 0x680) { stack_[(off - 0x600) >> 1] = (s16)nv; return; }
+    if (off >= 0xC00 && off < 0xEE0) { dsp_.write(off, v, mask); return; }
+    if (off >= 0xEE0) return;
     r = nv;
 }
 
@@ -449,6 +451,7 @@ void Scsp::slot_sample(int s, s32 &l, s32 &r)
     else if (ssctl >= 2) v = 0;
 
     // the envelope and the level
+    bool audible = sl.eg < EG_END;                 // before this sample's step
     eg_tick(s);
     s32 out;
     if (reg(s, W_TL) & 0x100) out = v;                                // SDIR: the sample as it is
@@ -457,8 +460,9 @@ void Scsp::slot_sample(int s, s32 &l, s32 &r)
         int eg = (sl.phase == 0 && (reg(s, W_EG1) & 0x20)) ? 0 : sl.eg;   // EGHOLD: full level during the attack
         int att = eg + ((reg(s, W_TL) & 0xFF) << 2) + (alfos ? (alfo >> (7 - alfos)) : 0);
         // an envelope at EG_END or below is silent (measured: 0, not the -1 a negative sample would round to), as
-        // the release stops there
-        out = sl.eg >= EG_END ? 0 : attenuate(v, att);
+        // the release stops there; the sample whose step takes it there still comes out attenuated (measured: -1
+        // for a negative sample, in decay and release alike)
+        out = (sl.eg >= EG_END && !audible) ? 0 : attenuate(v, att);
     }
     sl.out = (s16)out;
 
@@ -473,7 +477,7 @@ void Scsp::slot_sample(int s, s32 &l, s32 &r)
     u16 pan = reg(s, W_PAN);
     send(out, pan >> 13, (pan >> 8) & 31, l, r);
     u16 is = reg(s, W_ISEL);
-    if (is & 7) mixs_[(is >> 3) & 15] += (out << 4) >> (7 - (is & 7));
+    if (is & 7) dsp_.mixs_acc[(is >> 3) & 15] += (out << 4) >> (7 - (is & 7));
 }
 
 // ---- the sound stack ----------------------------------------------------------------------------------------------------
@@ -509,7 +513,10 @@ void Scsp::timers_tick()
 void Scsp::step(s16 &lo, s16 &ro)
 {
     s32 l = 0, r = 0;
-    memset(mixs_, 0, sizeof mixs_);
+    // the input mixer: the DSP reads the sums of the sample before (measured: the effect path is one sample behind
+    // the direct one)
+    for (int i = 0; i < 16; i++) dsp_.mixs[i] = sext(dsp_.mixs_acc[i], 20);
+    memset(dsp_.mixs_acc, 0, sizeof dsp_.mixs_acc);
     for (int s = 0; s < 32; s++) {
         // the sound stack: a slot's output reaches it STACK_LAG slot times after the slot reads its own inputs
         // (the manual's pipeline: the inputs are read in the slot's second step, the output written in its seventh),
@@ -519,26 +526,18 @@ void Scsp::step(s16 &lo, s16 &ro)
         if (!(reg(s, W_TL) & 0x200)) stack_pend((u64)sample_ * 32 + s + STACK_LAG, (stack_base_ + s) & 63, slot_[s].out);
     }
     stack_base_ ^= 32;
-    // the effect DSP (stage 2) and its returns through slots 0-15's EFSDL/EFPAN, EXTS through slots 16 and 17's
-    for (int i = 0; i < 16; i++) io_.mixs[i] = mixs_[i];
-    io_.exts[0] = (s16)reg_[0xEE0 >> 1];
-    io_.exts[1] = (s16)reg_[0xEE2 >> 1];
-    for (int i = 0; i < 16; i++) io_.efreg[i] = (s16)reg_[(0xEC0 >> 1) + i];
-    u32 rbp = (u32)(reg_[0x201] & 0x7F) << 13, rbl = 0x2000u << ((reg_[0x201] >> 7) & 3);
-    dsp_->step(io_, &reg_[0x700 >> 1], cfg_.sound_ram + rbp, rbl);
+    // the effect DSP and its returns through slots 0-15's EFSDL/EFPAN, EXTS through slots 16 and 17's
+    if (cfg_.effects) {
+        u32 rbp = (u32)(reg_[0x201] & 0x7F) << 12, rbl = 0x2000u << ((reg_[0x201] >> 7) & 3);
+        dsp_.run(reg_, cfg_.sound_ram, rbp, rbl, 0x7FFFF);
+    }
     for (int i = 0; i < 16; i++) {
-        reg_[(0xEC0 >> 1) + i] = (u16)io_.efreg[i];
         u16 p = reg(i, W_PAN);
-        send(io_.efreg[i], (p >> 5) & 7, p & 31, l, r);
+        send(dsp_.efreg[i], (p >> 5) & 7, p & 31, l, r);
     }
     for (int i = 0; i < 2; i++) {
         u16 p = reg(16 + i, W_PAN);
-        send(io_.exts[i], (p >> 5) & 7, p & 31, l, r);
-    }
-    for (int i = 0; i < 16; i++) {
-        s32 m = mixs_[i];
-        reg_[(0xE80 >> 1) + 2 * i] = (u16)(m >> 4);
-        reg_[(0xE80 >> 1) + 2 * i + 1] = (u16)(m & 15);
+        send(dsp_.exts[i], (p >> 5) & 7, p & 31, l, r);
     }
     // the output: the master volume (3 dB steps, 0 off), then the output stage
     int mvol = reg_[0x200] & 15;

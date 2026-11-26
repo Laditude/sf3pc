@@ -25,7 +25,7 @@ def score(case, delta):
     subprocess.run([EXE, case], env=env, capture_output=True, check=True)
     if case not in _ref:
         meta, recs = K.read_case(case)
-        start = recs[len(K.init_writes(bytes(0x1000))) - 1][0] + 1
+        start = recs[K.init_count(meta) - 1][0] + 1
         _ref[case] = (K.read_wav(os.path.join(case, 'beetle.wav'))[0].astype(np.int64), start)
     ref, start = _ref[case]
     mod = K.read_wav(os.path.join(case, 'model.wav'))[0].astype(np.int64)

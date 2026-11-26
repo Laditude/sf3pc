@@ -34,28 +34,46 @@ typedef int16_t s16;
 typedef int32_t s32;
 typedef int64_t s64;
 
-// Stage 2's effect DSP. The chip hands it, every sample, the mix stack (16 inputs, 20-bit) and the two external
-// inputs, and takes back the 16 effect outputs (16-bit). Its program and data are the chip's registers 0x700-0xEFF,
-// which the chip stores (regs()) and the DSP reads; its work memory is the ring buffer in sound RAM (RBP, RBL), reached
-// through the platform's accessors like the slots' reads.
-struct DspIo {
-    s32 mixs[16];       // this sample's mix stack (MIXS), 20 bits signed
-    s16 exts[2];        // the external inputs (EXTS: CD audio on the Saturn)
-    s16 efreg[16];      // out: the effect outputs (EFREG), mixed back with slots 0-15's EFSDL/EFPAN
-};
-class ScspDsp {
+// The effect DSP (stage 2, scsp_dsp.cpp says what is modelled and how it was measured). Its program and constants
+// are the chip's registers 0x700-0xBFF (COEF, MADRS, MPRO), which the chip stores and the DSP reads each step; its
+// own storage (TEMP, MEMS, MIXS, EFREG, 0xC00-0xEDF) is here and the chip's register interface reaches it through
+// read()/write(); its work memory is the ring buffer in sound RAM (RBP, RBL), through the platform's accessors.
+// One run() is one sample: the 128 steps of the program.
+class EffectDsp {
 public:
-    virtual ~ScspDsp() {}
-    virtual void reset() = 0;
-    // one sample: dsp_regs is the chip's register file from 0x700 (COEF, MADRS, MPRO, TEMP, MEMS as the CPU wrote
-    // them), ring_base/ring_words the work buffer in sound RAM (Saturn address and length in words)
-    virtual void step(DspIo &io, u16 *dsp_regs, u32 ring_base, u32 ring_words) = 0;
-};
-// stage 1: no effect (EFREG stays as the CPU last wrote it)
-class NullDsp : public ScspDsp {
-public:
-    void reset() override {}
-    void step(DspIo &, u16 *, u32, u32) override {}
+    void reset();
+    // one sample. regs: the chip's register file as words (0x700 is regs[0x380]); ram: sound RAM's Saturn address;
+    // rbp: the ring's start in words (RBP << 12); rbl: its length in words (8K << RBL); mem_mask: sound RAM's size - 1
+    void run(const u16 *regs, u32 ram, u32 rbp, u32 rbl, u32 mem_mask);
+    // the CPU's view of TEMP, MEMS, MIXS and EFREG (offsets 0xC00-0xEDF from the chip's base)
+    u16 read(u32 off) const;
+    void write(u32 off, u16 v, u16 mask);
+
+    // the state (public for tools)
+    s32 temp[128];          // TEMP, 24 bits signed, addressed through MDEC_CT
+    s32 mems[32];           // MEMS, 24 bits signed
+    s32 mixs[16];           // MIXS: the input mixer's sums the program reads (20 bits signed)
+    s32 mixs_acc[16];       // the input mixer's sums being made for the next sample
+    s16 exts[2];            // EXTS: the external inputs (CD audio), 16 bits
+    s16 efreg[16];          // EFREG: the effect outputs, mixed back through slots 0-15's EFSDL/EFPAN
+    u32 mdec;               // MDEC_CT: counts down one a sample, through the ring's length
+    s32 acc;                // the accumulator (SFT_REG), 26 bits signed
+    s32 frc;                // FRC_REG, 13 bits
+    s32 yreg;               // Y_REG, 24 bits signed
+    s32 adrs;               // ADRS_REG, 12 bits signed
+    s32 inputs;             // INPUTS of the last step
+    // the memory pipeline: a read's data reaches MEMS by IWT a step later than it is asked for; a write lands a step
+    // later (measured: scsp_dsp.cpp)
+    bool rd_pend, wr_pend;
+    u32 rw_addr;            // the last step's memory address in words (ring start included)
+    u16 wr_val;             // the pending write's 16-bit word
+    s32 rd_next;            // a read's value on its way (24 bits)
+    bool rd_ready;          // rd_next holds one
+    s32 rd_val;             // the value IWT stores (24 bits)
+    bool rd_nofl;           // the pending read's NOFL
+    bool dfr_pend;          // a write from a step that also read, waiting (scsp_dsp.cpp)
+    u32 dfr_age;
+    u16 dfr_val;
 };
 
 struct Config {
@@ -64,13 +82,14 @@ struct Config {
     // The output stage as the reference emulator has it (measured: 27/32 with rounding, after the master volume).
     // out_gain_num/den 1/1 give the chip's own sum; out_bias adds a constant to the mix (0: none).
     s32 out_gain_num = 27, out_gain_den = 32, out_bias = 0;
+    bool effects = true;            // run the effect DSP (false: EFREG stays as the CPU last wrote it)
 };
 
 class Scsp {
 public:
     explicit Scsp(const Config &c = Config());
     void reset();                                  // power-on: registers 0, slots off, timers stopped
-    void set_dsp(ScspDsp *d) { dsp_ = d ? d : &null_dsp_; }
+    EffectDsp &dsp() { return dsp_; }              // the effect DSP's state (tools)
 
     // the registers, at offsets 0x000-0xFFF from the chip's base (the sound CPU's 0x100000, the SH-2's 0x25B00000);
     // values in the CPU's order. A long access is two word accesses, high first.
@@ -138,8 +157,7 @@ private:
     u16 reg(int s, int w) const { return reg_[s * 16 + w]; }
 
     Config cfg_;
-    ScspDsp *dsp_;
-    NullDsp null_dsp_;
+    EffectDsp dsp_;
     u16 reg_[0x800];          // the register file, word per 2 bytes of address (slots, common, stack, DSP)
     Slot slot_[32];
     s16 stack_[64];           // the sound stack (SOUS): two generations of the slots' outputs
@@ -147,8 +165,6 @@ private:
     struct Pending { u64 when; u8 idx; s16 v; };
     Pending pend_[8];         // outputs on their way into the stack (at most STACK_LAG at a time)
     u32 pend_n_, pend_done_;
-    s32 mixs_[16];
-    DspIo io_;
     // common
     u16 scieb_, scipd_, mcieb_, mcipd_;
     u8 scilv_[3];

@@ -13,8 +13,9 @@ import scsp_case as K
 LLVM = os.path.normpath(os.environ.get('SF3PC_LLVM', os.path.join(
     K.PROJECT, 'Toolchain', 'llvm-mingw-20261117', 'llvm-mingw-20261117-ucrt-x86_64', 'bin')))
 CXX = os.path.join(LLVM, 'x86_64-w64-mingw32-clang++.exe')
-MODEL = ['runtime/audio/scsp/scsp.cpp', 'm3/src/memmap.cpp']
-TOOLS = {'scsp_replay.exe': 'tools/scsp/scsp_replay.cpp', 'scsp_selftest.exe': 'tools/scsp/scsp_selftest.cpp'}
+MODEL = ['runtime/audio/scsp/scsp.cpp', 'runtime/audio/scsp/scsp_dsp.cpp', 'm3/src/memmap.cpp']
+TOOLS = {'scsp_replay.exe': 'tools/scsp/scsp_replay.cpp', 'scsp_selftest.exe': 'tools/scsp/scsp_selftest.cpp',
+         'dsp_run.exe': 'tools/scsp/dsp_run.cpp'}
 
 
 def main():

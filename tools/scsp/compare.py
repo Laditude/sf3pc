@@ -82,7 +82,7 @@ def main():
     r, m = r[:n].astype(np.int32), m[:n].astype(np.int32)
     err = r - m
     # before the set-up's writes are done the reference still plays the state's own sound: left out
-    ninit = len(K.init_writes(bytes(0x1000)))
+    ninit = K.init_count(meta)
     start = recs[ninit - 1][0] + 1 + max(-d, 0) if len(recs) >= ninit else 0
     r, m, err = r.copy(), m.copy(), err.copy()
     r[:start] = 0; m[:start] = 0; err[:start] = 0
