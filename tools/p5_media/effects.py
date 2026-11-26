@@ -119,7 +119,10 @@ def macro(fires, idx, dumps):
                f'poke {X048_NUM} 1 0', 'wait 6', x048,
                f'jumpif {X048_NUM} 1 != 20 {t}_wait',
                f'jumpif {ACT:08X} 2 == FFFF {t}_keep',          # no action
-               f'jumpif {ACT + 6:08X} 2 == 0 {t}_keep',         # no target
+               f'jumpif {ACT + 6:08X} 2 == 0 {t}_keep']         # no target
+        if f['kind'] == 0:                                   # an attack's fire on an attack only (its target in reach:
+            ln.append(f'jumpif {ACT:08X} 2 != 0 {t}_keep')     # a spell's target can be too far for a blow)
+        ln += [
                f'adjust {ACT:08X} 2 {f["kind"]} UP DOWN', 'press RIGHT 4 4',
                f'adjust {ACT + 2:08X} 2 {f["no"]} UP DOWN X', 'press RIGHT 4 4',
                f'adjust {ACT + 4:08X} 2 {f["lv"]} UP DOWN', 'press RIGHT 4 4',
@@ -303,17 +306,18 @@ def cmd_refs(a):
     os.makedirs(a.out, exist_ok=True)
     res = dict(fires=0, equal=0, vdp2_equal=0, differing=[])
     tags = {}
+    lo, hi = (int(x) for x in a.blocks.split('-'))
     for b in sorted(os.listdir(a.cap)):
         d = os.path.join(a.cap, b)
-        if not os.path.isdir(d): continue
+        if not os.path.isdir(d) or not re.match(r'E\d\d$', b) or not lo <= int(b[1:]) <= hi: continue
         for f in os.listdir(d):
             m = re.match(r'(.+)_f(\d+)\.state\.gz$', f)
-            if m: tags.setdefault((b, m.group(1)), []).append(int(m.group(2)))
+            if m and m.group(1)[0] in a.kinds: tags.setdefault((b, m.group(1)), []).append(int(m.group(2)))
     for (b, tag), frames in sorted(tags.items()):
         fr = min(frames, key=lambda x: abs(x - a.frame))
         vd = os.path.join(a.out, f'{b}_{tag}_f{fr}.vdps')
         if not os.path.exists(vd):
-            st = os.path.join(a.out, 'tmp.state')
+            st = os.path.join(a.out, f'tmp{lo}.state')
             open(st, 'wb').write(gzip.decompress(open(os.path.join(a.cap, b, f'{tag}_f{fr}.state.gz'), 'rb').read()))
             sp.run([sys.executable, os.path.join(REPO, 'tools', 'vdpsnap.py'), 'dump', st, vd, '--ref', CAP_DISC],
                    capture_output=True, text=True, env=dict(os.environ, SF3_WORK=media.WORK,
@@ -329,7 +333,7 @@ def cmd_refs(a):
         res['vdp2_equal'] += c[7] == '0'
         if c[9] != '0': res['differing'].append(dict(block=b, fire=tag, frame=fr, vdp1_diff=int(c[5]),
                                                    vdp2_diff=int(c[7]), full_diff=int(c[9])))
-    json.dump(res, open(os.path.join(a.out, 'refs.json'), 'w'), indent=1)
+    json.dump(res, open(os.path.join(a.out, f'refs_{a.blocks}_{a.kinds}.json'), 'w'), indent=1)
     print(json.dumps(dict(fires=res['fires'], equal=res['equal'], vdp2_equal=res['vdp2_equal'],
                           differing=len(res['differing'])), indent=1))
 
@@ -351,6 +355,8 @@ def main():
     rf = sub.add_parser('refs'); rf.add_argument('out')
     rf.add_argument('--cap', default=os.path.join(media.WORK, 'runs', 'effect', 'cap'))
     rf.add_argument('--frame', type=int, default=250)
+    rf.add_argument('--blocks', default='0-68'); rf.add_argument('--kinds', default='tsx',
+                                                                 help='fire tags: t special types, s spells, x codes')
     c = sub.add_parser('compare'); c.add_argument('pc'); c.add_argument('beetle')
     c.add_argument('--skip-pictures', action='store_true')
     a = ap.parse_args()

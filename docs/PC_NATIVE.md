@@ -729,3 +729,67 @@ python -I tools/p5_story.py OUT --compare                        (OUT's pc.logic
 python -I tools/m2_runs.py OUT --exe BUILD\sf3pc64.exe --only story_ch1,walk_destonia [--beetle]
 python -I tools/nightly_pc.py OUT [--runs quick|all|none] [--runs-jobs N]
 ```
+
+## 15. P5 media: films, voices, battle effects (26 Nov 2026, branch `p5-media`)
+
+Report: `Work/sf3pc/p5media_report.md`. Work files: `Work/sf3pc/p5media/`.
+
+**How the runs are made.** `--macro FILE` (test only, `p0/src/macro.cpp`): pad input that waits on the game's own
+state (`until ADDR SIZE OP VALUE`, `untilcrc` / `whilecrc` on a RAM range's CRC, `tapuntil`, `press`, `adjust` a field
+to a value read from RAM, `label` / `jump` / `jumpif`, `poke`, `ai` / `aimon`, `mark`, `dump` / `dumpv`), so the presses
+come at the same game moments whatever the frame counts; `tools/p5_media/media.py` runs the same file on Beetle (its own
+host loop, the same rules) and on the PC, with the same logged RAM ranges (`--logic`), per-frame CRCs (`--hash-log` /
+`--hash`; Beetle's output picture with `--frame-hash`), WAVs, the PC's snapshots and Beetle's states at the macro's
+dumps. Every write a macro makes is a test write and is named in the macro and the report.
+
+**Films.** S3's disc has three (ISO directory): SEGALOGO.CPK (file 0x1AD, 623,320 bytes), F33OP.CPK (0xC8, 27.9 MB) and
+F33ED.CPK (0xC7, 170.9 MB). X002's title routine (export 71) plays F33OP through X009 at power-on and on every pass of
+the attract loop, with SEGALOGO before it from the second pass; SEGALOGO is not skippable, F33OP is (Start). X1ENDING
+(scene 3) plays F33ED through X049 as seven clips with the credits (sector offsets 0, 0x2343, 0x5AA6, 0x7E00,
+0xAFD8, 0xD16E, then 0x10962 or, with flag 0xCF1, 0x12912); X049 reads no button. No chapter films.
+
+| Film check (PC against Beetle, the same macro from power-on) | Result |
+|---|---|
+| Decoded pictures (X009's picture buffer 0x0603D410, 320 x 224 x 4, CRC each frame; a frame's end can fall inside a decode, so the pictures both sides hold) | the same pictures in the same order: F33OP 1,445 (whole film), SEGALOGO 38, F33OP again 667 (to the skip) |
+| Film sound | sample for sample: one offset over 96 s of F33OP and 46 s of the second pass, 0 stereo samples differing |
+| Picture against sound | each of Beetle's displayed picture changes (its output, rows 20-100) put on the PC's timeline by the sound's offset, the PC's nearest change in VDP2 RAM: median 0.1 frame, 1,390 of 1,470 within a frame, all within 2.6 (F33OP); 597 of 690 within a frame (second pass) |
+| Pictures (9 picked pictures, the VDP state just after each is copied) | PC = Beetle: 0 differing dots on all 9 (both machines' VDP state through the CPU reference); CPU reference = Beetle's own frame: 0 dots on 20 of 27 states, the rest a frame where the picture copy races the beam (26,880 dots = 84 lines; the next frame 0); GPU = CPU at 1x 27 of 27 |
+| Skip | SEGALOGO: Start held 8 frames at 90 frames in: ignored on both (full length); F33OP: Start at 3,000 frames: the film ends within 16 frames on both, then the title (scene 0.1) on both |
+| Film length | the PC's first picture comes at once (F33OP +0 frames from the player's start, Beetle +45; SEGALOGO +0 / +35: Beetle's drive fills its buffer first); F33OP 6,082 frames on the PC, 6,129 on Beetle |
+| The ending (F33ED, X049, from the player's last battle save; debug mode's instant win (Z, TEST WRITE of the debug byte), the story to the hall, the debug menu's scene select to scene 3.1) | all seven clips on both; clip lengths PC / Beetle 4,748 / 4,755, 6,628 / 6,628, 4,514 / 4,519, 6,304 / 6,311, 4,324 / 4,324, 7,002 / 7,003, 4,488 / 4,489 frames; the sound (the credits' music with the films' streams) per clip within 0.11 dB in level and 0.5 dB in every octave band, all clips together within 0.18 dB; then X1DREAM 1.9, and with no button for 0x707 frames the epilogue (164.1) |
+| Window (the program's own window, 2x, locked to the 60 Hz display, sound on the device; power-on through the opening film, 3,700 frames) | at 56-58 % CPU: every one of the film's 3,613 frames presented, 0 repeats, the longest interval 22.7 ms, 0 audio underruns (queue 94-146 ms); the game thread's own work 3.4 ms a frame (99th percentile 7.7 ms). A first run at 88-100 % CPU from other sessions' runs missed 193 frames (window-thread stalls up to 178 ms), with 0 underruns |
+
+**Voices.** PCM outside the films is X039's stream (Sega's PCM library with SF3's player; one slot, its ring at sound RAM
+0x7C000): VOICE.DAT (547 clips in the sound test's table, 545 at 22,050 Hz, 2 at 22,254 Hz, mono 8-bit, 1,045 s) for the
+combat voices (X014 with X045's pick), a key character's defeat (X007), X1DORA and the sound test; VOICEEG.DAT (7 clips)
+for the epilogue (X1EPILOG). The effect blocks only wait on a clip (export 2).
+
+| Voice check | Result |
+|---|---|
+| The sound test (the options' sound test, opened by the game itself once the file list found the player's completed save, SFORCE33_13 of the Ch7 image; the music faded with X): 11 clips, PC against Beetle | sample for sample on 5 (76, 100, 300, 400, 546), 2-7 samples apart in their first 40 ms on 4 (0, 200, 505, 506: SER 80-103 dB), the two 22,254 Hz clips (6, 55) apart at alternate output samples (SER 45 and 28 dB): their stream's pitch is set again by command 0x8A (X039 `pcm_cd_send_pos`), which the native driver takes at another sample than the 68000 (the driver timing the owner kept) |
+| Combat voices in play (a battle with the PC's music, effects and films at 0: only the Voice group) | 7 clips sounded in 25 combat scenes, each found whole in VOICE.DAT from its first sample (correlation 0.976-0.999) |
+| The epilogue (the ending route above, the Voice group alone) | all 7 VOICEEG.DAT clips in order (correlation 0.987-0.997); Beetle from the player's own epilogue state (state 24) plays the six after the first with the same spacing to 0.01 s |
+| Mixer | `vol_voice` 0: the clips 62-67 dB down (what's left is other sound), the films' sound untouched; `vol_films` 0: the film silent, the clips untouched; 50 %: -12.04 dB (squared) |
+
+**Battle effects in play** (`tools/p5_media/effects.py`). The battle's own debug action editor (X048: X013 loads it
+before every action when debug mode and story flag 0x128 are on; TEST WRITES of both, as the patcher's debug mode and
+the debug menu's Flg would make them) in a real battle from the player's Ch7 save (SFORCE33_03, scene 31.1, 36 of the
+force against 47), every action AI-driven (the force and, TEST WRITE, its monster allies), each given the next of 276
+fires: every spell at each of its levels (141, the summons, breaths, status and item spells among them), the attack's
+five rolls (normal, critical, miss, counter, both) and one special per effect type and variant (130; specials above
+the editor's 0xBB written into its critical word after it applies, TEST WRITE). Item use is left out (with the
+editor's override X013 empties the inventory slot the typed number names: past the record).
+
+| Effects check | Result |
+|---|---|
+| Faults (stops, crashes, hangs, unmapped accesses) | none in 757,000 frames of five parallel runs and the retries (the one unmapped read is M2's X012 null slot, 0x50) |
+| Effects reached | every EFFECT.BIN block the game uses (66 of 69; 16, 40 and 52 are never used): 140 of the 141 spell fires played an effect (*Level, the Brave Apple's, has none), 227 fires their intended block (16 another: the game's own map from spell to effect, e.g. Dispel and Confuse on Sleep's block, Fake Charm a random summon); specials: all 34 effect types, 92 of the 130 type-variant pairs with their own effect id (a forced critical that did not bring the special on the 38 others, after a retry on attack actions only); the five attack rolls |
+| GPU = CPU at 1x (two VDP snapshots in each combat scene, 250 and 400 frames after the editor) | 704 of 704, D3D12 and Vulkan |
+| CPU reference = Beetle (the SF3Sync session's captures of X046's effect test: SYNTHETIC fires of every spell level and every special type and variant; per fire the state nearest 250 frames in, `vdpsnap --ref`, vdpreplay's oracles) | 280 fires (146 spell levels, 134 special variants): VDP2 alone equal on all 280; the full frame on 263; 17 differ in VDP1 alone: E21 and E22 (Tiamat, Hell Dragon, Thanatos: 33,000-36,000 dots), E61 (5,245), E16 and E40 (blocks the game never fires, remapped: 3,500-8,000), E06 (Blaze level 2: 1,030; 123-1,538 at the frames around it), E26 and E25 (821, 41), E57 (278), E58 (10). The renderer polish traced E21, E22, E26, E40, E57, E58 and E61 at its frames to snapshot timing (the command words change between the frame's VRAM copies); E06 and E25 are new and not traced here |
+| Effect sounds (the game's sound test, S.E. row: all 150 of bank 0, 0x200-0x295, in play on both) | 140 sound (10 are silent on both); all of them together within 0.18 dB of Beetle in every octave band; per effect the worst band (over 5 % of its energy) median 0.63 dB, 90th percentile 2.5 dB, level median 0.2 dB. The larger ones are envelopes that end or decay sooner on the PC (0x20A, 0x234 a window early; 0x288 decays slower): software envelopes on timer A, which runs about 1.35 times as often natively (the driver timing the owner kept, option (a)); the chip itself is within 0.21 dB per band on the original driver's writes (SCSP stage 3) |
+| Other effect banks | none: S3's SOUND.DAT holds one effect bank (SEQ bank 0, 150 effects); its SEQ bank 1 holds the 10 jingles, which the driver plays as music (players 0-1) |
+
+Beetle cannot take this route: with the editor loaded before an action, its first combat scene of this battle ended
+in the game's address-error loop on Beetle, whether the editor's change was applied or not (debug mode alone, or
+neither switch, plays the same action); the PC plays all 276 fires. Not traced (a debug-only path; the PC models no
+SH-2 cache, one candidate).

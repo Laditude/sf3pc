@@ -119,7 +119,7 @@ slots, envelope generator, LFO, FM, timers, DMA, the effect DSP). Since 26 Nov (
   films when the slot's sample start lies in the movie library's rings (sound RAM 0x70000 left, 0x78000 right: X009's
   and X049's player give the library 0x25A70000), else voice (X039's ring, 0x7C000); otherwise the song player that
   keyed it: players 0 and 1 (music and jingles, 1ST's sound pump) music, 2-7 effects. Master scales the final mix. At
-  100 % the chip's arithmetic is untouched (P5 media: `PC_NATIVE.md` §14).
+  100 % the chip's arithmetic is untouched (P5 media: `PC_NATIVE.md` §15).
 - **Verified**: the native driver's chip writes, host interface and work area equal the original's on SF3Sync's tick
   bench (`tools/drv`), from game states and on command streams recorded from the PC's own boot (`--sound-record`); the
   films' PCM sound equals Beetle's sample for sample; sequenced music has Beetle's notes and spectrum but not its
@@ -173,7 +173,7 @@ peripheral parts with SGL's continue request between them; `--input FILE` script
 
 The games' own players (X009, X049) run as C over the CD-block and slave models, so films play as on the Saturn
 (decided: recommended, Q13). A PC decoder only for replacement videos, later. Since 26 Nov (P5 media, `PC_NATIVE.md`
-§14): S3's title films decode the same pictures as Beetle, in the same order, with the same sound sample for sample
+§15): S3's title films decode the same pictures as Beetle, in the same order, with the same sound sample for sample
 and the pictures shown at the same moments of the sound within a frame; the skip rules are the Saturn's.
 
 ## Switches as runtime flags

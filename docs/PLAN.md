@@ -87,6 +87,23 @@ without its message (seven scenes), X1BTL308's slot call into X012, X1BTL309's p
 logged (`--low-log`). The nightly runs the runner's quick set (`--runs`, about 4 more minutes); the full set (51 runs)
 is `--runs all`.
 
+P5 media (26 Nov 2026, `Work/sf3pc/p5media_report.md`, `PC_NATIVE.md` §15; P5's films, voices and effects): S3's three
+films (SEGALOGO, F33OP through X009; F33ED's seven clips through X049) play through the game's own players: the title
+films decode the same pictures as Beetle in the same order, their sound sample for sample, each picture shown at the
+same moment of the sound within a frame (95 %; at most 2.6 frames), picked pictures dot for dot equal to Beetle's, the
+skip rules the Saturn's (the logo ignores Start, the opening ends on it), and in the window every frame of the opening
+presented at 60 Hz with no underrun; the ending, reached in play from the player's last save (debug mode's instant
+win, the debug menu's scene select for the last step), plays all seven clips with Beetle's lengths (within 7 frames)
+and sound (0.18 dB per octave), then the epilogue. Voices (X039's stream): the sound test's clips sample for sample or
+within a few samples of Beetle (the two 22,254 Hz clips 28-45 dB SER: the driver timing the owner kept), combat voices
+and all seven epilogue clips found whole in play in the Voice group. Battle effects in play: 276 fires through the
+battle's own debug action editor (every spell at each level, the attack's rolls, every special type) in a real
+battle with no fault, every EFFECT.BIN block the game uses (66 of 69) shown, GPU = CPU at 1x on 704 combat-scene
+snapshots; CPU = Beetle's VDP2 on all 280 of SF3Sync's effect captures (VDP1 on 263, the rest the known snapshot
+timing plus two not traced); all 150 effect sounds in play within 0.18 dB of Beetle together (single effects within
+the timer A difference). Mixer: a Films group (the movie library's sound RAM rings) and squared sliders, as decided.
+Tools: `--macro` (pad input waiting on the game's state, the same file on Beetle), `tools/p5_media`.
+
 ## Order
 
 P1 first; P2, P3 and P1b alongside once the build and scheduler exist. P4 needs P2 and P3. P5 after P4, P6 after P5
