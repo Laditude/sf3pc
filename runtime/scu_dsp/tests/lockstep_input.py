@@ -24,6 +24,9 @@ M2 (26 Nov 2026) additions:
 - AI vs AI: `pc --ai-from FRAME` (sf3pc64 --ai-vs-ai FRAME, test only) is anchored like a press; Beetle writes the
   same flags (character records with +0x99 set, side +0x97 0 and HP: +0x96 = 1) every 30 frames from that moment.
 - `pc --pc-arg=ARG` passes ARG to sf3pc64 (repeatable).
+- `pc --anchor-pos`: the leader's place (0x06023AD0, x y z) is part of each anchor's state, so a walk's presses come at
+  the same places on Beetle (the logic ranges don't change while the player walks, and a press a frame off there
+  ends elsewhere); C (talk, the text) is pressed again like A when it changed nothing (Beetle's text is slower).
 - both logs also carry SGL's random state (0x060FFF3C) after the anchors' ranges: OUTDIR/pc_full.logic and
   OUTDIR/emu_full.logic (lockstep's ranges + the module words + the game-frame counter + the random state).
 """
@@ -46,9 +49,11 @@ JOBS = 0x06029A00                                             # 1ST's DSP jobs: 
 # room) whose bytes differ between the two sides; without any module words the title's Start came during the movie
 MODULES = [(a, 16) for a in (0x0602A000, 0x06036800, 0x0603C900, 0x06088000, 0x060F6000)] + [(0x06023B04, 4)]
 SGL_RNG = (0x060FFF3C, 4)                                    # SGL's random state (after the anchors' ranges)
-RANGES = list(LOGIC) + MODULES + [GFC, SGL_RNG]
+POS = (0x06023AD0, 12)                                        # the leader's place (16.16 x, y, z): --anchor-pos
+RANGES = list(LOGIC) + MODULES + [POS, GFC, SGL_RNG]
 NL = sum(n for _, n in LOGIC)
 NA = NL + sum(n for _, n in MODULES)
+NAP = NA + POS[1]                                             # the anchor state with the place
 # Saturn buttons -> the libretro pad (the project's Beetle map: RetroPad B = Saturn A, A = B, R = C, Y = X, X = Y, L = Z)
 RETRO = {'UP': 4, 'DOWN': 5, 'LEFT': 6, 'RIGHT': 7, 'START': 3, 'A': 0, 'B': 8, 'C': 11, 'X': 1, 'Y': 9, 'Z': 10,
          'L': 12, 'R': 13}
@@ -110,8 +115,9 @@ def cmd_pc(a):
     # the anchor states, entry by entry
     entries = []                                              # (first frame, game frame at entry, state, occurrence)
     count = {}
+    na = NAP if a.anchor_pos else NA
     for fr, gf, b in recs:
-        s = b[:NA]
+        s = b[:na]
         if not entries or entries[-1][2] != s:
             count[s] = count.get(s, 0) + 1
             entries.append((fr, gf, s, count[s]))
@@ -142,7 +148,7 @@ def cmd_pc(a):
                 st, kind, calls = (struct.unpack_from('>I', hm, j + k)[0] for k in (8, 4, 24))
                 if st: d['jobs'].append(dict(slot=i, kind=kind, calls=calls))
         dumps.append(d)
-    json.dump(dict(frames=a.frames, seed=a.seed, anchors=anchors, dumps=dumps, ai=ai),
+    json.dump(dict(frames=a.frames, seed=a.seed, anchors=anchors, dumps=dumps, ai=ai, anchor_len=na),
               open(os.path.join(a.outdir, 'anchors.json'), 'w'), indent=0)
     print(json.dumps(dict(exit=r.returncode, records=len(recs), entries=len(entries), anchors=len(anchors))))
 
@@ -195,8 +201,10 @@ def cmd_beetle(a):
         ext = '.bcr' if a.cart == 'backup' and not img.lower().endswith('.bkr') else '.bkr'
         shutil.copyfile(img, os.path.join(bram, base + ext))
     h, C = host(bram, a.cart)
+    na = an.get('anchor_len', NA)
     ai = an.get('ai')
     ai_on = None                                              # Beetle's frame the AI flags started
+    free_on = None                                            # Beetle's frame its own taps started (--free-after)
     L = h.lib
     h.load_game(a.disc)
     L.retro_sf3trace_watch(0x06004000, 1); L.retro_sf3trace_watch(LP.SEED_FN, 1); L.retro_sf3trace_set(4)
@@ -241,7 +249,7 @@ def cmd_beetle(a):
             out.write(struct.pack('<II', rel, gf) + b[:NL]); last = b[:NL]; n += 1
         if b != last_full:
             full.write(struct.pack('<II', rel, gf) + b); last_full = b
-        s = b[:NA]
+        s = b[:na]
         if s != cur_state:
             cur_state = s; entry_rel = rel; count[s] = count.get(s, 0) + 1
         jt = h.read(JOBS, 32 * 28) if any(d.get('jobs') for d in dumps) else None
@@ -286,20 +294,31 @@ def cmd_beetle(a):
                 pressed.append(dict(n=nxt, pc_frame=p['first'], emu_frame=rel + 1, buttons=p['buttons']))
                 last_press = (p['buttons'], s, rel)
                 nxt += 1
-            elif (last_press and last_press[0] == ['A'] and s == last_press[1] and s.hex() != p['state']
+            elif (last_press and last_press[0] in (['A'], ['C']) and s == last_press[1] and s.hex() != p['state']
                   and rel - last_press[2] >= a.retry):
-                # an A that left the state unchanged (text still printing, a voice still playing: Beetle's timing),
-                # while the PC moved on: A again, as a player would
-                h.buttons = {RETRO['A']}
+                # an A (or C: talk, text) that left the state unchanged (text still printing, a voice still playing:
+                # Beetle's timing), while the PC moved on: again, as a player would
+                h.buttons = {RETRO[last_press[0][0]]}
                 hold = 8
-                pressed.append(dict(n=nxt - 1, retry=True, emu_frame=rel + 1, buttons=['A']))
-                last_press = (['A'], s, rel)
+                pressed.append(dict(n=nxt - 1, retry=True, emu_frame=rel + 1, buttons=last_press[0]))
+                last_press = (last_press[0], s, rel)
+        # --free-after N: once the AI flags are on and no anchored press came for N frames (the runs parted, as an AI
+        # battle's do), A for 3 frames in every 20 on Beetle's own, as the PC's AI-vs-AI script taps, so its battle
+        # goes on to its own end
+        if a.free_after and ai_on is not None and hold == 0:
+            last_rel = max((x.get('emu_frame', 0) for x in pressed if 'pc_frame' in x or 'free' in x), default=0)
+            if free_on is None and rel - max(last_rel, ai_on) >= a.free_after:
+                free_on = rel
+                pressed.append(dict(free=True, emu_frame=rel))
+            if free_on is not None and (rel - free_on) % 20 == 10:
+                h.buttons = {RETRO['A']}
+                hold = 3
     out.close(); full.close()
     why = None
     if nxt < len(anchors) and cur_state is not None:          # what keeps the next press from coming: the ranges
         want = bytes.fromhex(anchors[nxt]['state'])          # where Beetle's state differs from the awaited one
         why, o = [], 0
-        for x, m in LOGIC + MODULES:
+        for x, m in LOGIC + MODULES + ([POS] if na == NAP else []):
             if cur_state[o:o + m] != want[o:o + m]:
                 k = next(i for i in range(m) if cur_state[o + i] != want[o + i])
                 why.append(f'{x:08X}+{k:X}: emu {cur_state[o + k]:02X} pc {want[o + k]:02X} ({sum(1 for i in range(m) if cur_state[o + i] != want[o + i])} bytes)')
@@ -328,11 +347,14 @@ def main():
     p.add_argument('--import-save', action='append', help='an emulator backup image imported into the run\'s saves')
     p.add_argument('--cart', action='store_true', help='the backup cartridge on (imported cartridge saves)')
     p.add_argument('--ai-from', type=int, help='AI vs AI from this PC frame (sf3pc64 --ai-vs-ai; test only)')
+    p.add_argument('--anchor-pos', action='store_true', help="the leader's place in the anchors (walks)")
     p.add_argument('--pc-arg', action='append', help='an argument passed to sf3pc64 (repeatable: --pc-arg=--cd-speed)')
     b = sub.add_parser('beetle'); b.add_argument('disc'); b.add_argument('outdir'); b.add_argument('--frames', type=int)
     b.add_argument('--retry', type=int, default=120, help='frames after an A that changed nothing before A again')
     b.add_argument('--bram', action='append', help='a backup image for Beetle (.bkr internal; .bcr with --cart backup)')
     b.add_argument('--cart', choices=['none', 'backup', '4mb'], help="Beetle's cartridge (default the host's: 4 MB RAM)")
+    b.add_argument('--free-after', type=int, default=0, help='with AI vs AI: A taps of its own once no anchored press '
+                   'came for this many frames (the runs parted)')
     a = ap.parse_args()
     {'seed': cmd_seed, 'pc': cmd_pc, 'beetle': cmd_beetle}[a.cmd](a)
 

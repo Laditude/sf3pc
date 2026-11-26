@@ -130,9 +130,12 @@ The effect DSP is in for v1 as recommended (Q14). Replacement music streams are 
 A CD-block command model (the subset the game's CDC library sends) sits over a virtual file system: the player's disc
 images, the installed data folder, and mod overlays. GFS's and the CDC library's own C run over it (since 26 Nov: the
 model and the disc layer for CUE/BIN images are in `p0/src/cdblock.cpp`, `cdfile.cpp`; the installed folder and the
-overlays are to come). Reads complete at once by default; a "2x CD timing" switch, not done yet, would reproduce the
-Saturn's delays for parity runs (the boot's frame count before the start-up's random rolls depends on them:
-`PC_NATIVE.md` §11). Since 26 Nov the data track is copied into RAM by a thread of its own in 1 MB chunks (from the
+overlays are to come). Reads complete at once by default, into a CD buffer of 2,048 sectors (the Saturn's has 200:
+GFS reads ahead for every open file and 1ST's loader stops for good when the buffer fills, which the Saturn's drive
+speed prevents and a drive reading at once did not: S3's first battle hung in a combat scene's model load, M2).
+`--cd-speed N` reads data at N x 75 sectors a second with the Saturn's 200 sectors (2 = the Saturn's drive) for
+parity runs (the boot's frame count before the start-up's random rolls depends on it: `PC_NATIVE.md` §11; no seek
+time is modelled). Since 26 Nov the data track is copied into RAM by a thread of its own in 1 MB chunks (from the
 start, and ahead of wherever the game last read); the game's thread copies sectors out of RAM and reads a chunk itself,
 whole, only if it needs one the copy hasn't reached. The counted time is unchanged, so runs stay deterministic; a busy
 disk no longer stalls a frame for each sector (`--disc-cache 0` reads per sector as before). The installed folder replaces the Saturn's disc, RAM and cartridge

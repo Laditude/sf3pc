@@ -247,6 +247,33 @@ u32 g_io_last_read;                                     // the register read las
 // registers as plain memory, the SH-2's divider and DMA controller at once), from the game's C and the interpreter alike
 u32 (*g_test_io_rd)(u32 a, int size);
 void (*g_test_io_wr)(u32 a, u32 v, int size);
+// TEST HOOK (--low-read ADDR=BYTE[,...], test only): bytes answered for reads of the BIOS's area 0x00000000-0x000FFFFF,
+// where the PC has no BIOS and reads 0. To show what a byte a Saturn's BIOS gives a game read there changes (M2: X012's
+// AI reads 0x00000050/51 for a unit with no placement slot); the bytes come from the test's command line.
+static u8 g_low_val[16];
+static u32 g_low_addr[16], g_low_n;
+void io_low_read(const char *spec)
+{
+    for (const char *p = spec; *p && g_low_n < 16;) {
+        char *e;
+        g_low_addr[g_low_n] = strtoul(p, &e, 16);
+        g_low_val[g_low_n++] = (u8)strtoul(e + 1, &e, 16);
+        p = *e ? e + 1 : e;
+    }
+}
+static bool low_read(u32 m, int size, u32 *v)
+{
+    if (!g_low_n || m >= 0x00100000) return false;
+    u32 r = 0;
+    for (int i = 0; i < size; i++) {
+        u8 b = 0;
+        for (u32 k = 0; k < g_low_n; k++) if (g_low_addr[k] == m + i) b = g_low_val[k];
+        r = r << 8 | b;
+    }
+    *v = r;
+    return true;
+}
+
 // the first access in each MB nothing answers: logged with the frame and the C's last calls (tools/m2_runs.py counts
 // them as faults)
 void trace_last(int n);                                    // sched.cpp
@@ -295,6 +322,8 @@ static u32 io_read(u32 a, int size)
         return size == 1 ? rd8(p) : size == 2 ? rd16(p) : rd32(p);
     }
     if (m >= 0x02000000 && m < 0x05000000) return size == 1 ? 0xFF : size == 2 ? 0xFFFF : 0xFFFFFFFF;   // no cartridge
+    u32 lv;
+    if (low_read(m, size, &lv)) return lv;                // TEST HOOK
     if (!g_unknown_logged[a >> 20]++) unmapped_log("read", a);
     return 0;
 }

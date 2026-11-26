@@ -629,3 +629,23 @@ by target (the C passes none); a hand-written ARGS_READ count for an export slot
 python -I tools/pc_funcdiff.py [--modules p1|all|1ST,X002,...] [--quick | --states N --per-fn N] [--self-test]
 python -I tools/nightly_pc.py OUT_DIR [--ref COMMIT]
 ```
+
+## 13. P4 / M2: a battle, a town, AI-vs-AI runs, the crash and hang runner (26 Nov 2026, branch `m2-battle`)
+
+Report: `Work/sf3pc/m2_report.md`. Platform changes: residency comes back when a unit's bytes are put back by a copy
+(X007 parks X012/X013 in VDP1's frame buffers around every combat scene; `dispatch.cpp`); a 2,048-sector CD buffer
+while the drive reads at once (1ST's loader stalled for good on a full 200-sector buffer in S3's first battle;
+`cdblock.cpp`, `--cd-speed N` / `--cd-buffer N` for parity runs); unmapped accesses logged with the frame and the
+last C calls. Test-only options (`harness.cpp`, `io.cpp`): `--ai-vs-ai FROM` (the force's units AI-controlled, as
+SF3Sync's AI-vs-AI tests do in the emulator), `--hang-frames N`, `--low-read ADDR=BYTE`.
+
+`tools/m2_runs.py` runs `tools/m2_runs.json` (power-on scripts in `tools/m2_inputs/`, the player's saves by path and
+record, never in git) headless through `runtime/scu_dsp/tests/lockstep_input.py`'s `pc` and reports faults (stops,
+crashes, unmapped accesses), hangs (`--hang-frames`, the wall-clock time-out) and each battle's end; `--beetle` gives
+the marked runs to Beetle at the same game moments and classifies the first logic difference (drift: SGL's random
+state already differed; split: it didn't). `selftest_cd_stall` checks the hang detector on the stall above.
+
+```
+python -I tools/m2_runs.py OUT_DIR --exe BUILD\sf3pc64.exe [--set quick|all] [--only NAME,...] [--beetle] [--jobs N]
+python -I tools/m2_runs.py OUT_DIR --summarize [--set all]          (classify and sum up the runs already there)
+```

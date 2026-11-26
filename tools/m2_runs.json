@@ -1,0 +1,376 @@
+{
+ "runs": [
+  {
+   "name": "opening_battle1_ai",
+   "what": "power-on, new game, the opening to S3 battle 1, the force AI-controlled from the battle on (to its end)",
+   "script": "{repo}/tools/m2_inputs/opening_battle1_ai.txt",
+   "seed": "1AD5FE49,AE267E84@0602BBB4",
+   "frames": 50000,
+   "ai_from": 29300,
+   "quick": true,
+   "beetle": true
+  },
+  {
+   "name": "opening_battle1_taps",
+   "what": "power-on, new game, S3 battle 1 played with A taps (lost: to the flagship church)",
+   "script": "{repo}/tools/m2_inputs/opening_battle1_taps.txt",
+   "seed": "1AD5FE49,AE267E84@0602BBB4",
+   "frames": 41000,
+   "quick": false
+  },
+  {
+   "name": "town_destonia",
+   "what": "the player's Destonia church save: talk, the priest's menu, out into the port town",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch1.bin",
+   "record": "SFORCE33_06",
+   "script": "{repo}/tools/m2_inputs/town_destonia.txt",
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 11500,
+   "quick": true,
+   "beetle": true
+  },
+  {
+   "name": "selftest_cd_stall",
+   "what": "the hang detector's own check: S3 battle 1 with A taps on the Saturn's 200-sector CD buffer and the drive at once (the hang fixed in 8eefe97) must be reported as a hang",
+   "script": "{repo}/tools/m2_inputs/opening_battle1_taps.txt",
+   "seed": "1AD5FE49,AE267E84@0602BBB4",
+   "frames": 44000,
+   "pc_args": [
+    "--cd-buffer",
+    "200"
+   ],
+   "expect": "hang",
+   "quick": true
+  },
+  {
+   "name": "battle_s4_1_ch1_01",
+   "what": "the player's Sc3-Ch1 save SFORCE33_01 (scene 4.1) continued, AI vs AI",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch1.bin",
+   "record": "SFORCE33_01",
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 40000,
+   "ai_from": 8800,
+   "quick": false,
+   "beetle": false
+  },
+  {
+   "name": "battle_s5_1_ch1_03",
+   "what": "the player's Sc3-Ch1 save SFORCE33_03 (scene 5.1) continued, AI vs AI",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch1.bin",
+   "record": "SFORCE33_03",
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 40000,
+   "ai_from": 8800,
+   "quick": false,
+   "beetle": true
+  },
+  {
+   "name": "battle_s6_1_ch1_07",
+   "what": "the player's Sc3-Ch1 save SFORCE33_07 (scene 6.1) continued, AI vs AI",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch1.bin",
+   "record": "SFORCE33_07",
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 40000,
+   "ai_from": 8800,
+   "quick": false,
+   "beetle": true
+  },
+  {
+   "name": "battle_s7_0_ch1_11",
+   "what": "the player's Sc3-Ch1 save SFORCE33_11 (scene 7.0) continued, AI vs AI",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch1.bin",
+   "record": "SFORCE33_11",
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 40000,
+   "ai_from": 8800,
+   "quick": false,
+   "beetle": false
+  },
+  {
+   "name": "battle_s8_1_ch2_01",
+   "what": "the player's Sc3-Ch2 save SFORCE33_01 (scene 8.1) continued, AI vs AI",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch2.bin",
+   "record": "SFORCE33_01",
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 40000,
+   "ai_from": 8800,
+   "quick": false,
+   "beetle": false
+  },
+  {
+   "name": "battle_s9_0_ch2_03",
+   "what": "the player's Sc3-Ch2 save SFORCE33_03 (scene 9.0) continued, AI vs AI",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch2.bin",
+   "record": "SFORCE33_03",
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 40000,
+   "ai_from": 8800,
+   "quick": false,
+   "beetle": true
+  },
+  {
+   "name": "battle_s10_1_ch2_06",
+   "what": "the player's Sc3-Ch2 save SFORCE33_06 (scene 10.1) continued, AI vs AI",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch2.bin",
+   "record": "SFORCE33_06",
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 40000,
+   "ai_from": 8800,
+   "quick": false,
+   "beetle": false
+  },
+  {
+   "name": "battle_s11_0_ch2_09",
+   "what": "the player's Sc3-Ch2 save SFORCE33_09 (scene 11.0) continued, AI vs AI",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch2.bin",
+   "record": "SFORCE33_09",
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 40000,
+   "ai_from": 8800,
+   "quick": false,
+   "beetle": false
+  },
+  {
+   "name": "battle_s12_1_ch3_01",
+   "what": "the player's Sc3-Ch3 save SFORCE33_01 (scene 12.1) continued, AI vs AI",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch3.bin",
+   "record": "SFORCE33_01",
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 40000,
+   "ai_from": 8800,
+   "quick": false,
+   "beetle": false
+  },
+  {
+   "name": "battle_s13_4_ch3_02",
+   "what": "the player's Sc3-Ch3 save SFORCE33_02 (scene 13.4) continued, AI vs AI",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch3.bin",
+   "record": "SFORCE33_02",
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 40000,
+   "ai_from": 8800,
+   "quick": true,
+   "beetle": true
+  },
+  {
+   "name": "battle_s14_0_ch3_06",
+   "what": "the player's Sc3-Ch3 save SFORCE33_06 (scene 14.0) continued, AI vs AI",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch3.bin",
+   "record": "SFORCE33_06",
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 40000,
+   "ai_from": 8800,
+   "quick": false,
+   "beetle": false
+  },
+  {
+   "name": "battle_s15_1_ch3_09",
+   "what": "the player's Sc3-Ch3 save SFORCE33_09 (scene 15.1) continued, AI vs AI",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch3.bin",
+   "record": "SFORCE33_09",
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 40000,
+   "ai_from": 8800,
+   "quick": false,
+   "beetle": false
+  },
+  {
+   "name": "battle_s16_1_ch3_12",
+   "what": "the player's Sc3-Ch3 save SFORCE33_12 (scene 16.1) continued, AI vs AI",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch3.bin",
+   "record": "SFORCE33_12",
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 40000,
+   "ai_from": 8800,
+   "quick": false,
+   "beetle": false
+  },
+  {
+   "name": "battle_s17_1_ch4_14",
+   "what": "the player's Sc3-Ch4 save SFORCE33_14 (scene 17.1) continued, AI vs AI",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch4.bin",
+   "record": "SFORCE33_14",
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 40000,
+   "ai_from": 8800,
+   "quick": false,
+   "beetle": false
+  },
+  {
+   "name": "battle_s18_1_ch4_01",
+   "what": "the player's Sc3-Ch4 save SFORCE33_01 (scene 18.1) continued, AI vs AI",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch4.bin",
+   "record": "SFORCE33_01",
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 40000,
+   "ai_from": 8800,
+   "quick": false,
+   "beetle": false
+  },
+  {
+   "name": "battle_s19_1_ch4_04",
+   "what": "the player's Sc3-Ch4 save SFORCE33_04 (scene 19.1) continued, AI vs AI",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch4.bin",
+   "record": "SFORCE33_04",
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 40000,
+   "ai_from": 8800,
+   "quick": false,
+   "beetle": true
+  },
+  {
+   "name": "battle_s20_1_ch4_08",
+   "what": "the player's Sc3-Ch4 save SFORCE33_08 (scene 20.1) continued, AI vs AI",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch4.bin",
+   "record": "SFORCE33_08",
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 40000,
+   "ai_from": 8800,
+   "quick": false,
+   "beetle": false
+  },
+  {
+   "name": "battle_s21_0_ch5_01",
+   "what": "the player's Sc3-Ch5 save SFORCE33_01 (scene 21.0) continued, AI vs AI",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch5.bin",
+   "record": "SFORCE33_01",
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 40000,
+   "ai_from": 8800,
+   "quick": false,
+   "beetle": false
+  },
+  {
+   "name": "battle_s22_1_ch5_03",
+   "what": "the player's Sc3-Ch5 save SFORCE33_03 (scene 22.1) continued, AI vs AI",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch5.bin",
+   "record": "SFORCE33_03",
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 40000,
+   "ai_from": 8800,
+   "quick": false,
+   "beetle": true
+  },
+  {
+   "name": "battle_s23_1_ch5_05",
+   "what": "the player's Sc3-Ch5 save SFORCE33_05 (scene 23.1) continued, AI vs AI",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch5.bin",
+   "record": "SFORCE33_05",
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 40000,
+   "ai_from": 8800,
+   "quick": false,
+   "beetle": false
+  },
+  {
+   "name": "battle_s24_3_ch5_07",
+   "what": "the player's Sc3-Ch5 save SFORCE33_07 (scene 24.3) continued, AI vs AI",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch5.bin",
+   "record": "SFORCE33_07",
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 40000,
+   "ai_from": 8800,
+   "quick": false,
+   "beetle": false
+  },
+  {
+   "name": "battle_s25_0_ch5_09",
+   "what": "the player's Sc3-Ch5 save SFORCE33_09 (scene 25.0) continued, AI vs AI",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch5.bin",
+   "record": "SFORCE33_09",
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 40000,
+   "ai_from": 8800,
+   "quick": false,
+   "beetle": false
+  },
+  {
+   "name": "battle_s26_1_ch6_01",
+   "what": "the player's Sc3-Ch6 save SFORCE33_01 (scene 26.1) continued, AI vs AI",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch6.bin",
+   "record": "SFORCE33_01",
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 40000,
+   "ai_from": 8800,
+   "quick": false,
+   "beetle": false
+  },
+  {
+   "name": "battle_s27_1_ch6_04",
+   "what": "the player's Sc3-Ch6 save SFORCE33_04 (scene 27.1) continued, AI vs AI",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch6.bin",
+   "record": "SFORCE33_04",
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 40000,
+   "ai_from": 8800,
+   "quick": false,
+   "beetle": false
+  },
+  {
+   "name": "battle_s28_0_ch6_09",
+   "what": "the player's Sc3-Ch6 save SFORCE33_09 (scene 28.0) continued, AI vs AI",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch6.bin",
+   "record": "SFORCE33_09",
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 40000,
+   "ai_from": 8800,
+   "quick": false,
+   "beetle": true
+  },
+  {
+   "name": "battle_s29_1_ch6_13",
+   "what": "the player's Sc3-Ch6 save SFORCE33_13 (scene 29.1) continued, AI vs AI",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch6.bin",
+   "record": "SFORCE33_13",
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 40000,
+   "ai_from": 8800,
+   "quick": false,
+   "beetle": false
+  },
+  {
+   "name": "battle_s30_1_ch6_18",
+   "what": "the player's Sc3-Ch6 save SFORCE33_18 (scene 30.1) continued, AI vs AI",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch6.bin",
+   "record": "SFORCE33_18",
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 40000,
+   "ai_from": 8800,
+   "quick": false,
+   "beetle": false
+  },
+  {
+   "name": "battle_s31_1_ch7_03",
+   "what": "the player's Sc3-Ch7 save SFORCE33_03 (scene 31.1) continued, AI vs AI",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch7.bin",
+   "record": "SFORCE33_03",
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 40000,
+   "ai_from": 8800,
+   "quick": false,
+   "beetle": false
+  },
+  {
+   "name": "battle_s32_1_ch7_11",
+   "what": "the player's Sc3-Ch7 save SFORCE33_11 (scene 32.1) continued, AI vs AI",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch7.bin",
+   "record": "SFORCE33_11",
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 40000,
+   "ai_from": 8800,
+   "quick": false,
+   "beetle": true
+  },
+  {
+   "name": "battle_s39_1_ch7_01",
+   "what": "the player's Sc3-Ch7 save SFORCE33_01 (scene 39.1) continued, AI vs AI",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch7.bin",
+   "record": "SFORCE33_01",
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 40000,
+   "ai_from": 8800,
+   "quick": false,
+   "beetle": false
+  }
+ ]
+}

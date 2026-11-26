@@ -1,0 +1,356 @@
+"""Scripted runs headless, checked for faults, hangs and logic splits (M2, docs/PLAN.md P4; the nightly can add it as a
+step, as tools/nightly_pc.py runs its own).
+
+    python -I tools/m2_runs.py OUT_DIR [--exe BUILD\\sf3pc64.exe] [--runs tools/m2_runs.json] [--only NAME,...]
+                               [--set quick|all] [--jobs N] [--beetle] [--frames-scale X]
+
+Each run (tools/m2_runs.json) is a pad script from power-on (`--input`), optionally from one of the player's saves
+(an emulator backup image and the record kept: only that record is imported, so Gabriel's Continue loads it), with the
+force's units AI-controlled from a frame on (`--ai-vs-ai`, test only) for AI-vs-AI battles. The PC side runs through
+runtime/scu_dsp/tests/lockstep_input.py's `pc` (headless, the logic log, the anchors Beetle needs), with
+`--hang-frames`. Per run:
+- fault: the program stopped (sf3pc's fatal stops: kept code stopped or past its budget, a call with no host function,
+  any other `sf3pc:` stop), ended with another exit code (a crash), or logged an unmapped access;
+- hang: `--hang-frames` (nothing that shows the game going on changed for that many frames, input-driven screens
+  included) or the wall-clock time-out (no frames at all);
+- course: the scenes it went through; for a battle run (ai_from) whether the battle ended within the frame budget and
+  how (the force or the enemies left standing), else "budget";
+- with --beetle (runs marked "beetle"): Beetle gets the same presses at the same game moments (lockstep_input.py
+  `beetle`, A taps of its own once the runs part: --free-after), and p0/tools/lockstep_pc.py compares the logic:
+  EQUAL, or the first difference classified: "drift" when SGL's random state already differed between the two at
+  the last equal state (the turn order, hits and AI choices follow it: the AI-drift rule), "split" otherwise (to
+  look at: logic parting with the random state equal is not the drift the rule allows).
+OUT_DIR/summary.txt (one page) and summary.json; exit 0 when no run had a fault or a hang (and, with --beetle, no
+"split"), 1 otherwise. Inputs that aren't there (the player's saves are never in git) skip their run, listed.
+"""
+import os, re, sys, json, time, shutil, struct, argparse, subprocess
+from concurrent.futures import ThreadPoolExecutor
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+PROJECT = os.path.normpath(os.environ.get('SF3_PROJECT') or os.path.join(REPO, '..'))
+WORK = os.environ.get('SF3_WORK', os.path.join(PROJECT, 'Work'))
+DISCS = {'S3': os.path.join(PROJECT, 'SF3Sync', 'Shining Force III - Scenario 3 - Hyouheki no Jashinguu (Japan).cue')}
+LOCK = os.path.join(REPO, 'runtime', 'scu_dsp', 'tests', 'lockstep_input.py')
+LOCKPC = os.path.join(REPO, 'p0', 'tools', 'lockstep_pc.py')
+GS, CHARS, MONS, REC = 0x06030C50, 0x06033BE0, 0x060312A0, 0xB0
+SGL_RNG = 0x060FFF3C
+
+
+def subst(v):
+    return v.replace('{work}', WORK).replace('{repo}', REPO).replace('{project}', PROJECT) if isinstance(v, str) else v
+
+
+def read_log(path):
+    d = open(path, 'rb').read()
+    k = struct.unpack_from('<I', d, 8)[0]
+    ranges = [struct.unpack_from('<II', d, 12 + 8 * i) for i in range(k)]
+    size, p, recs = sum(n for _, n in ranges), 12 + 8 * k, []
+    while p + 8 + size <= len(d):
+        fr, gf = struct.unpack_from('<II', d, p)
+        recs.append((fr, gf, d[p + 8:p + 8 + size])); p += 8 + size
+    return ranges, recs
+
+
+def reader(ranges, b):
+    offs, o = [], 0
+    for a, n in ranges: offs.append((a, n, o)); o += n
+    def rd(addr, n):
+        for a, ln, o in offs:
+            if a <= addr and addr + n <= a + ln: return b[o + addr - a:o + addr - a + n]
+        return None
+    return rd
+
+
+def units(rd):
+    """force standing, force on the field, enemies standing, enemies on the field"""
+    fs = fo = es = eo = 0
+    for base, enemy in ((CHARS, False), (MONS, True)):
+        for i in range(60):
+            r = base + REC * i
+            on, side, hp = rd(r + 0x99, 1)[0], rd(r + 0x97, 1)[0], struct.unpack('>h', rd(r + 0x82, 2))[0]
+            if not on or (enemy and not side): continue
+            if enemy: eo += 1; es += hp > 0
+            else: fo += 1; fs += hp > 0
+    return fs, fo, es, eo
+
+
+def course(path, ai_from):
+    ranges, recs = read_log(path)
+    scenes, last = [], None
+    battle = None
+    for fr, gf, b in recs:
+        rd = reader(ranges, b)
+        sc = struct.unpack('>HH', rd(GS + 0x10, 4))
+        if sc != last: scenes.append([fr, f'{sc[0]}.{sc[1]}']); last = sc
+        if ai_from and fr >= ai_from:
+            u = units(rd)
+            if battle is None and u[1] and u[3]: battle = dict(scene=list(sc), from_frame=fr, start=u)
+            if battle and not battle.get('end'):
+                if sc[0] != battle['scene'][0]:
+                    battle['end'] = dict(frame=fr, to=f'{sc[0]}.{sc[1]}', outcome=battle.get('outcome', '?'))
+                elif u[1] or u[3]:
+                    battle['last'] = u
+                    # enemies left standing when the battle's scene is left: a loss (a key character fell; the
+                    # force wakes in a church) or an Egress
+                    battle['outcome'] = 'won' if u[2] == 0 and u[0] else 'lost'
+    if battle and not battle.get('end'):
+        battle['end'] = None
+    return dict(scenes=scenes, battle=battle, last_frame=recs[-1][0] if recs else 0)
+
+
+FATAL = re.compile(r'^sf3pc: (?!units loaded|sound|CD |disc:|slave CPU|kept SH-2 code run|frames done|BIOS routine|'
+                   r'--rng-seed|CD buffer|read of|write of|SMPC|import|  )(.*)$')
+
+
+def faults(text, code):
+    out = []
+    for ln in text.splitlines():
+        if '(unmapped)' in ln: out.append(dict(kind='unmapped', what=ln[len('sf3pc: '):]))
+    fatal = [m.group(1) for m in map(FATAL.match, text.splitlines()) if m]
+    calls = next((ln for ln in text.splitlines() if ln.startswith('last calls')), '')
+    at = next((ln.strip() for ln in text.splitlines() if ln.startswith('  at frame')), '')
+    if code == 2 and fatal:
+        msg = fatal[-1]
+        out.append(dict(kind='hang' if msg.startswith('hang:') else 'stop', what=msg, calls=calls, at=at))
+    elif code not in (0, 2):
+        out.append(dict(kind='crash', what=f'exit code {code} ({code & 0xFFFFFFFF:#x})', calls=calls, at=at))
+    return out
+
+
+def one_record(exe, image, record, dest):
+    """the image's record alone, as a Mednafen image (.bcr for the cartridge, .bkr internal): the player's save,
+    unchanged, without the others (so Continue loads it)"""
+    tmp = dest + '.tmp'
+    shutil.rmtree(tmp, ignore_errors=True)
+    r = subprocess.run([exe, '--saves', tmp, '--import-saves', image], capture_output=True, text=True)
+    if r.returncode: raise RuntimeError(f'import {image}: {r.stdout}{r.stderr}')
+    dev = None
+    for d in ('cartridge', 'internal'):
+        folder = os.path.join(tmp, d)
+        if not os.path.isdir(folder): continue
+        for f in os.listdir(folder):
+            if f[:-len('.sf3sav')] == record: dev = d
+            else: os.remove(os.path.join(folder, f))
+    if not dev: raise RuntimeError(f'{record} is not in {image}')
+    out = dest + ('.bcr' if dev == 'cartridge' else '.bkr')
+    r = subprocess.run([exe, '--saves', tmp, '--export-saves', out, '--format', 'bcr' if dev == 'cartridge' else 'bkr',
+                        '--from', dev], capture_output=True, text=True)
+    if r.returncode: raise RuntimeError(f'export {record}: {r.stdout}{r.stderr}')
+    shutil.rmtree(tmp, ignore_errors=True)
+    return out, dev
+
+
+def script_continue_ai(path, frames):
+    """Continue with a save: Start at the title, A through Gabriel's lines and the list (as the saves proof), then A
+    for 3 frames in every 20 (an AI battle's dialogue, as SF3Sync's AI-vs-AI tests tap)"""
+    ln = ['# m2_runs.py continue_ai: title Start, A every 150 frames through Gabriel and the list, then A 3 in 20',
+          '6400-6408 START']
+    ln += [f'{f}-{f + 8} A' for f in range(6700, 8701, 150)]
+    ln += [f'{f + 10}-{f + 12} A' for f in range(8800, frames, 20)]
+    open(path, 'w').write('\n'.join(ln) + '\n')
+
+
+def classify(rundir):
+    """the Beetle comparison's verdict and the drift class of its first difference"""
+    r = subprocess.run([sys.executable, '-I', LOCKPC, 'compare', os.path.join(rundir, 'emu.logic'),
+                        os.path.join(rundir, 'pc.logic'), '--json', os.path.join(rundir, 'compare.json')],
+                       capture_output=True, text=True)
+    try: res = json.load(open(os.path.join(rundir, 'compare.json')))
+    except Exception: return dict(verdict='no comparison', detail=(r.stdout + r.stderr)[-400:])
+    out = dict(verdict=res['verdict'])
+    try: stuck = json.load(open(os.path.join(rundir, 'emu_presses.json'))).get('stuck')
+    except Exception: stuck = None
+    if res['verdict'].startswith('EQUAL'):
+        out['class'] = 'equal'
+        if stuck and 'SHORTER' in res['verdict']:
+            # Beetle waited for a press's game moment that didn't come (equal so far; the anchoring lost the step)
+            out['class'] = 'equal until Beetle waited'
+            out['beetle_waiting'] = stuck[:3]
+        if res.get('last'): out['last'] = res['last']
+        return out
+    out.update(pc_frame=res['pc_frame'], emu_frame=res['emu_frame'], first_bytes=res.get('first_bytes', [])[:8])
+    def rng_before(path, frame):
+        ranges, recs = read_log(path)
+        prev = [b for fr, gf, b in recs if fr < frame]
+        if not prev: return None
+        rd = reader(ranges, prev[-1])
+        v = rd(SGL_RNG, 4)
+        return v.hex().upper() if v else None
+    pr = rng_before(os.path.join(rundir, 'pc_full.logic'), res['pc_frame'])
+    er = rng_before(os.path.join(rundir, 'emu_full.logic'), res['emu_frame'])
+    out.update(rng_pc=pr, rng_emu=er)
+    out['class'] = 'drift' if pr and er and pr != er else 'split'
+    if out['first_bytes']:
+        out['where'] = what_is(int(out['first_bytes'][0].split()[0], 16))
+    return out
+
+
+def what_is(a):
+    """the first differing byte's meaning (the game's data; docs: SF3Sync BATTLE_TABLES.md, x007.c, x012.c)"""
+    if GS + 44 <= a < GS + 44 + 2 * 101:
+        return 'the turn order (GS +44): x007_turn_order 0x06056B18, keys + s1st_rand16 (random)'
+    for base, who in ((CHARS, 'character'), (MONS, 'monster')):
+        if base <= a < base + 60 * REC:
+            k, o = divmod(a - base, REC)
+            f = {0x82: 'HP', 0x83: 'HP', 0x84: 'MP', 0x74: 'AI word (X012)', 0x75: 'AI word (X012)',
+                 0x76: 'AI word (X012)', 0x77: 'AI word (X012)', 0x95: 'EXP'}.get(o, f'+{o:#x}')
+            return f'{who} record {k + (0x80 if who == "monster" else 0):#x} {f}'
+    if GS <= a < GS + 0x350: return f'game state +{a - GS:#x}'
+    return f'{a:#010x}'
+
+
+def run_one(a, spec, exe):
+    name = spec['name']
+    d = os.path.join(a.out, name)
+    if a.beetle_only:                                         # the PC part as it ran before: Beetle's part only
+        if not spec.get('beetle') or not os.path.exists(os.path.join(d, 'result.json')):
+            r = json.load(open(os.path.join(d, 'result.json'))) if os.path.exists(os.path.join(d, 'result.json'))                 else dict(name=name, result='SKIP', why='no PC run', faults=[])
+            return r
+        res = json.load(open(os.path.join(d, 'result.json')))
+        save = next((os.path.join(d, f) for f in ('save.bcr', 'save.bkr') if os.path.exists(os.path.join(d, f))), None)
+        beetle_part(a, spec, res, d, subst(DISCS.get(spec.get('disc', 'S3'), spec.get('disc'))),
+                    int(spec['frames'] * a.frames_scale), save)
+        res['result'] = verdict(res)
+        json.dump(res, open(os.path.join(d, 'result.json'), 'w'), indent=1)
+        return res
+    shutil.rmtree(d, ignore_errors=True); os.makedirs(d)
+    res = dict(name=name, what=spec.get('what', ''), expect=spec.get('expect'))
+    disc = subst(DISCS.get(spec.get('disc', 'S3'), spec.get('disc')))
+    frames = int(spec['frames'] * a.frames_scale)
+    need = [disc] + [subst(spec[k]) for k in ('save', 'script') if k in spec]
+    missing = [p for p in need if not os.path.exists(p)]
+    if missing:
+        res.update(result='SKIP', why='missing: ' + ', '.join(missing)); return res
+    cmd = [sys.executable, '-I', LOCK, 'pc', exe, disc]
+    script = os.path.join(d, 'script.txt')
+    if 'script' in spec: shutil.copyfile(subst(spec['script']), script)
+    else: script_continue_ai(script, frames)
+    cmd += [script, d, '--frames', str(frames), f'--pc-arg=--hang-frames', f'--pc-arg={spec.get("hang_frames", 3600)}']
+    save = None
+    if 'save' in spec:
+        save, dev = one_record(exe, subst(spec['save']), spec['record'], os.path.join(d, 'save'))
+        cmd += ['--import-save', save] + (['--cart'] if dev == 'cartridge' else [])
+        res['save'] = f'{os.path.basename(subst(spec["save"]))} {spec["record"]}'
+    if spec.get('seed'): cmd += ['--seed', spec['seed']]
+    if spec.get('ai_from'): cmd += ['--ai-from', str(spec['ai_from'])]
+    cmd += [f'--pc-arg={x}' for x in spec.get('pc_args', [])]
+    t = time.time()
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=spec.get('timeout_s', 900))
+        to = False
+    except subprocess.TimeoutExpired:
+        to = True
+    res['pc_seconds'] = round(time.time() - t, 1)
+    text = open(os.path.join(d, 'pc_stdout.txt'), errors='replace').read() if os.path.exists(
+        os.path.join(d, 'pc_stdout.txt')) else ''
+    m = re.search(r'frames done \(frame (\d+)', text)
+    code = 0 if m else (2 if 'last calls' in text else None)
+    if to: res['faults'] = [dict(kind='hang', what=f'wall-clock time-out ({spec.get("timeout_s", 900)} s)')]
+    else:
+        ex = re.search(r'"exit": (-?\d+)', r.stdout)
+        code = int(ex.group(1)) if ex else code
+        res['faults'] = faults(text, code)
+    res['exit'] = code
+    if os.path.exists(os.path.join(d, 'pc_full.logic')):
+        res['course'] = course(os.path.join(d, 'pc_full.logic'), spec.get('ai_from'))
+    if a.beetle and spec.get('beetle') and not any(f['kind'] in ('stop', 'crash', 'hang') for f in res['faults']):
+        beetle_part(a, spec, res, d, disc, frames, save)
+    res['result'] = verdict(res)
+    json.dump(res, open(os.path.join(d, 'result.json'), 'w'), indent=1)
+    return res
+
+
+def verdict(res):
+    """FAULT (a stop, crash or hang), SPLIT (logic parted from Beetle's with the random state equal), WARN (an
+    unmapped access), PASS"""
+    if res.get('expect') == 'hang':                           # the detector's own check: the hang must be seen
+        return 'PASS' if any(f['kind'] == 'hang' for f in res['faults']) else 'FAULT'
+    if any(f['kind'] in ('stop', 'crash', 'hang') for f in res['faults']): return 'FAULT'
+    if res.get('parity', {}).get('class') == 'split': return 'SPLIT'
+    return 'WARN' if res['faults'] else 'PASS'
+
+
+def beetle_part(a, spec, res, d, disc, frames, save):
+    """Beetle with the PC's presses at the same game moments (its own A taps once the runs part), then the comparison"""
+    bcmd = [sys.executable, '-I', LOCK, 'beetle', disc, d, '--frames', str(frames + spec.get('beetle_extra', 4000))]
+    if save: bcmd += ['--bram', save] + (['--cart', 'backup'] if save.endswith('.bcr') else [])
+    if spec.get('ai_from'): bcmd += ['--free-after', '600']
+    t = time.time()
+    rb = subprocess.run(bcmd, capture_output=True, text=True, timeout=spec.get('beetle_timeout_s', 3600))
+    open(os.path.join(d, 'beetle_stdout.txt'), 'w').write(rb.stdout + rb.stderr)
+    res['beetle_seconds'] = round(time.time() - t, 1)
+    if os.path.exists(os.path.join(d, 'emu_full.logic')):
+        res['beetle_course'] = course(os.path.join(d, 'emu_full.logic'), spec.get('ai_from') and 1)
+    res['parity'] = classify(d)
+
+
+def line(res):
+    s = f"{res['name']:28s} {res['result']:5s} "
+    if res['result'] == 'SKIP': return s + res['why']
+    c = res.get('course') or {}
+    b = c.get('battle')
+    if b:
+        e = b.get('end')
+        s += (f"battle {b['scene'][0]}.{b['scene'][1]} {e['outcome']} at frame {e['frame']} (to {e['to']})" if e else
+              f"battle {b['scene'][0]}.{b['scene'][1]}: budget reached (frame {c['last_frame']}, standing "
+              f"{b.get('last', b['start'])[0]} v {b.get('last', b['start'])[2]})")
+    elif c:
+        s += 'scenes ' + ' '.join(x[1] for x in c['scenes'][-4:]) + f" (to frame {c['last_frame']})"
+    for f in res['faults']: s += f"; {f['kind'].upper()}: {f['what']}"
+    p = res.get('parity')
+    if p:
+        s += f"; Beetle: {p.get('class', p['verdict'])}"
+        if p.get('last'): s += f" (to PC frame {p['last']['pc_frame']} / Beetle {p['last']['emu_frame']})"
+        if p.get('pc_frame'):
+            s += f" from PC frame {p['pc_frame']} / Beetle {p['emu_frame']}: {p.get('where', '')}"
+            if p.get('rng_pc'): s += f" (random state before it: PC {p['rng_pc']}, Beetle {p['rng_emu']})"
+    s += f"; {res.get('pc_seconds', 0)} s" + (f" + Beetle {res['beetle_seconds']} s" if 'beetle_seconds' in res else '')
+    return s
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('out')
+    ap.add_argument('--exe', default=os.path.join(WORK, 'pc_tests', 'nightly', 'build', 'sf3pc64.exe'))
+    ap.add_argument('--runs', default=os.path.join(HERE, 'm2_runs.json'))
+    ap.add_argument('--only')
+    ap.add_argument('--set', default='quick', choices=['quick', 'all'])
+    ap.add_argument('--jobs', type=int, default=3)
+    ap.add_argument('--beetle', action='store_true')
+    ap.add_argument('--frames-scale', type=float, default=1.0)
+    ap.add_argument('--beetle-only', action='store_true', help="the runs' Beetle part only (their PC runs kept)")
+    ap.add_argument('--summarize', action='store_true', help="no runs: OUT_DIR's results classified and summed up again")
+    a = ap.parse_args()
+    os.makedirs(a.out, exist_ok=True)
+    exe = os.path.abspath(a.exe)
+    specs = json.load(open(a.runs))['runs']
+    if a.only: specs = [s for s in specs if s['name'] in a.only.split(',')]
+    elif a.set == 'quick': specs = [s for s in specs if s.get('quick')]
+    t = time.time()
+    if a.summarize:                                           # the runs already in OUT_DIR, classified again
+        results = []
+        for s in specs:
+            f = os.path.join(a.out, s['name'], 'result.json')
+            if not os.path.exists(f): continue
+            r = json.load(open(f))
+            if os.path.exists(os.path.join(a.out, s['name'], 'pc_full.logic')):
+                r['course'] = course(os.path.join(a.out, s['name'], 'pc_full.logic'), s.get('ai_from'))
+            if os.path.exists(os.path.join(a.out, s['name'], 'emu.logic')):
+                r['parity'] = classify(os.path.join(a.out, s['name']))
+            if r['result'] != 'SKIP': r['result'] = verdict(r)
+            results.append(r)
+    else:
+        with ThreadPoolExecutor(max_workers=a.jobs) as ex:
+            results = list(ex.map(lambda s: run_one(a, s, exe), specs))
+    ok = all(r['result'] in ('PASS', 'WARN', 'SKIP') for r in results)
+    head = f"SF3PC M2 runs, {time.strftime('%Y-%m-%d %H:%M')}: {'PASS' if ok else 'FAIL'} ({round(time.time() - t)} s, " \
+           f"{len(results)} runs, exe {exe})"
+    txt = '\n'.join([head, ''] + [line(r) for r in results]) + '\n'
+    open(os.path.join(a.out, 'summary.txt'), 'w', encoding='utf-8').write(txt)
+    json.dump(dict(ok=ok, runs=results), open(os.path.join(a.out, 'summary.json'), 'w'), indent=1)
+    print(txt)
+    return 0 if ok else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
