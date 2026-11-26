@@ -38,7 +38,8 @@ void pad_format(u16 bits, char *out, size_t n);           // PAD_* bits -> "STAR
 // ---- sound (runtime/audio/sound.cpp; M2 and the tests: runtime/audio/sound_standin_only.cpp) ----
 void audio_frame(u32 frame);                   // once per V-blank-in on the game thread, in every mode
 // the window's settings ([audio] in sf3pc.ini): the audio device on or off, its queue's latency, and the mixer's
-// volumes (0 master, 1 music, 2 effects, 3 voice; 0-100 %). With a window the frames come at its clock: the device's
-// play rate follows the queue instead of pacing the game (headless, --audio, it paces the game)
+// volumes (0 master, 1 music, 2 effects, 3 voice, 4 films; 0-100 %, the gain its square). With a window the frames
+// come at its clock: the device's play rate follows the queue instead of pacing the game (headless, --audio, it paces
+// the game)
 void sound_set_output(bool device, int latency_ms);
 void sound_set_volume(int which, int percent);

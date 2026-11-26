@@ -1,0 +1,34 @@
+until 06024600 1 == 2 3000
+wait 120
+press START 8 8
+until 06024600 1 == 0 3000
+wait 300
+press START 8 8
+until 06030C60 4 == 00010001 3000
+tapuntil A 150 06030C60 2 == 0077 6000
+tapuntil A 150 06023AD0 4 != 0 3000
+mark field_loaded
+wait 200
+dump field
+press B 4 30
+press START 8 8
+wait 60
+dump options
+press DOWN 4 4
+press DOWN 4 4
+press DOWN 4 4
+press DOWN 4 4
+press DOWN 4 4
+press DOWN 4 4
+press DOWN 4 4
+press DOWN 4 4
+press DOWN 4 4
+press DOWN 4 4
+press DOWN 4 4
+press DOWN 4 4
+wait 30
+dump options_down12
+press DOWN 4 4
+wait 60
+dump sound_test
+end

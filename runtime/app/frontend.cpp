@@ -279,8 +279,8 @@ void load_settings(const std::string &path)
     s.shots = ini.get("run.shots", "");
     // the sound (runtime/audio/sound.cpp): the device, its latency, the mixer's volumes
     sound_set_output(ini.geti("audio.enabled", 1) != 0, ini.geti("audio.latency_ms", 80));
-    const char *vol[4] = {"audio.vol_master", "audio.vol_music", "audio.vol_sfx", "audio.vol_voice"};
-    for (int k = 0; k < 4; k++) sound_set_volume(k, std::clamp(ini.geti(vol[k], 100), 0, 100));
+    const char *vol[5] = {"audio.vol_master", "audio.vol_music", "audio.vol_sfx", "audio.vol_voice", "audio.vol_films"};
+    for (int k = 0; k < 5; k++) sound_set_volume(k, std::clamp(ini.geti(vol[k], 100), 0, 100));
     // the command line over the file
     if (g_cl.scale) s.scale = std::clamp(g_cl.scale, 1, 8);
     if (g_cl.vsync >= 0) s.vsync = g_cl.vsync != 0;

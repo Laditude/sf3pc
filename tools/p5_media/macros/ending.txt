@@ -1,0 +1,38 @@
+# P5 media: S3's ending from the player's last battle save (Ch7 SFORCE33_11, scene 32.1, the final battle, imported
+# alone). Continue from the title; in the battle, debug mode on (TEST WRITE: the byte 0x06023A1E, as the translation
+# patcher's "Enable Debug Mode" makes 1ST write it) with Z held: the retail debug function that sets every monster's HP
+# to 0 after each action (X007 x007_debug_kills), the force AI-controlled; then the game's own story to the ending
+# (scene 3, X1ENDING: F33ED.CPK's clips through X049 with the credits), X1DREAM's after-ending (scene 1.9: the save
+# menu, the lines, the picture) and, with no button for 0x707 frames, the epilogue (scene 164, X1EPILOG: VOICEEG.DAT).
+until 06024600 1 == 2 3000
+wait 120
+press START 8 8
+until 06024600 1 == 0 3000
+wait 300
+press START 8 8
+until 06030C60 4 == 00010001 3000
+tapuntil A 150 06030C60 2 == 0020 6000
+mark battle_loaded
+wait 600
+poke 06023A1E 1 1
+mark debug_on
+ai on
+hold Z
+tapuntil A 20 06030C60 2 != 0020 30000
+release all
+mark battle_left
+tapuntil A 20 06030C60 2 == 0003 60000
+mark ending_scene
+until 06024600 1 != 0 3000
+mark ending_film_start
+until 06030C60 4 == 00010009 60000
+mark after_ending
+tapuntil A 20 06023B04 4 == 000009C9 20000
+wait 30
+press A 4 4
+mark last_line
+until 06030C60 2 == 00A4 6000
+mark epilogue
+wait 6000
+mark epilogue_6000
+end

@@ -1,0 +1,17 @@
+until 06024600 1 == 2 3000
+wait 120
+press START 8 8
+until 06024600 1 == 0 3000
+wait 300
+press START 8 8
+until 06030C60 4 == 00010001 3000
+tapuntil A 150 06030C60 2 == 0077 6000
+mark loaded
+press A 4 146
+press A 4 146
+press A 4 146
+press A 4 146
+press A 4 146
+press A 4 146
+wait 900
+end

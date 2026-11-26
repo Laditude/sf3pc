@@ -1,0 +1,933 @@
+# boot, skip the opening, the title, Continue (the newest record), the field
+until 06024600 1 == 2 3000
+wait 120
+press START 8 8
+until 06024600 1 == 0 3000
+wait 300
+press START 8 8
+until 06030C60 4 == 00010001 3000
+tapuntil A 150 06030C60 2 == 0077 6000
+tapuntil A 150 06023AD0 4 != 0 3000
+mark field
+wait 200
+press B 4 30
+# the options (Start), Down to below the last item: the sound test
+press START 8 8
+wait 60
+press DOWN 4 4
+press DOWN 4 4
+press DOWN 4 4
+press DOWN 4 4
+press DOWN 4 4
+press DOWN 4 4
+press DOWN 4 4
+press DOWN 4 4
+press DOWN 4 4
+press DOWN 4 4
+press DOWN 4 4
+wait 30
+mark sound_test
+dump sound_test
+press X 4 4
+wait 240
+
+press DOWN 4 4
+press DOWN 4 4
+press C 4 4
+mark fx_0
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_1
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_2
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_3
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_4
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_5
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_6
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_7
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_8
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_9
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_10
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_11
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_12
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_13
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_14
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_15
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_16
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_17
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_18
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_19
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_20
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_21
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_22
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_23
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_24
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_25
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_26
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_27
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_28
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_29
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_30
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_31
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_32
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_33
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_34
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_35
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_36
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_37
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_38
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_39
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_40
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_41
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_42
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_43
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_44
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_45
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_46
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_47
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_48
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_49
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_50
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_51
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_52
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_53
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_54
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_55
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_56
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_57
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_58
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_59
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_60
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_61
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_62
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_63
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_64
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_65
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_66
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_67
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_68
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_69
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_70
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_71
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_72
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_73
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_74
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_75
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_76
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_77
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_78
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_79
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_80
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_81
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_82
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_83
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_84
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_85
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_86
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_87
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_88
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_89
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_90
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_91
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_92
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_93
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_94
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_95
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_96
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_97
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_98
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_99
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_100
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_101
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_102
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_103
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_104
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_105
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_106
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_107
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_108
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_109
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_110
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_111
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_112
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_113
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_114
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_115
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_116
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_117
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_118
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_119
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_120
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_121
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_122
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_123
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_124
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_125
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_126
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_127
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_128
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_129
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_130
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_131
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_132
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_133
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_134
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_135
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_136
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_137
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_138
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_139
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_140
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_141
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_142
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_143
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_144
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_145
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_146
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_147
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_148
+wait 142
+press A 4 16
+press RIGHT 4 4
+press C 4 4
+mark fx_149
+wait 142
+press A 4 16
+press DOWN 4 4
+wait 30
+mark voice_row
+press A 4 4
+mark voice_0
+until 06024600 1 != 0 300
+until 06024600 1 == 0 1800
+mark voice_0_end
+wait 40
+press RIGHT 4 4
+press RIGHT 4 4
+press RIGHT 4 4
+press RIGHT 4 4
+press RIGHT 4 4
+press RIGHT 4 4
+press A 4 4
+mark voice_6
+until 06024600 1 != 0 300
+until 06024600 1 == 0 1800
+mark voice_6_end
+wait 40
+press R 4 4
+press R 4 4
+press R 4 4
+press R 4 4
+press RIGHT 4 4
+press RIGHT 4 4
+press RIGHT 4 4
+press RIGHT 4 4
+press RIGHT 4 4
+press RIGHT 4 4
+press RIGHT 4 4
+press RIGHT 4 4
+press RIGHT 4 4
+press A 4 4
+mark voice_55
+until 06024600 1 != 0 300
+until 06024600 1 == 0 1800
+mark voice_55_end
+wait 40
+press R 4 4
+press R 4 4
+press RIGHT 4 4
+press A 4 4
+mark voice_76
+until 06024600 1 != 0 300
+until 06024600 1 == 0 1800
+mark voice_76_end
+wait 40
+press R 4 4
+press R 4 4
+press RIGHT 4 4
+press RIGHT 4 4
+press RIGHT 4 4
+press RIGHT 4 4
+press A 4 4
+mark voice_100
+until 06024600 1 != 0 300
+until 06024600 1 == 0 1800
+mark voice_100_end
+wait 40
+press R 4 4
+press R 4 4
+press R 4 4
+press R 4 4
+press R 4 4
+press R 4 4
+press R 4 4
+press R 4 4
+press R 4 4
+press R 4 4
+press A 4 4
+mark voice_200
+until 06024600 1 != 0 300
+until 06024600 1 == 0 1800
+mark voice_200_end
+wait 40
+press R 4 4
+press R 4 4
+press R 4 4
+press R 4 4
+press R 4 4
+press R 4 4
+press R 4 4
+press R 4 4
+press R 4 4
+press R 4 4
+press A 4 4
+mark voice_300
+until 06024600 1 != 0 300
+until 06024600 1 == 0 1800
+mark voice_300_end
+wait 40
+press R 4 4
+press R 4 4
+press R 4 4
+press R 4 4
+press R 4 4
+press R 4 4
+press R 4 4
+press R 4 4
+press R 4 4
+press R 4 4
+press A 4 4
+mark voice_400
+until 06024600 1 != 0 300
+until 06024600 1 == 0 1800
+mark voice_400_end
+wait 40
+press R 4 4
+press R 4 4
+press R 4 4
+press R 4 4
+press R 4 4
+press R 4 4
+press R 4 4
+press R 4 4
+press R 4 4
+press R 4 4
+press RIGHT 4 4
+press RIGHT 4 4
+press RIGHT 4 4
+press RIGHT 4 4
+press RIGHT 4 4
+press A 4 4
+mark voice_505
+until 06024600 1 != 0 300
+until 06024600 1 == 0 1800
+mark voice_505_end
+wait 40
+press RIGHT 4 4
+press A 4 4
+mark voice_506
+until 06024600 1 != 0 300
+until 06024600 1 == 0 1800
+mark voice_506_end
+wait 40
+press R 4 4
+press R 4 4
+press R 4 4
+press R 4 4
+press A 4 4
+mark voice_546
+until 06024600 1 != 0 300
+until 06024600 1 == 0 1800
+mark voice_546_end
+wait 40
+wait 60
+end

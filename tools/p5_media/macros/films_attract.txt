@@ -1,0 +1,40 @@
+# P5 media: S3's title films from power-on (no save). X002's opening routine (export 71) plays F33OP.CPK at power-on,
+# then from the attract loop on SEGALOGO.CPK (not skippable) and F33OP.CPK (skippable with Start): X009's mvp_play sets
+# 0x06024600 to 2 while a film plays. Start is pressed during the second logo (the Saturn ignores it) and during the
+# second opening (the Saturn ends the film and goes on to the title).
+until 06024600 1 == 2 3000
+mark op1_start
+wait 300
+dump op1_a
+wait 1
+dump op1_a1
+wait 1500
+dump op1_b
+wait 1
+dump op1_b1
+until 06024600 1 == 0 20000
+mark op1_end
+until 06024600 1 == 2 20000
+mark logo2_start
+wait 90
+dump logo2_a
+wait 1
+dump logo2_a1
+press START 8 8
+mark logo2_start_pressed
+until 06024600 1 == 0 3000
+mark logo2_end
+until 06024600 1 == 2 3000
+mark op2_start
+wait 3000
+dump op2_c
+wait 1
+dump op2_c1
+mark op2_skip
+press START 8 8
+until 06024600 1 == 0 600
+mark op2_end
+wait 900
+mark after
+dump after_a
+end

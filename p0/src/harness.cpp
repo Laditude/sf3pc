@@ -101,6 +101,7 @@ void harness_poke(const char *list)
 // the same rule after each frame) writes it in the same game state.
 static u32 g_ai_from;
 void harness_ai(const char *spec) { g_ai_from = (u32)strtoul(spec, 0, 10); if (!g_ai_from) g_ai_from = 1; }
+void harness_ai_set(bool on) { g_ai_from = on ? 1 : 0; }   // --macro's "ai on|off" (macro.cpp)
 
 static void ai_flags(u32 frame)
 {
@@ -322,6 +323,8 @@ void harness_frame(u32 frame)
     for (const Poke &k : g_pokes)
         if (k.frame == frame) wr32(k.addr, k.value);
     ai_flags(frame);
+    void macro_frame(u32 frame);                    // --macro (macro.cpp, test only)
+    macro_frame(frame);
     hang_check(frame);
     if (g_seed_armed) {
         u32 k = g_seed_next++;
@@ -350,6 +353,8 @@ void harness_frame(u32 frame)
             g_have_last = true;
         }
     }
+    void harness_hash_frame(u32 frame);
+    harness_hash_frame(frame);
     if (g_dump_frames.count(frame)) {
         char p[700];
         snprintf(p, sizeof p, "%s_f%05u", g_dump_prefix.c_str(), frame);
@@ -360,7 +365,46 @@ void harness_frame(u32 frame)
     if (g_ctl_out && frame >= g_ctl_next) control_stop(frame);
 }
 
+// --hash-log FILE --hash ADDR:LEN[,...] (test only; tools/p5_media): the CRC-32 (zlib's) of each range at the end of
+// every frame where one changed, a text line "FRAME GAMEFRAME crc crc ..." (a film's decoded picture in work RAM: which
+// picture is up at each frame, compared with Beetle's by tools/p5_media/media.py, which hashes the same ranges)
+static FILE *g_hash;
+static std::vector<std::pair<u32, u32>> g_hash_ranges;
+static std::vector<u32> g_hash_last;
+static u32 crc32_of(const u8 *p, u32 n)
+{
+    static u32 t[256];
+    if (!t[1]) for (u32 i = 0; i < 256; i++) { u32 c = i; for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1; t[i] = c; }
+    u32 c = 0xFFFFFFFFu;
+    for (u32 i = 0; i < n; i++) c = t[(c ^ p[i]) & 0xFF] ^ (c >> 8);
+    return c ^ 0xFFFFFFFFu;
+}
+void harness_hash(const char *path, const char *ranges)
+{
+    for (const char *p = ranges; *p;) {
+        char *e;
+        u32 a = strtoul(p, &e, 16), n = 0;
+        if (*e == ':') n = strtoul(e + 1, &e, 16);
+        if (n) g_hash_ranges.push_back({a, n});
+        p = *e ? e + 1 : e;
+    }
+    g_hash = fopen(path, "w");
+    if (!g_hash) fatal("cannot write %s", path);
+}
+void harness_hash_frame(u32 frame)
+{
+    if (!g_hash) return;
+    std::vector<u32> cur;
+    for (auto &r : g_hash_ranges) cur.push_back(crc32_of(sat_ptr(r.first), r.second));
+    if (cur == g_hash_last) return;
+    fprintf(g_hash, "%u %u", frame, rd32(0x06029A18));
+    for (u32 c : cur) fprintf(g_hash, " %08x", c);
+    fputc('\n', g_hash);
+    g_hash_last.swap(cur);
+}
+
 void harness_close(void)
 {
     if (g_logic) { fclose(g_logic); g_logic = 0; }
+    if (g_hash) { fclose(g_hash); g_hash = 0; }
 }

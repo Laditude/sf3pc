@@ -136,6 +136,7 @@ static void finish(const char *why)
     if (g_fe_finish) g_fe_finish(why);                        // a window: it ends the process from its own thread
     exit(0);
 }
+void sched_finish(const char *why) { finish(why); }           // --macro's "end" (macro.cpp)
 
 void io_scu_dma_event(int factor);                            // io.cpp: DMA started by a display event
 void io_frame_end(void);                                      // io.cpp: VDP1's end of drawing at the frame change

@@ -13,13 +13,17 @@
 // bra self" program 1ST's sound reset leaves there idles; anything else gets the silent stand-in for the host
 // interface (sound_standin.cpp), so the game doesn't wait for a driver that isn't there.
 //
-// The PC mixer (the options menu's Master, Music, Effects and Voice volumes, 0-100 %): music, effects and voices are
-// told apart by who owns each of the chip's 32 slots, which the driver keeps in its slot records (work area 0x8000 +
-// 0x40 a slot): +0x34 bit 7 marks a slot of a PCM stream (command 0x85: voices, and the films' sound), else the word
-// +6 names the song player that keyed it (0x200 a player): the game plays music and jingles on players 0 and 1 and
-// effects on 2-7 (1ST's sound pump, SF3Sync docs/MUSIC_AUDIT.md). Each slot's gain is applied where its output
-// enters the direct send and the effect DSP (Scsp::set_slot_gain), so the DSP's echo follows its sources; at 100 %
-// the chip's arithmetic is untouched. Master is a gain on the final mix.
+// The PC mixer (the options menu's Master, Music, Effects, Voice and Films volumes, 0-100 %, perceptual: the gain is
+// (percent / 100) squared, so 50 % is about -12 dB; the owner's choice, DECISIONS.md round 2): music, effects, voices
+// and the films' sound are told apart by who owns each of the chip's 32 slots, which the driver keeps in its slot
+// records (work area 0x8000 + 0x40 a slot): +0x34 bit 7 marks a slot of a PCM stream (command 0x85), else the word +6
+// names the song player that keyed it (0x200 a player): the game plays music and jingles on players 0 and 1 and
+// effects on 2-7 (1ST's sound pump, SF3Sync docs/MUSIC_AUDIT.md). A PCM stream's slot is a film's when its sample
+// start (the chip's SA) is one of the movie library's rings (X009's and X049's mvp_open give it 0x25A70000 with 0x8000
+// bytes a channel: measured, the left channel's slot starts at 0x70000, the right's at 0x78000), else a voice's
+// (X039's ring is 0x7C000-0x7DFFF; films and voices never play together). Each slot's
+// gain is applied where its output enters the direct send and the effect DSP (Scsp::set_slot_gain), so the DSP's echo
+// follows its sources; at 100 % the chip's arithmetic is untouched. Master is a gain on the final mix.
 #include "sat.h"
 #include "scsp.h"
 #include "drv_native.h"
@@ -40,8 +44,9 @@ void standin_report(void);
 namespace {
 const u32 RAM = 0x25A00000;
 const u64 MASTER_HZ = 26846588;                           // the master's clock as the scheduler counts it
-enum { MASTER, MUSIC, EFFECTS, VOICE };
-const char *const VOL_NAMES[4] = {"master", "music", "sfx", "voice"};
+enum { MASTER, MUSIC, EFFECTS, VOICE, FILMS, VOLS };
+const char *const VOL_NAMES[VOLS] = {"master", "music", "sfx", "voice", "films"};
+const u32 FILM_RING = 0x70000, FILM_RING_END = 0x7C000;  // the movie library's PCM rings in sound RAM (X009, X049)
 
 scsp::Scsp *g_scsp;
 
@@ -114,7 +119,7 @@ u32 g_latency_ms = 80, g_device_frames = 512;
 const char *g_wav_path;
 double g_wav_seconds;
 const char *g_record_dir;
-int g_vol[4] = {100, 100, 100, 100};
+int g_vol[VOLS] = {100, 100, 100, 100, 100};
 bool g_gains_on;
 
 // what happened
@@ -176,19 +181,23 @@ void record_commands()
 
 void record_after_pass() { memcpy(g_blocks, sat_ptr(RAM + 0x700), sizeof g_blocks); }
 
-u16 gain_q12(int v) { return (u16)(v <= 0 ? 0 : v >= 100 ? 4096 : v * 4096 / 100); }
+// a slider's gain, Q12: (percent / 100) squared (perceptual: 50 % about -12 dB, 100 % the game's own level)
+u16 gain_q12(int v) { return (u16)(v <= 0 ? 0 : v >= 100 ? 4096 : v * v * 4096 / 10000); }
 
 // each slot's gain by its owner (the file's head says how they are told apart)
 void groups_apply()
 {
-    bool want = g_vol[MUSIC] != 100 || g_vol[EFFECTS] != 100 || g_vol[VOICE] != 100;
+    bool want = g_vol[MUSIC] != 100 || g_vol[EFFECTS] != 100 || g_vol[VOICE] != 100 || g_vol[FILMS] != 100;
     if (!want && !g_gains_on) return;
     g_gains_on = want;
     for (int s = 0; s < 32; s++) {
         int grp = MUSIC;
         if (g_cpu == Cpu::driver) {
             u32 rec = RAM + 0x8000 + 0x40 * s;
-            grp = (rd8(rec + 0x34) & 0x80) ? VOICE : (rd16(rec + 6) >> 9) <= 1 ? MUSIC : EFFECTS;
+            if (rd8(rec + 0x34) & 0x80) {
+                u32 sa = (u32)(g_scsp->read16(s * 0x20) & 0xF) << 16 | g_scsp->read16(s * 0x20 + 2);
+                grp = sa >= FILM_RING && sa < FILM_RING_END ? FILMS : VOICE;
+            } else grp = (rd16(rec + 6) >> 9) <= 1 ? MUSIC : EFFECTS;
         }
         g_scsp->set_slot_gain(s, want ? gain_q12(g_vol[grp]) : 4096);
     }
@@ -235,7 +244,7 @@ bool sound_option(int argc, char **argv, int *i)
         g_clog_from = f;
         g_clog_to = t;
     }
-    else if (!strcmp(o, "--vol") && more) {                 // master=N,music=N,sfx=N,voice=N (percent)
+    else if (!strcmp(o, "--vol") && more) {                 // master=N,music=N,sfx=N,voice=N,films=N (percent)
         std::string s = argv[++*i];
         size_t p = 0;
         while (p < s.size()) {
@@ -243,9 +252,9 @@ bool sound_option(int argc, char **argv, int *i)
             std::string kv = s.substr(p, e == std::string::npos ? std::string::npos : e - p);
             size_t q = kv.find('=');
             bool ok = false;
-            for (int k = 0; k < 4 && q != std::string::npos; k++)
+            for (int k = 0; k < VOLS && q != std::string::npos; k++)
                 if (kv.substr(0, q) == VOL_NAMES[k]) { g_vol[k] = atoi(kv.c_str() + q + 1); ok = true; }
-            if (!ok) fatal("--vol: '%s' (want master=, music=, sfx=, voice=)", kv.c_str());
+            if (!ok) fatal("--vol: '%s' (want master=, music=, sfx=, voice=, films=)", kv.c_str());
             if (e == std::string::npos) break;
             p = e + 1;
         }
@@ -253,8 +262,8 @@ bool sound_option(int argc, char **argv, int *i)
     return true;
 }
 
-// the volumes as config values (the options menu's vol_master, vol_music, vol_sfx, vol_voice: 0-100)
-void sound_set_volume(int which, int percent) { if (which >= 0 && which < 4) g_vol[which] = percent; }
+// the volumes as config values (the options menu's vol_master, vol_music, vol_sfx, vol_voice, vol_films: 0-100)
+void sound_set_volume(int which, int percent) { if (which >= 0 && which < VOLS) g_vol[which] = percent; }
 static void device_open(void)
 {
     char why[256];
@@ -354,7 +363,7 @@ void audio_frame(u32 frame)
     u32 frames = (u32)(g_buf.size() / 2);
     s16 *p = g_buf.data();
     if (g_vol[MASTER] != 100) {
-        s32 m = g_vol[MASTER] <= 0 ? 0 : g_vol[MASTER] * 4096 / 100;
+        s32 m = gain_q12(g_vol[MASTER]);
         for (size_t i = 0; i < g_buf.size(); i++) p[i] = (s16)((p[i] * m) >> 12);
     }
     for (size_t i = 0; i < g_buf.size(); i++) {

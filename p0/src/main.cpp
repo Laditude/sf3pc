@@ -180,6 +180,11 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--low-log")) { void io_low_log(void); io_low_log(); }
         else if (!strcmp(argv[i], "--control") && i + 1 < argc) { void harness_control(const char *); harness_control(argv[++i]); }
         else if (!strcmp(argv[i], "--control-watch") && i + 1 < argc) { void harness_control_watch(const char *); harness_control_watch(argv[++i]); }
+        else if (!strcmp(argv[i], "--macro") && i + 1 < argc) { void macro_load(const char *); macro_load(argv[++i]); test_out = true; }
+        else if (!strcmp(argv[i], "--macro-log") && i + 1 < argc) { void macro_log(const char *); macro_log(argv[++i]); }
+        else if (!strcmp(argv[i], "--hash-log") && i + 2 < argc && !strcmp(argv[i + 2], "--hash") && i + 3 < argc) {
+            void harness_hash(const char *, const char *); harness_hash(argv[i + 1], argv[i + 3]); i += 3; test_out = true;
+        }
         else if (!strcmp(argv[i], "--input") && i + 1 < argc) {
             char why[512];
             if (!pad_script(argv[++i], why, sizeof why)) { fprintf(stderr, "sf3pc: %s\n", why); return 1; }
@@ -236,6 +241,8 @@ int main(int argc, char **argv)
     void harness_dump_at(const char *list, const char *prefix);
     void harness_logic(const char *path, const char *ranges);
     if (dump_at) harness_dump_at(dump_at, dump);
+    void macro_prefix(const char *);
+    macro_prefix(dump);
     if (logic_log) harness_logic(logic_log, logic);
     sched_frames(frames, vdp2);
     test_out |= stop || dump_at || logic_log;

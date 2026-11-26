@@ -52,6 +52,8 @@ void pad_latch(u32 frame)
         g_tap_hold[p] = t;
         for (const Step &s : g_script)
             if (s.port == p && frame >= s.first && frame <= s.last) b |= s.bits;
+        u16 macro_pad(int port);                    // --macro (macro.cpp, test only)
+        b |= macro_pad(p);
         g_latched[p] = clean(b);
     }
 }
