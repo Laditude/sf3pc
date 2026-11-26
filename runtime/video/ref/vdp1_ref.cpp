@@ -1,4 +1,6 @@
-// CPU reference VDP1 (see vdp1_ref.h).
+// CPU reference VDP1 (see vdp1_ref.h). Every drawing rule below was measured against Beetle's framebuffers over 65
+// snapshots (runtime/video/ref/README.md, "VDP1 rules as measured"; Work/sf3pc/vdp_ref_report.md and
+// vdp_ref2_report.md for the method). The GPU path implements the same rules.
 //
 // Command table (32 bytes, big-endian words): +0 control (end bit 15, jump mode 14-12, zoom point 11-8, read direction
 // 5-4, command 3-0), +2 link (address / 8), +4 draw mode, +6 colour, +8 texture address / 8, +A size (width / 8 in
@@ -14,8 +16,40 @@ namespace vdpref {
 
 static inline int iabs(int v) { return v < 0 ? -v : v; }
 static inline int sgn(int v) { return v < 0 ? -1 : 1; }
-static int g_gmode = 0, g_tmode = 0, g_vmode = 0;     // the calibration choices of the frame being drawn
-static u32 gwide(u32 g);
+static inline int idiv_floor(long long a, long long b)
+{
+    long long q = a / b;
+    if ((a % b) && ((a < 0) != (b < 0))) q--;
+    return (int)q;
+}
+
+// ---- the stepping rule (measured) ---------------------------------------------------------------------------------
+// Every stepped quantity -- a texel column along a line, a texel row from line to line, a Gouraud channel along an
+// edge or a line -- takes, at point i of n + 1 points (i = 0..n), one of `size` values 0..size-1 by this rule:
+//   shrinking (size > n + 1): floor((i + 1/2) * size / (n + 1)), the value under the point's centre;
+//   otherwise:                nearest of i * (size - 1) / n, halves down (the ends map to the ends);
+//   one point (n = 0):        size / 2 (the shrinking rule's centre sample).
+int vdp1_step(int i, int n, int size)
+{
+    if (n <= 0) return size / 2;
+    if (size > n + 1) return idiv_floor((2LL * i + 1) * size, 2LL * (n + 1));
+    return idiv_floor(2LL * i * (size - 1) + n - 1, 2LL * n);
+}
+
+// a value going from a to b over points 0..n: the rule always runs upward from the smaller end value, so a falling
+// value is stepped from point n back (this decides where the halves go)
+int vdp1_ramp(int a, int b, int i, int n)
+{
+    return a <= b ? a + vdp1_step(i, n, b - a + 1) : b + vdp1_step(n - i, n, a - b + 1);
+}
+
+// the three 5-bit Gouraud channels of two table values, each by vdp1_ramp
+static u32 gramp(u32 a, u32 b, int i, int n)
+{
+    u32 out = 0;
+    for (int sh = 0; sh < 15; sh += 5) out |= (u32)vdp1_ramp((a >> sh) & 31, (b >> sh) & 31, i, n) << sh;
+    return out;
+}
 
 s32 Vdp1Ref::coord(const u8 *c, int off) const
 {
@@ -37,7 +71,7 @@ void Vdp1Ref::erase(const VdpSnapshot &s)
 void Vdp1Ref::draw_frame(const VdpSnapshot &s, u16 *out)
 {
     vram = s.vdp1_vram.data();
-    g_gmode = opt.gouraud_mode; g_tmode = opt.tex_mode; g_vmode = opt.texv_mode < 0 ? opt.tex_mode : opt.texv_mode;
+    debug_dots.clear();
     eos = (s.v1.fbcr >> 4) & 1;
     fb = out;
     stats = Vdp1Stats();
@@ -54,7 +88,19 @@ void Vdp1Ref::draw_frame(const VdpSnapshot &s, u16 *out)
         u16 ct = be16(c);
         if (ct & 0x8000) break;
         int jp = (ct >> 12) & 7;
-        if (!(jp & 4)) { cmd_addr.push_back(a); command(c); }
+        if (!(jp & 4)) {
+            if ((int)cmd_addr.size() >= max_cmds) break;    // replay oracle: the emulator's VDP1 stopped here
+            cmd_addr.push_back(a);
+            // replay oracle only: this command's words and data read from another copy of VRAM (the game rewrote it
+            // while the emulator's VDP1 drew; see replay.cpp --pick-vram-cmd)
+            auto ov = cmd_vram.find(a);
+            if (ov != cmd_vram.end()) {     // the words too, or (cmd_vram_data) only the data the words point at
+                vram = ov->second;
+                command(cmd_vram_data.count(a) ? c : vram + a);
+                vram = s.vdp1_vram.data();
+            }
+            else command(c);
+        }
         u32 link = (u32)be16(c + 2) * 8 & 0x7FFFF;
         switch (jp & 3) {
         case 0: a = (a + 32) & 0x7FFFF; break;
@@ -123,10 +169,9 @@ void Vdp1Ref::command(const u8 *c)
         stats.drawn++;
         s32 x[4], y[4];
         for (int i = 0; i < 4; i++) { x[i] = coord(c, 0x0C + 4 * i) + loc_x; y[i] = coord(c, 0x0E + 4 * i) + loc_y; }
-        auto g = [&](int i) { return g_gmode >= 4 ? gwide(gouraud[i]) : (u32)gouraud[i]; };
-        if (cmd == 6) line(x[0], y[0], x[1], y[1], 0, false, g(0), g(1), false);
+        if (cmd == 6) line(x[0], y[0], x[1], y[1], 0, false, gouraud[0], gouraud[1]);
         else
-            for (int i = 0; i < 4; i++) line(x[i], y[i], x[(i + 1) & 3], y[(i + 1) & 3], 0, false, g(i), g((i + 1) & 3), false);
+            for (int i = 0; i < 4; i++) line(x[i], y[i], x[(i + 1) & 3], y[(i + 1) & 3], 0, false, gouraud[i], gouraud[(i + 1) & 3]);
         return;
     }
     case 8: case 11:            // user clipping
@@ -145,10 +190,9 @@ void Vdp1Ref::command(const u8 *c)
     }
 }
 
+// the texel at (u, v) of the texture as stored (flips are the callers'): false when transparent; *end on an end code
 bool Vdp1Ref::texel(int u, int v, u16 &out, bool &end) const
 {
-    if (ctrl & 0x10) u = tex_w - 1 - u;
-    if (ctrl & 0x20) v = tex_h - 1 - v;
     u32 base = (u32)srca * 8;
     int mode = (pmod >> 3) & 7;
     bool spd = pmod & 0x40, ecd = (pmod & 0x80) || (opt.hss_ec == 2 && (pmod & 0x1000));
@@ -207,11 +251,13 @@ void Vdp1Ref::plot(s32 x, s32 y, u16 c, u32 g)
     case 1:                              // shadow: the pixel below at half brightness (RGB only)
         if (d & 0x8000) d = (u16)(((d & 0x7BDE) >> 1) | 0x8000);
         break;
-    case 2: case 6:                      // half luminance
+    case 2: case 6:                      // half luminance: each channel halved
         d = (c & 0x8000) ? (u16)(((c & 0x7BDE) >> 1) | 0x8000) : c;
         break;
-    case 3: case 7:                      // half transparency over an RGB pixel
-        if ((d & 0x8000) && (c & 0x8000)) d = (u16)((((d & 0x7BDE) + (c & 0x7BDE)) >> 1) | 0x8000);
+    case 3: case 7:                      // half transparency over an RGB pixel: each channel (below + new) / 2, truncated
+        if ((d & 0x8000) && (c & 0x8000))
+            d = (u16)(0x8000 | (((d & 0x7C00) + (c & 0x7C00)) >> 1 & 0x7C00) | (((d & 0x3E0) + (c & 0x3E0)) >> 1 & 0x3E0) |
+                      (((d & 31) + (c & 31)) >> 1));
         else d = c;
         break;
     }
@@ -222,162 +268,130 @@ void Vdp1Ref::normal_sprite(s32 x, s32 y)
 {
     for (int v = 0; v < tex_h; v++) {
         int ecs = 0;     // end codes met on this row: the second one ends it (measured)
+        int tv = (ctrl & 0x20) ? tex_h - 1 - v : v;
         for (int u = 0; u < tex_w; u++) {
             u16 col; bool end;
-            if (!texel(u, v, col, end)) { if (end && ++ecs >= 2) break; continue; }
+            if (!texel((ctrl & 0x10) ? tex_w - 1 - u : u, tv, col, end)) { if (end && ++ecs >= 2) break; continue; }
             plot(x + u, y + v, col, 0);
         }
     }
 }
 
-
-
-static int idiv_floor(long long a, long long b) { long long q = a / b; if ((a % b) && ((a < 0) != (b < 0))) q--; return (int)q; }
-
-// Gouraud values travel as three 10-bit channels with 5 fraction bits (modes 4 and 5: the edges' values keep their
-// fractions into the lines) or as 5:5:5 (the other modes)
-static u32 gwide(u32 g) { u32 o = 0; for (int k = 0; k < 3; k++) o |= ((g >> (5 * k)) & 31) << (10 * k + 5); return o; }
-static u32 gnarrow(u32 g, bool round)
-{
-    u32 o = 0;
-    for (int k = 0; k < 3; k++) {
-        int v = (int)((g >> (10 * k)) & 1023);
-        v = round ? (v + 16) >> 5 : v >> 5;
-        o |= (u32)std::min(v, 31) << (5 * k);
-    }
-    return o;
-}
-static u32 glerp_wide(u32 a, u32 b, int i, int n)
-{
-    if (n <= 0) return a;
-    u32 out = 0;
-    for (int k = 0; k < 3; k++) {
-        int ca = (a >> (10 * k)) & 1023, cb = (b >> (10 * k)) & 1023, d = cb - ca;
-        out |= (u32)(ca + idiv_floor(2LL * d * i + n, 2LL * n)) << (10 * k);
-    }
-    return out;
-}
-
-// one channel-wise interpolation of two 5:5:5 Gouraud values
-static u32 glerp(u32 a, u32 b, int i, int n)
-{
-    if (g_gmode >= 4) return glerp_wide(a, b, i, n);
-    if (n <= 0) return a;
-    u32 out = 0;
-    for (int sh = 0; sh < 15; sh += 5) {
-        int ca = (a >> sh) & 31, cb = (b >> sh) & 31, d = cb - ca, v;
-        switch (g_gmode) {
-        default: v = ca + d * i / n; break;                                   // toward zero
-        case 1: v = ca + idiv_floor(2LL * d * i + n, 2LL * n); break;         // nearest
-        case 2: v = ca + idiv_floor((long long)d * i, n); break;              // floor
-        case 3: v = ca + idiv_floor((long long)(d) * i + n - 1, n); break;   // ceiling
-        }
-        out |= (u32)v << sh;
-    }
-    return out;
-}
-
-// texture coordinate of step i of n (n + 1 dots) over size texels
-static int tstep(int i, int n, int size, int mode = -1)
-{
-    if (n <= 0) return 0;
-    switch (mode < 0 ? g_tmode : mode) {
-    default: return (int)((long long)i * size / (n + 1));
-    case 1: return idiv_floor(2LL * i * (size - 1) + n, 2LL * n);
-    case 2: return idiv_floor((long long)i * (size - 1), n);
-    case 3: return std::min(size - 1, idiv_floor((long long)i * size, n));
-    case 4: return std::min(size - 1, idiv_floor(2LL * i * size + n, 2LL * (n + 1)));   // nearest of i * size / (n + 1), halves down
-    case 5: return std::min(size - 1, idiv_floor(2LL * i * size + n + 1, 2LL * (n + 1)));   // nearest, halves up
-    case 6: return size > n + 1 ? std::min(size - 1, idiv_floor(2LL * i * size + n + 1, 2LL * (n + 1)))
-                                : idiv_floor(2LL * i * (size - 1) + n, 2LL * n);
-    case 7: return idiv_floor(2LL * i * (size - 1) + n - 1, 2LL * n);                  // nearest of i * (size - 1) / n, halves down
-    }
-}
-
-void Vdp1Ref::line(s32 x0, s32 y0, s32 x1, s32 y1, int v, bool aa, u32 g0, u32 g1, bool tl)
+// One line from (x0, y0) to (x1, y1), dot by dot from the first point.
+//   Dots: a Bresenham walk over n = max(|dx|, |dy|) steps. Where the minor axis' offset is exactly half way, a polygon
+//   line (quad == true) steps it late (the halves go toward the line's start); a line or polyline command's halves go
+//   toward its end with the smaller major-axis coordinate.
+//   Gap-filling dot (polygon lines): on every step that moves both axes, one more dot at (x + sx, y) when the x and y
+//   steps have the same sign, else at (x, y + sy), with the texel and Gouraud value of the dot after the step.
+//   Texel column of dot i (textured lines): vdp1_step(i, n, w); on a horizontally flipped command dot i reads stored
+//   column vdp1_step(n - i, n, w) (the stepping runs from the line's far end). High-speed shrink on a shrinking line
+//   (n + 1 < w): the even texels (odd with FBCR EOS) as a half-width texture: 2 * vdp1_step(., n, w / 2) + EOS.
+//   End codes: the second distinct end-code texel read ends the line.
+//   Gouraud: each channel vdp1_ramp(g0, g1, i, n).
+void Vdp1Ref::line(s32 x0, s32 y0, s32 x1, s32 y1, int v, bool quad_line, u32 g0, u32 g1)
 {
     int dx = x1 - x0, dy = y1 - y0, adx = iabs(dx), ady = iabs(dy), sx = sgn(dx), sy = sgn(dy);
     int n = std::max(adx, ady);
     // skip lines wholly outside the system clip
     if ((x0 < 0 && x1 < 0) || (y0 < 0 && y1 < 0) || (x0 > sys_x1 && x1 > sys_x1) || (y0 > sys_y1 && y1 > sys_y1)) return;
+    bool tl = quad_line && textured;
     s32 x = x0, y = y0;
     bool xmaj = adx >= ady;
     int err = xmaj ? -adx : -ady;
-    // the gap-filling dot of a diagonal step: along the minor axis first or the major one, per direction class
-    // (major axis, x sign, y sign; aa_mask bit set: minor axis first)
-    bool aa_minor = (opt.aa_mask >> ((xmaj ? 4 : 0) | (sx > 0 ? 2 : 0) | (sy > 0 ? 1 : 0))) & 1;
-    int ecs = 0, last_u = -1;      // end codes met on this line; the second one ends it (measured on normal sprites)
-    for (int i = 0; i <= n; i++) {
-        u16 col = colr;
-        u32 g = glerp(g0, g1, i, n);
-        if (g_gmode >= 4) g = gnarrow(g, g_gmode == 4);
-        bool draw = true;
+    // halves late: step on err > 0 instead of err >= 0
+    bool major_up = xmaj ? sx > 0 : sy > 0;
+    if (quad_line || major_up) err -= 1;
+    bool hss = tl && (pmod & 0x1000) && n + 1 < tex_w;
+    bool hflip = ctrl & 0x10;
+    int ecs = 0, last_u = -1;
+    struct Dot { u16 col; bool draw, stop; u32 g; int u; };
+    // the values of dot i (called in order: end codes are counted along the line)
+    auto value = [&](int i) {
+        Dot o{colr, true, false, gramp(g0, g1, i, n), 0};
         if (tl) {
+            int j = hflip ? n - i : i;
+            int u = hss ? 2 * vdp1_step(j, n, tex_w / 2) + eos : vdp1_step(j, n, tex_w);
             bool end;
-            int ii = ((opt.flip_mode & 1) && (ctrl & 0x10)) ? n - i : i;     // flip_mode 1: a flipped line steps from its far end
-            cur_u = tstep(ii, n, tex_w);
-            if ((pmod & 0x1000) && opt.hss_mode && (opt.hss_mode == 3 || opt.hss_mode == 7 || n + 1 + opt.hss_thr < tex_w)) {
-                if (opt.hss_mode >= 5) cur_u = 2 * tstep(ii, n, tex_w / 2) | eos;   // the even (or odd) texels as a half-width texture
-                else if (opt.hss_mode == 4 && (ctrl & 0x10)) cur_u = tex_w - 1 - (((tex_w - 1 - cur_u) & ~1) | eos);
-                else cur_u = (cur_u & ~1) | eos;
-            }
-            if ((opt.flip_mode & 1) && (ctrl & 0x10)) cur_u = tex_w - 1 - cur_u;
-            cur_v = v; cur_dot = i; cur_dots = n;
-            draw = texel(cur_u, v, col, end);
-            if (end && !(opt.hss_ec == 1 && (pmod & 0x1000)) && (opt.ec_mode == 0 || cur_u != last_u) && ++ecs >= 2 && opt.ec_mode != 2) break;
-            last_u = cur_u;
+            o.u = u;
+            o.draw = texel(u, v, o.col, end);
+            if (end && !(opt.hss_ec == 1 && (pmod & 0x1000)) && u != last_u && ++ecs >= 2) o.stop = true;
+            last_u = u;
         }
-        if (draw) plot(x, y, col, g);
+        return o;
+    };
+    auto put = [&](s32 px, s32 py, const Dot &d, int i) {
+        cur_u = d.u; cur_v = v; cur_dot = i; cur_dots = n;
+        if (d.draw) plot(px, py, d.col, d.g);
+    };
+    Dot cur = value(0);
+    for (int i = 0; i <= n; i++) {
+        if (cur.stop) break;
+        put(x, y, cur, i);
         if (i == n) break;
+        Dot next = value(i + 1);
+        Dot gap = next;
+        gap.draw = next.draw && !next.stop;
         if (xmaj) {
             err += 2 * ady;
             if (err >= 0) {
-                if (aa && draw) { if (aa_minor) plot(x, y + sy, col, g); else plot(x + sx, y, col, g); }
+                if (quad_line) { if (sx == sy) put(x + sx, y, gap, i + 1); else put(x, y + sy, gap, i + 1); }
                 y += sy; err -= 2 * adx;
             }
             x += sx;
         } else {
             err += 2 * adx;
             if (err >= 0) {
-                if (aa && draw) { if (aa_minor) plot(x + sx, y, col, g); else plot(x, y + sy, col, g); }
+                if (quad_line) { if (sx == sy) put(x + sx, y, gap, i + 1); else put(x, y + sy, gap, i + 1); }
                 x += sx; err -= 2 * ady;
             }
             y += sy;
         }
+        cur = next;
     }
 }
 
+// Point i (0..n) of a quad edge from (x0, y0) to (x1, y1): the edge is a Bresenham line over its own length
+// L = max(|dx|, |dy|); line i takes its point k = nearest of i * L / n, and the point's minor-axis offset is nearest of
+// k * minor / L. Both halves go toward the edge's end with the smaller major-axis coordinate (x for edges with
+// |dx| >= |dy|, else y).
+static void edge_point(s32 x0, s32 y0, s32 x1, s32 y1, int i, int n, s32 &ox, s32 &oy, int &k, int &L)
+{
+    int dx = x1 - x0, dy = y1 - y0;
+    L = std::max(iabs(dx), iabs(dy));
+    k = 0;
+    if (!L || !n) { ox = x0; oy = y0; return; }
+    bool xmaj = iabs(dx) >= iabs(dy);
+    bool to_end = xmaj ? dx < 0 : dy < 0;     // the smaller major-axis coordinate is the edge's end
+    k = to_end ? idiv_floor(2LL * i * L + n, 2LL * n) : idiv_floor(2LL * i * L + n - 1, 2LL * n);
+    auto minor = [&](int m, int s) {
+        long long num = 2LL * k * m;
+        return s * (to_end ? idiv_floor(num + L, 2LL * L) : idiv_floor(num + L - 1, 2LL * L));
+    };
+    if (xmaj) { ox = x0 + sgn(dx) * k; oy = y0 + minor(iabs(dy), sgn(dy)); }
+    else { oy = y0 + sgn(dy) * k; ox = x0 + minor(iabs(dx), sgn(dx)); }
+}
+
+// A quad: left edge A -> D, right edge B -> C, n + 1 lines with n the longer edge's length; line i from the left
+// edge's point i to the right edge's (edge_point). Texel row of line i: vdp1_step(i, n, h); a vertically flipped
+// command reads stored row vdp1_step(n - i, n, h). Gouraud at the line's ends: each edge's channels stepped over the
+// edge's own length at its point k (vdp1_ramp(A, D, k, L) on the left, (B, C) on the right).
 void Vdp1Ref::quad(s32 xa, s32 ya, s32 xb, s32 yb, s32 xc, s32 yc, s32 xd, s32 yd)
 {
-    // left edge A -> D, right edge B -> C, both walked in the same number of steps (the longer edge's length)
     int ln = std::max(iabs(xd - xa), iabs(yd - ya)), rn = std::max(iabs(xc - xb), iabs(yc - yb));
     int n = std::max(ln, rn);
     // whole quad outside the system clip
     s32 mnx = std::min({xa, xb, xc, xd}), mxx = std::max({xa, xb, xc, xd});
     s32 mny = std::min({ya, yb, yc, yd}), mxy = std::max({ya, yb, yc, yd});
     if (mxx < 0 || mxy < 0 || mnx > sys_x1 || mny > sys_y1) return;
-    auto at = [&](s32 a, s32 b, int i) {
-        if (!n) return a;
-        long long d = (long long)(b - a) * i;
-        switch (opt.edge_mode) {
-        default: return a + (s32)((d >= 0 ? d + n / 2 : d - n / 2) / n);     // nearest, halves away from zero
-        case 1: return a + idiv_floor(2 * d + n, 2LL * n);                  // nearest, halves up
-        case 2: return a + (s32)(d / n);                                    // toward zero
-        case 3: return a + idiv_floor(d, n);                                // floor
-        }
-    };
     for (int i = 0; i <= n; i++) {
-        s32 lx = at(xa, xd, i), ly = at(ya, yd, i), rx = at(xb, xc, i), ry = at(yb, yc, i);
-        int iv = ((opt.flip_mode & 2) && (ctrl & 0x20)) ? n - i : i;
-        int v = textured ? tstep(iv, n, tex_h, g_vmode) : 0;
-        if (textured && (opt.flip_mode & 2) && (ctrl & 0x20)) v = tex_h - 1 - v;
-        if (textured && (pmod & 0x1000) && opt.hss_mode == 6 && n + 1 < tex_h) v = 2 * tstep(i, n, tex_h / 2, g_vmode) | eos;
-        else if (textured && (pmod & 0x1000) && opt.hss_mode >= 2 && opt.hss_mode <= 3 && (opt.hss_mode == 3 || n + 1 < tex_h)) v = (v & ~1) | eos;
-        u32 ga = gouraud[0], gb = gouraud[1], gc = gouraud[2], gd = gouraud[3];
-        if (g_gmode >= 4) { ga = gwide(ga); gb = gwide(gb); gc = gwide(gc); gd = gwide(gd); }
-        u32 gl = glerp(ga, gd, i, n), gr = glerp(gb, gc, i, n);
+        s32 lx, ly, rx, ry;
+        int lk, lL, rk, rL;
+        edge_point(xa, ya, xd, yd, i, n, lx, ly, lk, lL);
+        edge_point(xb, yb, xc, yc, i, n, rx, ry, rk, rL);
+        int v = textured ? vdp1_step((ctrl & 0x20) ? n - i : i, n, tex_h) : 0;
+        u32 gl = gramp(gouraud[0], gouraud[3], lk, lL), gr = gramp(gouraud[1], gouraud[2], rk, rL);
         cur_line = i; cur_lines = n;
-        line(lx, ly, rx, ry, v, opt.line_aa, gl, gr, textured);
+        line(lx, ly, rx, ry, v, true, gl, gr);
     }
 }
 

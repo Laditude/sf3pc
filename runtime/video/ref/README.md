@@ -1,0 +1,119 @@
+# VDP CPU reference renderer
+
+The video hardware drawn on the CPU, dot for dot: VDP1's command list into its framebuffer (`vdp1_ref.*`) and VDP2's
+composition of the screens and that framebuffer into the frame (`vdp2_ref.*`), from a `VdpSnapshot`
+(`vdp_snapshot.*`: VDP1 and VDP2 VRAM, colour RAM, registers, in the Saturn's byte order). Plain C++17 with no platform
+code; the runtime compiles the same files. It is the specification and test oracle of the GPU path
+(`runtime/video/gpu/`): GPU = CPU at 1x on the test snapshots.
+
+Every behaviour was measured against Beetle's output, frame by frame, on snapshots taken from the project's save
+states (no emulator code was read or copied; Sega's manuals served as leads only). Reports:
+`Work/sf3pc/vdp_ref_report.md` (round 1: coverage, VDP2) and `Work/sf3pc/vdp_ref2_report.md` (round 2: VDP1 stepping).
+
+## Tools
+
+    python -I runtime/video/ref/build.py [--out DIR]          # vdpreplay.exe (default Work/sf3pc/vdp_ref/bin)
+    python tools/vdpsnap.py dump STATE OUT.vdps --ref CUE     # snapshot + Beetle's reference frame (~3 s)
+    python tools/vdp_replay_batch.py Work/sf3pc/vdp_ref/test_list.tsv Work/sf3pc/vdp_ref/batch --skip-snap \
+        -- --pick-vram --pick-fb --pick-vram-split --pick-vram-cmd    # the 65 test states, results.md
+    python tools/vdp1_sweep.py SNAPDIR "opts" ...             # summed VDP1 differences per option set
+    python tools/vdp1_errstats.py SNAPDIR -- OPTS             # differences per kind of command
+
+`VDPREPLAY` names another vdpreplay.exe for the Python tools. `vdpreplay --cmdstats` lists every command with the
+dots it owns and how many differ; `--debug-cmd ADDR` prints every dot one command writes (position, texel, Gouraud
+value, line and dot index, ours and the emulator's final value). Snapshots and outputs hold the game's graphics: they
+stay under `Work/sf3pc`, never in the repository.
+
+### Test-oracle options (they measure the emulator's timing, never the renderer)
+
+The game rewrites command lists and textures while VDP1 draws, and Beetle times VDP1 by cycles, so the VRAM in one
+state is not always the VRAM a buffer was drawn from. `vdpsnap.py` stores VDP1 VRAM a frame before and after as well.
+
+- `--pick-fb`: which of the two framebuffers the emulator's frame shows (one-cycle mode).
+- `--pick-vram`: the VRAM copy that reproduces the emulator's buffer best.
+- `--pick-vram-split`: the list's commands up to one point from that copy and the rest from another (or the reverse):
+  VDP1 draws the list in order while the game rewrites it. In 8 of 88 checked states one split point explains every
+  dot.
+- `--pick-vram-cmd`: per command, another copy's command words, or only the data they point at (texture, colour
+  table, Gouraud table), where that makes the whole buffer differ less. A command whose words and data are the same in
+  every copy draws the same, so this cannot hide a rule; it only resolves commands the game changed mid-frame.
+- `--vram K`, `--max-cmds N`: draw from one copy; draw only the first N commands (a list the emulator had not
+  finished).
+
+## VDP1 rules as measured
+
+Notation: a line has dots 0..n (n + 1 dots), a quad lines 0..N. `vdp1_step(i, n, size)` and `vdp1_ramp(a, b, i, n)`
+are the two functions in `vdp1_ref.cpp` that every stepped quantity uses.
+
+### The stepping rule (texel columns, texel rows, Gouraud channels)
+
+Point i of n + 1 takes one of `size` values 0..size-1:
+
+- shrinking, size > n + 1: **floor((i + 1/2) * size / (n + 1))**, the value under the point's centre (so with more
+  than twice as many values as points the first and last values are not reached);
+- otherwise (the same count or enlarging): **nearest of i * (size - 1) / n, halves down** (both ends are reached);
+- one point, n = 0: **size / 2**.
+
+A value going from a to b (a Gouraud channel) is `a + step(i, n, b - a + 1)` when a <= b and
+`b + step(n - i, n, a - b + 1)` when it falls: the rule always runs upward from the smaller value, which decides where
+the halves go. Texel coordinates follow the same principle: a flipped texture is stepped from the far end (below).
+
+### Quads (distorted sprites, polygons, scaled sprites)
+
+- Left edge A -> D, right edge B -> C. Each edge's length L = max(|dx|, |dy|); N = the longer edge's length; N + 1
+  lines.
+- Each edge is a Bresenham line over its own L points. Line i uses its point **k = nearest of i * L / N**, and the
+  point's minor-axis offset is **nearest of k * minor / L**. Both halves go **toward the edge's end with the smaller
+  major-axis coordinate** (x when |dx| >= |dy|, else y).
+- Line i runs from the left edge's point to the right edge's.
+- Scaled sprites are quads with corners from the two points (zoom point 0) or from the point, the size and the zoom
+  point (x0 = x - w / 2, x1 = x + (w + 1) / 2 for a centred one; round 1). Zoom points 5 (upper left) and 10 (centre)
+  are exact in four test states; zoom point 0 and the others do not occur in the test frames.
+- Texel row of line i: `step(i, N, h)`; vertically flipped (control bit 5): stored row `step(N - i, N, h)`.
+  High-speed shrink does not change rows.
+- Gouraud at a line's ends: each edge's four-corner values stepped over **the edge's own length at its point k**:
+  left `ramp(A, D, k, L)`, right `ramp(B, C, k, L)` per channel (not line i of N). A zero-length edge takes the middle
+  (the n = 0 rule).
+
+### Lines within a quad
+
+- Dots: Bresenham from the line's first point over n = max(|dx|, |dy|); where the minor-axis offset is exactly half
+  way, the step comes late (**halves toward the line's start**).
+- Gap-filling dot: on every step that moves both axes, one more dot, at (x + sx, y) when the x and y steps have the same
+  sign, else at (x, y + sy) (round 1), **with the texel and Gouraud value of the dot after the step** (it is skipped
+  when that dot is transparent or ends the line).
+- Texel column of dot i: `step(i, n, w)`; horizontally flipped (control bit 4): stored column `step(n - i, n, w)`.
+- High-speed shrink (draw mode bit 12) on a shrinking line (n + 1 < w): the even texels (odd with FBCR bit 4, EOS) as
+  a half-width texture: `2 * step(j, n, w / 2) + EOS`, j as above. Lines with n + 1 >= w read every texel.
+- Gouraud along the line: `ramp(left, right, i, n)` per channel, then each channel of an RGB dot moves by
+  (value - 16), clamped to 0..31 (round 1).
+- End codes (when enabled): the second distinct end-code texel read ends the line (round 1, normal sprites).
+
+### Line and polyline commands
+
+- Bresenham over n = max(|dx|, |dy|), **halves toward the end with the smaller major-axis coordinate**; no gap dots;
+  Gouraud `ramp(g0, g1, i, n)` per channel.
+
+### Colour calculation
+
+- Half-transparency over an RGB dot: **each channel (below + new) / 2, truncated** (the sum before the halving).
+- Half-luminance: each channel halved. Gouraud with half-luminance or half-transparency: Gouraud first.
+- Shadow (the dot below halved, RGB dots only) and MSB-on (bit 15 of the dot below set) as documented; no test frame
+  depends on them.
+- Mesh: dots with (x ^ y) odd are not drawn.
+
+### Not measurable from the game's frames
+
+- End codes under high-speed shrink (the manual: ignored). In 356 states no high-speed-shrink command with end codes
+  enabled has an opaque texel after two end codes in a texture row (only RGB textures carry end codes there, and an
+  ignored RGB end code reads as a transparent dot), so the choice changes no frame; `Vdp1Options::hss_ec` keeps the
+  alternatives, default as without high-speed shrink.
+- 8-bit and rotation framebuffers, double interlace: not used by the game.
+
+## Results (Beetle as reference)
+
+`Work/sf3pc/vdp_ref/batch/results.md` (the 65 test states) and `Work/sf3pc/vdp_ref2/holdout/results.md` (23 states
+not used in fitting). VDP1 framebuffer equal on 59 of 65 and 20 of 23, full frame on 60 and 20; without the
+`--pick-vram-split` / `--pick-vram-cmd` oracles, 42 and 14. Every remaining difference is the snapshot's timing (VRAM
+rewritten while the emulator's VDP1 drew, a buffer drawn before the state, a list the emulator had not finished),
+listed per state in `Work/sf3pc/vdp_ref2_report.md`.

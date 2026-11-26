@@ -5,7 +5,7 @@
 import os, sys, subprocess
 from PIL import Image
 HERE = os.path.dirname(os.path.abspath(__file__))
-EXE = os.path.normpath(os.path.join(HERE, '..', '..', 'Work', 'sf3pc', 'vdp_ref', 'bin', 'vdpreplay.exe'))
+EXE = os.environ.get('VDPREPLAY') or os.path.normpath(os.path.join(HERE, '..', '..', 'Work', 'sf3pc', 'vdp_ref', 'bin', 'vdpreplay.exe'))
 
 
 def main():

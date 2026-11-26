@@ -6,7 +6,7 @@ aid: which drawing-model choice reproduces the emulator's framebuffers best).
 import os, sys, glob, subprocess, argparse
 from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__))
-EXE = os.path.normpath(os.path.join(HERE, '..', '..', 'Work', 'sf3pc', 'vdp_ref', 'bin', 'vdpreplay.exe'))
+EXE = os.environ.get('VDPREPLAY') or os.path.normpath(os.path.join(HERE, '..', '..', 'Work', 'sf3pc', 'vdp_ref', 'bin', 'vdpreplay.exe'))
 
 
 def run(snap, opts):
@@ -17,7 +17,7 @@ def run(snap, opts):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('snapdir'); ap.add_argument('variants', nargs='+')
-    ap.add_argument('--only', default=''); ap.add_argument('--base', default='--pick-vram --pick-fb')
+    ap.add_argument('--only', default=''); ap.add_argument('--base', default='--pick-vram --pick-fb --pick-vram-split --pick-vram-cmd')
     a = ap.parse_args()
     snaps = sorted(glob.glob(os.path.join(a.snapdir, '*.vdps')))
     if a.only:

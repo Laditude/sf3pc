@@ -1,12 +1,23 @@
 // vdpreplay: renders a VDP snapshot (tools/vdpsnap.py) with the CPU reference and compares it with the emulator's
 // output stored in the snapshot.
 //
-//   vdpreplay SNAP.vdps [--out DIR] [--name NAME] [--no-rbg0] [--ratio1] [--no-aa] [--coord-bits N] [--quiet]
+//   vdpreplay SNAP.vdps [--out DIR] [--name NAME] [--quiet] [--pick-vram] [--pick-fb] [--pick-vram-split]
+//                       [--pick-vram-cmd] [--vram -1|0|1] [--max-cmds N] [--cmdstats] [--debug-cmd ADDR] [--probe X,Y]
 //
 // Three checks, one CSV line on stdout:
 //   vdp1  our framebuffer from the command list against the emulator's buffer on screen (16-bit values)
 //   vdp2  our composition of the emulator's buffer against the emulator's frame (VDP2 alone)
 //   full  our composition of our framebuffer against the emulator's frame
+// CSV: name, w, h, ref_w, ref_h, vdp1_diff, vdp1_area, vdp2_diff, vdp2_near, full_diff, full_near, area, commands,
+// vram_lag, vram_cmd (commands drawn from another VRAM copy by --pick-vram-cmd), vram_split (--pick-vram-split).
+// The test-oracle options (they measure the emulator's timing, never the renderer):
+//   --pick-fb        which of the emulator's two buffers its frame shows (one-cycle mode)
+//   --pick-vram      the VDP1 VRAM copy (a frame before, the snapshot's, a frame after) that drew the buffer best
+//   --pick-vram-split the list's commands up to a point from one copy, the rest from another (one split, list order)
+//   --pick-vram-cmd  per command, another copy's words or data where the game rewrote them while VDP1 drew; kept only
+//                    when the whole buffer then differs less (a command whose data are the same in every copy draws
+//                    the same and is never changed)
+//   --vram K         draw from copy K; --max-cmds N: only the first N commands (the emulator's list cut short)
 // --out writes NAME_ours.png, NAME_ref.png, NAME_diff.png (full: differing pixels red over a dimmed reference),
 // NAME_vdp2diff.png and NAME_vdp1diff.png.
 #include "png_write.h"
@@ -16,6 +27,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <set>
 #include <string>
 
 using namespace vdpref;
@@ -64,6 +76,11 @@ int main(int argc, char **argv)
     std::string dump_fb;
     bool cmdstats = false;
     bool fb_other = false, pick_vram = false, pick_fb = false;
+    int force_vram = 2;
+    bool pick_vram_cmd = false, pick_vram_split = false;
+    int vram_split = -100000;
+    int vram_cmd_picks = 0;
+    // --vram -1/0/1: draw from the VRAM a frame before / the snapshot's / a frame after
     std::vector<int> owner;
     for (int i = 2; i < argc; i++) {
         std::string a = argv[i];
@@ -72,23 +89,17 @@ int main(int argc, char **argv)
         else if (a == "--no-rbg0") v2.opt.rbg0 = false;
         else if (a == "--fb-other") fb_other = true;
         else if (a == "--pick-vram") pick_vram = true;
+        else if (a == "--pick-vram-cmd") pick_vram_cmd = true;
+        else if (a == "--pick-vram-split") pick_vram_split = true;
+        else if (a == "--max-cmds" && i + 1 < argc) v1.max_cmds = atoi(argv[++i]);
+        else if (a == "--vram" && i + 1 < argc) force_vram = atoi(argv[++i]);
         else if (a == "--pick-fb") pick_fb = true;
         else if (a == "--hss-ec" && i + 1 < argc) v1.opt.hss_ec = atoi(argv[++i]);
-        else if (a == "--flip" && i + 1 < argc) v1.opt.flip_mode = atoi(argv[++i]);
-        else if (a == "--hss-thr" && i + 1 < argc) v1.opt.hss_thr = atoi(argv[++i]);
-        else if (a == "--aa-mask" && i + 1 < argc) v1.opt.aa_mask = (int)strtol(argv[++i], nullptr, 0);
-        else if (a == "--ec" && i + 1 < argc) v1.opt.ec_mode = atoi(argv[++i]);
         else if (a == "--line-y-rel") v2.opt.line_y_absolute = false;
         else if (a == "--ratio1") v2.opt.ratio_top_weight = 1;
-        else if (a == "--no-aa") v1.opt.line_aa = false;
         else if (a == "--coord-bits" && i + 1 < argc) v1.opt.coord_bits = atoi(argv[++i]);
         else if (a == "--quiet") quiet = true;
-        else if (a == "--tex" && i + 1 < argc) v1.opt.tex_mode = atoi(argv[++i]);
-        else if (a == "--gouraud" && i + 1 < argc) v1.opt.gouraud_mode = atoi(argv[++i]);
-        else if (a == "--edge" && i + 1 < argc) v1.opt.edge_mode = atoi(argv[++i]);
         else if (a == "--cmdstats") cmdstats = true;
-        else if (a == "--hss" && i + 1 < argc) v1.opt.hss_mode = atoi(argv[++i]);
-        else if (a == "--texv" && i + 1 < argc) v1.opt.texv_mode = atoi(argv[++i]);
         else if (a == "--debug-cmd" && i + 1 < argc) v1.debug_cmd = (u32)strtoul(argv[++i], nullptr, 16);
         else if (a == "--dump-fb" && i + 1 < argc) dump_fb = argv[++i];
         else if (a == "--probe" && i + 1 < argc) { sscanf(argv[++i], "%d,%d", &v2.opt.probe_x, &v2.opt.probe_y); }
@@ -122,7 +133,7 @@ int main(int argc, char **argv)
         }
         s.display_override = fb_pick;
     }
-    if (header) printf("name,w,h,ref_w,ref_h,vdp1_diff,vdp1_area,vdp2_diff,vdp2_near,full_diff,full_near,area,commands,vram_lag\n");
+    if (header) printf("name,w,h,ref_w,ref_h,vdp1_diff,vdp1_area,vdp2_diff,vdp2_near,full_diff,full_near,area,commands,vram_lag,vram_cmd\n");
 
     std::vector<u16> fb(512 * 256);
     int w, h;
@@ -131,6 +142,7 @@ int main(int argc, char **argv)
     // neighbours' (a frame earlier or later) reproduces the emulator's buffer best; the game rewrites lists and
     // textures while VDP1 draws, so one state's VRAM is not always the one drawn from
     int lag = 0;
+    const std::vector<u8> snap_vram = s.vdp1_vram;
     if (pick_vram && s.display_fb()) {
         long best = -1;
         std::vector<u8> base = s.vdp1_vram;
@@ -146,6 +158,129 @@ int main(int argc, char **argv)
             if (best < 0 || d < best) { best = d; lag = k; }
         }
         s.vdp1_vram = lag == 0 ? base : s.vdp1_vram_alt[lag < 0 ? 0 : 1];
+    }
+    if (force_vram >= -1 && force_vram <= 1) {
+        if (force_vram && s.vdp1_vram_alt[force_vram < 0 ? 0 : 1].size() == 0x80000) s.vdp1_vram = s.vdp1_vram_alt[force_vram < 0 ? 0 : 1];
+        lag = force_vram;
+    }
+    // With both oracles, split-then-commands and commands alone are tried and the one that differs less is kept (the
+    // greedy per-command step cannot undo a split).
+    struct OracleTry { long d; std::map<u32, const u8 *> cv; std::map<u32, bool> cvd; int split, picks; };
+    std::vector<OracleTry> tries;
+    int attempts = (pick_vram_split && pick_vram_cmd) ? 2 : 1;
+    for (int attempt = 0; attempt < attempts; attempt++) {
+        bool use_split = pick_vram_split && attempt == 0, use_cmd = pick_vram_cmd;
+        v1.cmd_vram.clear(); v1.cmd_vram_data.clear(); vram_split = -100000; vram_cmd_picks = 0;
+        // --pick-vram-split (oracle): VDP1 draws the list in order while the game rewrites VRAM, so the commands up to some
+        // point may come from one copy and the rest from another: the copy pair and the split point that reproduce the
+        // emulator's buffer best (one split, in list order).
+        if (use_split && s.display_fb()) {
+            const u8 *dfb = s.display_fb();
+            auto diff_now = [&]() {
+                v1.draw_frame(s, fb.data());
+                long d = 0;
+                for (int y = 0; y < std::min(h, 256); y++)
+                    for (int x = 0; x < std::min(w, 512); x++) d += fb[y * 512 + x] != be16(dfb + 2 * (y * 512 + x));
+                return d;
+            };
+            long best = diff_now();
+            std::vector<u32> addrs = v1.cmd_addr;
+            int nc = (int)addrs.size();
+            std::vector<const u8 *> cands;
+            for (int k = -1; k <= 1; k++) {
+                if (k == lag) continue;
+                const std::vector<u8> &c = k == 0 ? snap_vram : s.vdp1_vram_alt[k < 0 ? 0 : 1];
+                if (c.size() == 0x80000) cands.push_back(c.data());
+            }
+            auto apply = [&](const u8 *cv, int S, bool tail) {
+                v1.cmd_vram.clear(); v1.cmd_vram_data.clear();
+                if (cv) for (int i = 0; i < nc; i++) if ((i >= S) == tail) v1.cmd_vram[addrs[i]] = cv;
+            };
+            const u8 *bcv = nullptr; int bS = 0; bool btail = true;
+            for (const u8 *cv : cands)
+                for (int tail = 0; tail < 2; tail++) {
+                    long lb = -1; int lS = 0;
+                    for (int S = 0; S <= nc; S += 8) { apply(cv, S, tail); long d = diff_now(); if (lb < 0 || d < lb) { lb = d; lS = S; } }
+                    for (int S = std::max(0, lS - 7); S <= std::min(nc, lS + 7); S++) {
+                        apply(cv, S, tail); long d = diff_now(); if (d < lb) { lb = d; lS = S; }
+                    }
+                    if (lb < best) { best = lb; bcv = cv; bS = lS; btail = tail; }
+                }
+            apply(bcv, bS, btail);
+            vram_split = bcv ? (btail ? bS : -bS - 1) : -100000;
+        }
+        // --pick-vram-cmd (oracle): per command, the neighbouring VRAM copies are tried for its words and data (those the
+        // game rewrote while the emulator's VDP1 was drawing); a copy is kept when the whole buffer then differs less.
+        // Commands whose data are the same in the copies draw the same and are never changed by this.
+        if (use_cmd && s.display_fb()) {
+            const u8 *dfb = s.display_fb();
+            auto frame_diff = [&](long *per_cmd_bad, std::vector<int> *own) {
+                v1.owner = own;
+                v1.draw_frame(s, fb.data());
+                long d = 0;
+                for (int y = 0; y < std::min(h, 256); y++)
+                    for (int x = 0; x < std::min(w, 512); x++) {
+                        bool bad = fb[y * 512 + x] != be16(dfb + 2 * (y * 512 + x));
+                        d += bad;
+                        if (bad && own && per_cmd_bad && (*own)[y * 512 + x] >= 0) per_cmd_bad[(*own)[y * 512 + x]]++;
+                    }
+                v1.owner = nullptr;
+                return d;
+            };
+            // the candidates: the three copies (a frame before, the snapshot's, a frame after) other than the one drawn from
+            std::vector<const u8 *> cands;
+            for (int k = -1; k <= 1; k++) {
+                if (k == lag) continue;
+                const std::vector<u8> &c = k == 0 ? snap_vram : s.vdp1_vram_alt[k < 0 ? 0 : 1];
+                if (c.size() == 0x80000) cands.push_back(c.data());
+            }
+            // greedy passes (a command's best copy can depend on its neighbours'), until a pass changes nothing
+            std::vector<int> own;
+            std::set<u32> picked_cmds;
+            for (int pass = 0; pass < 4; pass++) {
+                std::vector<long> bad(v1.cmd_addr.size() + 20000, 0);
+                long best = frame_diff(bad.data(), &own);
+                std::vector<std::pair<long, u32>> todo;
+                for (size_t i = 0; i < v1.cmd_addr.size(); i++)
+                    if (bad[i]) todo.push_back({bad[i], v1.cmd_addr[i]});
+                std::sort(todo.rbegin(), todo.rend());
+                bool changed = false;
+                for (auto &t : todo) {
+                    bool done = false;
+                    auto had = v1.cmd_vram.find(t.second);
+                    const u8 *prev = had == v1.cmd_vram.end() ? nullptr : had->second;
+                    bool prev_data = v1.cmd_vram_data.count(t.second) != 0;
+                    std::vector<const u8 *> opts = cands;
+                    opts.push_back(s.vdp1_vram.data());     // (back to the copy drawn from, after a split)
+                    for (int data_only = 0; data_only < 2 && !done; data_only++)
+                        for (const u8 *cv : opts) {
+                            if (cv == prev && data_only == (int)prev_data) continue;
+                            v1.cmd_vram[t.second] = cv;
+                            v1.cmd_vram_data.erase(t.second);
+                            if (data_only) v1.cmd_vram_data[t.second] = true;
+                            long d = frame_diff(nullptr, nullptr);
+                            if (d < best) { best = d; done = changed = true; picked_cmds.insert(t.second); break; }
+                            if (prev) v1.cmd_vram[t.second] = prev; else v1.cmd_vram.erase(t.second);
+                            v1.cmd_vram_data.erase(t.second);
+                            if (prev_data) v1.cmd_vram_data[t.second] = true;
+                        }
+                }
+                if (!changed) break;
+            }
+            vram_cmd_picks = (int)picked_cmds.size();
+        }
+        if (attempts > 1 && s.display_fb()) {
+            const u8 *dfb = s.display_fb();
+            v1.draw_frame(s, fb.data());
+            long d = 0;
+            for (int y = 0; y < std::min(h, 256); y++)
+                for (int x = 0; x < std::min(w, 512); x++) d += fb[y * 512 + x] != be16(dfb + 2 * (y * 512 + x));
+            tries.push_back({d, v1.cmd_vram, v1.cmd_vram_data, vram_split, vram_cmd_picks});
+        }
+    }
+    if (tries.size() == 2) {
+        const OracleTry &t = tries[1].d < tries[0].d ? tries[1] : tries[0];
+        v1.cmd_vram = t.cv; v1.cmd_vram_data = t.cvd; vram_split = t.split; vram_cmd_picks = t.picks;
     }
     if (cmdstats) v1.owner = &owner;
     v1.draw_frame(s, fb.data());
@@ -225,9 +360,13 @@ int main(int argc, char **argv)
             write_png((b + "_vdp1diff.png").c_str(), w, h, p.data());
         }
     }
-    printf("%s,%d,%d,%d,%d,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%d,%d\n", name.c_str(), w, h, s.ref_w, s.ref_h, d1, a1,
+    if (!quiet && pick_vram_cmd) fprintf(stderr, "pick-vram-cmd: %d commands drawn from another VRAM copy\n", vram_cmd_picks);
+    // vram_split: the first command drawn from the second copy (--pick-vram-split; negative -S - 1: the commands before
+    // S came from the other copy; -100000: no split)
+    printf("%s,%d,%d,%d,%d,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%d,%d,%d,%d\n", name.c_str(), w, h, s.ref_w, s.ref_h, d1, a1,
            have_ref && !efb.empty() ? c2.diff : -1L, have_ref && !efb.empty() ? c2.near : -1L,
-           have_ref ? full.diff : -1L, have_ref ? full.near : -1L, have_ref ? full.area : 0L, v1.stats.commands, lag);
+           have_ref ? full.diff : -1L, have_ref ? full.near : -1L, have_ref ? full.area : 0L, v1.stats.commands, lag,
+           vram_cmd_picks, vram_split);
     if (!quiet) {
         fprintf(stderr, "vdp1: %d commands (%d drawn), types", v1.stats.commands, v1.stats.drawn);
         for (int i = 0; i < 16; i++) if (v1.stats.by_type[i]) fprintf(stderr, " %d:%d", i, v1.stats.by_type[i]);

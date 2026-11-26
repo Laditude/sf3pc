@@ -5,7 +5,7 @@ wrote last and how many of those differ from the emulator's framebuffer (calibra
 """
 import os, re, sys, glob, subprocess, collections
 HERE = os.path.dirname(os.path.abspath(__file__))
-EXE = os.path.normpath(os.path.join(HERE, '..', '..', 'Work', 'sf3pc', 'vdp_ref', 'bin', 'vdpreplay.exe'))
+EXE = os.environ.get('VDPREPLAY') or os.path.normpath(os.path.join(HERE, '..', '..', 'Work', 'sf3pc', 'vdp_ref', 'bin', 'vdpreplay.exe'))
 CM = ['bank4', 'lut4', 'bank64', 'bank128', 'bank256', 'rgb', '?6', '?7']
 CC = ['replace', 'shadow', 'halfluma', 'halftrans', 'gouraud', 'g5', 'g+halfluma', 'g+halftrans']
 CMD = {0: 'normal', 1: 'scaled', 2: 'distorted', 3: 'distorted', 4: 'polygon', 5: 'polyline', 6: 'line', 7: 'polyline'}
