@@ -247,6 +247,16 @@ u32 g_io_last_read;                                     // the register read las
 // registers as plain memory, the SH-2's divider and DMA controller at once), from the game's C and the interpreter alike
 u32 (*g_test_io_rd)(u32 a, int size);
 void (*g_test_io_wr)(u32 a, u32 v, int size);
+// the first access in each MB nothing answers: logged with the frame and the C's last calls (tools/m2_runs.py counts
+// them as faults)
+void trace_last(int n);                                    // sched.cpp
+static void unmapped_log(const char *what, u32 a)
+{
+    printf("sf3pc: %s of 0x%08X (unmapped) at frame %u\n", what, a, g_frames);
+    fflush(stdout);
+    trace_last(12);
+}
+
 static u32 io_read(u32 a, int size)
 {
     if (g_test_io_rd) return g_test_io_rd(a, size);    // TEST HOOK
@@ -285,7 +295,7 @@ static u32 io_read(u32 a, int size)
         return size == 1 ? rd8(p) : size == 2 ? rd16(p) : rd32(p);
     }
     if (m >= 0x02000000 && m < 0x05000000) return size == 1 ? 0xFF : size == 2 ? 0xFFFF : 0xFFFFFFFF;   // no cartridge
-    if (!g_unknown_logged[a >> 20]++) printf("sf3pc: read of 0x%08X (unmapped)\n", a);
+    if (!g_unknown_logged[a >> 20]++) unmapped_log("read", a);
     return 0;
 }
 
@@ -338,7 +348,7 @@ static void io_write(u32 a, u32 v, int size)
         return;
     }
     if (m >= 0x02000000 && m < 0x05000000) return;    // no cartridge
-    if (!g_unknown_logged[a >> 20]++) printf("sf3pc: write of 0x%08X (unmapped)\n", a);
+    if (!g_unknown_logged[a >> 20]++) unmapped_log("write", a);
 }
 
 extern "C" u8 pc_io_rd8(u32 a) { return (u8)io_read(a, 1); }

@@ -18,6 +18,18 @@
 // C-defined data (in the PC data region, 0x18000000 up) is put back to its initial bytes, as a reload of the file
 // resets the Saturn's; its DATA_AT() bytes (a switch's changes to the file's own data) are written over every load of
 // its range.
+//
+// A unit's bytes put back by a copy (not a load) make it resident again. X007 parks 0x06070000-0x06087FFF (X012 and
+// X013) in VDP1's frame buffers around every combat scene (s1st_fb_copy_start, the 1x frame-buffer shadow: vdp1fb.cpp)
+// and copies it back afterwards; the combat's own files load over that range meanwhile, which ends the two units'
+// residency. The copy back is the game's C (no load the file layer sees), so without this rule X012 and X013 ran as
+// their original code in the interpreter for the rest of the battle while their C-defined data stayed in the PC data
+// region. The rule: a unit that was resident and lost it is resident again when a call by address reaches one of its
+// functions and its whole range in Saturn memory equals its file's bytes with its DATA_AT bytes (the image a load
+// leaves: the C never writes its own range, its data is in the PC data region; checked over the battles). Its
+// C-defined data is kept, as the Saturn's restored range keeps the module's data from the moment it was parked
+// (a reload of the file still resets it: residency_load). Cost: 16 bytes compared at the call's address, the whole
+// range (up to ~100 KB) only when those match; the file is read once per unit, at its first loss.
 #include "sat.h"
 #include "units.h"
 #include <cstdio>
@@ -37,6 +49,9 @@ struct Unit {
     u32 size;                                    // its range from the base
     u64 loads;                                   // times it was loaded
     u64 patched;                                 // DATA_AT bytes written over its loads
+    bool displaced;                              // was resident, lost it to another load (see "put back by a copy")
+    u64 restored;                                // times its bytes were found put back by a copy
+    std::vector<u8> image;                       // its range as a load leaves it (file bytes + DATA_AT), once displaced
 };
 static std::vector<Unit> g_units;
 static std::unordered_map<u32, std::vector<std::pair<int, void *>>> g_at;   // address -> (unit, function), registry order
@@ -136,6 +151,8 @@ void disp_init(void)
         m.size = m.u->size;
         m.loads = 0;
         m.patched = 0;
+        m.displaced = false;
+        m.restored = 0;
         u32 lba, fsize;
         int id;
         if (m.u->file && disc_file(m.u->file, &lba, &fsize, &id) && m.u->offset < fsize) {
@@ -200,9 +217,11 @@ void residency_load(int id, u32 pos, u32 to, u32 n)
         if (!same) {
             if (m.resident && getenv("SF3PC_DEBUG"))
                 printf("sf3pc: %s no longer resident (file %d at 0x%08X, frame %u)\n", m.u->name, id, to, g_frames);
+            if (m.resident) m.displaced = true;
             m.resident = false;
             continue;
         }
+        m.displaced = false;
         if (to <= ub && ub < to + n) {                         // the load starts the unit: a (re)load of its file
             unit_data_reset((int)k);
             m.loads++;
@@ -217,6 +236,49 @@ void residency_load(int id, u32 pos, u32 to, u32 n)
                 if (a >= to && a < to + n) { bus_wr8(u->patch[i].at + j, u->patch[i].bytes[j]); m.patched++; }
             }
     }
+}
+
+// unit k's range as a load leaves it: its file's bytes at its place, its DATA_AT bytes over them
+static const std::vector<u8> &unit_image(int k)
+{
+    Unit &m = g_units[k];
+    if (!m.image.empty()) return m.image;
+    u32 lba, fsize;
+    char name[64];
+    if (m.file_id < 0 || !disc_file_by_id(m.file_id, &lba, &fsize, name) || m.u->offset + m.size > fsize) {
+        m.image.assign(1, 0);                                   // (can't be read: never matches)
+        return m.image;
+    }
+    u32 first = m.u->offset / 2048, last = (m.u->offset + m.size + 2047) / 2048;
+    std::vector<u8> b((last - first) * 2048);
+    disc_read(lba + first, last - first, b.data());
+    m.image.assign(b.begin() + (m.u->offset - first * 2048), b.begin() + (m.u->offset - first * 2048) + m.size);
+    u32 ub = m.u->base & 0x1FFFFFFF;
+    for (int i = 0; i < *m.u->patch_n; i++)
+        for (u32 j = 0; j < m.u->patch[i].n; j++) {
+            u32 a = (m.u->patch[i].at + j) & 0x1FFFFFFF;
+            if (a >= ub && a < ub + m.size) m.image[a - ub] = m.u->patch[i].bytes[j];
+        }
+    return m.image;
+}
+
+// a call by address reached unit k's function at a while the unit isn't resident: if it lost its residency to another
+// load and its whole range now holds its image again (a copy put it back), it is resident again
+static bool unit_put_back(int k, u32 a)
+{
+    Unit &m = g_units[k];
+    if (!m.displaced || !m.eligible || !m.size) return false;
+    u32 ub = m.u->base & 0x1FFFFFFF;
+    if (a < ub || a + 16 > ub + m.size || !mem_mapped(ub) || !mem_mapped(ub + m.size - 1)) return false;
+    const std::vector<u8> &img = unit_image(k);
+    if (img.size() != m.size) return false;
+    if (memcmp(sat_ptr(a), &img[a - ub], 16) || memcmp(sat_ptr(ub), img.data(), m.size)) return false;
+    m.resident = true;
+    m.displaced = false;
+    m.restored++;
+    if (getenv("SF3PC_DEBUG"))
+        printf("sf3pc: %s resident again: its bytes were put back by a copy (frame %u)\n", m.u->name, g_frames);
+    return true;
 }
 
 // the resident unit's C function at addr (no platform function in between): for a platform wrapper that observes a
@@ -246,6 +308,7 @@ void residency_report(FILE *f)
         if (m.loads) {
             fprintf(f, " %s: %llu%s", m.u->name, (unsigned long long)m.loads, m.resident ? " (resident)" : "");
             if (m.patched) fprintf(f, " [%llu DATA_AT bytes written]", (unsigned long long)m.patched);
+            if (m.restored) fprintf(f, " [put back by a copy %llu times]", (unsigned long long)m.restored);
             fprintf(f, ";");
         }
     fprintf(f, "\n");
@@ -257,9 +320,12 @@ static void *lookup(u32 a, int depth)
     auto h = g_hle.find(a);
     if (h != g_hle.end()) return (void *)h->second.f;
     auto c = g_at.find(a);
-    if (c != g_at.end())
+    if (c != g_at.end()) {
         for (auto &e : c->second)
             if (resident(g_units[e.first])) return e.second;
+        for (auto &e : c->second)                              // a unit's bytes put back by a copy (see the top)
+            if (unit_put_back(e.first, a)) return e.second;
+    }
     auto p = g_pcfn.find(a);
     if (p != g_pcfn.end()) return p->second;
     // a module's export entry: mov.l @(4,pc),r0 (D001); jmp @r0 (402B); nop; nop; .long target
