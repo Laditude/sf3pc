@@ -82,7 +82,17 @@ change after that, as on the Saturn. VDP2 (VRAM, colour RAM, registers) is taken
 Options: `--config FILE`, `--input-map FILE`, `--scale 1-8`, `--vsync 0|1`, `--pacing 0|1`,
 `--mode windowed|borderless|fullscreen`, `--size WxH`, `--driver direct3d12|vulkan`, `--shots DIR`,
 `--shot-at N[,N-M...]`, `--frame-log FILE`, `--virtual-pad FILE`, `--no-save`; the platform's `--input FILE`
-(scripted pad), `--frames N`, `--rng-seed SEED[@ADDR]`.
+(scripted pad), `--frames N`, `--rng-seed SEED[@ADDR]`, `--cpu-budget N`.
+
+**The CPU budget** (`[run] cpu_budget` in sf3pc.ini, `--cpu-budget N` over it; `docs/PC_NATIVE.md` 17): the game's
+counted work at 1/N, 1 to 16. At 1 (the default until the owner decides, `CPU_BUDGET_PLAY` in `p0/src/main.cpp`; an
+empty key takes it) a frame whose work exceeds the Saturn's budget waits for extra V-blanks, the Saturn's slowdown; at
+N it has N times the room. The display, the sound and the CD keep real time at any budget; films and music play the
+same pictures and samples. Measured in S3: game frames over their period in a crowded battle with big spells 25 % at
+1, 2.2 % at 2, 0.5 % at 4, 0.3 % at 8; an enemy's turn from its start to its first step 0.91 s at 1, 0.79 s at 4 (most
+of it is the game's own camera flight and one-frame waits; 1.07 s on a Saturn emulator). The cost is the host's: the
+game's thread spins more passes in the waits the program doesn't skip (the films: 4.5 ms of host time a V-blank at 1,
+6.8 at 4, 15.8 at 16, of the 16.7 ms a V-blank lasts). Headless runs ignore the ini: tests stay at 1.
 
 `--frame-log FILE`: one CSV line per frame shown (the columns are listed at the top of `frontend.cpp`); the last five,
 added in P5 close, say where a frame's time went: `wake_ms` (the game's thread from the window's tick to running

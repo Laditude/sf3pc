@@ -855,3 +855,123 @@ writes the report a headless run prints (the message, the last calls, the run's 
 the program without one), copies it to the console and shows a message box with the message and the path; the process
 ends with exit code 2. Headless runs, M2 and the tests are as before. `SF3PC_TEST_FATAL=FRAME` forces one
 (`fatal/forced.py`: the box read and closed, exit code 2, the log written).
+
+## 17. The play-time CPU budget (26 Nov 2026, branch `cpu-budget`)
+
+Report: `Work/sf3pc/cpubudget_report.md`. Work files: `Work/sf3pc/cpubudget/`. The owner's question (sheet row 4, after
+Q5 "run the game at nominal frame rate"): count the game's work at a fraction in play, tests keeping 1x.
+
+**The setting.** `--cpu-budget N` (1-16) or sf3pc.ini's `[run] cpu_budget = N`: the master's counted work goes onto
+the clock at 1/N (`sched_cycles`, `p0/src/sched.cpp`; the remainder carried). Play (the window) takes the command line,
+else the ini, else `CPU_BUDGET_PLAY` in `p0/src/main.cpp` (1: the default stays the Saturn's until the owner answers;
+the ini's key is written empty, so changing that one line changes the default for existing ini files too). Headless
+runs (the tests, the nightly, M2's and P5's runs, parity) never read the ini: 1 unless `--cpu-budget` is given. The
+program prints `CPU budget N` when N > 1.
+
+| Part | At a budget of N |
+|---|---|
+| The game's C (function entries 24, memory accesses 4, register accesses 8, loop back edges 4), the runtime helpers' cycles | 1/N |
+| Kept SH-2 code (one cycle an instruction, `kept.cpp`) | 1/N: it is the master's work (1ST's compiler helpers, SGL's hand-written entries) |
+| The display's lines and blanks, the SCU's timers, the free-running timer | real time: they follow the clock, whose unit stays the Saturn's (a line is 1,707 cycles) |
+| The sound (SCSP and the driver, `sound_line` per line), the CD drive (`cd_tick` per line) | real time |
+| DMA (SCU and SH-2), the SCU DSP, the slave SH-2 | no master time at any budget (done at once, as before) |
+
+**SGL's frame wait at N > 1.** 1ST's `sgl_frame_synch` (0x0600E722) calls the callback at GBR+972 until the V-blank-out
+handler takes the frame countdown (GBR+19) below 0; the callback is SGL's empty function (0x0600443C). At 1/N a pass
+costs a few counted cycles, so the wait spun N times as many passes for the same displayed time: S3's first battle took
+27 ms of host time a V-blank at 16 (slower than the display). With a budget over 1, two entries of the empty function
+in a row go to the next line's start (`idle_skip`): the interrupt the wait waits for is raised at a line start and
+delivered at the next entry, so the wait ends at the same line (at most one pass's cycles sooner); any other caller of
+the empty function loses at most a line. Budget 1 never skips. The film player's own wait (X009's pump, paced by the
+free-running timer) is not skipped: films cost N times the passes (below).
+
+**No "unlimited".** At a budget of 0 cost nothing moves the clock but the skip above: every other wait (SGL's
+`sgl_vblank_synch` polling TVSTAT, the V-blank-in handler's timer wait, the film player's timer, the loaders' frame
+waits) would spin with no time passing. 16 is the top.
+
+**The AI's pause (the owner's report: units "thinking" at their turn).** S3's first battle (scene 4.1) from the
+player's Ch1 save SFORCE33_01, AI vs AI with p5_story's rules, on the PC at each budget and on Beetle
+(`Work/sf3pc/cpubudget/ai_pause.py`: the turn index GS +0x2A, flag 0x248 around `x012_ai_turn`, the entries of the
+turn's functions: the PC's `--fn-log`, Beetle's trace core). V-blanks from a turn's start (the index changing) to
+`x007_unit_walk_path`; the same six enemy turns (units 0x83, 0x85, 0x84, 0x80, 0x81, 0x82, the same order on every
+run):
+
+| | to `x007_ai_turn` | move range (`x012_unit_move_range_maps` + waits) | decision (`x012_ai_turn` + a wait) | start to the walk | per turn |
+|---|---|---|---|---|---|
+| Beetle | 30.7 | 7.8 | 25.3 | 63.8 (1.07 s) | 64, 63, 51, 58, 64, 83 |
+| PC 1 | 26.0 | 6.0 | 22.3 | 54.3 (0.91 s) | 58, 52, 47, 54, 53, 62 |
+| PC 2 | 26.0 | 6.0 | 16.8 | 48.8 | 54, 45, 46, 52, 46, 50 |
+| PC 4 | 26.0 | 6.0 | 15.3 | 47.3 | 52, 42, 46, 52, 46, 46 |
+| PC 8 | 26.0 | 6.0 | 14.7 | 46.7 | 52, 40, 46, 52, 46, 44 |
+| PC 16 | 26.0 | 6.0 | 14.7 | 46.7 (0.78 s) | 52, 40, 46, 52, 46, 44 |
+
+Most of the pause is the game's own pacing, which no budget shortens: `x007_battle`'s turn start (the camera's ground
+object flown from the last unit to this one, `x005_obj_move_to` / `x005_obj_wait_move`, then `s1st_frame_wait(2)`,
+`s1st_load_wait`, the sprite reload, the support markers, X011's status window and two more one-frame waits: 13 game
+frames), `x007_ai_turn`'s waits around the move range (3 game frames), and the AI's own one-frame yields inside
+`x012_ai_turn` (`x012_ai_set_points` waits a frame first, `x012_ai_choose` a frame before each strategy class it
+tries, the target scans a frame every 4 candidates: 6-9 game frames). The counted work spanning V-blanks is 0-18 of
+the 1x pause (7.6 on average): the decision's scans of the records (`x002_record`, `x002_flag`, `x002_nibble` from
+X012), `x012_unblock_all`'s `x012_cell_unblock` over the map, the path costs (`x012_cost_fill`'s `x012_step_cost` /
+`x012_step_cost_diag` / `x012_q_push`) and X012's field reads (`--profile` while flag 0x248 is set: 36 % of the
+decision's cycles; the frame wait's empty function 38 %, SGL's drawing and 1ST's frame tasks 24 %). On the Saturn
+(Beetle) the pause is longer still: its CD loads the unit's sheet (PC at once) and its CPU takes longer than the
+counted model for the same work. A budget of 4 takes 7 of the 1x pause's V-blanks away (13 %), 8 and 16 one more.
+
+**Heavy scenes: game frames over their period** (SGL's period, 0x060FFC12; one frame = `sgl_frame_synch` to the next):
+
+| Budget | S3 battle 1, 7,000 frames AI vs AI | S3's crowded battle (31.1, 36 against 47) with Blaze 4, Freeze 4, Tiamat, Hell Dragon, Thanatos (P5's effect macro) |
+|---|---|---|
+| Beetle | 462 of 3,011 (15.3 %), 1,253 V-blanks lost, longest 60 | (Beetle can't take the editor route: §15) |
+| 1 | 339 of 3,225 (10.5 %), 860 lost, longest 33 | 1,236 of 4,883 (25.3 %), 1,960 lost, longest 35 |
+| 2 | 182 (5.4 %), 413 lost, longest 19 | 107 (2.2 %), 291 lost, longest 23 |
+| 4 | 74 (2.2 %), 201 lost, longest 17 | 27 (0.5 %), 121 lost, longest 17 |
+| 8 | 71 (2.1 %), 186 lost, longest 13 | 17 (0.3 %), 81 lost, longest 14 |
+| 16 | 84 (2.4 %), 190 lost, longest 14 | 11 (0.2 %), 70 lost, longest 13 |
+
+What stays at 8 and 16 is not CPU: multi-frame waits (`s1st_frame_wait(n)`, `s1st_load_wait`) between two synchs.
+
+**Host cost** (headless, the game's thread alone, on a machine running other jobs): with the skip the battle's cost
+is flat (S3 battle 1's run with its control channel: 44, 43, 45, 50, 62 s at 1, 2, 4, 8, 16; before the skip 43, 65,
+93, 140, 236 s); the films are not (the title films, 12,300 frames: 4.5, 6.8 and 15.8 ms a V-blank at 1, 4 and 16,
+against 16.7 ms of real time a V-blank).
+
+**In the window** (the opening film from power-on, 3,000 frames, 60 Hz locked, `p5close/window/load.py` with the budget
+in its sf3pc.ini, the machine at 98-100 % CPU from other jobs): 1: 1 frame missed of 2,900, the game's work 3.0 ms
+(99th percentile 4.4); 4: 1 missed, 2.6 ms (7.7); 16: 20 missed and 43 shown twice, 12.9 ms (27.1, over the 16.7 ms a
+V-blank lasts). No audio underrun in any.
+
+**Films and music.** The film player paces its pictures by the free-running timer and the sound runs per line, so
+both keep real time at any budget: the title films (`p5_media/macros/films_attract.txt`) at 4 and 16 decode the same
+pictures in the same order as at 1 and on Beetle (F33OP 1,445 pictures in common with Beetle, its second pass 667,
+SEGALOGO 38), each within 3 frames of 1x's timing; their sound is the same sample for sample as 1x's over both films
+(96 s and 45 s), shifted by the earlier start (the boot's loads take fewer frames). The game's timed waits were read
+for loops that would end sooner: the frame waits count frames (`s1st_frame_wait`, `s1st_sound_flush`, the jingle and
+fade waits), the V-blank-in handler's waits use the free-running timer, the DMA end waits and CD commands end at once
+at any budget; none counts passes against time.
+
+**Nothing breaks at 4.** The runner's quick set at 4 (`Work/sf3pc/cpubudget/runs_b4.json`: `--cpu-budget 4` added to
+each): all PASS, no fault (the opening's battle 1 AI vs AI lost at 38,316, the Destonia walk, battle 13.4 AI vs AI to
+its budget, 10 against 21 standing, the hang detector's own check still a hang). Chapter 2's story stretch at 4 (Ch2
+SFORCE33_14 to 70.1, battles 8-11): PASS, the same 20 steps as at 1 (the same forced move to battle 10), no fault. The
+nightly's boot at 4: the title at frame 6,145 and the attract loop round at 14,434 (1x: 6,173 and 14,467), no stop.
+Chapter 2's start to battle 8 against Beetle (`cmp_story_ch2`, story rules): equal to the end (PC 18,503 / Beetle
+19,641) apart from two stretches that part and meet again, as at 1.
+
+**Parity at 4.** Against Beetle with the same rules (p5_story from the player's Ch1 save SFORCE33_01, battle 1 AI vs
+AI, 12,000 frames, `--logic`, `--compare`, M2's rule): 1 and 4 alike: equal (the start-up stretch parts and meets
+again at the Continue) up to the same state, the first hit's damage (monster 0x85's HP: Beetle 0x11, PC 1x 0x13, PC 4x
+0x14) with SGL's random state already apart: drift. From power-on the start-up's rolls (X002's new-game records,
+rolled by `x002_new_game` over several frames) span 4 frames at 4 instead of 10 (16 on Beetle), and `sgl_frame_synch`
+steps SGL's random state once a frame, so they draw other numbers: the records rolled at power-on differ while the
+game state, event flags and monster records follow Beetle's (the nightly's boot log at 4 against its reference). A new
+game's rolled stats come out otherwise than at 1x, by the same rules. For the same reason the anchored replay
+(`lockstep_input.py`, whose anchors carry those records) can't follow a PC run at a budget over 1 from power-on:
+Beetle waits at the title; compare such runs with the story rules.
+
+**Test hooks** (test only, `sched.cpp`): `--fn-log FILE --fn ADDR[,...]` (each entry of the listed functions: the
+frame, the line, the address) and `--profile FILE[@ADDR:MASK]` (the counted work in Saturn cycles by the function
+entered last, while the byte at ADDR has a bit of MASK set; entries per function).
+
+**Ready to flip.** If the owner answers row 4 with a budget, `CPU_BUDGET_PLAY` in `p0/src/main.cpp` is the one line;
+the ini's key stays empty (it follows the program's default), headless runs stay at 1.
