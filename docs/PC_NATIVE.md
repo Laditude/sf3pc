@@ -602,7 +602,7 @@ by target (the C passes none); a hand-written ARGS_READ count for an export slot
 | X002 | 20,352 | 37 (88) | 37 | - |
 | X003 | 51,681 | 69 (83) | 69 | - |
 | X005 | 22,734 | 79 (130) | 79 | - (with the module's stack fill on both stacks; without it 2 read unset locals: PC) |
-| X006-X049, 21 modules | 37,039 | 1,257 | 1,245 | 12: X012 1 and X017 1 (junk frame-start state, capture); X014 2 (unset screen points, PC); X039 5 (2 a void callee's value used, PC; 2 the SR's T bit, PC rule; 1 CD, capture); X049 3 (2 CD, capture; 1 an unset local passed on, PC) |
+| X006-X049, 22 modules | 37,039 | 1,257 | 1,245 | 12: X012 1 and X017 1 (junk frame-start state, capture); X014 2 (unset screen points, PC); X039 5 (2 a void callee's value used, PC; 2 the SR's T bit, PC rule; 1 CD, capture); X049 3 (2 CD, capture; 1 an unset local passed on, PC) |
 
 **Found:**
 - **SGL_TAS** (`1st_sgl.h`) is `__atomic_test_and_set`: x86 stores 1 where the SH-2's `tas.b` sets bit 7 (0x80). SGL's
