@@ -104,6 +104,18 @@ int main(int argc, char **argv)
     // SCSP_TRACE=SAMPLE,COUNT,SLOT: print a slot's state from that sample on (debugging)
     long long tr_at = -1, tr_n = 0; int tr_slot = 1;
     if (getenv("SCSP_TRACE")) sscanf(getenv("SCSP_TRACE"), "%lld,%lld,%d", &tr_at, &tr_n, &tr_slot);
+    // SCSP_DSP_AT=FILE (sample counts, one a line): after that many samples, the DSP's state to model_dsp.txt (MDEC_CT,
+    // TEMP, MEMS, EFREG and the ring buffer's words), to compare with beetle_ref.py --dsp-trace
+    std::vector<uint64_t> dsp_at;
+    FILE *dsp_out = nullptr;
+    if (getenv("SCSP_DSP_AT")) {
+        FILE *fa = fopen(getenv("SCSP_DSP_AT"), "r");
+        unsigned long long x;
+        while (fa && fscanf(fa, "%llu", &x) == 1) dsp_at.push_back(x);
+        if (fa) fclose(fa);
+        dsp_out = fopen((dir + "/model_dsp.txt").c_str(), "w");
+    }
+    size_t dsp_i = 0;
     std::vector<int16_t> pcm;
     pcm.reserve((size_t)length * 2);
     size_t ri = 0, nrec = tl.size() / 8;
@@ -125,6 +137,21 @@ int main(int argc, char **argv)
             Scsp::SlotView sv = chip.slot_view(tr_slot);
             printf("t %llu slot %d pos %u eg %X phase %d active %d out %d -> %d %d\n", (unsigned long long)t, tr_slot,
                    sv.pos, sv.level, sv.phase, sv.active, chip.slot_out(tr_slot), l, r);
+        }
+        while (dsp_out && dsp_i < dsp_at.size() && dsp_at[dsp_i] <= t + 1) {
+            if (dsp_at[dsp_i] == t + 1) {
+                EffectDsp &d = chip.dsp();
+                fprintf(dsp_out, "%llu %u", (unsigned long long)(t + 1), d.mdec);
+                for (int i = 0; i < 128; i++) fprintf(dsp_out, " %X", (unsigned)d.temp[i] & 0xFFFFFF);
+                for (int i = 0; i < 32; i++) fprintf(dsp_out, " %X", (unsigned)d.mems[i] & 0xFFFFFF);
+                for (int i = 0; i < 16; i++) fprintf(dsp_out, " %X", (unsigned)(u16)d.efreg[i]);
+                u16 rr = chip.regs()[0x201];
+                u32 base = cfg.sound_ram + ((u32)(rr & 0x7F) << 13), n = 0x4000u << ((rr >> 7) & 3);
+                fprintf(dsp_out, " R");
+                for (u32 i = 0; i < n; i += 2) fprintf(dsp_out, " %X", rd16(base + i));
+                fprintf(dsp_out, "\n");
+            }
+            dsp_i++;
         }
         if (sf) {
             s16 o[32];

@@ -344,8 +344,7 @@ void Scsp::slot_sample(int s, s32 &l, s32 &r)
         if (reg(s, W_CTL) & 0x400) v ^= 0x8000;
         s32 out = attenuate((s16)v, 0x3FF);
         sl.out = (s16)out;
-        u16 pan = reg(s, W_PAN);
-        send(out, pan >> 13, (pan >> 8) & 31, l, r);
+        sends(s, out, l, r);
         return;
     }
     u16 ctl = reg(s, W_CTL), lf = reg(s, W_LFO);
@@ -380,8 +379,7 @@ void Scsp::slot_sample(int s, s32 &l, s32 &r)
         if (ctl & 0x400) z ^= 0x8000;
         s32 out = attenuate((s16)z, 0x3FF);
         sl.out = (s16)out;
-        u16 pan = reg(s, W_PAN);
-        send(out, pan >> 13, (pan >> 8) & 31, l, r);
+        sends(s, out, l, r);
         return;
     }
 
@@ -473,7 +471,13 @@ void Scsp::slot_sample(int s, s32 &l, s32 &r)
     if (sl.dir > 0) sl.pos = (sl.pos + step) & 0xFFFF;   // a 16-bit count from SA (measured: a runaway read wraps)
     else sl.pos = (sl.pos - step) & 0xFFFF;
 
-    // the sends: direct, and the DSP's mix stack
+    sends(s, out, l, r);
+}
+
+// a slot's output to the direct send and the DSP's input mixer (a stopped slot's too: measured, its -1 with SBCTL's
+// sign bit reaches MIXS)
+void Scsp::sends(int s, s32 out, s32 &l, s32 &r)
+{
     u16 pan = reg(s, W_PAN);
     send(out, pan >> 13, (pan >> 8) & 31, l, r);
     u16 is = reg(s, W_ISEL);

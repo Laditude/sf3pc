@@ -81,6 +81,9 @@ def main():
     ap.add_argument('--core', default=None)
     ap.add_argument('--dump', type=int, action='append', default=[],
                     help="print slot 1's envelope state (Beetle's) at the frame holding this sample")
+    ap.add_argument('--dsp-trace', action='store_true',
+                    help='write CASE_DIR/ref_dsp.jsonl: the effect DSP at every frame end (samples recorded, MDEC_CT, '
+                         "TEMP, MEMS, EFREG, the ring buffer's SHA-1) for scsp_replay's SCSP_DSP_AT")
     a = ap.parse_args()
     import numpy as np
     import state_patch
@@ -100,6 +103,11 @@ def main():
         for n in K.DSP_CLEAR + (() if meta['dsp'].get('keep_program') else K.DSP_PROGRAM):
             o, ln = offs[('SCSP', n)]; blob[o:o + ln] = bytes(ln)
         o, ln = offs[('SCSP', 'DSP.MDEC_CT')]; blob[o:o + 2] = struct.pack('<H', meta['dsp'].get('mdec', 0))
+        if meta['dsp'].get('imxl_off'):  # no slot reaches the DSP's input until the set-up puts IMXL back
+            o, ln = offs[('SCSP', 'SlotRegs')]
+            for s in range(32):
+                w = struct.unpack_from('<H', blob, o + 2 * (16 * s + 10))[0]
+                struct.pack_into('<H', blob, o + 2 * (16 * s + 10), w & ~7)
     o = offs[('M68K', 'PC')][0]; blob[o:o + 4] = struct.pack('<I', PLAYER_AT)
     o = offs[('M68K', 'SRHB')][0]; blob[o] = 0x27
     o = offs[('M68K', 'XPending')][0]; blob[o:o + 4] = bytes(4)
@@ -113,8 +121,20 @@ def main():
     frames = int(math.ceil(length / SAMPLES_PER_FRAME)) + 2
     rd, underrun = 0, 0
     dumps = sorted(a.dump)
+    trace = open(os.path.join(a.case, 'ref_dsp.jsonl'), 'w') if a.dsp_trace else None
     for f in range(frames):
         h.run(1)
+        if trace:
+            import hashlib
+            sb = h.state_bytes(); so = state_patch.offsets(sb)
+            gv = lambda v: sb[so[('SCSP', v)][0]:so[('SCSP', v)][0] + so[('SCSP', v)][1]]
+            rv = struct.unpack('<BB', gv('RBP') + gv('RBL'))
+            ring_b = state_patch.read(sb, K.SND_RAM + (rv[0] << 13), 0x4000 << rv[1], so)
+            trace.write(json.dumps({'samples': len(b''.join(h.pcm)) // 4, 'mdec': struct.unpack('<H', gv('DSP.MDEC_CT'))[0],
+                                    'temp': [x & 0xFFFFFF for x in struct.unpack('<128I', gv('DSP.TEMP'))],
+                                    'mems': [x & 0xFFFFFF for x in struct.unpack('<32I', gv('DSP.MEMS'))],
+                                    'efreg': list(struct.unpack('<16H', gv('DSP.EFREG'))),
+                                    'ring': hashlib.sha1(ring_b).hexdigest()}) + '\n')
         while dumps and len(b''.join(h.pcm)) // 4 >= dumps[0]:
             sb = h.state_bytes(); so = state_patch.offsets(sb)
             gv = lambda v: sb[so[('SCSP', v)][0]:so[('SCSP', v)][0] + so[('SCSP', v)][1]]

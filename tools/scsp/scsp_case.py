@@ -117,15 +117,33 @@ def init_writes(regs):
     return [x[:3] for x in w]
 
 
-def init_writes_dsp(regs):
-    """the set-up for an effect case: as init_writes, but the DSP's program and EFREG are left alone (the state
-    patch clears what the case needs cleared) and the effect returns off until the case sets them"""
-    return [w for w in init_writes(regs) if not (0x800 <= w[0] < 0xC00 or 0xEC0 <= w[0] < 0xEE0)]
+def init_writes_dsp(regs, keep_program):
+    """the set-up for an effect case: as init_writes, but with keep_program the DSP's program is written as the state
+    has it (regs.bin) instead of cleared, and at the end every slot's ISEL/IMXL is put back as the state has it: an
+    effect case starts with IMXL 0 on every slot (imxl_off), so the state's own notes, playing in the reference until
+    the set-up's key-offs end them, never reach the DSP's input (the model doesn't have them); the effect returns stay
+    off until the case sets them. A dry case and an effect case of one song made the same way (bench_record.py --dsp,
+    --muted) share one timeline"""
+    out = []
+    for a, n, v in init_writes(regs):
+        if keep_program and 0x800 <= a < 0xC00: v = reg16(regs, a)
+        out.append((a, n, v))
+    for s in range(32):
+        out.append((s * 0x20 + 0x14, 2, reg16(regs, s * 0x20 + 0x14)))
+    return out
+
+
+def imxl_off(regs):
+    """regs.bin for an effect case: every slot's IMXL 0 (init_writes_dsp puts them back)"""
+    r = bytearray(regs)
+    for s in range(32):
+        struct.pack_into('>H', r, s * 0x20 + 0x14, reg16(regs, s * 0x20 + 0x14) & ~7 & 0xFFFF)
+    return bytes(r)
 
 
 def init_count(meta):
-    """how many of a case's first records are the set-up (init_writes, or init_writes_dsp for an effect case)"""
-    return len(init_writes_dsp(bytes(0x1000)) if 'dsp' in meta else init_writes(bytes(0x1000)))
+    """how many of a case's first records are the set-up (init_writes, or init_writes_dsp)"""
+    return len(init_writes(bytes(0x1000))) + (32 if meta.get('dsp', {}).get('imxl_off') else 0)
 
 
 def dry(writes):

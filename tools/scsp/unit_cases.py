@@ -22,6 +22,10 @@ SIN8 = WAVE_AT + 0x2800          # 8-bit sine, 64 samples
 NOISE = WAVE_AT + 0x2900         # 16-bit noise, 4096 samples (a deterministic generator of ours)
 DCT = WAVE_AT + 0x8000           # 16-bit constants, 16 blocks of 16 samples: DC_VALUES
 DC_VALUES = [32767, 16384, 8192, 4096, 1024, 256, 64, 16, 4, 1, 0, -1, -4, -256, -16384, -32768]
+DCT2 = WAVE_AT + 0x9000          # 16-bit constants for FM's precision (fm3): 64 blocks of 16 samples, DC2_VALUES
+DC2_VALUES = [1, 2, 15, 16, 17, 31, 32, 33, 63, 64, 65, 511, 512, 513, 1000, 1008, 1023, 1024, 1025, 1040, 2047, 2048,
+              3000, 4095, 4096, 8191, 12345, 16383, 20000, 32767, -1, -2, -15, -16, -17, -32, -33, -64, -65, -512, -513,
+              -1000, -1023, -1024, -1025, -2048, -3000, -4096, -12345, -16384, -32767, -32768]
 
 
 def waves():
@@ -42,6 +46,7 @@ def waves():
         vals.append((x >> 15) - 32768 >> 1)
     put16(NOISE, vals)
     for k, v in enumerate(DC_VALUES): put16(DCT + 32 * k, [v] * 16)
+    for k, v in enumerate(DC2_VALUES): put16(DCT2 + 32 * k, [v] * 16)
     return bytes(out)
 
 
@@ -278,6 +283,26 @@ def fm2(b):
         mod = slot_regs(SIN64, 64, 128, disdl=0)
         car = slot_regs(RAMP, 0, 256, mdl=9, mdxsl=(m - 10) & 0x1F, mdysl=(m - 10) & 0x1F, oct_=12)
         b.note({m: mod, 10: car}, 2205, 441, f'FM modulator {gap} slots ahead')
+
+
+@case
+def fm3(b):
+    """FM's precision: a constant modulator (SDIR, so the stack holds the constant itself) offsets a ramp carrier
+    (SDIR, so the output is the interpolated sample: its read point can be read back) that moves 1/64 of a sample a
+    sample, so every carrier fraction meets the modulator's fraction; constants across the fraction's range at
+    MDL 5 (1/1024 of a sample a unit), a few at MDL 6-9 and 11; the stack's two inputs apart"""
+    def fmnote(k, mdl, xs=0x1F, ys=0x1F, label=None):
+        mod = slot_regs(DCT2 + 32 * k, 0, 16, disdl=0, sdir=1)
+        car = slot_regs(RAMP, 0, 256, mdl=mdl, mdxsl=xs, mdysl=ys, fns=0, oct_=10, sdir=1)
+        b.note({1: mod, 2: car}, 600, 200, label or f'FM3 dc={DC2_VALUES[k]} MDL={mdl}', dc=DC2_VALUES[k], mdl=mdl)
+    for k in range(len(DC2_VALUES)):
+        fmnote(k, 5)
+    for k in (DC2_VALUES.index(1000), DC2_VALUES.index(-1000), DC2_VALUES.index(4095), DC2_VALUES.index(-3000)):
+        for mdl in (6, 7, 8, 9, 11):
+            fmnote(k, mdl)
+    k1 = DC2_VALUES.index(1000)
+    fmnote(k1, 5, 0x1F, 0x00, 'FM3 X=prev Y=slot 0')      # y: slot 2 + 0 = itself (its own output)
+    fmnote(k1, 5, 0x3F, 0x1F, 'FM3 X=slot 1 now Y=prev')
 
 
 @case

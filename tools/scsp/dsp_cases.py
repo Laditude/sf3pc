@@ -23,7 +23,7 @@ GAME_RBP, GAME_RBL = 0x1F, 2            # where the driver puts its ring (SOUND.
 class Builder(U.Builder):
     def __init__(self):
         U.Builder.__init__(self)
-        self.t = (len(K.init_writes_dsp(bytes(0x1000))) + 1) * K.GAP + K.INIT_WAIT
+        self.t += 32 * K.GAP                    # init_writes_dsp's IMXL writes
         self.ring = (RING_RBP, RING_RBL)
 
     def program(self, steps, coef=(), madrs=(), rbp=RING_RBP, rbl=RING_RBL):
@@ -197,11 +197,11 @@ def main():
         rbp, rbl = b.ring
         r2 = bytearray(regs); struct.pack_into('>H', r2, 0x402, rbl << 7 | rbp)
         case_ram = K.ring_fill(bytes(ram), bytes(r2))
-        timed = [(i + 1, ad, n, v) for i, (ad, n, v) in enumerate(K.init_writes_dsp(regs))] + sorted(b.timed, key=lambda x: x[0])
+        timed = [(i + 1, ad, n, v) for i, (ad, n, v) in enumerate(K.init_writes_dsp(regs, False))] + sorted(b.timed, key=lambda x: x[0])
         recs = K.spread(timed, 1)
-        d = K.write_case('e_' + name.rstrip('_'), os.path.abspath(a.state), case_ram, regs, recs, b.t,
+        d = K.write_case('e_' + name.rstrip('_'), os.path.abspath(a.state), case_ram, K.imxl_off(regs), recs, b.t,
                          {'kind': 'unit', 'doc': CASES[name].__doc__, 'counter': K.state_counter(blob),
-                          'dsp': {'mdec': 0, 'keep_program': False}})
+                          'dsp': {'mdec': 0, 'keep_program': False, 'imxl_off': True}})
         json.dump(b.notes, open(os.path.join(d, 'notes.json'), 'w'), indent=1)
         print(f'e_{name}: {len(b.notes)} notes, {b.t / K.RATE:.1f} s, {len(recs)} writes -> {d}')
 

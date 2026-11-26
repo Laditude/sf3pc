@@ -146,6 +146,7 @@ private:
     void key_on(int s);
     void key_off(int s);
     void slot_sample(int s, s32 &l, s32 &r);
+    void sends(int s, s32 out, s32 &l, s32 &r);
     s32 fetch(int s, u32 pos);
     void eg_tick(int s);
     int eg_rate(int s, int r) const;
