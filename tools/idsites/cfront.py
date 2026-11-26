@@ -465,7 +465,7 @@ def parse_options(path):
     """OPT_<NAME> defaults from options.h (`#ifndef OPT_X` then `#define OPT_X v`)."""
     t = open(path, encoding='utf-8', errors='replace').read()
     out = {}
-    for m in re.finditer(r'^#ifndef\s+(OPT_\w+)[^\n]*\n#define\s+\1\s+(\S+)', t, re.M):
+    for m in re.finditer(r'^#ifndef\s+(OPT_\w+)[^\n]*\n(?:(?!#)[^\n]*\n)*?#define\s+\1\s+(\S+)', t, re.M):
         out[m.group(1)] = m.group(2)
     return out
 

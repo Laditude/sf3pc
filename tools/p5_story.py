@@ -270,6 +270,7 @@ class Story:
     # boot: power-on to the save's scene (or the new game's first)
     def boot(self):
         h = self.h
+        if self.a.pd: return self.boot_pd()
         if self.a.standalone: return self.boot_standalone()
         title_seen, dream_seen, left = False, False, None
         while h.alive and h.frame < 40000:
@@ -310,9 +311,61 @@ class Story:
             self.tick(b)
             sc2 = self.scene()[0]
             if left_title and sc2 not in (0, 2, 4, 43, None):
-                self.say(f'the new game, its first scene: {sc2}.{self.scene()[1]}')
+                self.say(f'the {"save" if self.a.save else "new game"}, its first scene: {sc2}.{self.scene()[1]}')
                 return True
         return False
+
+    def boot_pd(self):
+        """(P6) the Definitive Standalone PD (the PD's own boot: no title scene, no file menu; docs/PC_NATIVE.md 18):
+        Mode Select (scene 27, X1OPPREM): Start on its title page every 240 frames from 900 frames in, five times (the
+        Saturn session's proof, Work/pdstand/proof_2026-11-17), then the Special Battles' panel (top right: Right, Right,
+        A); the hub (X1BTLPRE, 23): A every 62 frames through its lines, the file list (the save: an S3 file in the
+        backup memory, which the hub imports) and X033's new game (14, X1HNSNOP), to 'Select the members of your force'
+        (message 0x9AF) and PD_AFTER_9AF A more (the selection as the save's party has it); then B (out of the member
+        selection) and, at the hub's 'Are you prepared...?' (0x9B0), A (yes): Special Battle 1 (scene 4). Every step
+        waits on the game's own state (scene, message), so the PC and Beetle take it at the same game moments"""
+        h = self.h
+        last, at27, step, t = None, None, 'title', 0
+        taps, seen_9af = 0, None
+        while h.alive and h.frame < 40000:
+            sc, en = self.scene()
+            f = h.frame
+            m = h.r32(MSG)
+            if (sc, en) != last: self.say(f'boot: scene {sc}.{en} (message {m:#x})'); last = (sc, en)
+            b = set()
+            if step == 'title':
+                if sc == 27 and at27 is None: at27 = f
+                if at27 is not None:
+                    k = f - at27 - 900
+                    if 0 <= k < 5 * 240 and k % 240 < 4: b = {'START'}
+                    if k == 5 * 240 + 360: step, t = 'panel', f
+            elif step == 'panel':                      # Right, Right, A, 20 frames apart
+                k = f - t
+                b = {'RIGHT'} if k in range(0, 4) or k in range(24, 28) else {'A'} if k in range(48, 52) else set()
+                if sc == 23: step, t = 'hub', f; self.say('the Special Battles\' hub')
+                elif k > 1200: self.say('Mode Select did not lead to the Special Battles'); return False
+            elif step == 'hub':                        # A every 62 frames to 0x9AF, PD_AFTER_9AF more
+                if m == 0x9AF and seen_9af is None: seen_9af = taps; self.say(f'"Select the members" after {taps} taps')
+                if (f - t) % 62 == 50:
+                    if seen_9af is not None and taps - seen_9af >= self.PD_AFTER_9AF: step, t = 'cancel', f
+                    else: taps += 1
+                if step == 'hub' and (f - t) % 62 in range(50, 54): b = {'A'}
+                if taps > 60: self.say('the hub never asked for the members'); return False
+            elif step == 'cancel':                     # B, then A at "Are you prepared...?"
+                k = f - t
+                if k in range(120, 124): b = {'B'}
+                if m == 0x9B0 and k > 124: step, t = 'yes', f
+                elif k > 1500: self.say('no "Are you prepared...?" after B'); return False
+            elif step == 'yes':
+                if f - t in range(200, 204): b = {'A'}
+                if sc == 4:
+                    self.say(f'Special Battle 1: scene {sc}.{en}')
+                    return True
+                if f - t > 2400: self.say('the hub did not start Special Battle 1'); return False
+            self.tick(b)
+        return False
+
+    PD_AFTER_9AF = 4
 
     def next_exit(self, sc, tried, later, next_b, visited, rows):
         """(exit id, destination) of the scene's next untried open exit (the warp table: sections headed by the scene
@@ -384,7 +437,7 @@ class Story:
         if not self.boot():
             self.say('the boot did not reach the game'); return self.finish('boot')
         rows = scene_rows(h, a.disc)
-        battles = story_battles(rows, a.standalone)
+        battles = story_battles(rows, a.standalone or a.pd)
         later = {k: i for i, (k, fn, b) in enumerate(battles)}
         until = [tuple(int(x) for x in u.split('.')) for u in a.until.split(',')] if a.until else []
         sc0 = self.scene()[0]
@@ -830,6 +883,8 @@ def main():
     ap.add_argument('--new-game', action='store_true')
     ap.add_argument('--disc', default=DISC, help='the disc image (P6: an image made by the SF3Sync builder)')
     ap.add_argument('--standalone', action='store_true', help='a Definitive Standalone image: its own title and new game')
+    ap.add_argument('--pd', action='store_true', help='the Definitive Standalone PD: Mode Select, the Special Battles with '
+                    'the save (--save, an S3 file) as the party, Special Battle 1 (Story.boot_pd)')
     ap.add_argument('--seed', help='--rng-seed for the PC (lockstep from power-on with Beetle)')
     ap.add_argument('--until', help='SCENE[.ENTRY][,...]: the run ends 600 frames after reaching one')
     ap.add_argument('--until-after', type=int, help='--until counts only once this scene was entered (a battle)')

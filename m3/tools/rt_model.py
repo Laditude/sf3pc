@@ -22,7 +22,8 @@ def switch_defaults(root):
     for f in sorted(os.listdir(inc)):
         if not f.endswith('.h'): continue
         t = open(os.path.join(inc, f), encoding='utf-8', errors='replace').read()
-        for m in re.finditer(r'^#ifndef OPT_(\w+)[^\n]*\n#define OPT_\1\s+(\S+)', t, re.M):
+        # (the #ifndef's comment may run on over more lines before the #define: options.h's MENU_DIFFICULTY, 26 Nov 2026)
+        for m in re.finditer(r'^#ifndef OPT_(\w+)[^\n]*\n(?:(?!#)[^\n]*\n)*?#define OPT_\1\s+(\S+)', t, re.M):
             out[m.group(1)] = int(m.group(2), 0)
     return out
 
