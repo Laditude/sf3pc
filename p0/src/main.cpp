@@ -3,6 +3,7 @@
 //   sf3pc DISC.cue [--stop ADDR[:N] --dump PREFIX] [--trace FILE] [--frames N] [--vdp2 DIR] [--layout]
 //                  [--dump-at N[-M][,...] --dump PREFIX] [--logic-log FILE --logic ADDR:LEN[,...]]
 //                  [--poke FRAME:ADDR:VALUE[,...]] [--rng-seed SEED[,SEED...][@ADDR]] [--input FILE]
+//                  [--ai-vs-ai FROM] [--hang-frames N]
 //                  [--headless | --window] [the window's options: runtime/app/frontend.cpp]
 //
 // Does what the BIOS does before 1ST runs (IP.BIN to 0x06002000, 1ST.BIN, file 2, to 0x06004000, from the player's
@@ -13,6 +14,8 @@
 // each frame into DIR. --layout: the process's address layout after the mapping. --dump-at, --logic-log, --poke,
 // --rng-seed: harness.cpp (work RAM and VDP snapshots at chosen frames; the game-logic ranges whenever they change,
 // for lockstep; the emulator's random state for lockstep from power-on). --input FILE: scripted pad input (pad.cpp).
+// --ai-vs-ai, --hang-frames (test only, harness.cpp): the force's units AI-controlled from a frame on, as SF3Sync's
+// AI-vs-AI test battles have them; a stop when nothing shows the game going on for N frames (tools/m2_runs.py).
 //
 // The 64-bit program opens a window (runtime/app: the GPU renderer, real-time pacing, keyboard and pads) unless
 // --headless is given, or a test output (--stop, --trace, --vdp2, --dump-at, --logic-log) is asked for without
@@ -152,6 +155,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--cartridge") && i + 1 < argc) cart = atoi(argv[++i]) != 0;
         else if (!strcmp(argv[i], "--rtc") && i + 1 < argc) rtc = argv[++i];
         else if (!strcmp(argv[i], "--disc-cache") && i + 1 < argc) disc_cache_mode(atoi(argv[++i]));
+        else if (!strcmp(argv[i], "--cd-speed") && i + 1 < argc) { void cd_speed_set(int); cd_speed_set(atoi(argv[++i])); }
+        else if (!strcmp(argv[i], "--cd-buffer") && i + 1 < argc) { void cd_buffer_set(int); cd_buffer_set(atoi(argv[++i])); }
         else if (!strcmp(argv[i], "--stop") && i + 1 < argc) {
             char *e;
             stop = strtoul(argv[++i], &e, 16);
@@ -166,6 +171,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--logic") && i + 1 < argc) logic = argv[++i];
         else if (!strcmp(argv[i], "--poke") && i + 1 < argc) { void harness_poke(const char *); harness_poke(argv[++i]); }
         else if (!strcmp(argv[i], "--rng-seed") && i + 1 < argc) { void harness_seed(const char *); harness_seed(argv[++i]); }
+        else if (!strcmp(argv[i], "--ai-vs-ai") && i + 1 < argc) { void harness_ai(const char *); harness_ai(argv[++i]); }
+        else if (!strcmp(argv[i], "--hang-frames") && i + 1 < argc) { void harness_hang(const char *); harness_hang(argv[++i]); }
         else if (!strcmp(argv[i], "--input") && i + 1 < argc) {
             char why[512];
             if (!pad_script(argv[++i], why, sizeof why)) { fprintf(stderr, "sf3pc: %s\n", why); return 1; }

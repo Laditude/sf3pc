@@ -71,6 +71,47 @@ void harness_poke(const char *list)
     }
 }
 
+// --ai-vs-ai FROM (test only; SF3Sync's emu/combat_test.py and autobattle.py rule, there done by the emulator host):
+// from frame FROM on, every 30 frames each character on the battlefield (record 0x06033BE0 + 0xB0 x id, id 0-59:
+// +0x99 set, side +0x97 = 0, HP +0x82 not 0) gets the AI-controlled flag +0x96 = 1, as S3's side-0 guests have it,
+// so the force fights without menus. Beetle's side of a comparison writes the same bytes at its own frame count.
+static u32 g_ai_from;
+void harness_ai(const char *spec) { g_ai_from = (u32)strtoul(spec, 0, 10); if (!g_ai_from) g_ai_from = 1; }
+
+static void ai_flags(u32 frame)
+{
+    if (!g_ai_from || frame < g_ai_from || frame % 30) return;
+    for (u32 id = 0; id < 60; id++) {
+        u32 r = 0x06033BE0 + 0xB0 * id;
+        if (rd8(r + 0x99) && rd8(r + 0x97) == 0 && rd16(r + 0x82)) wr8(r + 0x96, 1);
+    }
+}
+
+// --hang-frames N (test only; tools/m2_runs.py): the run stops as a hang when for N frames in a row nothing that shows
+// the game going on changed: 1ST's game-frame counter (0x06029A18), the game state (0x06030C50, 0x350 bytes), the
+// message shown (0x06023B04), the scene's first words (0x0605E000), the field's state (0x060304B0, 0x20 bytes: its
+// menu), the player's place (0x06023AD0, 12 bytes) and X003's window table (0x0603BEC0, 12 x 56 bytes: menus and
+// messages). A script's presses then show as progress wherever the game takes input (a field left idle with the menu
+// opened and closed by the taps is not a hang); a screen that takes no input and never moves on is (1ST's loader
+// stalled with the CD buffer full: a black picture that no button changes).
+static u32 g_hang_frames, g_hang_last_change;
+static u64 g_hang_sig;
+void harness_hang(const char *spec) { g_hang_frames = (u32)strtoul(spec, 0, 10); }
+
+static void hang_check(u32 frame)
+{
+    if (!g_hang_frames) return;
+    u64 h = 1469598103934665603ull;
+    auto mix = [&](u32 a, u32 n) { const u8 *p = sat_ptr(a); for (u32 i = 0; i < n; i++) h = (h ^ p[i]) * 1099511628211ull; };
+    mix(0x06029A18, 4); mix(0x06030C50, 0x350); mix(0x06023B04, 4); mix(0x0605E000, 16);
+    mix(0x060304B0, 0x20); mix(0x06023AD0, 12); mix(0x0603BEC0, 12 * 56);
+    if (h != g_hang_sig || !g_hang_last_change) { g_hang_sig = h; g_hang_last_change = frame; return; }
+    if (frame - g_hang_last_change >= g_hang_frames)
+        fatal("hang: no game progress for %u frames (since frame %u: game frame %u, scene %u.%u, message 0x%X)",
+              frame - g_hang_last_change, g_hang_last_change, rd32(0x06029A18), rd16(0x06030C60), rd16(0x06030C62),
+              rd32(0x06023B04));
+}
+
 static void wr_block(FILE *f, const char *tag, const void *p, u32 n)
 {
     fwrite(tag, 1, 4, f);
@@ -141,6 +182,8 @@ void harness_frame(u32 frame)
 {
     for (const Poke &k : g_pokes)
         if (k.frame == frame) wr32(k.addr, k.value);
+    ai_flags(frame);
+    hang_check(frame);
     if (g_seed_armed) {
         u32 k = g_seed_next++;
         printf("sf3pc: --rng-seed: SGL's random state %08X (was %08X) at the end of frame %u, the frame of 0x%08X's %s "

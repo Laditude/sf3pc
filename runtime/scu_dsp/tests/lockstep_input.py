@@ -15,6 +15,17 @@ current message id) and which entry of that state it is, and the frames (V-blank
 from that entry to the press (1ST's game-frame counter does not run on the title and menus). Beetle presses when it
 reaches the same state entry and as many frames into it (plus --margin), for as many frames. pc.logic is the PC's
 log cut to lockstep's ranges.
+
+M2 (26 Nov 2026) additions:
+- saves: `pc --import-save IMAGE` (an emulator backup image, imported into the run's own save folder by sf3pc64
+  --import-saves; with `--cart` the cartridge stays on), `beetle --bram IMAGE [--cart backup]` (the image copied under
+  the disc's name into OUTDIR/bram, Beetle's save folder for the run). Without them both sides start with empty saves.
+- pad 2: a script line "FRAME[-LAST] BUTTONS port 2" (sf3pc's syntax) goes to Beetle's second pad.
+- AI vs AI: `pc --ai-from FRAME` (sf3pc64 --ai-vs-ai FRAME, test only) is anchored like a press; Beetle writes the
+  same flags (character records with +0x99 set, side +0x97 0 and HP: +0x96 = 1) every 30 frames from that moment.
+- `pc --pc-arg=ARG` passes ARG to sf3pc64 (repeatable).
+- both logs also carry SGL's random state (0x060FFF3C) after the anchors' ranges: OUTDIR/pc_full.logic and
+  OUTDIR/emu_full.logic (lockstep's ranges + the module words + the game-frame counter + the random state).
 """
 import os, sys, json, struct, argparse, subprocess
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -34,7 +45,8 @@ JOBS = 0x06029A00                                             # 1ST's DSP jobs: 
 # emu/story_run.py's MSG). The other load areas also serve as stream buffers (the movie, 0x0609D800 in Gabriel's
 # room) whose bytes differ between the two sides; without any module words the title's Start came during the movie
 MODULES = [(a, 16) for a in (0x0602A000, 0x06036800, 0x0603C900, 0x06088000, 0x060F6000)] + [(0x06023B04, 4)]
-RANGES = list(LOGIC) + MODULES + [GFC]
+SGL_RNG = (0x060FFF3C, 4)                                    # SGL's random state (after the anchors' ranges)
+RANGES = list(LOGIC) + MODULES + [GFC, SGL_RNG]
 NL = sum(n for _, n in LOGIC)
 NA = NL + sum(n for _, n in MODULES)
 # Saturn buttons -> the libretro pad (the project's Beetle map: RetroPad B = Saturn A, A = B, R = C, Y = X, X = Y, L = Z)
@@ -50,8 +62,11 @@ def read_script(path):
         f = line.split(None, 1)
         a, _, b = f[0].partition('-')
         first, last = int(a), int(b or a)
-        names = [x for x in f[1].replace('+', ' ').split() if x.upper() not in ('-', 'NONE')] if len(f) > 1 else []
-        steps.append((first, last, [x.upper() for x in names]))
+        rest = f[1] if len(f) > 1 else ''
+        port = 2 if 'port 2' in rest.lower() else 1
+        rest = rest.lower().replace('port 2', '')
+        names = [x for x in rest.replace('+', ' ').split() if x.upper() not in ('-', 'NONE')]
+        steps.append((first, last, [x.upper() for x in names], port))
     return steps
 
 
@@ -68,7 +83,14 @@ def cmd_pc(a):
     import shutil
     sv = os.path.join(a.outdir, 'saves')
     shutil.rmtree(sv, ignore_errors=True); os.makedirs(sv)
-    cmd += ['--saves', sv, '--cartridge', '0']
+    for img in a.import_save or []:                            # the player's saves, into the run's own folder
+        r0 = subprocess.run([os.path.abspath(a.exe), '--saves', sv, '--import-saves', img], capture_output=True,
+                            text=True)
+        open(os.path.join(a.outdir, 'pc_import.txt'), 'a').write(r0.stdout + r0.stderr)
+        if r0.returncode: raise SystemExit(f'import of {img} failed: {r0.stdout}{r0.stderr}')
+    cmd += ['--saves', sv, '--cartridge', '1' if a.cart else '0']
+    if a.ai_from: cmd += ['--ai-vs-ai', str(a.ai_from)]
+    cmd += a.pc_arg or []
     if a.dump_at: cmd += ['--dump-at', a.dump_at, '--dump', os.path.join(a.outdir, 'pc')]
     env = dict(os.environ)
     if a.dsp_log: env['SF3PC_DSP_LOG'] = a.dsp_log
@@ -94,13 +116,18 @@ def cmd_pc(a):
             count[s] = count.get(s, 0) + 1
             entries.append((fr, gf, s, count[s]))
     anchors = []
-    for first, last, names in read_script(a.script):
+    for first, last, names, port in read_script(a.script):
         # the state at the end of frame first - 1, and the game frame then
         k = max((i for i, e in enumerate(entries) if e[0] <= first - 1), default=0)
         rec = max((r for r in recs if r[0] <= first - 1), key=lambda r: r[0], default=recs[0])
         e = entries[k]
         anchors.append(dict(first=first, last=last, buttons=names, state=e[2].hex(), occurrence=e[3],
-                            entry_frame=e[0], delta=first - 1 - e[0] + a.margin, frames=last - first + 1))
+                            entry_frame=e[0], delta=first - 1 - e[0] + a.margin, frames=last - first + 1, port=port))
+    ai = None
+    if a.ai_from:                                              # the AI flags' start, anchored as a press
+        k = max((i for i, e in enumerate(entries) if e[0] <= a.ai_from - 1), default=0)
+        e = entries[k]
+        ai = dict(first=a.ai_from, state=e[2].hex(), occurrence=e[3], delta=a.ai_from - 1 - e[0] + a.margin)
     dumps = []
     for f in ([int(x) for x in a.dump_at.split(',')] if a.dump_at else []):
         k = max((i for i, e in enumerate(entries) if e[0] <= f), default=0)
@@ -115,15 +142,19 @@ def cmd_pc(a):
                 st, kind, calls = (struct.unpack_from('>I', hm, j + k)[0] for k in (8, 4, 24))
                 if st: d['jobs'].append(dict(slot=i, kind=kind, calls=calls))
         dumps.append(d)
-    json.dump(dict(frames=a.frames, seed=a.seed, anchors=anchors, dumps=dumps),
+    json.dump(dict(frames=a.frames, seed=a.seed, anchors=anchors, dumps=dumps, ai=ai),
               open(os.path.join(a.outdir, 'anchors.json'), 'w'), indent=0)
     print(json.dumps(dict(exit=r.returncode, records=len(recs), entries=len(entries), anchors=len(anchors))))
 
 
-def host():
+def host(saves=None, cart=None):
     import ctypes as C
     from libretro_host import Host
-    h = Host(core=LP.POKE_CORE)
+    kw = {}
+    if saves: kw['saves'] = saves.replace('\\', '/')
+    if cart: kw['options'] = {'beetle_saturn_cart': {'none': 'None', 'backup': 'Backup Memory',
+                                                     '4mb': 'Extended RAM (4MB)'}[cart]}
+    h = Host(core=LP.POKE_CORE, **kw)
     h.lib.retro_sf3trace_captures.restype = C.c_size_t
     return h, C
 
@@ -154,7 +185,18 @@ def cmd_beetle(a):
     an = json.load(open(os.path.join(a.outdir, 'anchors.json')))
     anchors = an['anchors']
     frames = a.frames or an['frames']
-    h, C = host()
+    # Beetle's saves for the run: an empty folder of its own (as a fresh disc name gives), or the given images under
+    # the disc's name (.bkr the internal memory, .bcr the backup cartridge)
+    import shutil
+    bram = os.path.join(a.outdir, 'bram')
+    shutil.rmtree(bram, ignore_errors=True); os.makedirs(bram)
+    base = os.path.splitext(os.path.basename(a.disc))[0]
+    for img in a.bram or []:
+        ext = '.bcr' if a.cart == 'backup' and not img.lower().endswith('.bkr') else '.bkr'
+        shutil.copyfile(img, os.path.join(bram, base + ext))
+    h, C = host(bram, a.cart)
+    ai = an.get('ai')
+    ai_on = None                                              # Beetle's frame the AI flags started
     L = h.lib
     h.load_game(a.disc)
     L.retro_sf3trace_watch(0x06004000, 1); L.retro_sf3trace_watch(LP.SEED_FN, 1); L.retro_sf3trace_set(4)
@@ -162,6 +204,9 @@ def cmd_beetle(a):
                                                               # enters X002's new-game data (the boot's rolls, a new game's)
     out = open(os.path.join(a.outdir, 'emu.logic'), 'wb')
     LP.write_header(out, LOGIC)
+    full = open(os.path.join(a.outdir, 'emu_full.logic'), 'wb')
+    LP.write_header(full, RANGES)
+    last_full = None
     entry, last, n = None, None, 0
     cur_state, entry_rel, count = None, 0, {}
     nxt, hold, pressed = 0, 0, []
@@ -172,7 +217,12 @@ def cmd_beetle(a):
     for f in range(frames + 4000):
         if hold > 0:
             hold -= 1
-            if hold == 0: h.buttons = set()
+            if hold == 0: h.buttons = set(); h.buttons2 = set()
+        if ai_on is not None and (f - entry) % 30 == 0:         # AI vs AI: the PC's --ai-vs-ai rule
+            for cid in range(60):
+                r = 0x06033BE0 + 0xB0 * cid
+                if h.read(r + 0x99, 1)[0] and h.read(r + 0x97, 1)[0] == 0 and h.r16(r + 0x82):
+                    h.write(r + 0x96, b'\x01')
         h.run(1)
         k = L.retro_sf3trace_captures(None, 0, 0)
         hit = set()
@@ -189,6 +239,8 @@ def cmd_beetle(a):
         gf = h.r32(GFC[0])
         if b[:NL] != last:
             out.write(struct.pack('<II', rel, gf) + b[:NL]); last = b[:NL]; n += 1
+        if b != last_full:
+            full.write(struct.pack('<II', rel, gf) + b); last_full = b
         s = b[:NA]
         if s != cur_state:
             cur_state = s; entry_rel = rel; count[s] = count.get(s, 0) + 1
@@ -221,10 +273,15 @@ def cmd_beetle(a):
                     pressed.append(dict(n=nxt, skipped_to=j, emu_frame=rel))
                     nxt = j
                     break
+        if ai and ai_on is None and s.hex() == ai['state'] and count[s] == ai['occurrence'] and \
+                rel - entry_rel >= ai['delta']:
+            ai_on = rel
+            pressed.append(dict(ai_from=ai['first'], emu_frame=rel))
         if hold == 0 and nxt < len(anchors):
             p = anchors[nxt]
             if (s.hex() == p['state'] and count[s] == p['occurrence'] and rel - entry_rel >= p['delta']):
-                h.buttons = {RETRO[x] for x in p['buttons']}
+                if p.get('port', 1) == 2: h.buttons2 = {RETRO[x] for x in p['buttons']}
+                else: h.buttons = {RETRO[x] for x in p['buttons']}
                 hold = p['frames']
                 pressed.append(dict(n=nxt, pc_frame=p['first'], emu_frame=rel + 1, buttons=p['buttons']))
                 last_press = (p['buttons'], s, rel)
@@ -237,7 +294,7 @@ def cmd_beetle(a):
                 hold = 8
                 pressed.append(dict(n=nxt - 1, retry=True, emu_frame=rel + 1, buttons=['A']))
                 last_press = (['A'], s, rel)
-    out.close()
+    out.close(); full.close()
     why = None
     if nxt < len(anchors) and cur_state is not None:          # what keeps the next press from coming: the ranges
         want = bytes.fromhex(anchors[nxt]['state'])          # where Beetle's state differs from the awaited one
@@ -268,8 +325,14 @@ def main():
     p.add_argument('--reuse', action='store_true', help="the anchors again from OUTDIR's last PC run")
     p.add_argument('--margin', type=int, default=0, help='frames Beetle waits past each anchor beyond the PC')
     p.add_argument('--dump-at', help='PC frames to dump (work RAM, the VDP snapshot); Beetle dumps the same moments')
+    p.add_argument('--import-save', action='append', help='an emulator backup image imported into the run\'s saves')
+    p.add_argument('--cart', action='store_true', help='the backup cartridge on (imported cartridge saves)')
+    p.add_argument('--ai-from', type=int, help='AI vs AI from this PC frame (sf3pc64 --ai-vs-ai; test only)')
+    p.add_argument('--pc-arg', action='append', help='an argument passed to sf3pc64 (repeatable: --pc-arg=--cd-speed)')
     b = sub.add_parser('beetle'); b.add_argument('disc'); b.add_argument('outdir'); b.add_argument('--frames', type=int)
     b.add_argument('--retry', type=int, default=120, help='frames after an A that changed nothing before A again')
+    b.add_argument('--bram', action='append', help='a backup image for Beetle (.bkr internal; .bcr with --cart backup)')
+    b.add_argument('--cart', choices=['none', 'backup', '4mb'], help="Beetle's cartridge (default the host's: 4 MB RAM)")
     a = ap.parse_args()
     {'seed': cmd_seed, 'pc': cmd_pc, 'beetle': cmd_beetle}[a.cmd](a)
 

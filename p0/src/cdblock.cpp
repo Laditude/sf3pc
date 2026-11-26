@@ -11,11 +11,19 @@
 //   An operation's end flag (ESEL selectors, EHST host transfers, ECPY copies, EFLS file system) is set when it ends,
 //   which here is at once. With no command pending the response words carry a periodic status report (status | 0x20)
 //   from the next V-blank on.
-// - The drive reads at once: while it plays a data range, every sector goes through the filter the drive is connected
-//   to (FAD range, file and channel, submode and coding conditions; the false output to another filter or nowhere)
-//   into a buffer partition, as long as the buffer (200 sectors) has room; then it waits (BFUL) and reads on when the
-//   host frees sectors; at the range's end PEND and the drive pauses. An audio range plays in time (75 sectors a
-//   second) with no sectors stored. The "2x CD timing" switch for parity runs (ARCHITECTURE) is not done yet.
+// - The drive: while it plays a data range, every sector goes through the filter the drive is connected to (FAD
+//   range, file and channel, submode and coding conditions; the false output to another filter or nowhere) into a
+//   buffer partition, as long as the buffer has room; then it waits (BFUL) and reads on when the host frees sectors;
+//   at the range's end PEND and the drive pauses. An audio range plays in time (75 sectors a second) with no sectors
+//   stored. Data sectors come at once by default; `--cd-speed N` (cd_speed_set) gives N x 75 sectors a second (the
+//   Saturn's drive is 2) for parity runs. No seek time is modelled.
+// - The buffer: 2,048 sectors when the drive reads at once, the Saturn's 200 with a speed (`--cd-buffer N` sets it).
+//   Why (M2, 26 Nov 2026): GFS reads ahead into the buffer for every open file, and 1ST's loader stops when the buffer
+//   is full and only a new request starts it again (SF3Sync BUGS_AND_FIXES "S1 battle 1: Dantares's attack never
+//   loads", OPT_FIX_CD_STALL). On the Saturn the read-ahead is held down by the drive's speed; a drive that reads at
+//   once into 200 sectors let X007's preload of the combat stage (file 822: 142 sectors) fill the buffer before
+//   X014's model reads came (23 + 35 more sectors), and S3's first battle hung in a combat scene's model load. A larger
+//   buffer keeps the reads at once (the PC's) without that stall; the game sees the size through command 0x50.
 // - While the disc turns the subcode Q is read 75 times a second: SCDQ (GFS's start-up waits for it).
 // - The file system: the root directory's files by id (as the disc's own order, "." 0 and ".." 1), 254 at a time
 //   (the scope), their information (FAD, size, unit and gap size, file number, attribute: 12 bytes each), Read File.
@@ -51,7 +59,8 @@ enum : u16 {
 };
 enum : u8 { ST_BUSY = 0, ST_PAUSE = 1, ST_STANDBY = 2, ST_PLAY = 3, ST_SEEK = 4, ST_OPEN = 6, ST_NODISC = 7,
             ST_ERROR = 9, ST_PERI = 0x20, ST_TRNS = 0x40, ST_WAIT = 0x80, ST_REJECT = 0xFF };
-const int NSLOT = 200, NPART = 24, NFILT = 24, SCOPE = 254;
+const int NSLOT_SATURN = 200, NSLOT_PC = 2048, NPART = 24, NFILT = 24, SCOPE = 254;
+int NSLOT = NSLOT_PC;                                   // the buffer's sectors (cd_init: cd_buffer_set or the speed's)
 const u32 CYC_SECTOR_1X = 357948;                       // 26.8466 MHz / 75 sectors a second
 
 struct Sector { u32 fad; u16 len; u8 fn, cn, sm, ci; u8 data[2352]; };
@@ -66,7 +75,7 @@ struct Cd {
     u32 play_end;                                        // the play range's end (exclusive)
     u8 repeat;
     int file_read;                                       // the file Read File reads (-1: none)
-    u64 audio_cyc, subq_cyc;
+    u64 audio_cyc, subq_cyc, data_cyc;
     u8 dev_filter;                                       // the drive's output (0xFF: none)
     u8 last_part;
     Filter filt[NFILT];
@@ -87,6 +96,8 @@ struct Cd {
 };
 Cd g;
 u32 g_cmd_count[256];
+int g_cd_speed = 0;                                      // data sectors: x 75 a second (0: at once)
+int g_cd_buffer = 0;                                     // the buffer's sectors (0: 200 with a speed, 2048 at once)
 
 u32 fad_of(u32 lba) { return lba + 150; }
 
@@ -164,8 +175,16 @@ void drive(u64 cycles)
         g.audio_cyc += cycles;
         while (g.audio_cyc >= CYC_SECTOR_1X && g.fad < g.play_end) { g.audio_cyc -= CYC_SECTOR_1X; g.fad++; }
     } else {
+        u64 per = g_cd_speed ? CYC_SECTOR_1X / g_cd_speed : 0;
+        g.data_cyc += cycles;
         while (g.fad < g.play_end) {
-            if (g.free_slots.empty()) { set_flags(BFUL); return; }
+            if (g.data_cyc < per) return;                      // the next sector isn't under the head yet
+            if (g.free_slots.empty()) {                         // waits for room; no time saved up meanwhile
+                if (g.data_cyc > per) g.data_cyc = per;
+                set_flags(BFUL);
+                return;
+            }
+            g.data_cyc -= per;
             if (g.dev_filter >= NFILT) { g.fad++; continue; }
             Sector tmp;
             u8 raw[2352];
@@ -277,6 +296,7 @@ void play(u32 start, u32 end, bool file)
         if (disc_track(i, &num, &a, &lba) && start >= fad_of(lba)) g.audio = a;
     }
     g.audio_cyc = 0;
+    g.data_cyc = 0;
     g.status = ST_PLAY;
     g.hirq &= ~PEND;
     if (!file) g.file_read = -1;
@@ -467,7 +487,7 @@ void command(void)
     }
     case 0x50:                                                               // buffer size
         g.cr[0] = (u16)(cur_status() << 8); g.cr[1] = (u16)g.free_slots.size();
-        g.cr[2] = (u16)(NFILT << 8); g.cr[3] = NSLOT;
+        g.cr[2] = (u16)(NFILT << 8); g.cr[3] = (u16)NSLOT;
         break;
     case 0x51:                                                               // sectors in a partition
         g.cr[0] = (u16)(cur_status() << 8); g.cr[1] = 0; g.cr[2] = 0;
@@ -613,6 +633,11 @@ u32 port_read(int bytes)
 
 } // namespace
 
+// the drive's data speed: n x 75 sectors a second (2 = the Saturn's drive; 0 = at once). Main's --cd-speed N
+void cd_speed_set(int n) { g_cd_speed = n < 0 ? 0 : n; }
+// the buffer's size in sectors (the Saturn's 200; default 200 with a speed, 2048 at once). Main's --cd-buffer N
+void cd_buffer_set(int n) { g_cd_buffer = n; }
+
 // GFS's CPU copy (1ST 0x0601D7D0, fs_cpu_copy(dst, dst stride, src, src stride, bytes)), the transfer method 1ST's
 // files use, is called through GFS's method table, so by address: the platform's function there makes the C's call
 // and, when the source is the data port, reports where the file's bytes went, as for a DMA
@@ -632,6 +657,8 @@ void cd_init(void)
 {
     disp_hle(0x0601D7D0, (hostfn)cpu_copy_watch, "GFS CPU copy (watched: residency)");
     g = Cd();
+    NSLOT = g_cd_buffer > 0 ? g_cd_buffer : g_cd_speed ? NSLOT_SATURN : NSLOT_PC;
+    if (NSLOT > 0xFFFF) NSLOT = 0xFFFF;
     g.slot.resize(NSLOT);
     for (int i = NSLOT - 1; i >= 0; i--) g.free_slots.push_back(i);
     reset_selectors();
@@ -728,4 +755,14 @@ void cd_report(void)
     for (int c = 0; c < 256; c++)
         if (g_cmd_count[c]) printf(" %02X:%u", c, g_cmd_count[c]);
     printf(" )\n");
+    // the buffer as the run ends (a stalled read shows here): each partition's sectors by file, the drive
+    printf("sf3pc: CD buffer: %d of %d sectors free; drive %s FAD %u-%u, its filter %u;", (int)g.free_slots.size(),
+           NSLOT, g.playing ? "playing" : "paused", g.fad, g.play_end, g.dev_filter);
+    for (int p = 0; p < NPART; p++) {
+        if (g.part[p].empty()) continue;
+        u32 in;
+        int id = disc_file_at(g.slot[g.part[p].front()].fad - 150, &in);
+        printf(" partition %d: %d sectors (file %d from its sector %u);", p, (int)g.part[p].size(), id, in);
+    }
+    printf("\n");
 }
