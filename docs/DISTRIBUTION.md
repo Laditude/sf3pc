@@ -50,19 +50,33 @@ open), and `python.exe` itself, since the pipeline runs its steps as `sys.execut
 PyInstaller's, has no interpreter to run them). The installer's own steps run on Python 3.13 and 3.14; the pipeline
 was run on 3.14 (SF3Sync's own).
 
-The fit is python.org's **Windows embeddable package** (64-bit, `python-3.x.y-embed-amd64.zip`): python.exe, the DLL,
-the standard library precompiled in a zip, the extension modules, the Visual C++ runtime DLLs, and a `._pth` file that
-fixes the search path and isolates it from any installed Python; no pip, no Tcl/Tk, no tests. Its size is about 11 MB
-zipped and some 20-25 MB unpacked (python.org's figures for 3.12-3.14; to be measured: nothing was downloaded).
-Shipped beside the installer with the pipeline's Python files (SF3Sync's tools, the project's own code) and the
-builder's wording file.
+The fit is python.org's **Windows embeddable package** (64-bit, `python-3.14.2-embed-amd64.zip`, 12.0 MB, 21.8 MB
+unpacked, measured): python.exe, the DLL, the standard library precompiled in a zip, the extension modules, the Visual C++
+runtime DLLs, and a `._pth` file that fixes the search path and isolates it from any installed Python; no pip, no Tcl/Tk,
+no tests. `tools/installer/bundle.py` builds the installer folder from it ([INSTALL.md](INSTALL.md), "The bundle"): the
+files a full install opened, the unused extension modules left out; **37.3 MB unpacked, 14.2 MB zipped**, of which the
+pipeline's `decomp/` (read only to hash it into the record) is 16.4 MB (3.5 MB zipped). The installer's own steps and the
+pipeline then ran with the bundle's python.exe and nothing else installed, with the same result as with an installed Python.
 
-Licence notes: CPython is under the PSF License Agreement (permissive; a binary redistribution keeps the licence text and
-copyright notice: the package's LICENSE.txt). That file also carries the notices of the libraries the Windows build
-bundles (OpenSSL: Apache-2.0; libffi, Expat, HACL*: MIT; zlib; bzip2; mpdecimal: BSD; xz and SQLite: public domain or
-0BSD), which go into the release's NOTICE with it. `vcruntime140.dll` and `vcruntime140_1.dll` are Microsoft's Visual
-C++ runtime, redistributable with an application under Visual Studio's redistribution terms (the PSF ships them in the
-package; the program itself, built with clang for mingw, does not use them).
+Licence notes. What the release's **NOTICE** carries is the package's own `LICENSE.txt` as shipped (the bundle's
+`NOTICE.txt` is that file, unchanged; SHA-256 of the package zip `f05e28d161c6b15af64a7cb7f08b4a22b3a6b03eee71baee24ea557b3bdd5798`):
+
+| Notice in the file | For |
+|---|---|
+| Python Software Foundation License 2 (with the CNRI, BeOpen and Stichting Mathematisch Centrum history) | CPython; a binary redistribution keeps the licence text and the copyright notice |
+| Additional conditions for the Windows binary build | the Microsoft distributable code in every .exe, .dll and .pyd: `vcruntime140.dll` and `vcruntime140_1.dll` are the Visual C++ runtime, redistributable under those conditions (no changed notices, no Microsoft trademarks, only on Microsoft platforms, not in malicious or deceptive programs; a further distributor's end users agree to terms at least as protective as Microsoft's). The PSF ships them in the package; the program itself (clang for mingw) does not use them |
+| bzip2 licence (Julian Seward) | `_bz2.pyd` |
+| libffi (MIT-style) | `_ctypes` and libffi-8.dll: left out of the bundle, the notice stays |
+| Zstandard (BSD) | `_zstd.pyd` |
+| Apache License 2.0 | OpenSSL 3: `libcrypto-3.dll` (kept: `_hashlib` loads it; libssl and `_ssl` are left out) |
+| Tcl/Tk (BSD-style) | not in the package's files (no Tcl/Tk), the text is in the file |
+
+Not in that file, so not claimed to be: **zlib** (inside python314.dll; its licence needs no notice in a binary
+distribution), **xz/liblzma** (`_lzma.pyd`; public domain), **SQLite** (public domain; `_sqlite3` and sqlite3.dll left out of
+the bundle), **Expat** (`pyexpat.pyd`, MIT: the MIT text asks for its notice in copies, and the package does not ship it)
+and the HACL*/mpdecimal notices (the `_decimal` module is left out). Open: take Expat's licence text (CPython's source
+tree, `Modules/expat/COPYING`) into the NOTICE with the owner's approval to download it. The pipeline's own Python is
+SF3Sync's tools (the project's own code).
 
 ## The licence
 

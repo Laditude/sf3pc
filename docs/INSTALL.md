@@ -176,9 +176,46 @@ four-disc install: its S3) gives the same logic log again. The nightly passes on
   three modules do); on the PD, 18 of the 28 scene units match the installer's own port's scene originals and 5 its
   retargeted files. The banks' files decide what the record's `build` names for them.
 
-## Embedded Python
+## The bundle (embedded Python)
 
-See the report (`Work/sf3pc/p7_report.md`, section 6) and DISTRIBUTION.md: the pipeline and the installer need the
-standard library only (40 modules); the installer's own steps run on Python 3.13 and 3.14 (3.13.15 has no openpyxl:
-the builder's wording reads its xlsx without it), the pipeline was run on 3.14.2; the python.org Windows embeddable
-package fits (it includes python.exe, which the pipeline's own subprocess calls need).
+`tools/installer/bundle.py` assembles the installer as one folder that runs with no Python installed (prototype, 26 Nov
+2026; report `Work/sf3pc/bundle_report.md`). The pipeline starts its steps as `sys.executable -I script.py`, so the
+bundle needs a real `python.exe`: python.org's **Windows embeddable package** (3.14.2, 64-bit, SHA-256 checked, python.exe
+Authenticode-signed by the Python Software Foundation), copied and never run from its download folder.
+
+    python -I tools/installer/bundle.py tracer TRACE_DIR --embed UNPACKED
+    (a full install with TRACE_DIR/python/python.exe: the same arguments the proof below uses)
+    python -I tools/installer/bundle.py build OUT --embed UNPACKED --export SF3SYNC_ROOT --trace TRACE_DIR/log [--zip FILE]
+
+Nothing is listed by hand: the tracer's `sitecustomize.py` records, for every process of the install (the pipeline's child
+processes too), the files opened and the modules imported; `build` copies exactly those. A module the run imported from
+its cached bytecode counts as its source (the bundle has no cache). The case of a file name is the disk's: the builder
+hashes names as they are (`workdisc._tools_sig`), so a lower-cased copy gave another from-disc key (found by the first
+proof run).
+
+    OUT/python/       the package (python.exe, the DLL, the stdlib zip, the extension modules the run imported);
+                      python314._pth: python314.zip, ., ..\installer (no `import site`: no user site, no
+                      PYTHONPATH/PYTHONHOME, no registry; the installed Python is not looked at)
+    OUT/installer/    sf3install.py, discid.py, folderdisc.py, known_discs.json
+    OUT/sf3sync_src/<export>/   the pipeline's files (tools/, data/, decomp/, emu/): 925 files. In the folder name an
+                      export has, where `pipeline_identity` reads its name from, so the record says `export: 06db4e78`
+    sf3install.cmd    sets SF3SYNC_ROOT and runs `python\python.exe -I installer\sf3install.py %*`
+    NOTICE.txt        the package's LICENSE.txt (PSF licence, Microsoft distributable-code conditions, bzip2, libffi,
+                      Zstandard, Apache-2.0 for OpenSSL, Tcl/Tk), MANIFEST.txt: size and SHA-1 of every file
+
+What it holds: 949 files, 37.3 MB unpacked, 14.2 MB zipped (the package alone: 21.8 MB, 12.0 MB). Dropped as not imported
+by any process of the full install (a measured fact of that run, not a proof for every use): the extension modules
+_asyncio, _ctypes, _decimal, _multiprocessing, _overlapped, _queue, _remote_debugging, _socket, _sqlite3, _ssl, _uuid,
+_zoneinfo, select, unicodedata, winsound, and the DLLs only they load (libssl, libffi, sqlite3). The stdlib zip stays whole.
+Biggest parts: `decomp/` 16.4 MB (3.5 MB zipped), which the pipeline only *reads to hash* into the record's
+`decomp_sha1` (`recipes._tree_sig`); python314.dll 6.8; libcrypto 5.2 (only `_hashlib` loads it); the stdlib zip 4.1.
+
+**Proof (26 Nov 2026).** Install of the translation's four images with the translation's patch folder and `--pipeline`
+(identify, files, `pipeline:ports`, `pipeline:pd`, record), `python.exe` of the bundle, environment with no PYTHONPATH,
+PYTHONHOME or user site and neither Python on PATH: exit 0, 11,011 files, 1,678 MB, from-disc key
+`2a6fb09c565ddef1f48e3735` as the installed-Python run's, every one of the 11,011 recorded SHA-1s the same (the
+differences are the run's clocks, its install folder's name inside the xlate JSONs, the stamp files' times). `verify`
+passes.
+The pipeline's steps write `__pycache__` folders into their own tree (they run `python -I`, not `-B`): 10 appeared in the
+bundle's `sf3sync_src` after the proof, outside the recorded files and the key. A read-only install location would
+need `-B` on those steps (SF3Sync's `jobs`/launch code) or a cache folder: an open point for the install location.
