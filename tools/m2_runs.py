@@ -380,7 +380,7 @@ def line(res):
               f"battle {b['scene'][0]}.{b['scene'][1]}: budget reached (frame {c['last_frame']}, standing "
               f"{b.get('last', b['start'])[0]} v {b.get('last', b['start'])[2]})")
     elif c.get('why'):                                        # a story run (tools/p5_story.py)
-        s += (f"{len(c['scenes'])} scenes, last {c['scenes'][-1][1] if c['scenes'] else '-'}, {c['why']} at frame "
+        s += (f"{len(c['scenes'])} steps, last {c['scenes'][-1][1] if c['scenes'] else '-'}, {c['why']} at frame "
               f"{c['last_frame']}; battles {' '.join(c['battles']) or '-'}")
     elif c:
         s += 'scenes ' + ' '.join(x[1] for x in c['scenes'][-4:]) + f" (to frame {c['last_frame']})"

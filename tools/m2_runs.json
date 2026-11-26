@@ -596,8 +596,8 @@
    "timeout_s": 1800
   },
   {
-   "name": "church_dormant",
-   "what": "the Dormant church (SFORCE33_08): Donhort promoted (Paladin to Holy Knight), then the record saved at the priest",
+   "name": "church_promote",
+   "what": "the Dormant church (SFORCE33_08): Donhort promoted, Paladin to Holy Knight",
    "story": [
     "--save",
     "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch6.bin",
@@ -605,7 +605,22 @@
     "SFORCE33_08",
     "--shots",
     "--plan",
-    "place cell 31; wait 150; press RIGHT 10; wait 20; press A 10; wait 150; press DOWN 10; press DOWN 10; wait 30; press A 10; wait 150; press C 10; wait 400; shot promoted; back; place cell 31; wait 150; press DOWN 10; wait 20; press A 10; wait 150; press C 10; wait 150; press C 10; wait 250; shot saved; press C 10; wait 250; back"
+    "place cell 31; wait 150; press RIGHT 10; wait 20; press A 10; wait 150; press DOWN 10; press DOWN 10; wait 30; press A 10; wait 150; press C 10; wait 400; shot promoted; press C 10; wait 200; press C 10; wait 200; shot after; back"
+   ],
+   "quick": false,
+   "timeout_s": 1800
+  },
+  {
+   "name": "church_save",
+   "what": "the Dormant church (SFORCE33_08): the record saved at the priest (rewritten)",
+   "story": [
+    "--save",
+    "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch6.bin",
+    "--record",
+    "SFORCE33_08",
+    "--shots",
+    "--plan",
+    "place cell 31; wait 150; press DOWN 10; wait 20; press A 10; wait 150; press C 10; wait 150; press C 10; wait 250; shot saving; press C 10; wait 250; back"
    ],
    "quick": false,
    "timeout_s": 1800

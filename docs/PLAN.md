@@ -84,7 +84,7 @@ item use work. Walks are steered by the leader's place on both machines, so a to
 every talk; three story stretches (chapters 2, 4 and 7 to their first battles) are equal to Beetle apart from
 transient part-and-rejoin stretches. Found for the Saturn session: X1SINKO's spawner, X027's blacksmith called
 without its message (seven scenes), X1BTL308's slot call into X012, X1BTL309's path with no cost map; BIOS-area reads
-logged (`--low-log`). The nightly runs the runner's quick set (`--runs`, about 4 more minutes); the full set (50 runs)
+logged (`--low-log`). The nightly runs the runner's quick set (`--runs`, about 4 more minutes); the full set (51 runs)
 is `--runs all`.
 
 ## Order

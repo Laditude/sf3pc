@@ -23,8 +23,9 @@ Steps (each timed; the first failure doesn't stop the later steps that can still
 6. runs (P5): tools/m2_runs.py's scripted runs headless, checked for faults (stops, crashes, unmapped accesses: a
    warning) and hangs, with the hang detector's own check: --runs quick (default: the opening's battle AI vs AI from
    power-on, the Destonia town walk, battle 10 AI vs AI from the player's Ch3 save, selftest_cd_stall; about 4 minutes
-   with 4 jobs), all (every run in tools/m2_runs.json: 33, about 30 minutes) or none. A run whose input isn't there
-   (the player's saves are never in git) is skipped and listed, not failed.
+   with 4 jobs), all (every run in tools/m2_runs.json: 51, the 9 story stretches 10-25 minutes each; about 1.5 hours
+   with 4 jobs) or none. A run whose input isn't there (the player's saves are never in git) is skipped and listed,
+   not failed.
 OUT_DIR/summary.txt (one page: pass or fail per step, its time, the first difference) and summary.json, with the
 build's log, the boot's log, lockstep's verdict and the funcdiff output. The build itself is kept in
 Work/pc_tests/nightly/build between runs (the window's renderer objects are compiled again only when they change).
