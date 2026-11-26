@@ -44,6 +44,12 @@ borderless / fullscreen; keyboard and SDL3 gamepads through `input.ini` and the 
 title reaches its first scene. Play accepts the boot's random seed; tests take the emulator's (`--rng-seed`,
 DECISIONS.md), and lockstep from power-on is equal apart from the start-up reset's halfway states.
 
+P3's status (26 Nov 2026, ARCHITECTURE "Audio", `Work/sf3pc/m1_audio_report.md`): the 68000 driver's C runs natively
+over the SCSP model in the program, on the counted clock; its chip writes, host interface and work area equal the
+original's on SF3Sync's tick bench (game states, and command streams recorded from the PC's boot); SDL3 output, a WAV
+writer and the PC mixer are in. The films' sound equals Beetle's sample for sample; sequenced music has Beetle's notes
+and spectrum, not its waveform (the 68000's own timing; open: timer A's rate, report section 7).
+
 ## Order
 
 P1 first; P2, P3 and P1b alongside once the build and scheduler exist. P4 needs P2 and P3. P5 after P4, P6 after P5

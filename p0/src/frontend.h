@@ -1,7 +1,7 @@
 // What the platform layer and the front end (runtime/app: the window, the GPU renderer, input; only in the 64-bit
 // program) share. The platform never calls SDL: it calls the hooks below, which the front end sets when a window runs
 // and which stay null in headless runs and in M2. The pad model and the audio hook are the platform's own (pad.cpp,
-// audio_frame.cpp), so headless runs take scripted input the same way the window feeds live input.
+// runtime/audio/sound.cpp), so headless runs take scripted input the same way the window feeds live input.
 #pragma once
 #include "sat.h"
 
@@ -29,5 +29,10 @@ bool pad_script(const char *path, char *why, size_t n);   // --input FILE (forma
 u16 pad_parse_buttons(const char *s);          // "START+A", "up a", "0x0800" -> PAD_* bits (0 for none)
 void pad_format(u16 bits, char *out, size_t n);           // PAD_* bits -> "START+A" ("-" for none)
 
-// ---- sound (audio_frame.cpp) ----
+// ---- sound (runtime/audio/sound.cpp; M2 and the tests: runtime/audio/sound_standin_only.cpp) ----
 void audio_frame(u32 frame);                   // once per V-blank-in on the game thread, in every mode
+// the window's settings ([audio] in sf3pc.ini): the audio device on or off, its queue's latency, and the mixer's
+// volumes (0 master, 1 music, 2 effects, 3 voice; 0-100 %). With a window the frames come at its clock: the device's
+// play rate follows the queue instead of pacing the game (headless, --audio, it paces the game)
+void sound_set_output(bool device, int latency_ms);
+void sound_set_volume(int which, int percent);

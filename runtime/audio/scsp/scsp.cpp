@@ -73,6 +73,7 @@ void Scsp::reset()
     sample_ = 0;
     frame_acc_ = 0;
     last_irq_ = 0;
+    for (u16 &g : gain_) g = 4096;
     dsp_.reset();
 }
 
@@ -509,6 +510,7 @@ void Scsp::slot_sample(int s, s32 &l, s32 &r)
 // sign bit reaches MIXS)
 void Scsp::sends(int s, s32 out, s32 &l, s32 &r)
 {
+    if (gain_[s] != 4096) out = (out * gain_[s]) >> 12;           // the PC mixer (set_slot_gain)
     u16 pan = reg(s, W_PAN);
     send(out, pan >> 13, (pan >> 8) & 31, l, r);
     u16 is = reg(s, W_ISEL);

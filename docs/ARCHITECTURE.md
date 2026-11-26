@@ -86,13 +86,41 @@ later, Q2, Q4).
 
 ## Audio
 
-The 68000 driver's C compiles natively over an own SCSP model (C++). Stage 1: slots, envelope generator, LFO, FM,
-timers, DMA. Stage 2: the effect DSP. Audio per V-blank interval is rendered on the game thread, so runs repeat
-exactly, and drained through an SDL3 audio stream. Verified by the existing driver tick bench (equal SCSP register
-writes), then per note and per song against Beetle. The effect DSP is staged for v1 as recommended (Q14).
-Replacement music streams are a mod. Until the driver runs natively the platform has a silent stand-in for its side of
-the host interface (`p0/src/sound_standin.cpp`: commands taken, the area select, the PCM streams' play positions in
-time, which the movie library paces its pictures by).
+The 68000 driver's C (SF3Sync `decomp/drv68k`) runs natively over an own SCSP model (C++, `runtime/audio/scsp`:
+slots, envelope generator, LFO, FM, timers, DMA, the effect DSP). Since 26 Nov (P3, `runtime/audio`):
+
+- **The driver natively** (`runtime/audio/drv`): its C goes through the game C's pipeline (`build_drv.py`: the i686
+  front end, `m3/tools/ir_m3.py` unchanged, its platform names then renamed into the driver's space) over the 68000's
+  own address space at a base (`drv_memmap`): sound RAM at 0, the chip's registers at 0x100000 (the model, or the tick
+  bench's plain registers), the driver's C data and escaping stack slots in regions of their own; big-endian. The tables
+  and cells the original keeps in its code range are at the original's addresses in sound RAM, where 1ST copies
+  SOUND.ENV, so the work area and host interface are the original's byte for byte. Calls between its files go by
+  address; its status register's two instructions are platform calls; its reset is top.c's start-up without the
+  endless main loop.
+- **Time** (`runtime/audio/sound.cpp`): on the game thread, on the scheduler's counted clock, so runs repeat exactly.
+  Each display line renders its samples (44,100 a second); the model's timer B raises the sound CPU's level and
+  `Scsp::render` stops at that sample for the driver's interrupt (level-sensitive, through the C's own vector table);
+  then one main-loop pass (the 68000 makes one every 50-80 us), which takes the game's commands and polls timer A. The
+  SH-2 reaches the chip's registers through io.cpp and sound RAM directly. SNDON resets the driver when sound RAM holds
+  driver 2.2.0 (S2, S3, PD); 1ST's "nop; bra" program idles; anything else gets the silent stand-in
+  (`p0/src/sound_standin.cpp`). The movie library paces its pictures by the stream position the driver reports.
+- **Output**: `audio_frame` (the sound's one call per V-blank-in) hands the frame's samples to SDL3 (`audio_out.cpp`:
+  the default device, a 512-sample device buffer, a queue kept near 80 ms) and to a WAV file (`--wav`). Headless with
+  `--audio` the device's clock paces the game thread. The window paces the frames by its own clock and turns the device
+  on (`sound_set_output`, `[audio]` in sf3pc.ini): the device's play rate then follows the queue within +-0.5 %, and
+  frames faster than real time (fast forward) are dropped beyond three times the latency.
+- **Mixer** (the options menu's Master, Music, Effects and Voice, 0-100 %; `vol_master`, `vol_music`, `vol_sfx`,
+  `vol_voice` in sf3pc.ini's `[audio]`, or `--vol`): each of the chip's 32 slots gets a
+  gain where its output enters the direct send and the effect DSP, by its owner in the driver's slot records: a PCM
+  stream's slots (voices, and the films' sound) are voice; otherwise the song player that keyed it: players 0 and 1
+  (music and jingles, 1ST's sound pump) music, 2-7 effects. Master scales the final mix. At 100 % the chip's arithmetic
+  is untouched.
+- **Verified**: the native driver's chip writes, host interface and work area equal the original's on SF3Sync's tick
+  bench (`tools/drv`), from game states and on command streams recorded from the PC's own boot (`--sound-record`); the
+  films' PCM sound equals Beetle's sample for sample; sequenced music has Beetle's notes and spectrum but not its
+  waveform (`Work/sf3pc/m1_audio_report.md`).
+
+The effect DSP is in for v1 as recommended (Q14). Replacement music streams are a mod.
 
 ## CD and files
 

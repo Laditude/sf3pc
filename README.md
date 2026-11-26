@@ -15,7 +15,9 @@ through the opening movie to the title screen and round its attract loop, with t
 a model of the CD block under the game's own file system, and its game logic equal to the reference emulator's from
 the start-up's random rolls on ([docs/PC_NATIVE.md](docs/PC_NATIVE.md) section 11). Since M1 it runs in a window
 through the GPU renderer at the game's own rate, with keyboard and gamepads: the title, the start menu and a new game
-to its first scene ([runtime/app/README.md](runtime/app/README.md)). No sound yet: see [docs/PLAN.md](docs/PLAN.md).
+to its first scene ([runtime/app/README.md](runtime/app/README.md)), and with sound: the 68000 driver's own C runs
+natively over the SCSP model, out through SDL3 or to a WAV file ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+"Audio"). See [docs/PLAN.md](docs/PLAN.md).
 
 ## v1 goals
 
@@ -63,8 +65,10 @@ sf3pc64.exe DISC.cue --headless --frames 20000               the boot, counted t
     [--logic-log FILE --logic ADDR:LEN,...]                  the game-logic ranges whenever they change
     [--input FILE]                                           scripted pad input (p0/src/pad.cpp)
     [--rng-seed SEED]                                        the emulator's random seed, for lockstep from power-on
+    [--audio] [--wav FILE] [--vol master=N,music=N,...]      the sound to the audio device (paced by it) / a WAV
 python -I p0/tools/lockstep_pc.py compare EMU.logic PC.logic   against the emulator's log (lockstep_pc.py beetle)
 python -I p0/tests/rt_check.py DISC.cue                       the runtime helpers against the disc's own code
+python -I tools/drv/build.py; python -I tools/drv/drv_bench.py state STATE   the native sound driver on the tick bench
 ```
 
 A test output (`--dump-at`, `--logic-log`, `--stop`, `--trace`, `--vdp2`) without `--window` runs headless too.

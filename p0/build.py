@@ -96,7 +96,8 @@ def main():
     open(os.path.join(out, 'units_reg.cpp'), 'w', newline='\n').write('\n'.join(reg) + '\n')
     sh2 = os.path.join(REPO, 'runtime', 'sh2')              # the SH-2 interpreter (the slave CPU, kept code: P1)
     for f in [os.path.join(HERE, 'src', f) for f in sorted(os.listdir(os.path.join(HERE, 'src'))) if f.endswith('.cpp')] \
-            + [os.path.join(sh2, 'sh2.cpp'), os.path.join(out, 'units_reg.cpp')]:
+            + [os.path.join(sh2, 'sh2.cpp'), os.path.join(out, 'units_reg.cpp'),
+               os.path.join(REPO, 'runtime', 'audio', 'sound_standin_only.cpp')]:   # the sound: no native driver in M2
         o = os.path.join(out, 'obj', os.path.basename(f)[:-4] + '.o')
         run([CXX, '-O2', '-std=c++17', '-Wall', '-Wno-unused-function', '-I', os.path.join(HERE, 'src'), '-I', sh2,
              '-c', f, '-o', o], env=env)

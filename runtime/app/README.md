@@ -16,7 +16,7 @@ The 64-bit program's front end: an SDL3 window showing the running game through 
 ## Threads and the frame
 
 The game's C runs on its own thread on the counted clock (`p0/src/sched.cpp`). At each V-blank-in the scheduler
-latches the pad (`p0/src/pad.cpp`), calls the sound's per-frame hook (`p0/src/audio_frame.cpp`), then the window's
+latches the pad (`p0/src/pad.cpp`), calls the sound's per-frame hook (`audio_frame`, `runtime/audio/sound.cpp`), then the window's
 hook: the frame's snapshot goes into a triple buffer and the thread sleeps to that V-blank's wall-clock time (59.8 a
 second, from the counted clock's constants). The main thread polls events and input, takes the newest frame when one
 came, renders it and presents it. Neither side waits for the other: the window may skip a frame, the game never stalls

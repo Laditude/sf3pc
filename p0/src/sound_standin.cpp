@@ -1,5 +1,6 @@
-// A stand-in for the 68000 sound driver's side of the host interface (P1), until the driver's own C (SF3Sync
-// decomp/drv68k) runs natively over the SCSP model (plan P3; runtime/audio). No sound is made.
+// The silent stand-in for the 68000 sound driver's side of the host interface: since P3 the fallback only, for a
+// sound CPU program that isn't the driver the native C is (runtime/audio/sound.cpp decides at SNDON; the driver's own
+// C, SF3Sync decomp/drv68k, runs natively over the SCSP model otherwise). No sound is made.
 //
 // The SH-2 side (1ST's sound library, 1st_sound.c; X009/X039/X049's pollers) sends a command by writing a 16-byte slot
 // of the driver's queue in sound RAM (the driver's header at +0x404 gives its place, 0x700): the parameters from +2,
@@ -34,7 +35,7 @@ static Stream g_st[8];
 static u64 g_sample_acc;                                 // master cycles x 44100 not yet a sample
 static u32 g_poll_samples;
 
-void sound_power(bool on) { g_sound_on = on; }
+void standin_power(bool on) { g_sound_on = on; }
 
 // the SCSP's pitch word (OCT bits 14-11, signed; FNS bits 9-0): the sample step, 16.16 per 44.1 kHz output sample
 static u32 pitch_step(u32 w)
@@ -77,8 +78,8 @@ static void command(u32 q, u32 a, u8 cmd)
     }
 }
 
-// a display line went by (sched.cpp): the queue taken, the streams moved on
-void sound_line(u32 cycles)
+// a display line went by (sound.cpp, from sched.cpp): the queue taken, the streams moved on
+void standin_line(u32 cycles)
 {
     if (!g_sound_on) return;
     u32 q = rd32(0x25A00404);
@@ -106,7 +107,7 @@ void sound_line(u32 cycles)
     }
 }
 
-void sound_report(void)
+void standin_report(void)
 {
     if (!g_taken) return;
     printf("sf3pc: sound driver stand-in: %llu commands taken (", (unsigned long long)g_taken);

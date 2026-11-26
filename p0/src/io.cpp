@@ -1,8 +1,8 @@
 // The Saturn's registers as the game's C sees them (PC P0): every access to an MB pc_memmap marks as registers comes here
 // (values in the CPU's order). Registers in a mapped area keep their value there, in the Saturn's byte order; what a
 // read or write sets off is done at once: the SH-2's divider and DMA controller, the SCU's DMA, interrupt mask and
-// status, the SMPC's commands, the display's status bits from the clock. The DSP programs, VDP1 drawing and sound are
-// P1 work: their registers are kept, nothing runs.
+// status, the SMPC's commands, the display's status bits from the clock, the SCSP's registers (runtime/audio). The DSP
+// programs and VDP1 drawing are later work: their registers are kept, nothing runs.
 #include "sat.h"
 #include "onchip.h"
 #include "frontend.h"
@@ -21,7 +21,10 @@ bool g_slave_on;                                        // the slave CPU switche
 extern bool g_in_slave;                                 // slave.cpp: the slave runs (its accesses take no master time)
 void slave_power(bool on);
 void slave_signal(void);
-void sound_power(bool on);
+void sound_power(bool on);                              // runtime/audio/sound.cpp: the sound CPU, the chip
+u32 sound_reg_read(u32 off, int size);
+void sound_reg_write(u32 off, u32 v, int size);
+void sound_ram_write(u32 off, u32 v, int size);
 void code_written(u32 a, u32 n);
 u32 cd_read(u32 m, int size);                           // cdblock.cpp
 void cd_write(u32 m, u32 v, int size);
@@ -177,7 +180,7 @@ static void smpc_command(u8 c)
     switch (c) {
     case 0x02: slave_power(true); break;         // SSHON: the slave starts at the next signal (slave.cpp)
     case 0x03: slave_power(false); break;        // SSHOFF
-    case 0x06: sound_power(true); break;         // SNDON: the sound CPU runs (the driver stand-in, sound_standin.cpp)
+    case 0x06: sound_power(true); break;         // SNDON: the sound CPU runs (runtime/audio/sound.cpp)
     case 0x07: sound_power(false); break;        // SNDOFF
     case 0x10: {                                 // INTBACK
         u8 ir0 = smpc_rd_reg(0x01), ir1 = smpc_rd_reg(0x03);
@@ -237,6 +240,7 @@ static u32 io_read(u32 a, int size)
         if ((m & ~1u) == 0x05D00010) return size == 2 ? 3 : 0;
     }
     if (m >= 0x05800000 && m < 0x05900000) return cd_read(m, size);   // the CD block (cdblock.cpp)
+    if (m >= 0x05B00000 && m < 0x05B01000) return sound_reg_read(m & 0xFFF, size);   // the SCSP (runtime/audio)
     if (m >= 0x00100000 && m < 0x00100080) {          // SMPC
         return size == 1 ? smpc_rd_reg(m & 0x7F) : 0;
     }
@@ -283,6 +287,8 @@ static void io_write(u32 a, u32 v, int size)
         return;
     }
     if (m >= 0x05800000 && m < 0x05900000) { cd_write(m, v, size); return; }   // the CD block (cdblock.cpp)
+    if (m >= 0x05B00000 && m < 0x05B01000) { sound_reg_write(m & 0xFFF, v, size); return; }   // the SCSP
+    if ((m & 0x1FF00000) == 0x05A00000) sound_ram_write(m & 0xFFFFF, v, size);   // (--sound-record only)
     if (mem_mapped(ua) || mem_mapped(m)) {
         u32 p = mem_mapped(ua) ? ua : m;
         if (size == 1) wr8(p, (u8)v); else if (size == 2) wr16(p, (u16)v); else wr32(p, v);

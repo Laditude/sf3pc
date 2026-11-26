@@ -131,6 +131,10 @@ public:
     void set_samples(u64 n) { sample_ = n; }        // the sample counter (the envelope's slow steps follow it)
     s16 slot_out(int s) const { return slot_[s & 31].out; }   // a slot's output in the last sample (tools)
     u16 *regs() { return reg_; }                   // the register file as words (0x800 of them), for tools and the DSP
+    // the PC mixer (runtime/audio/sound.cpp): a gain on one slot's output where it enters the direct send and the
+    // DSP's input mixer, 4096 = unity (the chip's own arithmetic, bit for bit); the slot's output in the sound stack
+    // (FM) is not touched
+    void set_slot_gain(int s, u16 q12) { gain_[s & 31] = q12; }
 
 private:
     struct Slot {
@@ -185,6 +189,7 @@ private:
     u64 sample_;
     double frame_acc_;
     int last_irq_;
+    u16 gain_[32];            // the PC mixer's per-slot gains (set_slot_gain)
 };
 
 }  // namespace scsp

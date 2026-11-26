@@ -52,6 +52,7 @@ const int NTHUNK = 512;
 u32 g_thunk_addr[NTHUNK];
 int g_nthunk;
 std::map<u32, int> g_thunk_of;
+std::map<u32, hostfn> g_hle_of;                  // the platform functions hooked at their addresses (kept_hle)
 
 // host code runs from inside kept code (a hook, an interrupt between slices): the C's escaping slots go below the
 // interpreted frames (M3's PC stack), and come back after
@@ -151,6 +152,7 @@ static void hle_bridge(sh2::Cpu &cpu, void *ctx)
 void kept_hle(u32 addr, hostfn f)
 {
     sh2_memory().set_hook(addr, hle_bridge, (void *)f, 1);
+    g_hle_of[addr] = f;
 }
 
 // the host function that runs the original code at addr (dispatch.cpp's last resort)
@@ -167,8 +169,19 @@ void *kept_thunk(u32 addr)
     return (void *)MakeThunks<NTHUNK>::t[k];
 }
 
-// a platform shim may run kept code too (with its arguments)
-u32 kept_call(u32 addr, u32 a, u32 b, u32 c, u32 d) { return run_at(addr & 0x1FFFFFFF, a, b, c, d); }
+// a platform shim may run kept code too (with its arguments). A platform function that hands its own address to the
+// original (bios.cpp: 1ST's memory helpers on registers or overlapping ranges) has its hook there off meanwhile, so
+// the original's bytes run instead of the hook calling the function again (which recursed until the stack ran out)
+u32 kept_call(u32 addr, u32 a, u32 b, u32 c, u32 d)
+{
+    addr &= 0x1FFFFFFF;
+    auto h = g_hle_of.find(addr);
+    if (h == g_hle_of.end()) return run_at(addr, a, b, c, d);
+    sh2_memory().clear_hook(addr);
+    u32 r = run_at(addr, a, b, c, d);
+    sh2_memory().set_hook(addr, hle_bridge, (void *)h->second, 1);
+    return r;
+}
 
 void kept_report(FILE *f)
 {

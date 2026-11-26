@@ -31,6 +31,8 @@ void trace_last(int n);
 int frontend_arg(int argc, char **argv, int i);                   // runtime/app/frontend.cpp: its options (args taken)
 int frontend_run(const char *disc, void *(*start_game)(void));    // the window on this thread; the game on its own
 #endif
+bool sound_option(int argc, char **argv, int *i);                 // runtime/audio/sound.cpp: its options
+void sound_init(void);
 
 // a fault in the game's C: where, which address it touched, and the calls that led there
 static LONG WINAPI on_fault(EXCEPTION_POINTERS *e)
@@ -109,6 +111,7 @@ int main(int argc, char **argv)
         }
         else if (!strcmp(argv[i], "--headless")) headless = true;
         else if (!strcmp(argv[i], "--window")) window = true;
+        else if (sound_option(argc, argv, &i)) {}        // runtime/audio/sound.cpp: --audio, --wav, --vol, ...
 #ifdef SF3PC_FRONTEND
         else if (int k = frontend_arg(argc, argv, i)) i += k - 1;
 #endif
@@ -121,6 +124,7 @@ int main(int argc, char **argv)
     if (!disc) { fprintf(stderr, "usage: sf3pc DISC.cue [--headless] [--frames N] [--input FILE] ... (p0/src/main.cpp)\n"); return 1; }
     if (!disc_open(disc, why, sizeof why)) { fprintf(stderr, "sf3pc: %s\n", why); return 1; }
     io_init();
+    sound_init();
     void slave_init(void);
     slave_init();
     sched_init();

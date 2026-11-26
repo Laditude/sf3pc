@@ -96,7 +96,7 @@ void dump_ram(const char *prefix)
 void slave_report(void);                                      // slave.cpp
 void kept_report(FILE *f);                                    // kept.cpp
 void harness_frame(u32 frame);                                // harness.cpp
-void sound_line(u32 cycles);                                  // sound_standin.cpp
+void sound_line(u32 cycles);                                  // runtime/audio/sound.cpp
 void sound_report(void);
 void cd_tick(u32 cycles);                                     // cdblock.cpp
 void cd_frame(void);
@@ -156,11 +156,11 @@ static void line_start(void)
         harness_frame(g_frames);
         if (g_vdp2_dir) vdp2_dump(g_vdp2_dir, g_frames);
         pad_latch(g_frames);                                  // the pad the next frame's INTBACK answers report
-        audio_frame(g_frames);                                // the sound's one call per frame
+        audio_frame(g_frames);                                // the sound's one call per frame (runtime/audio)
         if (g_fe_vblank_in) g_fe_vblank_in(g_frames);         // the window: the frame's snapshot, pacing
         if (g_max_frames && g_frames >= g_max_frames) finish("frames done");
     }
-    sound_line(CYC_LINE);                                     // the sound driver's stand-in takes its commands
+    sound_line(CYC_LINE);                                     // the sound: the line's samples, the driver's work
     cd_tick(CYC_LINE);                                        // the CD drive reads on
     irq_scu(2);                                               // H-blank in (the SCU mask holds it back)
     if ((t1md & 1) && g_line == t0c) irq_scu(3);              // timer 0: the line counter matches

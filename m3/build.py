@@ -18,9 +18,11 @@ Steps (output in DIR, default Work/pc_p1/build):
    (0x10000000 + 0x10000 x the unit's index, for functions without an ORIG() address whose address the C takes).
 6. **Objects.** x86_64 clang -O2 (-O0 with -g) per unit; clang++ -O2 the platform layer.
 7. **Link.** One relocatable 64-bit program; DIR/units_reg.cpp lists every unit (dispatch table, PC functions, data,
-   the disc file its code is resident from) for p0/src/dispatch.cpp. The platform layer is p0/src (with m3/src/memmap.cpp)
-   and the SH-2 interpreter (runtime/sh2/sh2.cpp: the slave CPU, P1), and the test entries linked into the program
-   (tests/pc_funcdiff: `sf3pc64.exe --funcdiff`, tools/pc_funcdiff.py).
+   the disc file its code is resident from) for p0/src/dispatch.cpp. The platform layer is p0/src (with m3/src/memmap.cpp),
+   the SH-2 interpreter (runtime/sh2/sh2.cpp: the slave CPU, P1), the window (runtime/app), the sound (runtime/audio:
+   the SCSP model, the 68000 driver's C built natively by runtime/audio/drv/build_drv.py into DIR/drv, SDL3's audio;
+   SDL3.dll is copied next to the program) and the test entries linked into the program (tests/pc_funcdiff:
+   `sf3pc64.exe --funcdiff`, tools/pc_funcdiff.py).
 --units-dir DIR: the units and their tables there instead of Work/pc_p1/units (a build from another SF3Sync checkout,
 such as tools/nightly_pc.py's, keeps its own).
 --relink: steps 1-6 skipped; the platform layer is compiled again and linked with the units' objects of the last build
@@ -38,6 +40,9 @@ _spec.loader.exec_module(p0)
 _spec = importlib.util.spec_from_file_location('ir_m3', os.path.join(HERE, 'tools', 'ir_m3.py'))
 ir = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ir)
+_spec = importlib.util.spec_from_file_location('build_drv', os.path.join(REPO, 'runtime', 'audio', 'drv', 'build_drv.py'))
+build_drv = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(build_drv)
 CC64 = os.path.join(p0.LLVM, 'x86_64-w64-mingw32-clang.exe')
 CXX64 = os.path.join(p0.LLVM, 'x86_64-w64-mingw32-clang++.exe')
 UNITS_DIR = os.path.join(p0.WORK, 'pc_p1', 'units')
@@ -287,15 +292,19 @@ def frontend_gen(out):
 
 def link(a, out, env, g, t0, info, nopt, nunits=None):
     """the platform layer (p0/src, m3/src/memmap.cpp, the SH-2 interpreter, the build's registry and switches), the
-    window (runtime/app with the GPU renderer, runtime/video/gpu, and the CPU reference's snapshot and PNG code; SDL3)
-    and the link with the units' objects listed in DIR/link.rsp"""
+    window (runtime/app with the GPU renderer, runtime/video/gpu, and the CPU reference's snapshot and PNG code; SDL3),
+    the sound (runtime/audio: the SCSP model, SDL3's audio, the 68000 driver's C built natively into DIR/drv) and the
+    link with the units' objects listed in DIR/link.rsp"""
     t3 = time.time()
     sh2 = os.path.join(REPO, 'runtime', 'sh2')
     tests = os.path.join(REPO, 'tests', 'pc_funcdiff')       # test entries linked into the program (--funcdiff)
+    aud = os.path.join(REPO, 'runtime', 'audio')
     plat = [os.path.join(REPO, 'p0', 'src', f) for f in sorted(os.listdir(os.path.join(REPO, 'p0', 'src')))
             if f.endswith('.cpp') and f != 'memmap.cpp'] + [os.path.join(HERE, 'src', 'memmap.cpp'),
                                                             os.path.join(sh2, 'sh2.cpp'),
                                                             os.path.join(out, 'units_reg.cpp'), os.path.join(out, 'opts.cpp')]
+    plat += [os.path.join(aud, 'sound.cpp'), os.path.join(aud, 'audio_out.cpp'), os.path.join(aud, 'scsp', 'scsp.cpp'),
+             os.path.join(aud, 'scsp', 'scsp_dsp.cpp'), os.path.join(aud, 'drv', 'drv_native.cpp')]
     gen, gpub = frontend_gen(out)
     vid = os.path.join(REPO, 'runtime', 'video')
     fe = [os.path.join(REPO, 'runtime', 'app', f) for f in sorted(os.listdir(os.path.join(REPO, 'runtime', 'app')))
@@ -318,17 +327,19 @@ def link(a, out, env, g, t0, info, nopt, nunits=None):
         else:
             o = os.path.join(out, 'obj', 'plat_' + os.path.basename(f)[:-4] + '.o')
             cmd = [CXX64, '-O2', *g, '-std=c++17', '-Wall', '-Wno-unused-function', '-DSF3PC_FRONTEND',
-                   '-I', os.path.join(REPO, 'p0', 'src'), '-I', sh2, '-c', f, '-o', o]
+                   '-I', os.path.join(REPO, 'p0', 'src'), '-I', sh2, '-I', aud, '-I', os.path.join(aud, 'scsp'),
+                   '-I', os.path.join(aud, 'drv'), '-I', sdl_inc, '-c', f, '-o', o]
         rc, txt = run(cmd, env=env)
         if rc: raise SystemExit(f'{f}:\n{txt[-3000:]}')
         if txt.strip(): sys.stdout.write(txt)
         return o
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex:
         pobjs = list(ex.map(plat_obj, plat + fe))
+    dobjs = build_drv.build(os.path.join(out, 'drv'), jobs=a.jobs, debug=a.debug, env=env)   # the sound driver's C
     exe = os.path.join(out, 'sf3pc64.exe')
     rsp = os.path.join(out, 'link.rsp')
-    rc, txt = run([CXX64, '-o', exe, '@' + rsp, *pobjs, *g, os.path.join(gpub.SDL, 'lib', 'libSDL3.dll.a'), '-static',
-                   '-Wl,--dynamicbase', '-Wl,--high-entropy-va'], env=env)
+    rc, txt = run([CXX64, '-o', exe, '@' + rsp, *pobjs, *dobjs, *g, os.path.join(gpub.SDL, 'lib', 'libSDL3.dll.a'),
+                   '-static', '-Wl,--dynamicbase', '-Wl,--high-entropy-va'], env=env)
     if rc: raise SystemExit('link failed:\n' + txt[-4000:])
     shutil.copy2(os.path.join(gpub.SDL, 'bin', 'SDL3.dll'), out)
     if info is not None:

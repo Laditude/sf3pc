@@ -40,7 +40,8 @@ def build(model, out, env):
     reg = os.path.join(out, 'units_reg.cpp')                  # dispatch.cpp's unit registry (since P1): none here
     open(reg, 'w', newline='\n').write('#include "units.h"\nextern "C" { extern const PcUnit pc_units[1] = {}; '
                                        'extern const int pc_units_n = 0; }\n')
-    plat += [os.path.join(sh2, 'sh2.cpp'), reg, os.path.join(HERE, 'cache_areas_main.cpp')]
+    plat += [os.path.join(sh2, 'sh2.cpp'), reg, os.path.join(HERE, 'cache_areas_main.cpp'),
+             os.path.join(REPO, 'runtime', 'audio', 'sound_standin_only.cpp')]   # the sound without the native driver
     for f in plat:
         po = os.path.join(out, os.path.basename(os.path.dirname(f)) + '_' + os.path.basename(f)[:-4] + '.o')
         p0.run([cxx, '-O2', '-std=c++17', '-w', '-I', SRC, '-I', sh2, '-c', f, '-o', po], env=env)
