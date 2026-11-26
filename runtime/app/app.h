@@ -1,0 +1,90 @@
+// The front end of the 64-bit program (M1): the window, the frame hand-over from the game's thread, real-time pacing,
+// the display options, keyboard and gamepads. README.md in this folder describes it.
+//
+// Threads: the game's C runs on its own thread on the counted clock (p0/src/sched.cpp); at each V-blank-in it calls
+// latch_vblank_in (through frontend.h's hook), which builds the frame's VdpSnapshot from the Saturn's memory (VDP1 as
+// latched at its last frame-buffer change, VDP2 as it is now), hands it over and sleeps to the V-blank's wall-clock
+// time. The main thread owns SDL: events, input, the GPU renderer (runtime/video/gpu) and the swapchain.
+#pragma once
+#include "../video/ref/vdp_snapshot.h"
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <map>
+#include <mutex>
+#include <string>
+#include <vector>
+
+namespace app {
+
+using u8 = uint8_t;
+using u16 = uint16_t;
+using u32 = uint32_t;
+
+// ---- one displayed frame, handed from the game's thread to the window ----
+struct FrameOut {
+    vdpref::VdpSnapshot snap;       // VDP1 VRAM and registers as the frame buffer on screen was drawn; VDP2 now
+    u32 frame = 0;                  // the V-blank-in count (the harness's frame number)
+    u32 game_frame = 0;             // the game's own frame counter (0x06029A18)
+    u16 pad = 0;                    // the pad the next frame reads (frontend.h PAD_* bits)
+    bool vdp1_change = false;       // VDP1 changed frame buffers at this V-blank-in
+    double emu_ms = 0;              // the game's thread since the last V-blank-in, its sleep left out
+    double sleep_ms = 0;            // the pacing's sleep before this frame
+};
+
+// a triple buffer: the game's thread fills one slot while the window reads another; the newest whole frame waits in
+// the third. Neither side ever waits for the other (the window may skip frames, the game never stalls on it).
+class Handover {
+public:
+    FrameOut *write_slot() { return &slot[w]; }                           // game thread
+    void publish();                                                       // game thread
+    // window: the newest frame if one came since the last call (waits up to timeout_ms for one), else nullptr
+    FrameOut *take(int timeout_ms);
+    u32 newest_frame() const { return newest.load(); }
+private:
+    FrameOut slot[3];
+    int w = 0, ready = 1, r = 2;
+    bool fresh = false;
+    std::atomic<u32> newest{0};
+    std::mutex m;
+    std::condition_variable cv;
+};
+
+// ---- the game thread's side (video_latch.cpp) ----
+struct LatchControl {
+    std::atomic<bool> pacing{true};         // sleep to each V-blank's wall-clock time
+    std::atomic<bool> fast{false};          // fast forward (held key): no sleep
+    std::atomic<bool> paused{false};
+    std::atomic<bool> quit{false};          // the window closes: the game's thread parks at its next V-blank
+    std::atomic<bool> parked{false};
+};
+extern Handover g_handover;
+extern LatchControl g_ctl;
+void latch_install(void);                   // sets the platform's hooks (before the game's thread starts)
+void latch_wake(void);                      // un-pause / quit: wakes a paused game thread
+
+// ---- input (input.cpp) ----
+struct InputMap;
+InputMap *input_load(const std::string &path, std::string &log);    // writes the default mapping when missing
+void input_frame(InputMap *m);              // main thread: keyboard + every open gamepad -> pad_set_live / pad_tap
+void input_key_down(InputMap *m, int scancode);         // events: taps
+void input_pad_button_down(InputMap *m, int button);
+void input_gamepad_added(InputMap *m, uint32_t id, std::string &log);
+void input_gamepad_removed(InputMap *m, uint32_t id);
+bool input_owns_scancode(InputMap *m, int scancode);    // the key is mapped to a Saturn button
+int input_button_from_name(const char *name);           // SDL's gamepad button names; south/east/west/north too
+
+// ---- the configuration files (ini.cpp): "key = value" lines under [section]s, # comments ----
+struct Ini {
+    std::map<std::string, std::string> kv;              // "section.key" -> value
+    bool load(const std::string &path);
+    std::string get(const std::string &k, const std::string &def = "") const;
+    int geti(const std::string &k, int def) const;
+    double getf(const std::string &k, double def) const;
+};
+// rewrites the values of the keys given ("section.key") in the file, keeping its comments and order; appends missing
+bool ini_update(const std::string &path, const std::map<std::string, std::string> &values);
+bool write_text(const std::string &path, const char *text);
+std::string exe_dir(void);
+
+}  // namespace app

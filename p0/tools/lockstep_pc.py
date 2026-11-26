@@ -5,9 +5,13 @@ may differ (the PC never slows down, and its frames are counted from 1ST's entry
 
     python -I p0/tools/lockstep_pc.py beetle DISC.cue OUT.logic [--frames N]
         Beetle from power-on, no input: from the frame 1ST's entry (0x06004000) runs, the logic ranges after every
-        frame, written when they changed (frames counted from that entry frame)
+        frame, written when they changed (frames counted from that entry frame). Also OUT.logic.seed: SGL's random
+        state (0x060FFF3C) at the end of the frame that first enters X002's new-game data (0x0602BBB4; the start-up's
+        random rolls follow it), for the PC's --rng-seed
     python -I p0/tools/lockstep_pc.py pc EXE DISC.cue OUT.logic [--frames N] [--dump-at LIST --dump PREFIX]
-        the PC program headless, the same ranges at every frame end (sf3pc --logic-log)
+                                                                [--seed-from EMU.logic.seed | --rng-seed SEED]
+        the PC program headless, the same ranges at every frame end (sf3pc --headless --logic-log); with the
+        emulator's seed (test only: docs/DECISIONS.md), its start-up rolls start from the emulator's random state
     python -I p0/tools/lockstep_pc.py compare EMU.logic PC.logic [--show 40] [--json OUT]
         the verdict: EQUAL (the same distinct states in the same order, to the end of the shorter run), or the first
         state that differs, with the frames on both sides and the bytes that differ (address, range, emulator, PC).
@@ -28,6 +32,8 @@ from lockstep import LOGIC                                   # SF3Sync's rule: t
 
 POKE_CORE = 'P:/sf3-toolchain/beetle-saturn/mednafen_saturn_poke_libretro.dll'
 GAME_FRAME = 0x06029A18
+SGL_RANDOM = 0x060FFF3C                                      # SGL's random state (sgl_rand16's linear congruence)
+SEED_FN = 0x0602BBB4                                         # X002's new-game data: the start-up's rolls follow it
 NAMES = {0x06033BE0: 'character records', 0x060312A0: 'monster records', 0x06030C50: 'game state',
          0x06030FA0: 'event flags'}
 
@@ -59,33 +65,47 @@ def beetle(a):
     L.retro_sf3trace_captures.restype = C.c_size_t
     h.load_game(a.disc)
     L.retro_sf3trace_watch(0x06004000, 1)
+    L.retro_sf3trace_watch(SEED_FN, 1)
     L.retro_sf3trace_set(4)
     out = open(a.out, 'wb')
     write_header(out, LOGIC)
     entry, last, n = None, None, 0
+    seed = None
     for f in range(a.frames + 2000):
         h.run(1)
+        k = L.retro_sf3trace_captures(None, 0, 0) if seed is None else 0
+        hit = set()
+        if k:
+            buf = (C.c_uint32 * (6 * k))(); L.retro_sf3trace_captures(buf, k, 1)
+            hit = {buf[6 * i] & 0x1FFFFFFF for i in range(k)}
         if entry is None:
-            k = L.retro_sf3trace_captures(None, 0, 0)
-            if k:
-                buf = (C.c_uint32 * (6 * k))(); L.retro_sf3trace_captures(buf, k, 1)
-                if any(buf[6 * i] & 0x1FFFFFFF == 0x06004000 for i in range(k)):
-                    entry = f; L.retro_sf3trace_set(0)
-            if entry is None: continue
+            if 0x06004000 in hit: entry = f
+            else: continue
         rel = f - entry
         if rel > a.frames: break
+        # the start-up's random rolls follow X002's new-game data (SEED_FN): SGL's random state at the end of the frame
+        # that first entered it is what the PC's --rng-seed writes at the end of its own such frame
+        if seed is None and SEED_FN in hit:
+            seed = (h.r32(SGL_RANDOM), rel)
+            L.retro_sf3trace_set(0)
         cur = b''.join(h.read(x, m) for x, m in LOGIC)
         if cur != last:
             out.write(struct.pack('<II', rel, h.r32(GAME_FRAME)) + cur)
             last = cur; n += 1
     out.close()
-    print(json.dumps(dict(entry_frame=entry, frames=a.frames, states=n)))
+    if seed:
+        open(a.out + '.seed', 'w').write(f'{seed[0]:08X}@{SEED_FN:08X}  # SGL random state at the end of frame {seed[1]} '
+                                         f"(from 1ST's entry), the first to enter 0x{SEED_FN:08X}\n")
+    print(json.dumps(dict(entry_frame=entry, frames=a.frames, states=n,
+                          seed=f'{seed[0]:08X}' if seed else None, seed_frame=seed[1] if seed else None)))
 
 
 def pc(a):
     ranges = ','.join(f'{x:08X}:{m:X}' for x, m in LOGIC)
-    cmd = [os.path.abspath(a.exe), a.disc, '--frames', str(a.frames), '--logic-log', a.out, '--logic', ranges]
+    cmd = [os.path.abspath(a.exe), a.disc, '--headless', '--frames', str(a.frames), '--logic-log', a.out, '--logic', ranges]
     if a.dump_at: cmd += ['--dump-at', a.dump_at, '--dump', a.dump]
+    seed = a.rng_seed or (open(a.seed_from).read().split()[0] if a.seed_from else None)
+    if seed: cmd += ['--rng-seed', seed]
     r = subprocess.run(cmd, capture_output=True, text=True)
     sys.stdout.write(r.stdout[-3000:]); sys.stderr.write(r.stderr[-3000:])
     _, recs = read_log(a.out)
@@ -168,6 +188,8 @@ def main():
     b = sub.add_parser('beetle'); b.add_argument('disc'); b.add_argument('out'); b.add_argument('--frames', type=int, default=9000)
     p = sub.add_parser('pc'); p.add_argument('exe'); p.add_argument('disc'); p.add_argument('out')
     p.add_argument('--frames', type=int, default=9000); p.add_argument('--dump-at'); p.add_argument('--dump', default='pc')
+    p.add_argument('--rng-seed', help="SEED[@ADDR]: the emulator's random state at the start-up's rolls (sf3pc --rng-seed)")
+    p.add_argument('--seed-from', help='the seed file `beetle` wrote (OUT.logic.seed)')
     c = sub.add_parser('compare'); c.add_argument('emu'); c.add_argument('pc'); c.add_argument('--show', type=int, default=40)
     c.add_argument('--json')
     a = ap.parse_args()

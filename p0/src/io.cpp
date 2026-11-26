@@ -5,11 +5,13 @@
 // P1 work: their registers are kept, nothing runs.
 #include "sat.h"
 #include "onchip.h"
+#include "frontend.h"
 #include <cstdio>
 #include <cstring>
 #include <utility>
 #include <cstdlib>
 
+void (*g_fe_vdp1_write)(u32 off, u16 v);                // the front end's VDP1 latch (frontend.h): null when headless
 void io_cycles(void);                                   // sched.cpp
 void irq_onchip(int vector, int level);
 static u8 g_cache_data[0x1000];                         // the cache's data array (0xC0000000)
@@ -143,6 +145,30 @@ static void scu_wr(u32 o, u32 v)
 // ---- SMPC ----
 static u8 smpc_rd_reg(u32 o) { return rd8(0x20100000 + o); }
 static void smpc_reg(u32 o, u8 v) { wr8(0x20100000 + o, v); }
+static bool g_smpc_periph_pending;              // INTBACK: the status went out, the peripherals' data waits for a continue
+
+// INTBACK's peripheral data: a digital pad on port 1 (pad.cpp's latched buttons; a pressed one reads 0: the port's
+// status F1 = direct, one peripheral; the pad's id 02 = digital, 2 bytes; the two data bytes), nothing on port 2 (F0).
+// SR 0xC0: peripheral data, the last of it (SGL's interrupt then parses it into its peripheral table, which 1ST's
+// frame interrupt reads: id 2 and the buttons into the pad word 0x060214AC)
+static void smpc_peripherals(void)
+{
+    u16 b = (u16)~pad_get(0);
+    const u8 pd[5] = {0xF1, 0x02, (u8)(b >> 8), (u8)(b | 7), 0xF0};
+    for (int i = 0; i < 5; i++) smpc_reg(0x21 + 2 * i, pd[i]);
+    smpc_reg(0x61, 0xC0);
+    irq_scu(7);
+}
+
+// a write of IREG0 while INTBACK's peripheral data waits: bit 6 (break) drops it, otherwise it is the continue request
+// (SGL's interrupt toggles bit 7 for each) and the data comes with another interrupt
+static void smpc_ireg0(u8 v)
+{
+    if (!g_smpc_periph_pending) return;
+    g_smpc_periph_pending = false;
+    if (!(v & 0x40)) smpc_peripherals();
+}
+
 static void smpc_command(u8 c)
 {
     smpc_reg(0x63, 1);                           // SF: busy
@@ -155,19 +181,15 @@ static void smpc_command(u8 c)
     case 0x07: sound_power(false); break;        // SNDOFF
     case 0x10: {                                 // INTBACK
         u8 ir0 = smpc_rd_reg(0x01), ir1 = smpc_rd_reg(0x03);
-        u32 k = 0x21;
+        g_smpc_periph_pending = false;
         if (ir0 & 1) {                           // the status: time, area, system status, saved settings
             static const u8 st[16] = {0x80, 0x20, 0x26, 0x0B, 0x22, 0x12, 0x00, 0x00, 0x00, 0x01, 0x34, 0x00, 0, 0, 0, 0};
             for (int i = 0; i < 16; i++) smpc_reg(0x21 + 2 * i, st[i]);
-            k = 0x21 + 32;
             smpc_reg(0x61, (ir1 & 8) ? 0x60 : 0x40);   // SR: status data, peripheral data follows when asked
-        } else if (ir1 & 8) {                    // the peripherals: a digital pad on port 1, nothing on port 2
-            static const u8 pd[5] = {0xF1, 0x02, 0xFF, 0xFF, 0xF0};
-            for (int i = 0; i < 5; i++) smpc_reg(0x21 + 2 * i, pd[i]);
-            smpc_reg(0x61, 0xC0);
-            (void)k;
-        }
-        irq_scu(7);
+            g_smpc_periph_pending = (ir1 & 8) != 0;
+            irq_scu(7);
+        } else if (ir1 & 8) smpc_peripherals();  // the peripherals at once
+        else irq_scu(7);
         break;
     }
     case 0x08 /* CDON */: case 0x09: case 0x00: case 0x0D: case 0x0E: case 0x0F:
@@ -251,12 +273,18 @@ static void io_write(u32 a, u32 v, int size)
     if (m >= 0x00100000 && m < 0x00100080) {          // SMPC
         smpc_reg(m & 0x7F, (u8)v);
         if ((m & 0x7F) == 0x1F) smpc_command((u8)v);
+        else if ((m & 0x7F) == 0x01) smpc_ireg0((u8)v);
         return;
     }
     if (m >= 0x05800000 && m < 0x05900000) { cd_write(m, v, size); return; }   // the CD block (cdblock.cpp)
     if (mem_mapped(ua) || mem_mapped(m)) {
         u32 p = mem_mapped(ua) ? ua : m;
         if (size == 1) wr8(p, (u8)v); else if (size == 2) wr16(p, (u16)v); else wr32(p, v);
+        if (g_fe_vdp1_write && m >= 0x05D00000 && m < 0x05D00018) {   // VDP1's registers: the window's VDP1 latch
+            u32 o = m & 0x1E;
+            g_fe_vdp1_write(o, rd16(0x25D00000 + o));
+            if (size == 4) g_fe_vdp1_write(o + 2, rd16(0x25D00000 + o + 2));
+        }
         return;
     }
     if (m >= 0x02000000 && m < 0x05000000) return;    // no cartridge

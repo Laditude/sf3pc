@@ -10,6 +10,7 @@
 // pc_enter also keeps the call trace (compared with the emulator's: pc/tools/boot_trace.py) and stops the run at a
 // chosen function's n-th entry with work RAM dumped (pc/tools/ramcmp.py).
 #include "sat.h"
+#include "frontend.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -31,6 +32,10 @@ static char g_dump[512];
 static u32 g_max_frames;
 static const char *g_vdp2_dir;
 static int g_irq_depth;
+void (*g_fe_vblank_in)(u32 frame);            // the front end's hooks (frontend.h): null when headless
+void (*g_fe_finish)(const char *why);
+extern u32 g_seed_addr;                       // harness.cpp: --rng-seed's function (0: none)
+void harness_seed_entry(void);
 
 extern "C" u32 pc_gbr_get(void) { return g_gbr; }
 extern "C" void pc_gbr_set(u32 gbr) { g_gbr = gbr; }
@@ -43,6 +48,7 @@ extern "C" void pc_sr_set(u32 sr)
 }
 
 u64 sched_now(void) { return g_cyc; }
+double sched_frame_seconds(void) { return (double)LINES * CYC_LINE / 26846600.0; }
 u32 sched_line(void) { return g_line; }
 bool sched_vblank(void) { return g_line >= VBLANK_LINE; }
 
@@ -111,6 +117,7 @@ static void finish(const char *why)
     printf("sf3pc: %s (frame %u, line %u, %llu cycles)\n", why, g_frames, g_line, (unsigned long long)g_cyc);
     if (g_trace) fclose(g_trace);
     fflush(stdout);
+    if (g_fe_finish) g_fe_finish(why);                        // a window: it ends the process from its own thread
     exit(0);
 }
 
@@ -143,6 +150,9 @@ static void line_start(void)
         cd_frame();                                           // the CD block's periodic status report
         harness_frame(g_frames);
         if (g_vdp2_dir) vdp2_dump(g_vdp2_dir, g_frames);
+        pad_latch(g_frames);                                  // the pad the next frame's INTBACK answers report
+        audio_frame(g_frames);                                // the sound's one call per frame
+        if (g_fe_vblank_in) g_fe_vblank_in(g_frames);         // the window: the frame's snapshot, pacing
         if (g_max_frames && g_frames >= g_max_frames) finish("frames done");
     }
     sound_line(CYC_LINE);                                     // the sound driver's stand-in takes its commands
@@ -213,6 +223,7 @@ void irq_call(void (*h)(void), int level)
 
 extern "C" void pc_enter(u32 addr)
 {
+    if (addr == g_seed_addr) harness_seed_entry();
     if (addr == g_stop_addr && ++g_stop_seen == g_stop_nth) {
         dump_ram(g_dump);
         if (g_trace) fwrite(&addr, 4, 1, g_trace);

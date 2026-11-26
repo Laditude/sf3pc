@@ -1,0 +1,494 @@
+// The window (M1): SDL3 window, the GPU renderer (runtime/video/gpu) over each frame the game's thread hands over
+// (video_latch.cpp), the v1 display options from sf3pc.ini and hotkeys, keyboard and gamepads (input.cpp),
+// window / borderless / fullscreen, screenshots and a per-frame log.
+//
+//   sf3pc64 DISC.cue [--config FILE] [--input-map FILE] [--scale N] [--vsync 0|1] [--pacing 0|1]
+//                    [--mode windowed|borderless|fullscreen] [--size WxH] [--driver direct3d12|vulkan]
+//                    [--shots DIR] [--shot-at N[,N...]] [--frame-log FILE] [--virtual-pad FILE] [--no-save]
+//
+// --config / --input-map: the settings and pad mapping files (default sf3pc.ini and input.ini next to the program,
+// written with the defaults in defaults/ when missing). --shot-at: a screenshot of the first frame drawn at or after
+// each of those frame numbers. --frame-log: one CSV line per frame drawn (the frame, the game's own frame counter, the
+// pad the game reads, VDP1's frame-buffer change, the frames the window skipped, the game thread's work since its last
+// V-blank, the pacing's sleep, the renderer's CPU setup and the frame's render time (setup, upload, passes, output
+// pass, submit to fence), the interval between frames on screen, the wait for a swapchain image). --virtual-pad FILE (tests): an SDL
+// virtual gamepad pressed by a script, so the whole gamepad path runs (SDL's gamepad state, the mapping file, the SMPC):
+// lines "FRAME[-LAST] BUTTONS", BUTTONS SDL gamepad button names (south, east, start, dpdown, ...) joined by + or
+// spaces, held while the game's newest frame is in the range. --no-save: hotkey changes are not written back.
+#include "app.h"
+#include "sat.h"
+#include "frontend.h"
+#include "../video/gpu/gpu_renderer.h"
+#include "../video/ref/png_write.h"
+#include "app_defaults_gen.h"
+#include <SDL3/SDL.h>
+#include <algorithm>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <sstream>
+#include <windows.h>
+
+using namespace app;
+using namespace vdpgpu;
+
+namespace {
+
+enum { MODE_WINDOWED = 0, MODE_BORDERLESS = 1, MODE_FULLSCREEN = 2 };
+const char *MODE_NAMES[] = {"windowed", "borderless", "fullscreen"};
+const char *SCALING_NAMES[] = {"integer", "fit", "stretch"};
+const char *FILTER_NAMES[] = {"sharp", "sharp-bilinear", "smooth"};
+
+struct CmdLine {
+    std::string config, input_map, driver, shots, frame_log, vpad, mode;
+    int scale = 0, vsync = -1, pacing = -1, w = 0, h = 0;
+    bool no_save = false;
+    std::vector<u32> shot_at;
+} g_cl;
+
+struct Settings {
+    int scale = 2, scaling = SCALE_FIT, filter = FILTER_SHARP_BILINEAR, mode = MODE_WINDOWED, w = 1280, h = 960;
+    float crt = 0, crt_level = 0.6f;
+    bool mesh = false, tex = false, vsync = true, pacing = true, save = true;
+    std::string driver, shots;
+} g_set;
+
+int index_of(const char *const *names, int n, const std::string &v, int def)
+{
+    for (int i = 0; i < n; i++)
+        if (v == names[i]) return i;
+    return def;
+}
+
+std::string fmt(const char *f, ...)
+{
+    char b[1024];
+    va_list ap;
+    va_start(ap, f);
+    vsnprintf(b, sizeof b, f, ap);
+    va_end(ap);
+    return b;
+}
+
+std::atomic<const char *> g_finish_why{nullptr};
+
+void on_finish(const char *why)                     // game thread (sched.cpp's finish): the window ends the process
+{
+    g_finish_why = why;
+    g_ctl.parked = true;
+    for (;;) Sleep(1000);
+}
+
+// ---- the test pad ----
+struct VStep { u32 first, last; std::vector<int> buttons; };
+std::vector<VStep> g_vsteps;
+SDL_Joystick *g_vjoy;
+
+bool vpad_load(const std::string &path, std::string &err)
+{
+    FILE *f = fopen(path.c_str(), "r");
+    if (!f) { err = "cannot read " + path; return false; }
+    char line[512];
+    while (fgets(line, sizeof line, f)) {
+        char *h = strchr(line, '#');
+        if (h) *h = 0;
+        char *e;
+        VStep s;
+        s.first = strtoul(line, &e, 10);
+        if (e == line) continue;
+        s.last = s.first;
+        if (*e == '-') s.last = strtoul(e + 1, &e, 10);
+        std::string rest(e), tok;
+        for (char &c : rest) if (c == '+' || c == '\t' || c == '\r' || c == '\n') c = ' ';
+        std::stringstream ss(rest);
+        while (ss >> tok) {
+            SDL_GamepadButton b = (SDL_GamepadButton)input_button_from_name(tok.c_str());
+            if (b == SDL_GAMEPAD_BUTTON_INVALID) { err = "virtual pad: unknown button " + tok; fclose(f); return false; }
+            s.buttons.push_back(b);
+        }
+        g_vsteps.push_back(s);
+    }
+    fclose(f);
+    SDL_VirtualJoystickDesc d;
+    SDL_INIT_INTERFACE(&d);
+    d.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+    d.naxes = SDL_GAMEPAD_AXIS_COUNT;
+    d.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+    d.button_mask = (Uint32)((1ull << SDL_GAMEPAD_BUTTON_COUNT) - 1);
+    d.axis_mask = (Uint32)((1u << SDL_GAMEPAD_AXIS_COUNT) - 1);
+    d.name = "SF3PC virtual test pad";
+    SDL_JoystickID id = SDL_AttachVirtualJoystick(&d);
+    if (!id) { err = std::string("virtual pad: ") + SDL_GetError(); return false; }
+    g_vjoy = SDL_OpenJoystick(id);
+    return g_vjoy != nullptr;
+}
+
+void vpad_step(u32 frame)
+{
+    if (!g_vjoy) return;
+    bool down[SDL_GAMEPAD_BUTTON_COUNT] = {};
+    for (auto &s : g_vsteps)
+        if (frame >= s.first && frame <= s.last)
+            for (int b : s.buttons) down[b] = true;
+    for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; b++) SDL_SetJoystickVirtualButton(g_vjoy, b, down[b]);
+}
+
+// ---- pictures ----
+SDL_GPUTexture *make_target(SDL_GPUDevice *dev, uint32_t w, uint32_t h)
+{
+    SDL_GPUTextureCreateInfo ti;
+    SDL_zero(ti);
+    ti.type = SDL_GPU_TEXTURETYPE_2D;
+    ti.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    ti.width = w; ti.height = h; ti.layer_count_or_depth = 1; ti.num_levels = 1;
+    return SDL_CreateGPUTexture(dev, &ti);
+}
+
+bool save_target(SDL_GPUDevice *dev, SDL_GPUTexture *t, uint32_t w, uint32_t h, const std::string &path)
+{
+    SDL_GPUTransferBufferCreateInfo ti;
+    SDL_zero(ti);
+    ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+    ti.size = w * h * 4;
+    SDL_GPUTransferBuffer *dl = SDL_CreateGPUTransferBuffer(dev, &ti);
+    if (!dl) return false;
+    SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+    SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTextureRegion src;
+    SDL_zero(src);
+    src.texture = t; src.w = w; src.h = h; src.d = 1;
+    SDL_GPUTextureTransferInfo dst;
+    SDL_zero(dst);
+    dst.transfer_buffer = dl; dst.pixels_per_row = w; dst.rows_per_layer = h;
+    SDL_DownloadFromGPUTexture(cp, &src, &dst);
+    SDL_EndGPUCopyPass(cp);
+    SDL_GPUFence *f = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    SDL_WaitForGPUFences(dev, true, &f, 1);
+    SDL_ReleaseGPUFence(dev, f);
+    const uint8_t *p = (const uint8_t *)SDL_MapGPUTransferBuffer(dev, dl, false);
+    bool ok = false;
+    if (p) {
+        std::vector<uint8_t> rgb((size_t)w * h * 3);
+        for (size_t i = 0; i < (size_t)w * h; i++) { rgb[3 * i] = p[4 * i]; rgb[3 * i + 1] = p[4 * i + 1]; rgb[3 * i + 2] = p[4 * i + 2]; }
+        ok = vdpref::write_png(path.c_str(), (int)w, (int)h, rgb.data());
+    }
+    SDL_UnmapGPUTransferBuffer(dev, dl);
+    SDL_ReleaseGPUTransferBuffer(dev, dl);
+    return ok;
+}
+
+// ---- settings ----
+void load_settings(const std::string &path)
+{
+    Ini ini;
+    ini.load(path);
+    Settings &s = g_set;
+    s.scale = std::clamp(ini.geti("video.scale", s.scale), 1, 8);
+    s.scaling = index_of(SCALING_NAMES, 3, ini.get("video.scaling", "fit"), SCALE_FIT);
+    s.filter = index_of(FILTER_NAMES, 3, ini.get("video.filter", "sharp-bilinear"), FILTER_SHARP_BILINEAR);
+    s.crt = std::clamp((float)ini.getf("video.crt", 0), 0.0f, 1.0f);
+    s.crt_level = std::clamp((float)ini.getf("video.crt_level", 0.6), 0.1f, 1.0f);
+    s.mesh = ini.get("video.mesh", "dots") == "transparency";
+    s.tex = ini.geti("video.texture_filter", 0) != 0;
+    s.vsync = ini.geti("video.vsync", 1) != 0;
+    s.driver = ini.get("video.driver", "");
+    s.mode = index_of(MODE_NAMES, 3, ini.get("window.mode", "windowed"), MODE_WINDOWED);
+    s.w = std::max(320, ini.geti("window.width", 1280));
+    s.h = std::max(224, ini.geti("window.height", 960));
+    s.pacing = ini.geti("run.pacing", 1) != 0;
+    s.save = ini.geti("run.save_on_exit", 1) != 0;
+    s.shots = ini.get("run.shots", "");
+    // the command line over the file
+    if (g_cl.scale) s.scale = std::clamp(g_cl.scale, 1, 8);
+    if (g_cl.vsync >= 0) s.vsync = g_cl.vsync != 0;
+    if (g_cl.pacing >= 0) s.pacing = g_cl.pacing != 0;
+    if (!g_cl.mode.empty()) s.mode = index_of(MODE_NAMES, 3, g_cl.mode, s.mode);
+    if (g_cl.w) { s.w = g_cl.w; s.h = g_cl.h; }
+    if (!g_cl.driver.empty()) s.driver = g_cl.driver;
+    if (!g_cl.shots.empty()) s.shots = g_cl.shots;
+    if (g_cl.no_save) s.save = false;
+}
+
+void save_settings(const std::string &path, SDL_Window *win)
+{
+    const Settings &s = g_set;
+    std::map<std::string, std::string> v;
+    v["video.scale"] = std::to_string(s.scale);
+    v["video.scaling"] = SCALING_NAMES[s.scaling];
+    v["video.filter"] = FILTER_NAMES[s.filter];
+    v["video.crt"] = fmt("%.1f", s.crt);
+    v["video.crt_level"] = fmt("%.1f", s.crt_level);
+    v["video.mesh"] = s.mesh ? "transparency" : "dots";
+    v["video.texture_filter"] = s.tex ? "1" : "0";
+    v["video.vsync"] = s.vsync ? "1" : "0";
+    v["window.mode"] = MODE_NAMES[s.mode];
+    if (s.mode == MODE_WINDOWED && win) {
+        int w = 0, h = 0;
+        SDL_GetWindowSize(win, &w, &h);
+        if (w > 0 && h > 0) { v["window.width"] = std::to_string(w); v["window.height"] = std::to_string(h); }
+    }
+    ini_update(path, v);
+}
+
+void apply_mode(SDL_Window *win, int mode)
+{
+    if (mode == MODE_WINDOWED) {
+        SDL_SetWindowFullscreen(win, false);
+    } else if (mode == MODE_BORDERLESS) {
+        SDL_SetWindowFullscreenMode(win, nullptr);
+        SDL_SetWindowFullscreen(win, true);
+    } else {
+        const SDL_DisplayMode *dm = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(win));
+        SDL_SetWindowFullscreenMode(win, dm);
+        SDL_SetWindowFullscreen(win, true);
+    }
+}
+
+void apply_vsync(SDL_GPUDevice *dev, SDL_Window *win, bool vsync)
+{
+    SDL_GPUPresentMode pm = SDL_GPU_PRESENTMODE_VSYNC;
+    if (!vsync) {
+        if (SDL_WindowSupportsGPUPresentMode(dev, win, SDL_GPU_PRESENTMODE_IMMEDIATE)) pm = SDL_GPU_PRESENTMODE_IMMEDIATE;
+        else if (SDL_WindowSupportsGPUPresentMode(dev, win, SDL_GPU_PRESENTMODE_MAILBOX)) pm = SDL_GPU_PRESENTMODE_MAILBOX;
+    }
+    SDL_SetGPUSwapchainParameters(dev, win, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, pm);
+}
+
+const char *HOTKEYS =
+    "sf3pc hotkeys: F2 / Shift+F2 internal resolution up / down, Ctrl+1..8 that resolution; F3 scaling; F4 filter;\n"
+    "  F5 CRT on/off, F6 / F7 CRT weaker / stronger; F8 mesh as transparency; F9 texture filtering; F10 vsync;\n"
+    "  F11 or Alt+Enter window / borderless / fullscreen; Esc back to a window; F12 screenshot; Tab (held) fast\n"
+    "  forward; Pause or Ctrl+P pause. The pad: input.ini (keyboard: arrows, Z X C = A B C, A S D = X Y Z, Q W = L R,\n"
+    "  Return = Start)\n";
+
+std::vector<u32> parse_frames(const char *s)
+{
+    std::vector<u32> v;
+    for (const char *p = s; *p;) {
+        char *e;
+        u32 a = strtoul(p, &e, 10), b = a;
+        if (*e == '-') b = strtoul(e + 1, &e, 10);
+        for (u32 k = a; k <= b && v.size() < 100000; k++) v.push_back(k);
+        p = *e ? e + 1 : e;
+    }
+    std::sort(v.begin(), v.end());
+    return v;
+}
+
+}  // namespace
+
+int frontend_arg(int argc, char **argv, int i)
+{
+    std::string a = argv[i];
+    bool v = i + 1 < argc;
+    const char *n = v ? argv[i + 1] : "";
+    if (a == "--config" && v) { g_cl.config = n; return 2; }
+    if (a == "--input-map" && v) { g_cl.input_map = n; return 2; }
+    if (a == "--scale" && v) { g_cl.scale = atoi(n); return 2; }
+    if (a == "--vsync" && v) { g_cl.vsync = atoi(n); return 2; }
+    if (a == "--pacing" && v) { g_cl.pacing = atoi(n); return 2; }
+    if (a == "--mode" && v) { g_cl.mode = n; return 2; }
+    if (a == "--size" && v) { sscanf(n, "%dx%d", &g_cl.w, &g_cl.h); return 2; }
+    if (a == "--driver" && v) { g_cl.driver = n; return 2; }
+    if (a == "--shots" && v) { g_cl.shots = n; return 2; }
+    if (a == "--shot-at" && v) { g_cl.shot_at = parse_frames(n); return 2; }
+    if (a == "--frame-log" && v) { g_cl.frame_log = n; return 2; }
+    if (a == "--virtual-pad" && v) { g_cl.vpad = n; return 2; }
+    if (a == "--no-save") { g_cl.no_save = true; return 1; }
+    return 0;
+}
+
+int frontend_run(const char *disc, void *(*start_game)(void))
+{
+    (void)disc;
+    std::string dir = exe_dir();
+    std::string cfg = g_cl.config.empty() ? dir + "sf3pc.ini" : g_cl.config;
+    std::string imap = g_cl.input_map.empty() ? dir + "input.ini" : g_cl.input_map;
+    if (!g_cl.vpad.empty()) SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) { fprintf(stderr, "sf3pc: SDL_Init: %s\n", SDL_GetError()); return 1; }
+    if (!SDL_GetPathInfo(cfg.c_str(), nullptr) && write_text(cfg, def_sf3pc_ini))
+        printf("sf3pc: wrote the default settings to %s\n", cfg.c_str());
+    load_settings(cfg);
+    std::string log;
+    InputMap *imp = input_load(imap, log);
+    if (!g_cl.vpad.empty()) {
+        std::string err;
+        if (!vpad_load(g_cl.vpad, err)) { fprintf(stderr, "sf3pc: %s\n", err.c_str()); return 1; }
+    }
+    GpuRenderer g;
+    std::string err;
+    if (!g.init(g_set.driver.empty() ? nullptr : g_set.driver.c_str(), false, err)) {
+        fprintf(stderr, "sf3pc: %s\n", err.c_str());
+        return 1;
+    }
+    SDL_GPUDevice *dev = g.device();
+    if (!g.init_present(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM)) { fprintf(stderr, "sf3pc: present pipeline failed\n"); return 1; }
+    SDL_Window *win = SDL_CreateWindow("SF3PC", g_set.w, g_set.h, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    if (!win || !SDL_ClaimWindowForGPUDevice(dev, win)) { fprintf(stderr, "sf3pc: window: %s\n", SDL_GetError()); return 1; }
+    apply_vsync(dev, win, g_set.vsync);
+    if (g_set.mode != MODE_WINDOWED) apply_mode(win, g_set.mode);
+    std::string shots = g_set.shots.empty() ? dir + "screenshots" : g_set.shots;
+    FILE *flog = nullptr;
+    if (!g_cl.frame_log.empty()) {
+        flog = fopen(g_cl.frame_log.c_str(), "w");
+        if (flog) fprintf(flog, "frame,game_frame,pad,vdp1_change,skipped,work_ms,sleep_ms,setup_ms,frame_gpu_ms,interval_ms,"
+                                "acquire_ms,scale,out_w,out_h,commands\n");
+    }
+    printf("sf3pc: window: %s, settings %s, pad mapping %s\n%s", g.driver_name(), cfg.c_str(), imap.c_str(), log.c_str());
+    log.clear();
+    printf("%s", HOTKEYS);
+    g_ctl.pacing = g_set.pacing;
+    latch_install();
+    g_fe_finish = on_finish;
+    HANDLE game = (HANDLE)start_game();
+    if (!game) { fprintf(stderr, "sf3pc: no game thread\n"); return 1; }
+
+    SDL_GPUTexture *target = nullptr;
+    uint32_t tw = 0, th = 0;
+    FrameOut *cur = nullptr;
+    bool quit = false, redraw = false, want_shot = false, finishing = false;
+    size_t next_shot = 0;
+    FrameInfo fi;
+    double render_ms = 0;
+    Uint64 last_present = 0, last_title = 0, fps_t0 = SDL_GetPerformanceCounter();
+    u32 fps_f0 = 0, last_drawn = 0;
+    double fps = 0;
+    const double freq = (double)SDL_GetPerformanceFrequency();
+    while (!quit) {
+        SDL_Event e;
+        while (SDL_PollEvent(&e)) {
+            switch (e.type) {
+            case SDL_EVENT_QUIT: quit = true; break;
+            case SDL_EVENT_GAMEPAD_ADDED: input_gamepad_added(imp, e.gdevice.which, log); printf("sf3pc: %s", log.c_str()); log.clear(); break;
+            case SDL_EVENT_GAMEPAD_REMOVED: input_gamepad_removed(imp, e.gdevice.which); break;
+            case SDL_EVENT_GAMEPAD_BUTTON_DOWN: input_pad_button_down(imp, e.gbutton.button); break;
+            case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: case SDL_EVENT_WINDOW_EXPOSED: redraw = true; break;
+            case SDL_EVENT_KEY_DOWN: {
+                SDL_Keycode k = e.key.key;
+                SDL_Keymod mod = e.key.mod;
+                bool shift = mod & SDL_KMOD_SHIFT, ctrl = mod & SDL_KMOD_CTRL, alt = mod & SDL_KMOD_ALT;
+                bool changed = true;
+                if (!ctrl && !alt && !e.key.repeat) input_key_down(imp, e.key.scancode);
+                if (k == SDLK_F1) printf("%s", HOTKEYS), changed = false;
+                else if (k == SDLK_F2) g_set.scale = std::clamp(g_set.scale + (shift ? -1 : 1), 1, 8);
+                else if (ctrl && k >= SDLK_1 && k <= SDLK_8) g_set.scale = (int)(k - SDLK_1) + 1;
+                else if (k == SDLK_F3) g_set.scaling = (g_set.scaling + 1) % 3;
+                else if (k == SDLK_F4) g_set.filter = (g_set.filter + 1) % 3;
+                else if (k == SDLK_F5) g_set.crt = g_set.crt > 0 ? 0 : g_set.crt_level;
+                else if (k == SDLK_F6 || k == SDLK_F7) {
+                    g_set.crt_level = std::clamp(g_set.crt_level + (k == SDLK_F6 ? -0.1f : 0.1f), 0.1f, 1.0f);
+                    if (g_set.crt > 0) g_set.crt = g_set.crt_level;
+                } else if (k == SDLK_F8) g_set.mesh = !g_set.mesh;
+                else if (k == SDLK_F9) g_set.tex = !g_set.tex;
+                else if (k == SDLK_F10) { g_set.vsync = !g_set.vsync; apply_vsync(dev, win, g_set.vsync); }
+                else if (k == SDLK_F11 || (alt && k == SDLK_RETURN)) { g_set.mode = (g_set.mode + 1) % 3; apply_mode(win, g_set.mode); }
+                else if (k == SDLK_ESCAPE && g_set.mode != MODE_WINDOWED) { g_set.mode = MODE_WINDOWED; apply_mode(win, g_set.mode); }
+                else if (k == SDLK_F12) want_shot = true, changed = false;
+                else if (k == SDLK_PAUSE || (ctrl && k == SDLK_P)) { g_ctl.paused = !g_ctl.paused; latch_wake(); }
+                else changed = false;
+                if (changed) redraw = true;
+                break;
+            }
+            default: break;
+            }
+        }
+        int nk = 0;
+        const bool *ks = SDL_GetKeyboardState(&nk);
+        g_ctl.fast = SDL_SCANCODE_TAB < nk && ks[SDL_SCANCODE_TAB];
+        vpad_step(g_handover.newest_frame());
+        input_frame(imp);
+        if (g_finish_why && !finishing) finishing = true;      // the run's end: draw what is left, then close
+        FrameOut *f = g_handover.take(cur ? 3 : 10);
+        if (f) {
+            cur = f;
+            redraw = true;
+        } else if (finishing) quit = true;
+        if (WaitForSingleObject(game, 0) == WAIT_OBJECT_0 && !f) quit = true;
+        if (!redraw || !cur) continue;
+        redraw = false;
+        // one frame: the renderer's passes into the target at the window's size, then onto the swapchain
+        SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+        SDL_GPUTexture *sc = nullptr;
+        uint32_t sw = 0, sh = 0;
+        Uint64 ta = SDL_GetPerformanceCounter();
+        if (!SDL_WaitAndAcquireGPUSwapchainTexture(cmd, win, &sc, &sw, &sh) || !sc) {
+            SDL_SubmitGPUCommandBuffer(cmd);
+            continue;
+        }
+        double acquire_ms = (double)(SDL_GetPerformanceCounter() - ta) * 1000.0 / freq;
+        if (!target || tw != sw || th != sh) {
+            if (target) SDL_ReleaseGPUTexture(dev, target);
+            target = make_target(dev, sw, sh);
+            tw = sw; th = sh;
+        }
+        Uint64 t0 = SDL_GetPerformanceCounter();
+        RenderOptions o;
+        o.scale = g_set.scale; o.mesh_transparency = g_set.mesh; o.texture_filter = g_set.tex;
+        PresentOptions po;
+        po.scale_mode = g_set.scaling; po.filter = g_set.filter; po.crt = g_set.crt;
+        g.render(cmd, cur->snap, o, &fi);
+        g.present(cmd, target, tw, th, po);
+        SDL_GPUBlitInfo bi;
+        SDL_zero(bi);
+        bi.source.texture = target; bi.source.w = tw; bi.source.h = th;
+        bi.destination.texture = sc; bi.destination.w = sw; bi.destination.h = sh;
+        bi.load_op = SDL_GPU_LOADOP_DONT_CARE;
+        bi.filter = SDL_GPU_FILTER_NEAREST;
+        SDL_BlitGPUTexture(cmd, &bi);
+        SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        if (fence) { SDL_WaitForGPUFences(dev, true, &fence, 1); SDL_ReleaseGPUFence(dev, fence); }
+        Uint64 t1 = SDL_GetPerformanceCounter();
+        render_ms = (double)(t1 - t0) * 1000.0 / freq;
+        double interval = last_present ? (double)(t1 - last_present) * 1000.0 / freq : 0;
+        last_present = t1;
+        if (flog && cur->frame != last_drawn) {
+            char pb[64];
+            pad_format(cur->pad, pb, sizeof pb);
+            fprintf(flog, "%u,%u,%s,%d,%u,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%d,%d\n", cur->frame, cur->game_frame, pb,
+                    cur->vdp1_change ? 1 : 0, last_drawn && cur->frame > last_drawn ? cur->frame - last_drawn - 1 : 0,
+                    cur->emu_ms, cur->sleep_ms, fi.cpu_ms, render_ms, interval, acquire_ms, g_set.scale, fi.out_w,
+                    fi.out_h, fi.commands);
+        }
+        last_drawn = cur->frame;
+        bool auto_shot = false;
+        while (next_shot < g_cl.shot_at.size() && g_cl.shot_at[next_shot] <= cur->frame) { next_shot++; auto_shot = true; }
+        if (want_shot || auto_shot) {
+            want_shot = false;
+            SDL_CreateDirectory(shots.c_str());
+            std::string path = shots + "/" + fmt("sf3pc_f%05u_%dx_%s_%s_crt%02d%s%s.png", cur->frame, g_set.scale,
+                                                 SCALING_NAMES[g_set.scaling], FILTER_NAMES[g_set.filter],
+                                                 (int)(g_set.crt * 10 + 0.5f), g_set.mesh ? "_meshT" : "",
+                                                 g_set.tex ? "_texf" : "");
+            printf("sf3pc: %s %s\n", save_target(dev, target, tw, th, path) ? "screenshot" : "screenshot failed:", path.c_str());
+        }
+        Uint64 nowt = SDL_GetTicks();
+        if (nowt - last_title > 250) {
+            double dt = (double)(t1 - fps_t0) / freq;
+            if (dt > 0.5) { fps = (cur->frame - fps_f0) / dt; fps_t0 = t1; fps_f0 = cur->frame; }
+            last_title = nowt;
+            std::string t = fmt("SF3PC  |  %dx (%dx%d)  %s  %s  CRT %.1f%s%s%s  |  frame %u  %.1f fps  render %.2f ms  [%s]%s%s",
+                                g_set.scale, fi.out_w, fi.out_h, SCALING_NAMES[g_set.scaling], FILTER_NAMES[g_set.filter],
+                                g_set.crt, g_set.mesh ? "  mesh=transparency" : "", g_set.tex ? "  texture filter" : "",
+                                g_set.vsync ? "" : "  no vsync", cur->frame, fps, render_ms, g.driver_name(),
+                                g_ctl.paused ? "  PAUSED" : "", g_ctl.fast ? "  FAST" : "");
+            SDL_SetWindowTitle(win, t.c_str());
+        }
+    }
+    // the end: the game's thread parks at its next V-blank (or already has), then the process ends from here
+    g_ctl.quit = true;
+    latch_wake();
+    for (int i = 0; i < 200 && !g_ctl.parked && WaitForSingleObject(game, 0) != WAIT_OBJECT_0; i++) Sleep(10);
+    if (g_set.save) save_settings(cfg, win);
+    if (flog) fclose(flog);
+    printf("sf3pc: window closed%s%s\n", g_finish_why ? ": " : "", g_finish_why ? (const char *)g_finish_why : "");
+    if (target) SDL_ReleaseGPUTexture(dev, target);
+    SDL_ReleaseWindowFromGPUDevice(dev, win);
+    SDL_DestroyWindow(win);
+    g.shutdown();
+    SDL_Quit();
+    fflush(stdout);
+    fflush(stderr);
+    _exit(0);
+}

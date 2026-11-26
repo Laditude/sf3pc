@@ -35,6 +35,13 @@ P1's status (26 Nov 2026, `PC_NATIVE.md` §11): the logic boot to the title's at
 SH-2, the CD block under GFS, residency by file id, the hardware the boot uses); lockstep from power-on parts only at
 the start-up's random rolls, which follow the boot's frame count (the CD's time); PC funcdiff not started.
 
+M1, video (26 Nov 2026, `runtime/app/README.md`): P2's "title screen navigable on Windows with a pad" is met: the
+SDL3 window draws each V-blank's snapshot through the GPU renderer at the game's rate, with the v1 display options
+(1x-8x, scaling, filters, CRT, mesh as transparency, texture filtering) from `sf3pc.ini` and hotkeys, window /
+borderless / fullscreen; keyboard and SDL3 gamepads through `input.ini` and the SMPC; a new game started from the
+title reaches its first scene. Play accepts the boot's random seed; tests take the emulator's (`--rng-seed`,
+DECISIONS.md), and lockstep from power-on is equal apart from the start-up reset's halfway states.
+
 ## Order
 
 P1 first; P2, P3 and P1b alongside once the build and scheduler exist. P4 needs P2 and P3. P5 after P4, P6 after P5

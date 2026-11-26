@@ -56,12 +56,15 @@ windows agreed with the Saturn work. With the macro unset the Saturn build is un
 
 One game thread runs the game C; the slave's work runs synchronously where the master signals it, so Saturn memory
 has no data races. Interrupts are nested calls delivered at function entries, loop back edges, register accesses and
-status-register writes. The main thread owns window, input and GPU; at each frame change the game thread hands over a
-VDP snapshot (VDP1 and VDP2 VRAM, CRAM, latched registers).
+status-register writes. The main thread owns window, input and GPU; at each V-blank-in the game thread hands over a
+VDP snapshot through a triple buffer (VDP2's VRAM, CRAM and registers as they are; VDP1's VRAM and registers as
+latched where VDP1 starts drawing, shown from the next frame-buffer change, as the hardware shows them), latches the
+pad and calls the sound's per-frame hook. Neither thread waits for the other (since M1: `runtime/app/README.md`).
 
 Two clocks: **deterministic** (counted cycles, headless, for tests) and **real time** (the thread sleeps to each
-V-blank's wall-clock time). Decided (Q5): the game runs at its nominal frame rate, without the Saturn's slowdown;
-30 fps by default, with 60 and 120 optional, walk speeds and gameplay unchanged (after v1).
+V-blank's wall-clock time; the counted clock is unchanged, so a window run takes the same steps as a headless one with
+the same input). Decided (Q5): the game runs at its nominal frame rate, without the Saturn's slowdown; 30 fps by
+default, with 60 and 120 optional, walk speeds and gameplay unchanged (after v1).
 
 ## Renderer
 
@@ -112,7 +115,9 @@ emulator backup-RAM images. The unified save layout is always on.
 ## Input
 
 SDL3 gamepads and keyboard into SMPC's INTBACK pad data, remappable per profile; Steam Deck through SDL's gamepad
-support. The launcher takes the same pad.
+support. The launcher takes the same pad. Since M1: one mapping file (`input.ini`), every gamepad and the keyboard on
+port 1, the pad latched once per V-blank (a press shorter than a frame is held for two latches), INTBACK's status and
+peripheral parts with SGL's continue request between them; `--input FILE` scripts the pad for headless tests.
 
 ## FMV
 

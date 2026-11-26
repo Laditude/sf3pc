@@ -4,6 +4,8 @@
 // - --dump-at N[,N...] --dump PREFIX: work RAM (PREFIX_fNNNNN.l.bin / .h.bin, 1 MB each, the Saturn's byte order) and the
 //   video state as a VDP snapshot (PREFIX_fNNNNN.vdps, the format of tools/vdpsnap.py that runtime/video's renderers read:
 //   VDP1 VRAM, VDP2 VRAM, colour RAM, VDP2's registers, VDP1's registers in META);
+// - --rng-seed SEED[@ADDR]: the emulator's random state before the start-up's random rolls (below), for lockstep from
+//   power-on;
 // - --logic-log FILE --logic ADDR:LEN[,ADDR:LEN...]: the game-logic ranges (lockstep's LOGIC, passed by the tool)
 //   whenever they changed since the last frame: records {u32 frame, u32 game frame counter, bytes of every range}, after
 //   a header "SF3LOGIC", u32 range count, {u32 addr, u32 len} per range. Lockstep's rule compares the sequences of
@@ -24,6 +26,31 @@ static std::vector<u8> g_last;
 static bool g_have_last;
 struct Poke { u32 frame, addr, value; };
 static std::vector<Poke> g_pokes;
+
+// --rng-seed SEED[@ADDR] (test only; docs/DECISIONS.md, "the boot's random seed"): lockstep from power-on with the
+// emulator. ADDR is the function that leads to the start-up's random rolls (default 0x0602BBB4, X002's export 10, a
+// new game's data: the rolls follow in the next frame); SEED is SGL's random state (0x060FFF3C; sgl_rand16's linear
+// congruence) as the emulator had it at the end of the frame in which ADDR was first entered (p0/tools/lockstep_pc.py
+// beetle records it). It is written here at the end of the same frame (the V-blank-in after ADDR's first entry), so
+// the rolls start from the emulator's numbers whatever the two boots' lengths (the CD's timing decides them). Play
+// never uses it: there the boot's length moves the seed, as a drive's timing does on the Saturn.
+static const u32 SGL_RANDOM = 0x060FFF3C;
+u32 g_seed_addr;                                // sched.cpp's pc_enter compares every entry with it (0: off)
+static u32 g_seed_value, g_seed_fn;
+static bool g_seed_armed;
+
+void harness_seed(const char *spec)
+{
+    char *e;
+    g_seed_value = strtoul(spec, &e, 16);
+    g_seed_addr = g_seed_fn = *e == '@' ? strtoul(e + 1, &e, 16) : 0x0602BBB4u;
+}
+
+void harness_seed_entry(void)
+{
+    g_seed_armed = true;
+    g_seed_addr = 0;
+}
 
 // --poke FRAME:ADDR:VALUE[,...]: a 32-bit word written at the end of FRAME (a test's own change, e.g. the random seed
 // the emulator had, to show what a difference comes from)
@@ -105,6 +132,12 @@ void harness_frame(u32 frame)
 {
     for (const Poke &k : g_pokes)
         if (k.frame == frame) wr32(k.addr, k.value);
+    if (g_seed_armed) {
+        printf("sf3pc: --rng-seed: SGL's random state %08X (was %08X) at the end of frame %u, the frame of 0x%08X's first "
+               "entry\n", g_seed_value, rd32(SGL_RANDOM), frame, g_seed_fn);
+        wr32(SGL_RANDOM, g_seed_value);
+        g_seed_armed = false;
+    }
     if (g_logic) {
         std::vector<u8> cur;
         for (auto &r : g_ranges) { const u8 *p = sat_ptr(r.first); cur.insert(cur.end(), p, p + r.second); }

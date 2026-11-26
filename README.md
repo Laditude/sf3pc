@@ -10,11 +10,12 @@ the discs is ever stored in this repository.
 
 ## Status
 
-Early. All of the game's C compiles into one 64-bit Windows program, which boots headless from the player's
-Scenario 3 disc through the opening movie to the title screen and round its attract loop, with the slave CPU's code
-run from the disc, a model of the CD block under the game's own file system, and its game logic equal to the reference
-emulator's from the start-up's random rolls on ([docs/PC_NATIVE.md](docs/PC_NATIVE.md) section 11). No window,
-input or sound yet: see [docs/PLAN.md](docs/PLAN.md).
+Early. All of the game's C compiles into one 64-bit Windows program, which boots from the player's Scenario 3 disc
+through the opening movie to the title screen and round its attract loop, with the slave CPU's code run from the disc,
+a model of the CD block under the game's own file system, and its game logic equal to the reference emulator's from
+the start-up's random rolls on ([docs/PC_NATIVE.md](docs/PC_NATIVE.md) section 11). Since M1 it runs in a window
+through the GPU renderer at the game's own rate, with keyboard and gamepads: the title, the start menu and a new game
+to its first scene ([runtime/app/README.md](runtime/app/README.md)). No sound yet: see [docs/PLAN.md](docs/PLAN.md).
 
 ## v1 goals
 
@@ -49,17 +50,24 @@ python -I p0/build.py --out build              the 32-bit cross-check (P0's thre
 ```
 
 The output is `sf3pc64.exe` (`sf3pc.exe` for the 32-bit build). `python -I m3/build.py --relink` builds the platform
-layer again over the last build's units. `docs/PC_NATIVE.md` section 10 describes the build.
+layer again over the last build's units. `docs/PC_NATIVE.md` section 10 describes the build. The 64-bit build also
+needs SDL3 3.4.20 and DXC (`runtime/video/gpu/README.md`); `SDL3.dll` is copied next to the program.
 
-## Running (headless)
+## Running
 
 ```
-sf3pc64.exe DISC.cue --frames 20000                          the boot, counted time, no window
+sf3pc64.exe DISC.cue                                         the window (settings sf3pc.ini, pad input.ini, written
+                                                             next to the program when missing; runtime/app/README.md)
+sf3pc64.exe DISC.cue --headless --frames 20000               the boot, counted time, no window
     [--dump-at 6100,8000 --dump PREFIX]                      work RAM and a VDP snapshot (.vdps) at those frames
     [--logic-log FILE --logic ADDR:LEN,...]                  the game-logic ranges whenever they change
+    [--input FILE]                                           scripted pad input (p0/src/pad.cpp)
+    [--rng-seed SEED]                                        the emulator's random seed, for lockstep from power-on
 python -I p0/tools/lockstep_pc.py compare EMU.logic PC.logic   against the emulator's log (lockstep_pc.py beetle)
 python -I p0/tests/rt_check.py DISC.cue                       the runtime helpers against the disc's own code
 ```
+
+A test output (`--dump-at`, `--logic-log`, `--stop`, `--trace`, `--vdp2`) without `--window` runs headless too.
 
 A snapshot renders with the CPU reference renderer's replay tool (`runtime/video/ref`). See `docs/PC_NATIVE.md`
 section 11.

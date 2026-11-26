@@ -94,3 +94,21 @@ presumably be better for most windows 11 machines? Can this be attempted to gaug
 fall in priority?" The spike (route (a), branch m3-spike 01e30fd, merged to main) reached P0's first frame with the
 same checks and speed, at about a day's extra cost for the whole game. So v1 is 64-bit (M3); the 32-bit build (M2)
 stays as a cross-check through P1. The Linux i386 spike is dropped (M3 needs no fixed mappings).
+
+## Development choices (26 Nov 2026)
+
+Choices made in development under the owner's principle for the PC version (Q6: "Faithfulness at no cost is fine
+for the base version, but I don't want to add extra labour to basically emulate the Saturn"). Recorded here so they
+can be reviewed; not owner decisions.
+
+**The boot's random seed.** X002's new-game data rolls the start-up's character stats with SGL's random number,
+which the frame synch steps once a game frame, so the stats follow the boot's length. On the Saturn that length
+depends on the CD drive (seeks, 2x reads, a drive's own timing); the PC's CD answers at once, so its rolls start from
+another seed than the emulator's (P1: 102 draws apart; `PC_NATIVE.md` section 11).
+- Play accepts it (P1 report, option (a)): the PC's boot is shorter and its seed differs, as boots on different
+  Saturn drives do. No CD timing model is built to match an emulator's boot (option (b), not taken).
+- Tests can take the emulator's seed (option (c)), for lockstep from power-on only: `sf3pc64 --rng-seed SEED[@ADDR]`
+  writes SGL's random state at the first entry of the function that starts the rolls (default 0x0602BBB4, X002's
+  new-game data), stepped by the draws the PC made since its own last frame end, so its rolls start from the
+  emulator's numbers whatever the two boots' lengths. `p0/tools/lockstep_pc.py beetle` records the emulator's seed
+  (OUT.logic.seed); `lockstep_pc.py pc ... --seed-from OUT.logic.seed` passes it.

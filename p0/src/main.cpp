@@ -2,16 +2,23 @@
 //
 //   sf3pc DISC.cue [--stop ADDR[:N] --dump PREFIX] [--trace FILE] [--frames N] [--vdp2 DIR] [--layout]
 //                  [--dump-at N[-M][,...] --dump PREFIX] [--logic-log FILE --logic ADDR:LEN[,...]]
-//                  [--poke FRAME:ADDR:VALUE[,...]]
+//                  [--poke FRAME:ADDR:VALUE[,...]] [--rng-seed SEED[@ADDR]] [--input FILE]
+//                  [--headless | --window] [the window's options: runtime/app/frontend.cpp]
 //
 // Does what the BIOS does before 1ST runs (IP.BIN to 0x06002000, 1ST.BIN, file 2, to 0x06004000, from the player's
 // disc), then 1ST's entry (0x06004000, hand-written: SR 0xF0, GBR 0x060FFC00, the cache control byte, the byte at
 // 0x0600402C, then main 0x0601019C). --stop: at the N-th entry of the function at ADDR (default 1), work RAM goes to
 // PREFIX.l.bin / PREFIX.h.bin and the run ends (compared with pc/tools/beetle_point.py's by pc/tools/ramcmp.py).
 // --trace: every ORIG() function's entry as 32-bit addresses. --frames: stop after N frames; --vdp2: the VDP2 view
-// each frame into DIR. --layout: the process's address layout after the mapping. --dump-at, --logic-log: harness.cpp
-// (work RAM and VDP snapshots at chosen frames; the game-logic ranges whenever they change, for lockstep).
+// each frame into DIR. --layout: the process's address layout after the mapping. --dump-at, --logic-log, --poke,
+// --rng-seed: harness.cpp (work RAM and VDP snapshots at chosen frames; the game-logic ranges whenever they change,
+// for lockstep; the emulator's random state for lockstep from power-on). --input FILE: scripted pad input (pad.cpp).
+//
+// The 64-bit program opens a window (runtime/app: the GPU renderer, real-time pacing, keyboard and pads) unless
+// --headless is given, or a test output (--stop, --trace, --vdp2, --dump-at, --logic-log) is asked for without
+// --window: then it runs headless on the counted clock, as fast as it goes. M2 (32-bit) is always headless.
 #include "sat.h"
+#include "frontend.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -20,6 +27,10 @@
 
 void sched_frames(u32 n, const char *vdp2_dir);
 void trace_last(int n);
+#ifdef SF3PC_FRONTEND
+int frontend_arg(int argc, char **argv, int i);                   // runtime/app/frontend.cpp: its options (args taken)
+int frontend_run(const char *disc, void *(*start_game)(void));    // the window on this thread; the game on its own
+#endif
 
 // a fault in the game's C: where, which address it touched, and the calls that led there
 static LONG WINAPI on_fault(EXCEPTION_POINTERS *e)
@@ -58,33 +69,51 @@ static DWORD WINAPI game_thread(void *)
     return 0;
 }
 
+// the game's thread in the 64-bit build: a thread of its own with a large stack (the game's C, the platform under it,
+// and kept code with the host calls it makes nest deeply)
+static void *start_game(void)
+{
+    return CreateThread(NULL, 32u << 20, game_thread, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+}
+
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
     SetUnhandledExceptionFilter(on_fault);
     const char *disc = 0, *dump = "pc", *vdp2 = 0, *dump_at = 0, *logic_log = 0, *logic = "";
     u32 stop = 0, nth = 1, frames = 0;
-    bool layout = false;
+    bool layout = false, headless = false, window = false, test_out = false;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--stop") && i + 1 < argc) {
             char *e;
             stop = strtoul(argv[++i], &e, 16);
             if (*e == ':') nth = strtoul(e + 1, 0, 10);
         } else if (!strcmp(argv[i], "--dump") && i + 1 < argc) dump = argv[++i];
-        else if (!strcmp(argv[i], "--trace") && i + 1 < argc) trace_open(argv[++i]);
+        else if (!strcmp(argv[i], "--trace") && i + 1 < argc) { trace_open(argv[++i]); test_out = true; }
         else if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = strtoul(argv[++i], 0, 10);
-        else if (!strcmp(argv[i], "--vdp2") && i + 1 < argc) vdp2 = argv[++i];
+        else if (!strcmp(argv[i], "--vdp2") && i + 1 < argc) { vdp2 = argv[++i]; test_out = true; }
         else if (!strcmp(argv[i], "--layout")) layout = true;
         else if (!strcmp(argv[i], "--dump-at") && i + 1 < argc) dump_at = argv[++i];
         else if (!strcmp(argv[i], "--logic-log") && i + 1 < argc) logic_log = argv[++i];
         else if (!strcmp(argv[i], "--logic") && i + 1 < argc) logic = argv[++i];
         else if (!strcmp(argv[i], "--poke") && i + 1 < argc) { void harness_poke(const char *); harness_poke(argv[++i]); }
+        else if (!strcmp(argv[i], "--rng-seed") && i + 1 < argc) { void harness_seed(const char *); harness_seed(argv[++i]); }
+        else if (!strcmp(argv[i], "--input") && i + 1 < argc) {
+            char why[512];
+            if (!pad_script(argv[++i], why, sizeof why)) { fprintf(stderr, "sf3pc: %s\n", why); return 1; }
+        }
+        else if (!strcmp(argv[i], "--headless")) headless = true;
+        else if (!strcmp(argv[i], "--window")) window = true;
+#ifdef SF3PC_FRONTEND
+        else if (int k = frontend_arg(argc, argv, i)) i += k - 1;
+#endif
+        else if (argv[i][0] == '-' && argv[i][1] == '-') { fprintf(stderr, "sf3pc: unknown option %s\n", argv[i]); return 1; }
         else disc = argv[i];
     }
     char why[512];
     if (!mem_init(why, sizeof why)) { fprintf(stderr, "sf3pc: %s\n", why); mem_report(); return 1; }
     if (layout) mem_report();
-    if (!disc) { fprintf(stderr, "usage: sf3pc DISC.cue [--stop ADDR[:N] --dump PREFIX] [--trace FILE] [--frames N] [--vdp2 DIR]\n"); return 1; }
+    if (!disc) { fprintf(stderr, "usage: sf3pc DISC.cue [--headless] [--frames N] [--input FILE] ... (p0/src/main.cpp)\n"); return 1; }
     if (!disc_open(disc, why, sizeof why)) { fprintf(stderr, "sf3pc: %s\n", why); return 1; }
     io_init();
     void slave_init(void);
@@ -106,14 +135,19 @@ int main(int argc, char **argv)
     if (dump_at) harness_dump_at(dump_at, dump);
     if (logic_log) harness_logic(logic_log, logic);
     sched_frames(frames, vdp2);
-    // the game runs on a thread of its own with a large stack (the game's C, the platform under it, and kept code
-    // with the host calls it makes nest deeply). M2 (32-bit) stays on its main thread: a pointer to one of its C's
-    // stack slots is a host address taken as a Saturn one, so its stack must stay where P0 put it (64 KB, low)
+    test_out |= stop || dump_at || logic_log;
+#ifdef SF3PC_FRONTEND
+    if (!headless && (window || !test_out)) return frontend_run(disc, start_game);
+#endif
+    (void)headless; (void)window; (void)test_out;
+    // headless. M2 (32-bit) stays on its main thread: a pointer to one of its C's stack slots is a host address taken
+    // as a Saturn one, so its stack must stay where P0 put it (64 KB, low)
 #if UINTPTR_MAX > 0xFFFFFFFFu
-    HANDLE t = CreateThread(NULL, 32u << 20, game_thread, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+    HANDLE t = (HANDLE)start_game();
     if (!t) { fprintf(stderr, "sf3pc: no game thread\n"); return 1; }
     WaitForSingleObject(t, INFINITE);
 #else
+    (void)start_game;
     game_thread(NULL);
 #endif
     return 0;

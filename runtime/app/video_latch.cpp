@@ -1,0 +1,159 @@
+// The game thread's side of the window: at each V-blank-in, the frame's VdpSnapshot from the Saturn's memory (through
+// the platform's accessors), handed to the window, then the sleep to the V-blank's wall-clock time.
+//
+// What the hardware shows at a V-blank, and so what the snapshot holds:
+// - VDP2: its VRAM, colour RAM and registers as they are at the V-blank-in (it composes the frame from them);
+// - VDP1: the frame buffer on screen, which VDP1 drew from its VRAM since the previous frame-buffer change. The
+//   platform does not draw VDP1 (the renderers draw the command list), so this latch keeps a copy of VDP1 VRAM and its
+//   registers taken where the drawing starts: at a frame-buffer change while PTMR is 2 (automatic drawing; SGL's
+//   setting), or when PTMR is written with 1 (drawing at once). At the next change that copy goes on screen.
+//   Frame-buffer changes, at the V-blank-in: every one in one-cycle mode (FBCR's FCM clear), else one after each write
+//   of FCM and FCT set (manual change; SGL writes FBCR = 3 at the V-blank-out before the V-blank-in that changes, 2 at
+//   the others, at its 30 frames a second). So the game's command list, sent by SGL's DMA at the V-blank-out, is drawn
+//   from the next V-blank-in and shown from the change after that, as on the Saturn.
+// SF3PC_VDP1_LOG=FILE logs VDP1's register writes and the changes (frame, line, what).
+#include "app.h"
+#include "sat.h"
+#include "frontend.h"
+#include <SDL3/SDL.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+namespace app {
+
+Handover g_handover;
+LatchControl g_ctl;
+
+void Handover::publish()
+{
+    {
+        std::lock_guard<std::mutex> lk(m);
+        std::swap(w, ready);
+        fresh = true;
+        newest.store(slot[ready].frame);
+    }
+    cv.notify_one();
+}
+
+FrameOut *Handover::take(int timeout_ms)
+{
+    std::unique_lock<std::mutex> lk(m);
+    if (!fresh && timeout_ms > 0) cv.wait_for(lk, std::chrono::milliseconds(timeout_ms), [&] { return fresh; });
+    if (!fresh) return nullptr;
+    std::swap(r, ready);
+    fresh = false;
+    return &slot[r];
+}
+
+namespace {
+
+struct V1Copy {
+    std::vector<u8> vram;
+    vdpref::Vdp1Regs regs;
+};
+
+V1Copy g_drawing, g_shown;          // the list VDP1 draws now; the one the buffer on screen was drawn from
+bool g_drawing_valid;
+bool g_change_pending;              // FBCR written with FCM and FCT set: a change at the next V-blank-in
+FILE *g_log;
+Uint64 g_last_vblank, g_freq, g_target;
+double g_sleep_ms;
+std::mutex g_park_m;
+std::condition_variable g_park_cv;
+
+void capture(V1Copy &c)
+{
+    memcpy(c.vram.data(), sat_ptr(0x25C00000), 0x80000);
+    c.regs.tvmr = rd16(0x25D00000); c.regs.fbcr = rd16(0x25D00002); c.regs.ptmr = rd16(0x25D00004);
+    c.regs.ewdr = rd16(0x25D00006); c.regs.ewlr = rd16(0x25D00008); c.regs.ewrr = rd16(0x25D0000A);
+}
+
+void on_vdp1_write(u32 off, u16 v)
+{
+    if (g_log) fprintf(g_log, "%u %u w %02X %04X\n", g_frames, sched_line(), off, v);
+    if (off == 2 && (v & 3) == 3) g_change_pending = true;
+    if (off == 4 && (v & 3) == 1) {                 // PTMR 1: drawing starts now, into the buffer not on screen
+        capture(g_drawing);
+        g_drawing_valid = true;
+        if (g_log) fprintf(g_log, "%u %u draw-now\n", g_frames, sched_line());
+    }
+}
+
+double ms_since(Uint64 t) { return (double)(SDL_GetPerformanceCounter() - t) * 1000.0 / (double)g_freq; }
+
+void park(void)
+{
+    g_ctl.parked = true;
+    std::unique_lock<std::mutex> lk(g_park_m);
+    g_park_cv.wait(lk, [] { return false; });       // the window ends the process
+}
+
+void on_vblank_in(u32 frame)
+{
+    Uint64 t0 = SDL_GetPerformanceCounter();
+    double emu_ms = g_last_vblank ? (double)(t0 - g_last_vblank) * 1000.0 / (double)g_freq : 0;   // (after the sleep)
+    // VDP1: the frame-buffer change
+    u16 fbcr = rd16(0x25D00002), ptmr = rd16(0x25D00004);
+    bool change = !(fbcr & 2) || g_change_pending;
+    g_change_pending = false;
+    if (change) {
+        if (g_drawing_valid) std::swap(g_shown, g_drawing);
+        g_drawing_valid = (ptmr & 3) == 2;
+        if (g_drawing_valid) capture(g_drawing);
+        if (g_log) fprintf(g_log, "%u %u change fbcr %04X ptmr %04X\n", frame, sched_line(), fbcr, ptmr);
+    }
+    // the frame
+    FrameOut *o = g_handover.write_slot();
+    vdpref::VdpSnapshot &s = o->snap;
+    s.vdp1_vram = g_shown.vram;
+    s.v1 = g_shown.regs;
+    s.vdp2_vram.assign(sat_ptr(0x25E00000), sat_ptr(0x25E00000) + 0x80000);
+    s.cram.assign(sat_ptr(0x25F00000), sat_ptr(0x25F00000) + 0x1000);
+    s.vdp2_regs.assign(sat_ptr(0x25F80000), sat_ptr(0x25F80000) + 0x200);
+    o->frame = frame;
+    o->game_frame = rd32(0x06029A18);
+    o->pad = pad_get(0);
+    o->vdp1_change = change;
+    o->emu_ms = emu_ms;
+    o->sleep_ms = g_sleep_ms;
+    g_handover.publish();
+    if (g_ctl.quit) park();
+    while (g_ctl.paused && !g_ctl.quit) {
+        std::unique_lock<std::mutex> lk(g_park_m);
+        g_park_cv.wait_for(lk, std::chrono::milliseconds(50));
+        g_target = 0;
+    }
+    if (g_ctl.quit) park();
+    // real time: the next V-blank's wall-clock time (no catching up after a stall: loading in the debugger, a pause)
+    Uint64 now = SDL_GetPerformanceCounter();
+    Uint64 period = (Uint64)(sched_frame_seconds() * (double)g_freq);
+    g_sleep_ms = 0;
+    if (g_ctl.pacing && !g_ctl.fast) {
+        if (!g_target || now > g_target + period * 6) g_target = now;
+        g_target += period;
+        if (now < g_target) {
+            Uint64 ns = (g_target - now) * 1000000000ull / g_freq;
+            SDL_DelayPrecise(ns);
+            g_sleep_ms = ms_since(now);
+        }
+    } else g_target = 0;
+    g_last_vblank = SDL_GetPerformanceCounter();
+}
+
+}  // namespace
+
+void latch_install(void)
+{
+    g_freq = SDL_GetPerformanceFrequency();
+    g_drawing.vram.assign(0x80000, 0);
+    g_shown.vram.assign(0x80000, 0);
+    g_shown.vram[0] = 0x80;                          // nothing drawn yet: a list that ends at once
+    if (const char *p = getenv("SF3PC_VDP1_LOG")) g_log = fopen(p, "w");
+    g_fe_vdp1_write = on_vdp1_write;
+    g_fe_vblank_in = on_vblank_in;
+}
+
+void latch_wake(void) { g_park_cv.notify_all(); }
+
+}  // namespace app
