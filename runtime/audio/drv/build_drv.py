@@ -102,19 +102,35 @@ def with_addresses(lines, fn_addr):
     return out
 
 
-def build(out, root=None, jobs=8, debug=False, env=None):
-    """the driver's objects and DIR/drv_reg.cpp compiled; returns the object paths (drv_reg.o last)"""
+def build(out, root=None, jobs=8, debug=False, env=None, sound=None):
+    """the driver's objects and DIR/drv_reg.cpp compiled; returns the object paths (drv_reg.o last).
+
+    SOUND: None for the original driver (its tables at the original's addresses, recognised by its version string), or an
+    image's driver the SF3Sync builder built from this C (m3/tools/image_units.py's image.json "sound": {env, syms,
+    switches}): the C compiled with the image's FIX_SND_* switches on, the tables where that build put them (its
+    SOUND.ENV.syms.json), and the build's own bytes (SOUND.ENV from 0x1000 to its first variable, a CRC) what the
+    platform recognises it by (drv_native.h DrvProfile)"""
     root = root or p0.ROOT
     src = src_dir(root)
     for d in ('ll', 'obj'): os.makedirs(os.path.join(out, d), exist_ok=True)
     env = env or dict(os.environ)
     g = ['-g'] if debug else []
     files = sorted(f[:-2] for f in os.listdir(src) if f.endswith('.c'))
+    cflags = list(p0.GAME_CFLAGS)
+    prof = 'extern const DrvProfile drv_profile = {0, 0, 0, 0, 0};'
+    place = None
+    if sound:
+        place = json.load(open(sound['syms'], encoding='utf-8'))
+        cflags += [f'-DOPT_{n}=1' for n in sound['switches']]
+        envb = open(sound['env'], 'rb').read()
+        lo, hi = 0x1000, place['drv_midi_log']       # text and read-only tables: the first variable ends them
+        crc = __import__('zlib').crc32(envb[lo:hi]) & 0xFFFFFFFF
+        prof = f'extern const DrvProfile drv_profile = {{1, {lo}, {hi}, 0x{crc:08X}u, 0x{place["drv_sega_tag"]:X}}};'
     if not files: raise SystemExit(f'no driver C in {src}')
 
     def front(f):
         ll = os.path.join(out, 'll', f'drv_{f}.ll')
-        run([p0.CC, *p0.GAME_CFLAGS, *g, '-S', '-emit-llvm', os.path.join(src, f + '.c'), '-o', ll], env)
+        run([p0.CC, *cflags, *g, '-S', '-emit-llvm', os.path.join(src, f + '.c'), '-o', ll], env)
         return f, prepass(open(ll, encoding='utf-8').read().split('\n'))
     with concurrent.futures.ThreadPoolExecutor(jobs) as ex:
         mods = dict(ex.map(front, files))
@@ -133,7 +149,11 @@ def build(out, root=None, jobs=8, debug=False, env=None):
                     syms[nm] = at + off
             at = (at + mod.data_size + 0xFF) & ~0xFF
     if at - DATA_BASE > 0x100000: raise SystemExit('the driver data region is full')
-    for sym, addr, *_ in drvdata_items(root): syms[sym] = addr
+    for sym, addr, *_ in drvdata_items(root):
+        if place is not None:
+            if sym not in place: raise SystemExit(f'{sound["syms"]}: no address for {sym}')
+            addr = place[sym]
+        syms[sym] = addr
     # 4-5. rewrite, rename, compile
     def back(k_f):
         k, f = k_f
@@ -164,7 +184,7 @@ def build(out, root=None, jobs=8, debug=False, env=None):
         rows.append(f'    {{"{f}", pc_disp_{n}, &pc_disp_{n}_n, pc_pcfn_{n}, &pc_pcfn_{n}_n, pc_data_{n}, &pc_data_{n}_n, '
                     f'&pc_data_{n}_at}},')
     reg += ['extern const DrvFile drv_files[] = {'] + rows + ['};', f'extern const int drv_files_n = {len(rows)};']
-    reg += ['extern const DrvName drv_names[] = {'] + [f'    {{"{n}", 0x{a:08X}u}},' for n, a in sorted(syms.items())]
+    reg += [prof, 'extern const DrvName drv_names[] = {'] + [f'    {{"{n}", 0x{a:08X}u}},' for n, a in sorted(syms.items())]
     reg += ['};', f'extern const int drv_names_n = {len(syms)};', '}']
     cpp = os.path.join(out, 'drv_reg.cpp')
     open(cpp, 'w', newline='\n').write('\n'.join(reg) + '\n')

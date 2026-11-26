@@ -48,9 +48,12 @@ def line(t, clock, host, work, writes):
         f' {a:06X}/{n}={v:X}' for a, n, v in writes)
 
 
+SYMS = {}                                    # an image's driver (the builder's C build): its SOUND.ENV.syms.json
+
+
 def run_original(ram, ticks, events, boot, out):
     """the original in m68kemu: the log lines (and the boot line)"""
-    B = TB.Bench(ram, bytes(0x1000))
+    B = TB.Bench(ram, bytes(0x1000), syms=SYMS or None)
     lines = []
     if boot:
         w, h, r, n = B.boot()
@@ -158,7 +161,10 @@ def main():
     ap.add_argument('--exe', default=os.path.join(WORK, 'sf3pc', 'm1', 'drvbench', 'drvbench.exe'))
     ap.add_argument('--work')
     ap.add_argument('--name')
+    ap.add_argument('--syms', help='the driver in the sound RAM is a C build the SF3Sync builder made (an image): its '
+                    'SOUND.ENV.syms.json, for the bench main-loop pass; the C is the original then, with no known difference')
     a = ap.parse_args()
+    if a.syms: SYMS.update(json.load(open(a.syms, encoding='utf-8')))
     name = a.name or (a.mode + '_' + os.path.splitext(os.path.basename(a.src.rstrip('/\\')))[0])
     work = a.work or os.path.join(WORK, 'sf3pc', 'm1', 'bench', name)
     os.makedirs(work, exist_ok=True)
@@ -178,7 +184,7 @@ def main():
         # the ticks' sample clocks: the timers follow the driver's own reloads, the same on both sides, so the
         # schedule is made from the bench's clock as the original runs with the events placed so far (one pass: an
         # event goes before the first tick whose clock is at or past its sample)
-        B = TB.Bench(ram, bytes(0x1000))
+        B = TB.Bench(ram, bytes(0x1000), syms=SYMS or None)
         B.boot()
         k, waiting, deferred = 0, [], 0
         for t in range(a.ticks):

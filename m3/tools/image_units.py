@@ -300,7 +300,17 @@ def main():
         vals[k] = int(v, 0) if v else 1
     first = next((u for u in units if u['name'] == 's3_1st'), None)
     first_remap = sorted(json.load(open(first['layout']))['remap'].items()) if first and first.get('layout') else []
-    image = dict(image=cue, record=prefix + '.sf3sync.json', template=rec['template'], scenario=scen, work=bw, from_disc=fw,
+    # 6. the sound driver (the builder built it from its C with the FIX_SND switches): the native driver is built with the
+    # same switches, its data at the build's own addresses (build_drv.py `sound`), and recognises this build's bytes
+    snd_dir = os.path.join(banks, 'sound_' + scen.lower())
+    snd = [k for k in rec['switches'] if k.startswith('FIX_SND_') and '=' not in k]
+    sound = None
+    if snd:
+        sound = dict(env=os.path.join(snd_dir, 'SOUND.ENV'), syms=os.path.join(snd_dir, 'SOUND.ENV.syms.json'), switches=sorted(snd))
+        for k in ('env', 'syms'):
+            if not os.path.isfile(sound[k]): raise SystemExit(f'the image has FIX_SND switches but {sound[k]} is missing')
+        report.append(f'sound: the native driver with {", ".join(sorted(snd))}, data at {os.path.basename(sound["syms"])}')
+    image = dict(sound=sound, image=cue, record=prefix + '.sf3sync.json', template=rec['template'], scenario=scen, work=bw, from_disc=fw,
                  copy=copy, switch_values=vals, first_remap=[[int(o), n] for o, n in first_remap],
                  aliases=sorted([k, v] for k, v in aliases.items()), units=len(units))
     json.dump(image, open(os.path.join(out, 'image.json'), 'w', encoding='utf-8'), indent=1)

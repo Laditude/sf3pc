@@ -250,7 +250,7 @@ def main():
     json.dump(res, open(os.path.join(out, 'results.json'), 'w', encoding='utf-8'), indent=1)
     json.dump({u['name']: dict(syms=u.get('syms'), bss_syms=u.get('bss_syms'), data_at=bases.get(u['name'])) for u in units},
               open(os.path.join(out, 'units_used.json'), 'w', encoding='utf-8'), indent=0)
-    info = dict(units_dir=units_dir, preset=a.preset, image=image and image.get('image'), root=p0.ROOT, units=a.units,
+    info = dict(units_dir=units_dir, preset=a.preset, image=image and image.get('image'), sound=image and image.get('sound'), root=p0.ROOT, units=a.units,
                 debug=a.debug, seconds_units=round(t_units), seconds_ir=round(t_fe), seconds_back=round(t_back))
     json.dump(info, open(os.path.join(out, 'build_info.json'), 'w', encoding='utf-8'), indent=1)
     open(os.path.join(out, 'ir_stats.txt'), 'w', encoding='utf-8', newline='\n').write('\n'.join(sorted(stats)) + '\n')
@@ -366,7 +366,10 @@ def link(a, out, env, g, t0, info, nopt, nunits=None):
         return o
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex:
         pobjs = list(ex.map(plat_obj, plat + fe))
-    dobjs = build_drv.build(os.path.join(out, 'drv'), jobs=a.jobs, debug=a.debug, env=env)   # the sound driver's C
+    sound = info.get('sound') if info else None             # (an image's driver: its switches, its data's places)
+    if info is None and os.path.isfile(os.path.join(out, 'build_info.json')):      # (--relink: the last build's)
+        sound = json.load(open(os.path.join(out, 'build_info.json'), encoding='utf-8')).get('sound')
+    dobjs = build_drv.build(os.path.join(out, 'drv'), jobs=a.jobs, debug=a.debug, env=env, sound=sound)   # the sound driver's C
     exe = os.path.join(out, 'sf3pc64.exe')
     rsp = os.path.join(out, 'link.rsp')
     rc, txt = run([CXX64, '-o', exe, '@' + rsp, *pobjs, *dobjs, *g, os.path.join(gpub.SDL, 'lib', 'libSDL3.dll.a'),

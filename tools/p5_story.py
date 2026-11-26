@@ -157,7 +157,8 @@ class Story:
             if a.save:                                       # the save under the disc's name: Beetle's backup memory
                 base = os.path.splitext(os.path.basename(a.disc))[0]
                 shutil.copyfile(img, os.path.join(self.saves, base + ('.bcr' if dev == 'cartridge' else '.bkr')))
-            self.h = BeetleHost(a.disc, SF3SYNC, saves=self.saves, cart='backup' if dev == 'cartridge' else None)
+            self.h = BeetleHost(a.disc, SF3SYNC, saves=self.saves, cart='backup' if dev == 'cartridge' else None,
+                                wav=a.wav)
             self.h.frame_hook = self.emu_frame
             if a.probe is not None: self.h.watch_fn(0x06060B98)
             # SGL's random state at the end of each frame entering X002's new-game data (the boot's start-up rolls and a
@@ -858,6 +859,7 @@ def main():
     ap.add_argument('--probe-words', help='with --probe: ADDR[:LEN],... logged when they change (hex)')
     ap.add_argument('--probe-script', type=lambda v: int(v, 16), help='with --probe: an object script to show whole')
     ap.add_argument('--probe', type=int, help='SCENE: the object pool logged in that scene (a look at a stall)')
+    ap.add_argument('--wav', help='--host beetle: a WAV of its sound from the entry of 1ST (the PC: --pc-arg --wav FILE)')
     ap.add_argument('--compare', action='store_true', help="no run: OUT's pc.logic against emu.logic (m2_runs.classify)")
     a = ap.parse_args()
     if a.compare:

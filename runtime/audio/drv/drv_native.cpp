@@ -195,6 +195,21 @@ bool image_ok(char *why, size_t n)
     u8 *r = ptr(0);
     u32 rv = (u32)r[4] << 24 | r[5] << 16 | r[6] << 8 | r[7];
     if (rv != 0x1000) { snprintf(why, n, "the reset vector is 0x%X, not the driver's 0x1000", rv); return false; }
+    if (drv_profile.image) {                             // an image's build of the C: its own bytes, by CRC-32
+        u32 crc = ~0u;
+        for (u32 i = drv_profile.lo; i < drv_profile.hi; i++) {
+            crc ^= r[i];
+            for (int k = 0; k < 8; k++) crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1)));
+        }
+        crc = ~crc;
+        if (crc != drv_profile.crc) {
+            snprintf(why, n, "sound RAM 0x%X-0x%X has CRC %08X, not the %08X of the image's driver this program was built for",
+                     drv_profile.lo, drv_profile.hi - 1, crc, drv_profile.crc);
+            return false;
+        }
+        if (memcmp(r + drv_profile.tag, "SEGA", 4)) { snprintf(why, n, "no 'SEGA' tag at 0x%X", drv_profile.tag); return false; }
+        return true;
+    }
     if (memcmp(r + 0x1020, "Ver-2.2.0", 9)) {
         char seen[10];                                   // (printable only: another program's bytes, P6's images)
         for (int i = 0; i < 9; i++) seen[i] = r[0x1020 + i] >= 32 && r[0x1020 + i] < 127 ? (char)r[0x1020 + i] : '.';

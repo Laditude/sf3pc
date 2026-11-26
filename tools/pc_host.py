@@ -161,7 +161,7 @@ class PcHost:
 
 class BeetleHost:
     """Beetle from power-on with the PC host's interface; frame counts from 1ST's entry as the PC's"""
-    def __init__(self, disc, sf3sync_root, saves=None, cart=None, frames_cap=None):
+    def __init__(self, disc, sf3sync_root, saves=None, cart=None, frames_cap=None, wav=None):
         sys.path.insert(0, os.path.join(sf3sync_root, 'emu'))
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'p0', 'tools'))
         import ctypes as C
@@ -171,6 +171,8 @@ class BeetleHost:
         if saves: kw['saves'] = saves.replace('\\', '/')
         if cart: kw['options'] = {'beetle_saturn_cart': {'none': 'None', 'backup': 'Backup Memory',
                                                          '4mb': 'Extended RAM (4MB)'}[cart]}
+        self.wav = wav                                       # (a WAV of the sound from 1ST's entry on, written at close)
+        if wav: kw['audio'] = True
         self.h = Host(core=LP.POKE_CORE, **kw)
         self.C = C
         L = self.h.lib
@@ -184,6 +186,8 @@ class BeetleHost:
         for f in range(3000):                                # to 1ST's entry: frame 0 there, as the PC's count
             self.h.run(1)
             if 0x06004000 in self._captures(): break
+            if wav: self.h.audio = []
+        if wav: self.h.audio = self.h.audio[-1:]          # (the entry frame's sound on, as the PC's WAV)
         self.gf = self.r32(0x06029A18)
 
     def watch_fn(self, addr):
@@ -229,4 +233,9 @@ class BeetleHost:
     def buttons2(self, names): self._buttons2 = frozenset(names)
 
     def close(self):
+        if self.wav and self.alive:
+            import wave
+            with wave.open(self.wav, 'wb') as w:
+                w.setnchannels(2); w.setsampwidth(2); w.setframerate(int(round(self.h.sample_rate)))
+                w.writeframes(b''.join(self.h.audio))
         self.alive = False

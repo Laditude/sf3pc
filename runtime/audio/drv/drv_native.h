@@ -22,6 +22,11 @@ struct DrvFile {
 struct DrvName { const char *name; uint32_t a; };  // every function and variable the files share, with its address
 extern const DrvFile drv_files[];
 extern const int drv_files_n;
+// what build the driver is (generated): 0 the original's (recognised by its version string, its tables at the original's
+// addresses), 1 an image's (the SF3Sync builder's build of the C with its FIX_SND switches: sound RAM [lo, hi) from
+// SOUND.ENV has this CRC, the 'SEGA' tag at tag)
+struct DrvProfile { unsigned image, lo, hi, crc, tag; };
+extern const DrvProfile drv_profile;
 extern const DrvName drv_names[];
 extern const int drv_names_n;
 }
