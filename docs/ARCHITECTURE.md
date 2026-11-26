@@ -21,9 +21,12 @@ windows agreed with the Saturn work. With the macro unset the Saturn build is un
   lowers the game's pointers to 32-bit values in x86's 32-bit pointer address space (271) and turns every load and
   store big-endian. The spike (branch m3-spike, 01e30fd, `PC_NATIVE.md` §9) ran 1ST, X001, X002 to P0's first frame:
   the same calls, RAM equal to the emulator's by lockstep's rule, VDP2 state identical for frames 1-7, the same speed
-  as P0, and the game C still steps in a debugger. A census of all 667 game C files: 78% compile unchanged; the rest
-  need the symbol-address table (shared with M2), the SH-only asm alternatives (`PLATFORM_PC`, being done on the
-  Saturn side) and one `__builtin_stack_address`. No fixed host mappings, so no WOW64 workaround and no i386 Linux
+  as P0, and the game C still steps in a debugger. Since P1 (26 Nov, `PC_NATIVE.md` §10) all 667 game C files compile
+  with `PLATFORM_PC` and link into one program: 664 units as the Saturn build makes them (`m3/tools/units.py`, from
+  SF3Sync's own build tools), each symbol at its Saturn address (the units' symbol-address table, shared with M2), the
+  C's own data big-endian in a PC data region. Saturn-space ranges of the PC's own, all outside the SH-2's external
+  space: the PC stack 0x0F000000, PC function addresses 0x10000000 (functions with no ORIG() address used as values),
+  the units' data 0x18000000, the overlays' data blocks 0x1C000000. No fixed host mappings, so no WOW64 workaround and no i386 Linux
   build; the same code targets Windows, Linux, Steam Deck and macOS (x86-64 and ARM64). Route (b) (wasm32 + wasm2c)
   is not needed.
 - **M2, the 32-bit build (kept as a cross-check through P1):** the same address space mapped at the Saturn's own
@@ -34,9 +37,11 @@ windows agreed with the Saturn work. With the macro unset the Saturn build is un
   0x22000000-0x24FFFFFF holds what the Saturn cannot (more banks resident, larger tables, more text, more
   characters). The game's own 2 MB layout stays; new data goes to the extension region and new code is ordinary PC
   code. How far the region can grow, and whether the player sets it, is open (Q19).
-- **Calls by address:** each game function is registered by its Saturn address; a call through an address resolves to
-  a platform function, the module or scene resident there, or an export stub. Residency is by file id, so per-bank
-  builds and the scenarios' scene files resolve right.
+- **Calls by address:** each game function is registered by its Saturn address (the build's unit registry: every
+  unit's dispatch table, PC functions, data and DATA_AT patches); a call through an address resolves to a platform
+  function, the module or scene resident there, a PC function, or an export stub. Residency is by file id (to come
+  with the CD-block model; until then by the file's first bytes, S3's disc only), so per-bank builds and the
+  scenarios' scene files resolve right.
 - **Kept SH-2 code** (about 45 small entries, and SGL's slave dispatcher with its polygon handlers) runs in an
   SH-2 interpreter from the player's own 1ST.BIN. C for the dispatcher stays with the SF3Sync project (decided, Q3).
 

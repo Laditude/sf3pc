@@ -29,6 +29,8 @@ extern "C" uintptr_t pc_memmap[4096];
 bool mem_init(char *why, size_t n);            // reserves and maps the Saturn's ranges; false (why) if one is taken
 void mem_report(void);                         // the process's layout around the Saturn's ranges (stdout)
 bool mem_mapped(u32 a);                        // a is in one of the Saturn's mapped ranges
+bool mem_add(u32 at, u32 size, const char *name);   // a PC range more (the units' data region): memory, zeroed
+static const u32 PC_DATA_REGION = 0x18000000;  // the units' C-defined data (m3/build.py places it; outside the SH-2's space)
 
 static inline bool is_io(u32 a) { return pc_memmap[a >> 20] & 1; }
 static inline u8 *sat_ptr(u32 a) { return (u8 *)((pc_memmap[a >> 20] & ~(uintptr_t)1) + a); }
@@ -61,12 +63,17 @@ u32 pc_io_rd32(u32 a);
 void pc_io_wr8(u32 a, u8 v);
 void pc_io_wr16(u32 a, u16 v);
 void pc_io_wr32(u32 a, u32 v);
+void pc_memcpy(u32 dst, u32 src, u32 n);      // game_abi.cpp: llvm.memcpy / memmove / memset of the game's C (structure
+void pc_memmove(u32 dst, u32 src, u32 n);     // copies), on Saturn addresses
+void pc_memset(u32 dst, u8 v, u32 n);
 }
 
 // ---- dispatch (dispatch.cpp) ----
 typedef void (*hostfn)(void);
 void disp_init(void);
 void disp_hle(u32 addr, hostfn f, const char *name);     // a platform function for a Saturn address (BIOS, GFS ...)
+void unit_data_reset(int k);                              // unit k's C-defined data back to its initial bytes
+void unit_patches_apply(int k);                           // unit k's DATA_AT() bytes over its loaded file's
 const char *disp_name(u32 addr);                          // the C function's name at addr, or 0
 [[noreturn]] void fatal(const char *fmt, ...);
 

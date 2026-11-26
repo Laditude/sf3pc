@@ -30,20 +30,24 @@ planned: see [docs/PLAN.md](docs/PLAN.md).
 | [docs/MOD_SYSTEM.md](docs/MOD_SYSTEM.md) | Mod levels, format, load order, saves, default profile |
 | [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md) | How a release can be shaped; the licence's reach |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | The project owner's decisions, by date |
-| [docs/PC_NATIVE.md](docs/PC_NATIVE.md) | The P0 spike's write-up (22 Nov 2026) |
+| [docs/PC_NATIVE.md](docs/PC_NATIVE.md) | The P0 spike (22 Nov 2026), the 64-bit spike (25 Nov) and P1's build of all the game C (26 Nov) |
 
-## Building the P0 spike
+## Building
 
-The spike needs a local checkout of the SF3Sync project (the game's C stays there and is read at build time), the
-pinned llvm-mingw toolchain (clang for i686) and Python 3.
+The build needs a local checkout of the SF3Sync project (the game's C and its build tools stay there and are read at
+build time; its Work folder's analysis caches and scene originals too), the pinned llvm-mingw toolchain (clang for i686
+and x86-64) and Python 3.
 
 ```
 set SF3SYNC_ROOT=P:\path\to\SF3Sync\sf3sync   (default: ..\SF3Sync\sf3sync next to this repository)
 set SF3PC_LLVM=P:\path\to\llvm-mingw\bin       (default: ..\Toolchain\llvm-mingw-20261117\...\bin)
-python -I p0/build.py --out build
+python -I m3/build.py                          the 64-bit program, every unit of the game C (Work/pc_p1/build)
+python -I m3/build.py --units boot             only 1ST, X001 and X002 (a quick boot check)
+python -I p0/build.py --out build              the 32-bit cross-check (P0's three modules)
 ```
 
-The output is `build/sf3pc.exe`. Running it needs a disc image (see `p0/src/main.cpp`).
+The output is `sf3pc64.exe` (`sf3pc.exe` for the 32-bit build). Running it needs a disc image (see `p0/src/main.cpp`).
+`docs/PC_NATIVE.md` section 10 describes the build.
 
 ## Licence
 

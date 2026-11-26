@@ -1,82 +1,271 @@
-"""Builds the 64-bit spike (route M3, docs/PC_NATIVE.md section 9): sf3pc64.exe, from the same game C as P0 (1ST, X001, X002, read
-from the SF3Sync checkout named by SF3SYNC_ROOT) and the same platform layer (p0/src, with m3/src/memmap.cpp in place
-of M2's fixed-address map).
+"""Builds the 64-bit program (route M3, docs/PC_NATIVE.md section 9; P1): sf3pc64.exe, from every unit of the game C
+(m3/tools/units.py: S3's 1ST and engine modules, the PD's modules, the new overlays, EFFECT.BIN's blocks, the scene
+files of S3, S1, S2 and the PD; read from the SF3Sync checkout named by SF3SYNC_ROOT) and the platform layer (p0/src,
+with m3/src/memmap.cpp in place of M2's fixed-address map).
 
-    python -I m3/build.py [--out DIR] [--clean] [-g]
+    python -I m3/build.py [--out DIR] [--units all|boot|NAME,...] [-g] [--jobs N] [--keep-going] [--clean] [--regen]
 
-Steps (output in DIR, default Work/pc_m3/build):
-1. **Sources.** As p0/build.py (the game's C copied; one clobber-list change in the copy).
-2. **IR.** The same clang front end and flags as P0 (i686: ILP32 layouts), P0's prelude.
-3. **Rewrite.** m3/tools/ir_m3.py: game pointers become 32-bit Saturn addresses (x86 address space 271), every
-   access goes through the base-table helpers with the byte swap, escaping stack slots move to the PC stack, the
-   module is retargeted to x86-64 (counts in DIR/ir_stats.txt).
-4. **Objects.** x86_64 clang -O2 compiles each rewritten module; clang++ -O2 the platform layer.
-5. **Link.** An ordinary 64-bit program: relocatable (ASLR, high-entropy addresses), static C/C++ runtime. No address
-   of the process is fixed.
--g keeps debug information (the game C's lines and native locals) for lldb, and compiles the game C at -O0.
+Steps (output in DIR, default Work/pc_p1/build):
+1. **Units.** m3/tools/units.py writes the units and their symbol-address tables (Work/pc_p1/units) when they are
+   missing or older than the game C or SF3Sync's build tools (--regen: always).
+2. **Switches.** sf3_opts.h (`extern int sf3_opt_<NAME>;` for every `#ifndef OPT_<NAME>` in options.h, which OPT(X)
+   reads under PLATFORM_PC) and opts.cpp (each defined with options.h's value, and a name table).
+3. **IR.** Per unit, the i686 front end as P0's (ILP32 layouts), -DPLATFORM_PC, P0's prelude and sf3_opts.h first.
+4. **Data.** Each unit's C-defined data (tables, strings, state of the overlays) gets a place in the PC data region
+   (0x18000000 up, outside the Saturn's address space): sizes from the IR, one block per unit.
+5. **Rewrite.** m3/tools/ir_m3.py with the unit's symbol table, its data place and its PC function addresses
+   (0x10000000 + 0x10000 x the unit's index, for functions without an ORIG() address whose address the C takes).
+6. **Objects.** x86_64 clang -O2 (-O0 with -g) per unit; clang++ -O2 the platform layer.
+7. **Link.** One relocatable 64-bit program; DIR/units_reg.cpp lists every unit (dispatch table, PC functions, data,
+   the disc file its code is resident from) for p0/src/dispatch.cpp.
+DIR/results.json: per unit the step it reached and the first error. --units boot builds only 1ST, X001 and X002 (P0's
+three, for a quick boot check); the default is every unit. --keep-going links what compiled (a unit that fails is left
+out and reported) instead of stopping.
 """
-import os, sys, shutil, argparse, importlib.util
+import os, re, sys, json, time, shutil, argparse, subprocess, importlib.util, concurrent.futures
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 _spec = importlib.util.spec_from_file_location('p0build', os.path.join(REPO, 'p0', 'build.py'))
 p0 = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(p0)
+_spec = importlib.util.spec_from_file_location('ir_m3', os.path.join(HERE, 'tools', 'ir_m3.py'))
+ir = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ir)
 CC64 = os.path.join(p0.LLVM, 'x86_64-w64-mingw32-clang.exe')
 CXX64 = os.path.join(p0.LLVM, 'x86_64-w64-mingw32-clang++.exe')
+UNITS_DIR = os.path.join(p0.WORK, 'pc_p1', 'units')
+BOOT = ['s3_1st', 's3_x001', 's3_x002']
+DATA_REGION = 0x18000000                   # the PC data region (C-defined data of the units), outside the SH-2's space
+PCFN_REGION = 0x10000000                   # PC function addresses (functions with no ORIG() address used as values)
+PCFN_STEP = 0x10000
+
+
+def newest(paths):
+    t = 0
+    for p in paths:
+        for d, _, fs in os.walk(p):
+            for f in fs:
+                if f.endswith(('.c', '.h', '.py')): t = max(t, os.path.getmtime(os.path.join(d, f)))
+    return t
+
+
+def preset_values(arg):
+    """{NAME: value} of a preset (decomp/presets/<arg>.txt or a file): one switch a line, NAME or NAME=N, # comments"""
+    if not arg: return {}
+    p = arg if os.path.isfile(arg) else os.path.join(p0.ROOT, 'decomp', 'presets', arg + '.txt')
+    out = {}
+    for ln in open(p, encoding='utf-8'):
+        ln = ln.split('#', 1)[0].strip()
+        if not ln: continue
+        k, _, v = ln.partition('=')
+        out[k.strip()] = int(v, 0) if v.strip() else 1
+    return out
+
+
+def gen_units(regen, units_dir, cflags):
+    man = os.path.join(units_dir, 'units.json')
+    src = [os.path.join(p0.ROOT, 'decomp'), os.path.join(p0.ROOT, 'tools', 'decomp'), os.path.join(HERE, 'tools', 'units.py')]
+    stale = regen or not os.path.exists(man) or json.load(open(man, encoding='utf-8')).get('root') != p0.ROOT \
+        or json.load(open(man, encoding='utf-8')).get('cflags', '') != cflags
+    if not stale:
+        t = os.path.getmtime(man)
+        stale = newest(src[:2]) > t or os.path.getmtime(src[2]) > t
+    if stale:
+        r = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'tools', 'units.py'), '--out', units_dir,
+                            '--cflags', cflags], capture_output=True, text=True)
+        if r.returncode: raise SystemExit('units.py failed:\n' + r.stdout[-2000:] + r.stderr[-4000:])
+        print(r.stdout.strip())
+    return json.load(open(man, encoding='utf-8'))
+
+
+def gen_opts(out, preset):
+    """sf3_opts.h and opts.cpp from options.h: every switch a runtime flag (s32), with options.h's value (or the
+    preset's)"""
+    t = open(os.path.join(p0.ROOT, 'decomp', 'include', 'options.h'), encoding='utf-8').read()
+    names = re.findall(r'^#ifndef OPT_(\w+)', t, re.M)
+    vals = {}
+    for n in names:
+        m = re.search(r'^#ifndef OPT_%s\b[^\n]*\n#define OPT_%s\s+(\S+)' % (n, n), t, re.M)
+        if not m: raise SystemExit(f'options.h: OPT_{n} has no value after its #ifndef')
+        vals[n] = int(m.group(1), 0)
+    bad = sorted(set(preset) - set(names))
+    if bad: raise SystemExit(f'the preset names switches options.h does not define: {", ".join(bad)}')
+    vals.update(preset)
+    h = ['/* generated by m3/build.py from decomp/include/options.h: every switch a runtime flag (OPT(X) reads sf3_opt_X'
+         ' under PLATFORM_PC) */'] + [f'extern int sf3_opt_{n};' for n in names]
+    c = ['// generated by m3/build.py from decomp/include/options.h: the switches as runtime flags, options.h\'s values',
+         'struct Sf3Opt { const char *name; int *v; int def; };', 'extern "C" {']
+    c += [f'int sf3_opt_{n} = {vals[n]};' for n in names]
+    c += ['extern const Sf3Opt sf3_opt_table[] = {'] + [f'    {{"{n}", &sf3_opt_{n}, {vals[n]}}},' for n in names]
+    c += ['};', f'extern const int sf3_opt_count = {len(names)};', '}']
+    open(os.path.join(out, 'sf3_opts.h'), 'w', newline='\n').write('\n'.join(h) + '\n')
+    open(os.path.join(out, 'opts.cpp'), 'w', newline='\n').write('\n'.join(c) + '\n')
+    return len(names)
+
+
+def run(cmd, **kw):
+    r = subprocess.run(cmd, capture_output=True, text=True, **kw)
+    return r.returncode, (r.stdout + r.stderr)
+
+
+def first_error(text):
+    for ln in text.splitlines():
+        if 'error' in ln.lower(): return re.sub(r'^.*?error: ', '', ln).strip()[:300]
+    return text.strip()[-300:]
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--out', default=os.path.join(p0.WORK, 'pc_m3', 'build'))
+    ap.add_argument('--out', default=os.path.join(p0.WORK, 'pc_p1', 'build'))
+    ap.add_argument('--units', default='all')
     ap.add_argument('--clean', action='store_true')
+    ap.add_argument('--regen', action='store_true')
+    ap.add_argument('--keep-going', action='store_true')
+    ap.add_argument('--jobs', type=int, default=os.cpu_count() or 8)
     ap.add_argument('-g', dest='debug', action='store_true')
+    ap.add_argument('--preset', help='the switches on (decomp/presets/<NAME>.txt or a file): compiled in as the Saturn '
+                    'build does (-DOPT_X=N), and the runtime flags\' values')
     a = ap.parse_args()
+    t0 = time.time()
     out = a.out
     if a.clean and os.path.exists(out): shutil.rmtree(out)
-    src = os.path.join(out, 'src')
-    os.makedirs(src, exist_ok=True); os.makedirs(os.path.join(out, 'obj'), exist_ok=True)
+    for d in ('obj', 'src', 'll'): os.makedirs(os.path.join(out, d), exist_ok=True)
     env = dict(os.environ)
-    tmp = os.path.join(p0.WORK, 'tmp', 'pcm3')
+    tmp = os.path.join(p0.WORK, 'tmp', 'pcp1')
     os.makedirs(tmp, exist_ok=True)
     env.update(TMP=tmp, TEMP=tmp, TMPDIR=tmp)
     g = ['-g'] if a.debug else []
-    # 1. sources
-    for d in (os.path.join(p0.ROOT, 'decomp', 'include'), os.path.join(p0.ROOT, 'decomp', 's3')):
-        for f in os.listdir(d):
-            if f.endswith('.h') or (d.endswith('s3') and (f.startswith('1st') or f in ('x001.c', 'x002.c'))):
-                shutil.copyfile(os.path.join(d, f), os.path.join(src, f))
-    for f, old, new, why in p0.PREP:
-        p = os.path.join(src, f)
-        s = open(p, encoding='utf-8').read()
-        if old not in s: raise SystemExit(f'{f}: the text to change ({why}) is not there any more')
-        open(p, 'w', encoding='utf-8', newline='\n').write(s.replace(old, new))
-    objs, stats = [], []
+    preset = preset_values(a.preset)
+    opt_flags = [f'-DOPT_{k}={v}' for k, v in sorted(preset.items())]
+    units_dir = UNITS_DIR + ('_' + os.path.splitext(os.path.basename(a.preset))[0] if a.preset else '')
+    man = gen_units(a.regen, units_dir, ' '.join(opt_flags))
+    t_units = time.time() - t0
+    nopt = gen_opts(out, preset)
+    allu = man['units']
+    index = {u['name']: k for k, u in enumerate(allu)}             # a unit's PC function block follows its index
+    want = BOOT if a.units == 'boot' else None if a.units == 'all' else a.units.split(',')
+    units = [u for u in allu if 'src' in u and (want is None or u['name'] in want)]
+    res = {u['name']: dict(kind=u['kind'], step='', error=u.get('status')) for u in allu if 'src' not in u}
     prelude = os.path.join(REPO, 'p0', 'src', 'prelude.h')
-    for mod, c in p0.MODULES:
-        ll = os.path.join(out, 'obj', mod.lower() + '.ll')
-        m3 = os.path.join(out, 'obj', mod.lower() + '.m3.ll')
-        o = os.path.join(out, 'obj', mod.lower() + '.o')
-        # 2. IR (the i686 front end: the game's C as ILP32)
-        p0.run([p0.CC, *p0.GAME_CFLAGS, *g, '-include', prelude, '-I', src, '-S', '-emit-llvm', os.path.join(src, c), '-o', ll], env=env)
-        # 3. rewrite
-        r = p0.run([sys.executable, '-I', os.path.join(HERE, 'tools', 'ir_m3.py'), ll, m3, '--module', mod, '--stats'], env=env)
-        stats.append(r.stdout.strip())
-        # 4. object (x86-64)
-        p0.run([CC64, '-O0' if a.debug else '-O2', *g, '-Wno-everything', '-c', m3, '-o', o], env=env)
-        objs.append(o)
+    opts_h = os.path.join(out, 'sf3_opts.h')
+
+    def source(u):
+        """the unit's C, with P0's change to a copy where it applies (the SH return register in 1ST's clobber list)"""
+        src = u['src']
+        for f, old, new, why in p0.PREP:
+            if os.path.basename(src) == f:
+                s = open(src, encoding='utf-8').read()
+                if old not in s: raise SystemExit(f'{f}: the text to change ({why}) is not there any more')
+                src = os.path.join(out, 'src', f)
+                open(src, 'w', encoding='utf-8', newline='\n').write(s.replace(old, new))
+        return src
+
+    def front(u):
+        ll = os.path.join(out, 'll', u['name'] + '.ll')
+        inc = [x for d in u['includes'] for x in ('-I', d)]
+        rc, txt = run([p0.CC, *p0.GAME_CFLAGS, *g, '-DPLATFORM_PC', *opt_flags, *u.get('defines', []), '-include', prelude,
+                       '-include', opts_h, *inc, '-S', '-emit-llvm', source(u), '-o', ll], env=env)
+        return u['name'], ll if rc == 0 else None, txt
+
+    # 3. IR
+    t1 = time.time()
+    lls = {}
+    with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex:
+        for name, ll, txt in ex.map(front, units):
+            if ll: lls[name] = ll
+            else: res[name] = dict(kind=allu[index[name]]['kind'], step='front end', error=first_error(txt))
+    t_fe = time.time() - t1
+    # 4. data places
+    bases, at = {}, DATA_REGION
+    for u in units:
+        if u['name'] not in lls: continue
+        try:
+            n = ir.data_size(open(lls[u['name']], encoding='utf-8').read().split('\n'))
+        except (ValueError, KeyError, IndexError) as e:
+            res[u['name']] = dict(kind=u['kind'], step='data', error=f'the data\'s layout: {e}')
+            del lls[u['name']]; continue
+        if n:
+            bases[u['name']] = at
+            at = (at + n + 0xFFF) & ~0xFFF
+    if at - DATA_REGION > 0x08000000: raise SystemExit('the PC data region is full')
+
+    # 5-6. rewrite and objects
+    def back(u):
+        name = u['name']
+        m3 = os.path.join(out, 'll', name + '.m3.ll')
+        o = os.path.join(out, 'obj', name + '.o')
+        cmd = [sys.executable, '-I', os.path.join(HERE, 'tools', 'ir_m3.py'), lls[name], m3, '--module', name,
+               '--pcfn-base', hex(PCFN_REGION + PCFN_STEP * index[name]), '--stats']
+        if u.get('syms'): cmd += ['--syms', u['syms']]
+        if name in bases: cmd += ['--data-base', hex(bases[name])]
+        if len(u.get('bss_syms') or []) == 2: cmd += ['--bss-syms', ','.join(u['bss_syms'])]
+        rc, txt = run(cmd, env=env)
+        if rc: return name, None, 'rewrite', first_error(txt), ''
+        stats = txt.strip()
+        rc, txt = run([CC64, '-O0' if a.debug else '-O2', *g, '-Wno-everything', '-c', m3, '-o', o], env=env)
+        if rc: return name, None, 'x86-64 compile', first_error(txt), stats
+        return name, o, 'object', None, stats
+
+    t2 = time.time()
+    objs, stats = [], []
+    with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex:
+        for name, o, step, err, st in ex.map(back, [u for u in units if u['name'] in lls]):
+            res[name] = dict(kind=allu[index[name]]['kind'], step=step, error=err)
+            if st: stats.append(st)
+            if o: objs.append((name, o))
+    t_back = time.time() - t2
+    bad = [n for n in (u['name'] for u in units) if res[n]['error']]
+    json.dump(res, open(os.path.join(out, 'results.json'), 'w', encoding='utf-8'), indent=1)
+    json.dump({u['name']: dict(syms=u.get('syms'), bss_syms=u.get('bss_syms'), data_at=bases.get(u['name'])) for u in units},
+              open(os.path.join(out, 'units_used.json'), 'w', encoding='utf-8'), indent=0)
+    info = dict(units_dir=units_dir, preset=a.preset, root=p0.ROOT, units=a.units, debug=a.debug,
+                seconds_units=round(t_units), seconds_ir=round(t_fe), seconds_back=round(t_back))
+    json.dump(info, open(os.path.join(out, 'build_info.json'), 'w', encoding='utf-8'), indent=1)
+    open(os.path.join(out, 'ir_stats.txt'), 'w', encoding='utf-8', newline='\n').write('\n'.join(sorted(stats)) + '\n')
+    print(f'{len(units)} units: {len(objs)} objects, {len(bad)} failed'
+          f' (units {t_units:.0f} s, IR {t_fe:.0f} s, rewrite and objects {t_back:.0f} s)')
+    for n in bad[:30]: print(f'  {n}: {res[n]["step"]}: {res[n]["error"]}')
+    if bad and not a.keep_going: raise SystemExit(f'{len(bad)} units failed (results.json); --keep-going links the rest')
+    # 7. the unit registry and the link
+    okn = {n for n, _ in objs}
+    reg = ['// generated by m3/build.py: every unit linked into the program (p0/src/dispatch.cpp)', '#include "units.h"',
+           'extern "C" {']
+    rows = []
+    for u in allu:
+        n = u['name']
+        if n not in okn: continue
+        reg += [f'extern const PcDispEnt pc_disp_{n}[]; extern const int pc_disp_{n}_n;',
+                f'extern const PcDispEnt pc_pcfn_{n}[]; extern const int pc_pcfn_{n}_n;',
+                f'extern const unsigned char pc_data_{n}[]; extern const unsigned pc_data_{n}_n; extern const unsigned pc_data_{n}_at;',
+                f'extern const PcPatch pc_patch_{n}[]; extern const int pc_patch_{n}_n;']
+        f = '"%s"' % u['file'] if u.get('file') else '0'
+        rows.append(f'    {{"{n}", "{u["kind"]}", "{u["disc"]}", {f}, 0x{u.get("offset", 0):X}u, 0x{u.get("base") or 0:08X}u, '
+                    f'pc_disp_{n}, &pc_disp_{n}_n, pc_pcfn_{n}, &pc_pcfn_{n}_n, pc_data_{n}, &pc_data_{n}_n, &pc_data_{n}_at, '
+                    f'pc_patch_{n}, &pc_patch_{n}_n}},')
+    reg += ['extern const PcUnit pc_units[] = {'] + rows + ['};', f'extern const int pc_units_n = {len(rows)};', '}']
+    open(os.path.join(out, 'units_reg.cpp'), 'w', newline='\n').write('\n'.join(reg) + '\n')
+    t3 = time.time()
     plat = [os.path.join(REPO, 'p0', 'src', f) for f in sorted(os.listdir(os.path.join(REPO, 'p0', 'src')))
-            if f.endswith('.cpp') and f != 'memmap.cpp'] + [os.path.join(HERE, 'src', 'memmap.cpp')]
-    for f in plat:
+            if f.endswith('.cpp') and f != 'memmap.cpp'] + [os.path.join(HERE, 'src', 'memmap.cpp'),
+                                                            os.path.join(out, 'units_reg.cpp'), os.path.join(out, 'opts.cpp')]
+
+    def plat_obj(f):
         o = os.path.join(out, 'obj', 'plat_' + os.path.basename(f)[:-4] + '.o')
-        p0.run([CXX64, '-O2', *g, '-std=c++17', '-Wall', '-Wno-unused-function', '-I', os.path.join(REPO, 'p0', 'src'),
-                '-c', f, '-o', o], env=env)
-        objs.append(o)
-    # 5. link: an ordinary relocatable 64-bit program
+        rc, txt = run([CXX64, '-O2', *g, '-std=c++17', '-Wall', '-Wno-unused-function', '-I', os.path.join(REPO, 'p0', 'src'),
+                       '-c', f, '-o', o], env=env)
+        if rc: raise SystemExit(f'{f}:\n{txt[-3000:]}')
+        return o
+    with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex:
+        pobjs = list(ex.map(plat_obj, plat))
     exe = os.path.join(out, 'sf3pc64.exe')
-    p0.run([CXX64, '-o', exe, *objs, *g, '-static', '-Wl,--dynamicbase', '-Wl,--high-entropy-va'], env=env)
-    open(os.path.join(out, 'ir_stats.txt'), 'w', encoding='utf-8', newline='\n').write('\n'.join(stats) + '\n')
-    print('\n'.join(stats))
-    print(exe)
+    rsp = os.path.join(out, 'link.rsp')
+    open(rsp, 'w', newline='\n').write('\n'.join('"%s"' % o.replace('\\', '/') for _, o in objs) + '\n')
+    rc, txt = run([CXX64, '-o', exe, '@' + rsp, *pobjs, *g, '-static', '-Wl,--dynamicbase', '-Wl,--high-entropy-va'], env=env)
+    if rc: raise SystemExit('link failed:\n' + txt[-4000:])
+    info.update(seconds_link=round(time.time() - t3), seconds=round(time.time() - t0))
+    json.dump(info, open(os.path.join(out, 'build_info.json'), 'w', encoding='utf-8'), indent=1)
+    print(f'{exe} ({os.path.getsize(exe) // 1024} KB; {len(objs)} units, {nopt} switches; platform and link '
+          f'{time.time() - t3:.0f} s; total {time.time() - t0:.0f} s)')
 
 
 if __name__ == '__main__':

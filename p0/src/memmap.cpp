@@ -98,6 +98,16 @@ bool mem_mapped(u32 a)
     return false;
 }
 
+// a PC range more (the units' C-defined data, P1): committed at its own address, as the Saturn's ranges are here
+bool mem_add(u32 at, u32 size, const char *name)
+{
+    u32 lo = at & ~0xFFFFFu, hi = (at + size + 0xFFFFF) & ~0xFFFFFu;
+    void *p = VirtualAlloc((void *)(uintptr_t)lo, hi - lo, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (p != (void *)(uintptr_t)lo) { printf("sf3pc: %s: 0x%08X could not be committed\n", name, lo); return false; }
+    for (u32 m = lo >> 20; m < hi >> 20; m++) pc_memmap[m] = 0;
+    return true;
+}
+
 void mem_report(void)
 {
     MEMORY_BASIC_INFORMATION mi;

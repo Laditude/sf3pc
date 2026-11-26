@@ -3,6 +3,9 @@
 > Moved from the SF3Sync repository on 25 Nov 2026 (written there on 22 Nov). Code paths are as in this repository (`p0/`);
 > `decomp/`, `docs/` and `tools/` named below are SF3Sync's. Current design: [ARCHITECTURE.md](ARCHITECTURE.md).
 
+**Status (26 Nov 2026):** all 667 game C files compile with `PLATFORM_PC` and link into the 64-bit program, which still
+boots to P0's first frame with the same checks, section 10.
+
 **Status (25 Nov 2026):** the 64-bit spike (M3) reached the same first frame as P0, section 9.
 
 **Status (22 Nov 2026):** phase P0 (the spike) done, section 8: the boot runs on PC to its first frame with its RAM
@@ -445,4 +448,66 @@ The whole game C: `m3/tools/m3_census.py` (P0's front end on all 667 files, then
 python -I m3/build.py [-g] [--out DIR]                                  # Work/pc_m3/build/sf3pc64.exe
 Work/pc_m3/build/sf3pc64.exe S3.cue --stop 0600E722:1 --dump Work/pc_m3/m3_synch1 --trace Work/pc_m3/m3_trace.bin
 python -I m3/tools/m3_census.py                                          # Work/pc_m3/census/census.json
+```
+(These commands are the spike's; since P1 the build and census are as in section 10.)
+
+## 10. P1: every unit of the game C in one 64-bit program (26 Nov 2026, branch `p1-build`)
+
+All 667 game C files (the 68000 driver aside) compile with `-DPLATFORM_PC` and link into one 64-bit program, built
+from SF3Sync's pc-compat branch; the boot still reaches P0's first frame with the same checks. Report:
+`Work/sf3pc/p1_build_report.md`.
+
+**Units as the Saturn build makes them** (`m3/tools/units.py`). A C file isn't compiled alone: the Saturn build puts
+it into a unit (1ST with its 14 parts, a module, a scene file's library blocks plus its own C, an effect block's
+library plus its own C). The tool imports SF3Sync's own build tools read-only (`build_modules.MODULES`,
+`pd_base.OWN`, `scenes.resolve()/source()` per disc, `effects.resolve()/source()`, the overlays' build tools), with
+their analysis caches copied to `Work/pc_p1/units/cache` so nothing of the Saturn session's is written. 664 units: 35
+S3 modules, 3 PD modules, 4 overlays (banks, bestiary, campsel, splitbtl, compiled with their own switch on: off they
+are empty), 69 effect blocks, 553 scene files (S3 169, S1 159, S2 197, PD 28). The spike's 23 "census set-up" stops
+are gone: those files are compiled as their units.
+
+**The symbol-address table** (`Work/pc_p1/units/syms/<unit>.json`): what the Saturn link gets as `PROVIDE()` lines,
+from the same tools: the scene files' and effect blocks' LIBSYM variables and the library copies a file keeps
+original, at that file's addresses (42,276 entries: scenes 38,210, effects 4,064), hybrid.py's LIBGCC helpers, and
+the overlays' data blocks (`.global _NAME` + `.incbin` in their build tools; a 1 MB place each at 0x1C000000 up) and
+`.bss` bounds (their linker scripts). Every other address is in the C (ORIG(), CALLF, MEM). One JSON format for both
+builds; M2 builds only P0's three modules, which need none of it.
+
+**The rewrite's new rules** (`m3/tools/ir_m3.py`, with `m3/tools/ir_data.py`):
+- every symbol the C names gets its Saturn address: a function its ORIG() address (none without one is used as an
+  address today; such a one would get a PC function address at 0x10000000 + 0x10000 x the unit's index, always
+  callable), a declared variable or function the table's (calls of declared functions go through pc_fn; 5,637 calls,
+  134,208 references in all);
+- data the C defines (74 items, 14 KB: the overlays' tables and state, X012's turn-strip table under its switch ...)
+  goes to the PC data region (0x18000000 up, a block per unit, placed by the build), its bytes big-endian with every
+  pointer a Saturn address; zero-initialised data last so an overlay's `.bss` bounds bracket it. `m3/tools/data_check.py`
+  compares every unit's block with clang's own layout and encoding of the same IR (equal for every unit in the three
+  configurations below);
+- `DATA_AT()` data (bytes a switch writes over a module's own) has its own address as the symbol and becomes the
+  unit's patch table, for the loader to write after the file loads (`unit_patches_apply`);
+- every definition is internal (units sharing names link into one program); the platform's variables
+  (`sf3_opt_<NAME>`, `sf3_pc_caller_r13`) are host memory;
+- empty asm statements: barriers become nothing or (with a memory clobber) a compiler fence, pass-throughs the value
+  itself; llvm.memcpy / memmove / memset become pc_memcpy / pc_memmove / pc_memset on Saturn addresses;
+  `__builtin_stack_address()` is the PC stack's pointer; `__builtin_dwarf_cfa()` the top of the function's PC-stack
+  frame (X012's wander and magic records then sit exactly in their `room` arrays, as on the Saturn: checked in the IR).
+
+**The platform:** `p0/src/game_abi.cpp` (sf3_pc_sr_get/set over the scheduler's status register, sf3_pc_caller_r13 = 0,
+the one-frame wait's value, sf3_pc_trap reports and stops, the memory helpers); the build generates `sf3_opts.h` and
+`opts.cpp` from options.h (109 switches, each an `int` with options.h's or the preset's value, and a name table);
+`p0/src/dispatch.cpp` reads the build's unit registry (`units.h`, `units_reg.cpp`: dispatch table, PC functions,
+data, patches, disc file and place) and looks addresses up by an index; units whose file isn't on the opened disc are
+linked but not resident until residency by file id.
+
+| Check | Result |
+|---|---|
+| C files compiling and linking (switches off; Definitive preset) | 667/667; 667/667 |
+| Units (every switch on but SCENARIO_BANKS, a stress test) | 663/664: X007's OPT_SPLIT_BATTLE needs the bank build's three addresses |
+| Boot to the first frame synch, full program | trace and both RAM dumps byte-identical to the spike's; lockstep's verdict unchanged; same stop at frame 129 |
+| Build (all units, clean, 8 cores) | 107 s (+ about 80 s when the units are regenerated) |
+
+```
+python -I m3/build.py [--units all|boot|NAMES] [--preset definitive|FILE] [-g] [--keep-going]   # Work/pc_p1/build/sf3pc64.exe
+python -I m3/tools/m3_census.py --build Work/pc_p1/build [--build ...]                         # Work/pc_p1/census.json
+python -I m3/tools/data_check.py Work/pc_p1/build
 ```

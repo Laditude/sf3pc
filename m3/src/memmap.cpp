@@ -56,10 +56,28 @@ bool mem_init(char *why, size_t n)
     return true;
 }
 
+// PC ranges added after the start (the units' C-defined data, P1): one host buffer each, zeroed, wherever the system
+// puts it
+static struct { u32 at, size; u8 *host; const char *name; } g_added[8];
+static int g_nadded;
+
+bool mem_add(u32 at, u32 size, const char *name)
+{
+    u32 lo = at & ~0xFFFFFu, hi = (at + size + 0xFFFFF) & ~0xFFFFFu;
+    if (g_nadded == 8) return false;
+    u8 *h = (u8 *)calloc(1, hi - lo);
+    if (!h) return false;
+    for (u32 m = lo >> 20; m < hi >> 20; m++) pc_memmap[m] = (uintptr_t)h - lo;
+    g_added[g_nadded++] = {lo, hi - lo, h, name};
+    return true;
+}
+
 bool mem_mapped(u32 a)
 {
     for (const Region &r : REGIONS)
         if (a - r.cached < r.size || a - r.uncached < r.size) return true;
+    for (int i = 0; i < g_nadded; i++)
+        if (a - g_added[i].at < g_added[i].size) return true;
     return false;
 }
 
@@ -68,5 +86,7 @@ void mem_report(void)
     printf("Saturn ranges and their host buffers (64-bit, no fixed addresses):\n");
     for (const Region &r : REGIONS)
         printf("  %08X / %08X  %-38s host %p%s\n", r.cached, r.uncached, r.name, (void *)r.host, r.io ? "  (registers)" : "");
+    for (int i = 0; i < g_nadded; i++)
+        printf("  %08X             %-38s host %p\n", g_added[i].at, g_added[i].name, (void *)g_added[i].host);
     printf("  program image at %p\n", (void *)&mem_report);
 }

@@ -1,0 +1,53 @@
+// What the game's C names under PLATFORM_PC (SF3Sync decomp/include/sf3.h, options.h; P1), and the memory intrinsics
+// the IR rewrite turns into platform calls.
+//
+// - sf3_pc_sr_get / sf3_pc_sr_set: SF3_SR_GET / SF3_SR_SET, the SH-2's status register (the interrupt level, bits
+//   4-7): the platform's (sched.cpp), so a lowered level delivers what is pending, as the rewrite's own stc/ldc rule.
+// - sf3_pc_caller_r13: SF3_CALLER_R13, the r13 effects 31 and 34 read from their caller (an uninitialised local the
+//   original reads). On the Saturn that is 1ST's frame wait's loop counter when its jobs run its tasks: 0 in a one-frame
+//   wait, the only kind the effects run under. A platform variable, 0; a frame wait of more frames would set it.
+// - sf3_pc_trap: SF3_TRAPA(n), the original's "this must not happen" stop (effect 2's trapa #9): reported, the run ends.
+// - the switches (sf3_opt_<NAME>, OPT(X)) are generated with the build from options.h (opts.cpp).
+// - pc_memcpy / pc_memmove / pc_memset: the game's structure copies (clang's llvm.memcpy and friends) on Saturn
+//   addresses, a byte at a time through the bus where either side is a register, else on the host buffers.
+#include "sat.h"
+#include <cstdio>
+#include <cstring>
+
+extern "C" {
+u32 sf3_pc_sr_get(void) { return pc_sr_get(); }
+void sf3_pc_sr_set(u32 v) { pc_sr_set(v); }
+s32 sf3_pc_caller_r13 = 0;
+void sf3_pc_trap(u32 n) { fatal("trapa #%u in the game's C (the original's stop for what must not happen)", n); }
+extern u32 pc_cyc_pending;
+}
+
+// a plain memory range (no register, inside one host buffer: the same MB word throughout)
+static bool plain(u32 a, u32 n)
+{
+    if (!n) return true;
+    u32 last = a + n - 1;
+    if (last < a) return false;
+    for (u32 mb = a >> 20; mb <= last >> 20; mb++)
+        if ((pc_memmap[mb] & 1) || pc_memmap[mb] != pc_memmap[a >> 20]) return false;
+    return true;
+}
+
+extern "C" void pc_memmove(u32 dst, u32 src, u32 n)
+{
+    pc_cyc_pending += 8 * ((n + 3) / 4);                  // as the loads and stores of a word copy
+    if (plain(dst, n) && plain(src, n)) { memmove(sat_ptr(dst), sat_ptr(src), n); return; }
+    if (dst <= src || dst >= src + n)
+        for (u32 i = 0; i < n; i++) bus_wr8(dst + i, bus_rd8(src + i));
+    else
+        for (u32 i = n; i-- > 0;) bus_wr8(dst + i, bus_rd8(src + i));
+}
+
+extern "C" void pc_memcpy(u32 dst, u32 src, u32 n) { pc_memmove(dst, src, n); }
+
+extern "C" void pc_memset(u32 dst, u8 v, u32 n)
+{
+    pc_cyc_pending += 4 * ((n + 3) / 4);
+    if (plain(dst, n)) { memset(sat_ptr(dst), v, n); return; }
+    for (u32 i = 0; i < n; i++) bus_wr8(dst + i, v);
+}

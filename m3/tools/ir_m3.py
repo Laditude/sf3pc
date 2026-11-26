@@ -1,6 +1,6 @@
 """The 64-bit build's IR rewrite (route M3, route (a): an ILP32 IR rewrite retargeted to x86-64; docs/PC_NATIVE.md section 9).
 
-    python -I m3/tools/ir_m3.py IN.ll OUT.ll --module 1ST [--stats]
+    python -I m3/tools/ir_m3.py IN.ll OUT.ll --module NAME [--syms FILE] [--data-base ADDR] [--pcfn-base ADDR] [--stats]
 
 IN.ll is the same IR P0 starts from (clang's unoptimised i686 IR of the game's C: ILP32, so every structure layout,
 sizeof and pointer step is the Saturn's 32-bit one). The output is x86-64 IR (Windows, the platform's ABI) in which
@@ -13,20 +13,36 @@ every game pointer is a 32-bit Saturn address:
 - **Byte order and the address**, as P0's ir_be.py: every i8/i16/i32/i64/ptr load and store becomes an inline helper
   (pc_ld.T / pc_st.T, volatile kept), which turns the Saturn address into the host's with pc_memmap's 64-bit word
   for its MB (host = word + address; m3/src/memmap.cpp), byte-swaps, or calls io.cpp for a register. `atomicrmw xchg`
-  (SGL's test-and-set locks) becomes pc_xchg.T (one game thread: a load and a store).
+  (SGL's test-and-set locks) becomes pc_xchg.T (one game thread: a load and a store). llvm.memcpy / memmove / memset
+  (structure copies) become the platform's pc_memcpy / pc_memmove / pc_memset on Saturn addresses.
 - **Host values stay host:** stack slots the function never lets out (P0's rule: used only as the address of its own
-  loads and stores) stay native allocas (64-bit host pointers, `ptr`); so do the return address and the host function
-  pc_fn gives. Every other stack slot (an array, a structure, a local passed by pointer) needs a Saturn address: it
-  gets a frame on the PC stack (pc_ssp, in Saturn address space) at the function's entry, freed before each return.
+  loads and stores) stay native allocas (64-bit host pointers, `ptr`); so do the return address, the host function
+  pc_fn gives, and the platform's variables the game C reads by name (`sf3_opt_<NAME>`, the switches; `sf3_pc_*`).
+  Every other stack slot (an array, a structure, a local passed by pointer) needs a Saturn address: it gets a frame on
+  the PC stack (pc_ssp, in Saturn address space) at the function's entry, freed before each return.
+- **Symbols used as addresses (P1).** Every symbol the C names gets a Saturn address: a function by its ORIG()
+  address (a function with none, whose address the C takes, by a PC function address from --pcfn-base, listed in
+  @pc_pcfn_<NAME>); a variable or function the unit only declares by the unit's symbol-address table (--syms, from
+  m3/tools/units.py: what the Saturn link gets as PROVIDE()s); data the C defines (tables, strings, an overlay's state)
+  by its place in the unit's block of the PC data region (--data-base), whose bytes, big-endian with every pointer a
+  Saturn address, are @pc_data_<NAME> for the platform to put there. A call to a declared function goes through pc_fn
+  by its address. Every defined symbol becomes internal, so units with the same names link into one program.
 - **Calls by address** go through pc_fn(Saturn address) as in P0 (the host function it returns is called).
-- **Inline assembly, loop ticks, entry probes, the dispatch table:** as P0.
+- **Inline assembly:** `stc sr` / `ldc sr` (any clobbers) are the platform's status register, 1ST's DSP-interrupt
+  wrapper a plain call (as P0); the empty statements Ghidra's C and the decomp keep for the SH compiler (barriers, a
+  value passed through a register) become nothing, a compiler fence (with a memory clobber) or the value itself.
+- **Frame builtins:** __builtin_stack_address() is the PC stack's pointer; __builtin_dwarf_cfa() the top of the
+  function's PC-stack frame (the r15 its caller called it with: X012's frame records sit under it). The return and
+  frame addresses stay host values.
+- **Loop ticks, entry probes, the dispatch table:** as P0 (@pc_disp_<NAME>).
 - **Target:** the data layout and triple become x86-64 Windows; the i686 CPU attributes are dropped.
 
-It stops on anything it doesn't know: another memory operation still on a game pointer (a vector load, memcpy, any
-other atomic), unknown inline assembly.
---stats prints the counts.
+It stops on anything it doesn't know: another memory operation still on a game pointer (a vector load, any other
+atomic), unknown inline assembly, a symbol with no address. --stats prints the counts.
 """
-import os, re, sys, argparse, collections
+import os, re, sys, json, argparse, collections
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ir_data
 
 DL = 'e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128'
 TRIPLE = 'x86_64-w64-windows-gnu'
@@ -44,11 +60,26 @@ ASM_GET = re.compile(r'call i32 asm sideeffect "stc sr,\$0", "[^"]*"\(\)')
 ASM_SET = re.compile(r'call void asm sideeffect "ldc \$0,sr", "[^"]*"\(i32 (?:noundef )?(%[\w.$-]+|-?\d+)\)')
 ASM_WRAP = re.compile(r'call void asm sideeffect "[^"]*jsr @r0[^"]*\.long _([\w$]+)[^"]*", "[^"]*"\(\)')
 ASM_ANY = re.compile(r'\basm\b (sideeffect )?"')
+ASM_EMPTY = re.compile(r'^(\s*)(?:(%[\w.$-]+) = )?call (.*?) asm (?:sideeffect )?(?:alignstack )?"", "([^"]*)"\((.*)\)'
+                       r'((?: #\d+)?(?:, ![\w.]+ ![0-9]+)*)\s*$')
 PTR = re.compile(r'(?<![\w.$@%"-])ptr(?![\w.$-])')
 DBG = re.compile(r'(, !dbg ![0-9]+)\s*$')
 LIFETIME = re.compile(r'call void @llvm\.lifetime\.(start|end)\.p0\((?:i64 \d+, )?ptr (%[\w.$-]+)\)')
 DBG_DECLARE = re.compile(r'^\s*#dbg_declare\(ptr (%[\w.$-]+),')
 RET_ADDR = re.compile(r'^\s*(%[\w.$-]+) = call ptr @llvm\.(returnaddress|frameaddress)\.p0\(')
+MEMCALL = re.compile(r'^(\s*)call void @llvm\.(memcpy|memmove|memset)\.[\w.]+\((.*)\)((?:, ![\w.]+ ![0-9]+)*)\s*$')
+PTR_ATTRS = re.compile(r'^ptr((?: (?:noundef|nonnull|noalias|readonly|writeonly|nocapture|captures\(none\)|align \d+|'
+                       r'dereferenceable\(\d+\)))*) ')
+STACKADDR = re.compile(r'^(\s*)(%[\w.$-]+) = call ptr @llvm\.stackaddress\.p0\(\)(.*)$')
+DWARF_CFA = re.compile(r'^(\s*)(%[\w.$-]+) = call ptr @llvm\.eh\.dwarf\.cfa\(i32 0\)(.*)$')
+GLOBAL_DEF = re.compile(r'^@([\w.$-]+) = (?!external\b)((?:[\w()]+ )*?)(global|constant) (.*)$')
+GLOBAL_EXT = re.compile(r'^@([\w.$-]+) = external (?:[\w()]+ )*?(?:global|constant) ')
+DECLARE = re.compile(r'^declare [^@]*@([\w.$-]+)\(')
+# the platform's own: variables the game C reads by name (host memory, no byte swap), functions it calls by name
+HOST_VAR = re.compile(r'^(sf3_opt_\w+|sf3_pc_\w+)$')
+PLATFORM_FN = re.compile(r'^(pc_\w+|sf3_pc_\w+)$')
+VALUE_REF = re.compile(r'(?<![\w.$-])@([\w.$-]+)(?![\w.$-]|\()')     # a symbol as a value (not a callee)
+CALLEE = re.compile(r'(\bcall [^@]*?)@([\w.$-]+)\(')
 
 
 def operand(s, i):
@@ -72,15 +103,27 @@ def operand(s, i):
     return j
 
 
+def split_args(s):
+    """'i32 %a, ptr %b' -> ['i32 %a', 'ptr %b'] (commas inside parentheses, brackets, braces kept)"""
+    out, depth, cur = [], 0, ''
+    for ch in s:
+        if ch in '([{<': depth += 1
+        elif ch in ')]}>': depth -= 1
+        if ch == ',' and depth == 0: out.append(cur.strip()); cur = ''
+        else: cur += ch
+    if cur.strip(): out.append(cur.strip())
+    return out
+
+
 def ren(s):
     """every `ptr` type of the game's C becomes a 32-bit game pointer"""
     return PTR.sub(G, s)
 
 
 def host_back(s, host):
-    """operands that are host pointers (native stack slots, the return address) keep the host's `ptr`"""
+    """operands that are host pointers (native stack slots, the return address, the platform's variables) keep `ptr`"""
     if not host: return s
-    return re.sub(r'ptr addrspace\(271\)( (?:noundef |nonnull |captures\(none\) )*)(%[\w.$-]+)(?![\w.$-])',
+    return re.sub(r'ptr addrspace\(271\)( (?:noundef |nonnull |captures\(none\) |align \d+ )*)([%@][\w.$-]+)(?![\w.$-])',
                   lambda m: ('ptr' + m.group(1) + m.group(2)) if m.group(2) in host else m.group(0), s)
 
 
@@ -98,6 +141,8 @@ def helpers():
            '@pc_ssp = external global i32',
            f'declare ptr @pc_fn({G})', 'declare void @pc_enter(i32)', 'declare void @pc_tick()', 'declare i32 @pc_sr_get()',
            'declare void @pc_sr_set(i32)',
+           f'declare void @pc_memcpy({G}, {G}, i32)', f'declare void @pc_memmove({G}, {G}, i32)',
+           f'declare void @pc_memset({G}, i8, i32)',
            'declare i8 @pc_io_rd8(i32)', 'declare i16 @pc_io_rd16(i32)', 'declare i32 @pc_io_rd32(i32)',
            'declare void @pc_io_wr8(i32, i8)', 'declare void @pc_io_wr16(i32, i16)', 'declare void @pc_io_wr32(i32, i32)',
            'declare i16 @llvm.bswap.i16(i16)', 'declare i32 @llvm.bswap.i32(i32)', 'declare i64 @llvm.bswap.i64(i64)']
@@ -137,9 +182,117 @@ def helpers():
     return out
 
 
-def rewrite(lines, module, stats):
+# ---- the module's symbols ------------------------------------------------------------------------------------------
+class Module:
+    """what the unit defines and declares, and where its data goes"""
+
+    def __init__(self, lines):
+        self.layout = ir_data.Layout(lines)
+        self.fns, self.decl_fns, self.data, self.ext = {}, set(), [], set()
+        self.data_at = []                    # DATA_AT() (sf3.h): (name, line, rest, address) of bytes over the module's own
+        for k, ln in enumerate(lines):
+            m = DEFINE.match(ln)
+            if m:
+                s = SECTION.search(ln)
+                self.fns[m.group(2)] = int(s.group(1), 16) if s else None
+                continue
+            m = DECLARE.match(ln)
+            if m:
+                if not m.group(1).startswith('llvm.'): self.decl_fns.add(m.group(1))
+                continue
+            m = GLOBAL_DEF.match(ln)
+            if m and not m.group(1).startswith('llvm.'):
+                at = re.search(r'section "\.data_at\.(0x[0-9A-Fa-f]+)"', ln)
+                if at: self.data_at.append((m.group(1), k, m.group(4), int(at.group(1), 16)))
+                else: self.data.append((m.group(1), k, m.group(4)))
+                continue
+            m = GLOBAL_EXT.match(ln)
+            if m: self.ext.add(m.group(1))
+        self.decl_fns -= set(self.fns)
+        # the data's places: in the order the IR defines it, each at its alignment; the zero-initialised (the Saturn
+        # link's .bss) after the rest, from bss_start to the end, as an overlay's linker script brackets it
+        self.places, off = {}, 0
+        def zero(rest):
+            tk = ir_data.Toks(rest)
+            ir_data.parse_type(tk)
+            return tk.peek() in ('zeroinitializer', 'null', '0', 'false')
+        order = [d for d in self.data if not zero(d[2])] + [d for d in self.data if zero(d[2])]
+        self.bss_start = None
+        for name, k, rest in order:
+            tk = ir_data.Toks(rest)
+            ty = ir_data.parse_type(tk)
+            size, al = self.layout.size_align(ty)
+            am = re.search(r', align (\d+)', rest)
+            al = max(al, int(am.group(1)) if am else 1)
+            off = (off + al - 1) // al * al
+            if self.bss_start is None and zero(rest): self.bss_start = off
+            self.places[name] = (off, size)
+            off += size
+        self.data_size = (off + 3) & ~3
+        if self.bss_start is None: self.bss_start = self.data_size
+
+
+def data_size(lines):
+    """the bytes of C-defined data the unit needs in the PC data region (m3/build.py places the blocks)"""
+    return Module(lines).data_size
+
+
+def rewrite(lines, module, stats, syms=None, data_base=None, pcfn_base=None, bss_syms=()):
+    syms = dict(syms or {})
+    mod = Module(lines)
+    if mod.data and data_base is None: raise SystemExit(f'{module}: C-defined data ({len(mod.data)} items) and no --data-base')
+    if bss_syms:                        # an overlay's linker-script bounds of its zero-initialised data
+        start, end = bss_syms
+        syms[start] = (data_base or 0) + mod.bss_start
+        syms[end] = (data_base or 0) + mod.data_size
+    pcfn, pcfn_next = {}, [pcfn_base]
+    data_at = {nm: a for nm, _, _, a in mod.data_at}
+    host_vars = {n for n in mod.ext if HOST_VAR.match(n)}
+
+    def addr_of(name):
+        """a symbol's Saturn address (raises for one the unit can't give)"""
+        if name in mod.fns:
+            a = mod.fns[name]
+            if a is not None: return a
+            if name not in pcfn:
+                if pcfn_next[0] is None: raise SystemExit(f'{module}: {name} (no ORIG) is used as an address and no --pcfn-base')
+                pcfn[name] = pcfn_next[0]; pcfn_next[0] += 4
+            return pcfn[name]
+        if name in mod.places: return data_base + mod.places[name][0]
+        if name in data_at: return data_at[name]
+        if name in syms: return syms[name]
+        raise SystemExit(f'{module}: no address for {name} (not defined here, not in the symbol table)')
+
+    # every declared symbol must be resolvable: a platform name, or the symbol table's
+    for n in sorted(mod.decl_fns):
+        if not PLATFORM_FN.match(n) and n not in syms:
+            raise SystemExit(f'{module}: no address for the function {n} (declared, not defined here, not in the symbol table)')
+    for n in sorted(mod.ext):
+        if n not in host_vars and n not in syms:
+            raise SystemExit(f'{module}: no address for the variable {n} (declared, not defined here, not in the symbol table)')
+    # declared functions called by their address (and declared variables called as functions: a LIBSYM'd address cast)
+    call_subst = {n for n in mod.decl_fns | mod.ext if n in syms}
+    value_names = set(mod.fns) | set(mod.places) | set(data_at) | call_subst | {n for n in mod.ext if n in syms}
+
+    def subst(s):
+        """symbols as values: their Saturn addresses; calls of declared functions: by address"""
+        def val(m):
+            n = m.group(1)
+            if n not in value_names: return m.group(0)
+            stats['symbol_refs'] += 1
+            return f'inttoptr (i32 {addr_of(n)} to ptr)'
+        s = VALUE_REF.sub(val, s)
+
+        def callee(m):
+            n = m.group(2)
+            if n not in call_subst: return m.group(0)
+            stats['calls_by_symbol'] += 1
+            return f'{m.group(1)}inttoptr (i32 {syms[n]} to ptr)('
+        return CALLEE.sub(callee, s)
+
     out, i, n = [], 0, len(lines)
     table, uid = [], 0
+    data_lines = {k for _, k, _ in mod.data} | {k for _, k, _, _ in mod.data_at}
     while i < n:
         ln = lines[i]
         if ln.startswith('target datalayout'):
@@ -149,9 +302,21 @@ def rewrite(lines, module, stats):
         if ln.startswith('attributes #'):
             out.append(re.sub(r' "(target-cpu|target-features|tune-cpu)"="[^"]*"', '', ln)); i += 1; continue
         if re.match(r'^%[\w.$-]+ = type ', ln):           # structure types: pointer fields are 32-bit game pointers
+            # (a 64-bit or floating field: the i686 front end aligns it to 8, SH-2 GCC to 4; counted, none so far)
+            if re.search(r'\b(i64|double)\b', ln.split(' = type ', 1)[1]): stats['struct_64bit_fields'] += 1
             out.append(ren(ln)); i += 1; continue
         if ln.startswith('declare '):
             out.append(ln if '@llvm.' in ln else ren(ln)); i += 1; continue
+        if i in data_lines:                                # C-defined data: in the PC data region (below)
+            i += 1; continue
+        um = re.match(r'^(@llvm\.(?:compiler\.)?used = appending global )\[\d+ x ptr\] \[(.*)\](, section "llvm\.metadata")?$', ln)
+        if um:                                             # data moved out of the module leaves the used list
+            keep = [e for e in split_args(um.group(2)) if e.split('@')[-1] not in mod.places and e.split('@')[-1] not in data_at]
+            if keep: out.append(f'{um.group(1)}[{len(keep)} x ptr] [{", ".join(keep)}]{um.group(3) or ""}')
+            i += 1; continue
+        if GLOBAL_EXT.match(ln):                           # an extern: the platform's (kept) or at its address (gone)
+            if GLOBAL_EXT.match(ln).group(1) in host_vars: out.append(ln)
+            i += 1; continue
         m = DEFINE.match(ln)
         if not m:
             out.append(ln); i += 1; continue
@@ -179,20 +344,24 @@ def rewrite(lines, module, stats):
                               and not re.search(r'^store (volatile )?\w+ ' + re.escape(v) + ',', s))
                           or 'llvm.lifetime.' in s or s.startswith('#dbg_declare('))
                     if not ok: escaped.add(v)
-        local = allocas - escaped
+        local = (allocas - escaped) | {'@' + h for h in host_vars}
         host = set(local)
         for b in body:
             r = RET_ADDR.match(b)
             if r: host.add(r.group(1))
-        stats['locals_kept'] += len(local); stats['locals_pc_stack'] += len(escaped)
+        stats['locals_kept'] += len(allocas - escaped); stats['locals_pc_stack'] += len(escaped)
+        uses_cfa = any(DWARF_CFA.match(b) for b in body)
         # the ORIG() address is in the dispatch table; the code itself goes to .text (lldb doesn't place breakpoints
-        # in lld's merged .orig section)
-        nb = [SECTION.sub('', ren(ln)).replace('  ', ' ')]
+        # in lld's merged .orig section). Every definition is internal: units sharing names link into one program
+        head = SECTION.sub('', ren(ln)).replace('  ', ' ')
+        head = re.sub(r'^define (?:(?:dso_local|internal|private|external|hidden|protected|default|linkonce_odr|weak_odr|'
+                      r'weak|linkonce|common|available_externally)\s+)*', 'define internal ', head)
+        nb = [head]
         seen_labels = set()
         if sec and not internal:
             nb.append(f'  call void @pc_enter(i32 {int(sec.group(1), 16)})')
             stats['probes'] += 1
-        if escaped:
+        if escaped or uses_cfa:
             nb.append('  %pc.fp = load i32, ptr @pc_ssp, align 4')
             stats['pc_stack_frames'] += 1
         for b in body:
@@ -203,7 +372,7 @@ def rewrite(lines, module, stats):
             if b.lstrip().startswith('br ') and any(t in seen_labels for t in re.findall(r'label (%[\w.$-]+)', b)):
                 nb.append('  call void @pc_tick()')          # a loop's back edge: time passes, interrupts come
                 stats['loop_ticks'] += 1
-            if escaped and b.lstrip().startswith('ret '):
+            if (escaped or uses_cfa) and b.lstrip().startswith('ret '):
                 nb.append('  store i32 %pc.fp, ptr @pc_ssp, align 4')
             am = ALLOCA_FULL.match(b)
             if am and am.group(2) in escaped:
@@ -231,6 +400,31 @@ def rewrite(lines, module, stats):
                 continue
             if RET_ADDR.match(b):
                 nb.append(b); continue
+            # the frame builtins (on the PC stack) and the memory intrinsics (the platform's, on Saturn addresses)
+            fm = STACKADDR.match(b)
+            if fm:
+                uid += 1
+                nb += [f'{fm.group(1)}%pc.sa.{uid} = load i32, ptr @pc_ssp, align 4',
+                       f'{fm.group(1)}{fm.group(2)} = inttoptr i32 %pc.sa.{uid} to {G}{fm.group(3)}']
+                stats['stack_address'] += 1; continue
+            fm = DWARF_CFA.match(b)
+            if fm:
+                nb.append(f'{fm.group(1)}{fm.group(2)} = inttoptr i32 %pc.fp to {G}{fm.group(3)}')
+                stats['dwarf_cfa'] += 1; continue
+            b = subst(b)
+            mm = MEMCALL.match(b)
+            if mm:
+                ind, kind, args, tail = mm.groups()
+                av = split_args(args)
+                d = PTR_ATTRS.sub('', av[0])
+                if d in host: raise SystemExit(f'{module}: {kind} on a host pointer in {name}: {b.strip()}')
+                if kind == 'memset':
+                    nb.append(f'{ind}call void @pc_memset({G} {ren(d)}, {av[1]}, {av[2]}){tail}')
+                else:
+                    s_ = PTR_ATTRS.sub('', av[1])
+                    if s_ in host: raise SystemExit(f'{module}: {kind} from a host pointer in {name}: {b.strip()}')
+                    nb.append(f'{ind}call void @pc_{kind}({G} {ren(d)}, {G} {ren(s_)}, {av[2]}){tail}')
+                stats[kind] += 1; continue
             lm = LOAD.match(b)
             if lm:
                 ind, res, vol, t, rest = lm.groups()
@@ -265,6 +459,9 @@ def rewrite(lines, module, stats):
                 nb.append(f'{ind}{res} = call {tm.group(1)} @pc_xchg.{tm.group(1)}({G} {ren(p)}, {tm.group(1)} {tm.group(2)}){dbg}')
                 continue
             if ' asm ' in b and ASM_ANY.search(b):
+                em = ASM_EMPTY.match(b)
+                if em:
+                    nb += empty_asm(em, module, name, stats, host); continue
                 c = ASM_GET.sub('call i32 @pc_sr_get()', b)
                 c = ASM_SET.sub(lambda x: f'call void @pc_sr_set(i32 {x.group(1)})', c)
                 c = ASM_WRAP.sub(lambda x: f'call void @{x.group(1)}()', c)
@@ -274,15 +471,15 @@ def rewrite(lines, module, stats):
             c = host_back(ren(b), host)
             cm = re.match(r'^(\s*(?:%[\w.$-]+ = )?(?:tail |musttail |notail )?call )(.*)$', c)
             if cm:
-                head, rest = cm.groups()
-                mm = re.match(r'((?:[\w]+ )*?(?:void|i1|i8|i16|i32|i64|ptr addrspace\(271\)|ptr|float|double)'
+                head_, rest = cm.groups()
+                mm = re.match(r'((?:[\w]+ )*?(?:void|i1|i8|i16|i32|i64|ptr addrspace\(271\)|ptr|float|double|\{[^}]*\})'
                               r'(?: (?:signext|zeroext|noundef|nonnull|noalias|align \d+))* )'
                               r'(%[\w.$-]+|inttoptr \(.*?to ptr addrspace\(271\)\))\(', rest)
-                if mm:
+                if mm and mm.group(2) not in host:
                     uid += 1
                     v = f'%pcf.{uid}'
                     nb.append(f'  {v} = call ptr @pc_fn({G} {mm.group(2)}){dbg}')
-                    nb.append(head + mm.group(1) + v + rest[mm.end(2):])
+                    nb.append(head_ + mm.group(1) + v + rest[mm.end(2):])
                     stats['indirect_calls'] += 1
                     continue
             nb.append(c)
@@ -290,9 +487,7 @@ def rewrite(lines, module, stats):
         # nothing may still touch memory through a game pointer directly (it would read the host's low 4 GB)
         for b in nb:
             s = b.strip()
-            if re.match(r'^(%[\w.$-]+ = )?(load|store|atomicrmw|cmpxchg|va_arg)\b', s) and 'addrspace(271)' in s.split(' = ', 1)[-1].split('!', 1)[0] \
-                    and not re.match(r'^%[\w.$-]+ = load ptr addrspace\(271\), ptr %', s) \
-                    and not re.match(r'^store (volatile )?ptr addrspace\(271\) [^,]+, ptr %', s):
+            if left_on_game_pointer(s):
                 raise SystemExit(f'{module}: a memory access left on a game pointer, in {name}: {s[:200]}')
             if re.search(r'@llvm\.mem(cpy|move|set)', s):
                 raise SystemExit(f'{module}: a memory intrinsic on game memory, in {name}: {s[:200]}')
@@ -301,23 +496,105 @@ def rewrite(lines, module, stats):
     best = {}
     for a, nm, internal in table:
         if a not in best or (best[a][1] and not internal): best[a] = (nm, internal)
-    mod = module.lower()
+    mod_ = module.lower()
     ent = ', '.join(f'{{ i32, ptr }} {{ i32 {a}, ptr @{nm} }}' for a, (nm, _) in sorted(best.items()))
-    out += ['', f'@pc_disp_{mod} = dso_local constant [{len(best)} x {{ i32, ptr }}] [{ent}]',
-            f'@pc_disp_{mod}_n = dso_local constant i32 {len(best)}']
+    out += ['', f'@pc_disp_{mod_} = dso_local constant [{len(best)} x {{ i32, ptr }}] [{ent}]',
+            f'@pc_disp_{mod_}_n = dso_local constant i32 {len(best)}']
     stats['dispatch_entries'] = len(best)
+    # the C-defined data: big-endian bytes, every pointer a Saturn address (addr_of may add PC functions, so first)
+    blob = bytearray(mod.data_size)
+    for nm, k, rest in mod.data:
+        try:
+            _, b = ir_data.data_bytes(mod.layout, rest, addr_of)
+        except ValueError as e:
+            raise SystemExit(f'{module}: the initialiser of @{nm}: {e}')
+        off, size = mod.places[nm]
+        blob[off:off + len(b)] = b[:size]
+    stats['data_items'] = len(mod.data); stats['data_bytes'] = mod.data_size
+    if blob:
+        txt = ''.join(chr(x) if 32 <= x < 127 and x not in (34, 92) else '\\%02X' % x for x in blob)
+        out += [f'@pc_data_{mod_} = dso_local constant [{len(blob)} x i8] c"{txt}", align 16']
+    else:
+        out += [f'@pc_data_{mod_} = dso_local constant [1 x i8] zeroinitializer, align 16']
+    out += [f'@pc_data_{mod_}_n = dso_local constant i32 {len(blob)}',
+            f'@pc_data_{mod_}_at = dso_local constant i32 {data_base if blob else 0}']
+    ent = ', '.join(f'{{ i32, ptr }} {{ i32 {a}, ptr @{nm} }}' for nm, a in sorted(pcfn.items(), key=lambda x: x[1]))
+    out += [f'@pc_pcfn_{mod_} = dso_local constant [{len(pcfn)} x {{ i32, ptr }}] ' + (f'[{ent}]' if pcfn else 'zeroinitializer'),
+            f'@pc_pcfn_{mod_}_n = dso_local constant i32 {len(pcfn)}']
+    stats['pc_functions'] = len(pcfn)
+    # DATA_AT() bytes: written over the module's own at their address when its file is loaded (the Saturn build writes
+    # them into the file); the symbol is that address
+    ents = []
+    for k, (nm, _, rest, a) in enumerate(mod.data_at):
+        try:
+            _, b = ir_data.data_bytes(mod.layout, rest, addr_of)
+        except ValueError as e:
+            raise SystemExit(f'{module}: the initialiser of @{nm}: {e}')
+        txt = ''.join(chr(x) if 32 <= x < 127 and x not in (34, 92) else '\\%02X' % x for x in b)
+        out.append(f'@pc_patch_{mod_}.{k} = private constant [{len(b)} x i8] c"{txt}"')
+        ents.append(f'{{ i32, i32, ptr }} {{ i32 {a}, i32 {len(b)}, ptr @pc_patch_{mod_}.{k} }}')
+    out += [f'@pc_patch_{mod_} = dso_local constant [{len(ents)} x {{ i32, i32, ptr }}] '
+            + (f'[{", ".join(ents)}]' if ents else 'zeroinitializer'), f'@pc_patch_{mod_}_n = dso_local constant i32 {len(ents)}']
+    stats['data_at'] = len(ents)
     have = {d.group(1) for d in map(re.compile(r'^declare [^@]*@([\w.$-]+)\(').match, out) if d}
     return out + [h for h in helpers() if not (h.startswith('declare ') and re.search(r'@([\w.$-]+)\(', h).group(1) in have)]
+
+
+def left_on_game_pointer(s):
+    """a load, store or atomic whose ADDRESS is still a game pointer (the value may be one: a native slot holding a game
+    pointer is fine)"""
+    m = re.match(r'^%[\w.$-]+ = load (?:volatile )?(?:ptr addrspace\(271\)|[^,]+), (.*)$', s)
+    if m: return m.group(1).startswith(G)
+    m = re.match(r'^store (?:volatile )?(?:ptr addrspace\(271\)|\S+) (.*)$', s)
+    if m:
+        rest = m.group(1)
+        return rest[operand(rest, 0):].startswith(', ' + G)
+    if re.match(r'^(%[\w.$-]+ = )?(atomicrmw|cmpxchg|va_arg)\b', s): return 'addrspace(271)' in s.split('!', 1)[0]
+    return False
+
+
+def empty_asm(em, module, name, stats, host):
+    """an empty asm statement: a barrier (nothing; a compiler fence with a memory clobber) or values passed through
+    (each output its tied input)"""
+    ind, res, rty, cons, args, tail = em.groups()
+    cs = [c for c in cons.split(',')]
+    outs = [c for c in cs if c.startswith('=')]
+    ins = [c for c in cs if not c.startswith('=') and not c.startswith('~')]
+    vals = split_args(args)
+    if not outs:
+        stats['asm_barrier'] += 1
+        return [f'{ind}fence syncscope("singlethread") seq_cst'] if '~{memory}' in cons else []
+    tied = {}
+    for k, c in enumerate(ins):
+        if c.isdigit(): tied[int(c)] = vals[k]
+    if any(o not in ('=r', '=&r') for o in outs) or set(tied) != set(range(len(outs))):
+        raise SystemExit(f'{module}: an empty asm with outputs not tied to inputs, in {name}: {cons}')
+    stats['asm_pass_through'] += 1
+    if len(outs) == 1:
+        t, v = tied[0].rsplit(' ', 1)
+        return [host_back(ren(f'{ind}{res} = select i1 true, {t} {v}, {t} {v}'), host)]
+    lines, cur = [], 'undef'
+    for k in range(len(outs)):
+        t, v = tied[k].rsplit(' ', 1)
+        nm = res if k == len(outs) - 1 else f'%pc.asm.{res[1:].replace(".", "_")}.{k}'
+        lines.append(host_back(ren(f'{ind}{nm} = insertvalue {rty} {cur}, {t} {v}, {k}'), host))
+        cur = nm
+    return lines
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('inp'); ap.add_argument('out'); ap.add_argument('--module', required=True)
+    ap.add_argument('--syms', help='the unit\'s symbol-address table (JSON {name: address})')
+    ap.add_argument('--data-base', type=lambda x: int(x, 0))
+    ap.add_argument('--pcfn-base', type=lambda x: int(x, 0))
+    ap.add_argument('--bss-syms', help='START,END: the names an overlay\'s linker script gives its .bss bounds')
     ap.add_argument('--stats', action='store_true')
     a = ap.parse_args()
     lines = open(a.inp, encoding='utf-8').read().split('\n')
+    syms = {k: int(v) for k, v in json.load(open(a.syms, encoding='utf-8')).items()} if a.syms else {}
     stats = collections.Counter()
-    out = rewrite(lines, a.module, stats)
+    out = rewrite(lines, a.module, stats, syms, a.data_base, a.pcfn_base, a.bss_syms.split(',') if a.bss_syms else ())
     open(a.out, 'w', encoding='utf-8', newline='\n').write('\n'.join(out) + '\n')
     if a.stats:
         print(a.module + ': ' + ', '.join(f'{k} {v}' for k, v in sorted(stats.items())))
