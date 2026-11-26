@@ -129,6 +129,10 @@ P1 first; P2, P3 and P1b alongside once the build and scheduler exist. P4 needs 
 and after the Saturn side settles the banks' layout (one bank or three). P8's runtime flags can start after P1; its
 interface waits for P5 (foundations first). P7 after P6; P9 last.
 
+The installer (P7) and the mod manager (P8) stay separate from the Saturn builder (DECISIONS.md, 26 Nov): one shared
+pipeline and catalog; P8's runtime switches must cover every `#if OPT_X` site (32 of 532 follow the runtime flags
+today) so one PC program carries every mod.
+
 ## Risks and answers
 
 - **SGL's slave dispatcher** (hand-written SH-2): runs from the player's 1ST.BIN in the interpreter; C for it stays

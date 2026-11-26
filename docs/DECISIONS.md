@@ -166,3 +166,9 @@ the character limit is excessive though, I think we can tone that down, anywhere
 a ceiling, depends on breakpoints I guess". Offered 1,024 (10-bit ids, the friendship table stored sparsely on PC,
 spare bits in the unit number) or 2,048: "Sounds good, 1024 is fine as character step limit for PC, go with your
 recommendation."
+
+**The builder and the PC installer** (26 Nov, in chat; recommended: one shared pipeline (disc identification, the
+translation link, the port and bank tools) and one catalog, two front ends; the builder compiles mods into a Saturn or
+emulator image, the PC installer prepares the install folder once and the PC's mod manager turns mods on at run time,
+running any pipeline step a mod needs when it is turned on; presets carry over by catalog id; this needs P8's runtime
+switches to cover every switch site). "Go with your recommendation, keep them separate"
