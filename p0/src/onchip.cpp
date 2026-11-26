@@ -108,20 +108,34 @@ void OnChip::dmac(int ch)
     void cd_dma_landed(u32 to, u32 n, u32 port_pos_before);
     bool port = cd_is_port(sar) && dm == 1;
     u32 port_pos = port ? cd_port_pos() : 0, dar0 = dar;
-    for (u32 i = 0; i < n; i++) {
-        for (u32 k = 0; k < ts; k += u) {
-            u32 d = dar + k, s = sar + k;
-            if (u == 1) bus_wr8(d, bus_rd8(s));
-            else if (u == 2) bus_wr16(d, bus_rd16(s));
-            else bus_wr32(d, bus_rd32(s));
+    u32 bytes = n * ts;
+    if (ts == 16) {
+        // 16-byte mode (measured against Beetle, 26 Nov 2026): TCR counts longwords, not 16-byte transfers (SGL sets
+        // TCR = bytes / 4). A transfer moves 4 longwords: read from SAR upward, written at DAR (+4 each, -4 if DM is
+        // decrement, in place if DM is fixed); the source then moves on 16 (always; a fixed or decrementing SM is not
+        // honoured). A TCR that is no multiple of 4 ends the last transfer early (SAR still moves 16). TCR runs to 0.
+        bytes = n * 4;
+        for (u32 left = n; left; ) {
+            u32 k = left < 4 ? left : 4;
+            for (u32 j = 0; j < k; j++) {
+                bus_wr32(dar, bus_rd32(sar + j * 4));
+                if (dm == 1) dar += 4; else if (dm == 2) dar -= 4;
+            }
+            sar += 16; left -= k;
         }
-        if (sm == 1) sar += ts; else if (sm == 2) sar -= ts;
-        if (dm == 1) dar += ts; else if (dm == 2) dar -= ts;
+    } else {
+        for (u32 i = 0; i < n; i++) {
+            if (u == 1) bus_wr8(dar, bus_rd8(sar));
+            else if (u == 2) bus_wr16(dar, bus_rd16(sar));
+            else bus_wr32(dar, bus_rd32(sar));
+            if (sm == 1) sar += ts; else if (sm == 2) sar -= ts;
+            if (dm == 1) dar += ts; else if (dm == 2) dar -= ts;
+        }
     }
     dma_units += n;
     void code_written(u32 a, u32 n);             // slave.cpp: the interpreter's decoded code there is stale
-    if (port) cd_dma_landed(dar0, n * ts, port_pos);
-    else code_written(dm == 2 ? dar : g32(b + 4), n * ts);
+    if (port) cd_dma_landed(dar0, bytes, port_pos);
+    else code_written(dm == 2 ? dar : g32(b + 4), bytes);
     p32(b, sar); p32(b + 4, dar); p32(b + 8, 0);
     p32(b + 0xC, chcr | 2);
     if (chcr & 4) onchip_irq(cpu, (int)(g32(0x1A0 + ch * 8) & 0x7F), r[0xE2] & 0x0F);   // VCRDMA, IPRA bits 8-11
