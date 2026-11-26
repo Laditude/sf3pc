@@ -18,7 +18,7 @@ def read_hash(path, k):
     out = []
     for ln in open(path):
         p = ln.split()
-        out.append((int(p[0]), p[2 + k]))
+        if len(p) > 2 + k: out.append((int(p[0]), p[2 + k]))     # (a killed run's last line can be cut short)
     return out
 
 

@@ -20,6 +20,8 @@ the memories are in the Saturn's byte order (big-endian 16-bit words).
     V1Rm, V1Rp  optional: VDP1 VRAM one frame before / after V1RM (the replay may pick the one that drew the buffer)
 
 The files hold the game's graphics: they stay under Work/sf3pc, never in the repository.
+VDPSNAP_CORE (environment): the libretro core that runs the state (default libretro_host's); a state from another
+build of the core (the SF3Sync session's tracing core, P:/sf3-toolchain/beetle-saturn) needs that build.
 """
 import os, sys, struct, argparse, tempfile, zlib
 
@@ -164,7 +166,8 @@ def host_for(cue, cart):
     if key not in _hosts:
         for k in list(_hosts):
             _hosts.pop(k).close()
-        h = libretro_host.Host(options=dict(REF_OPTIONS, beetle_saturn_cart=cart))
+        kw = {'core': os.environ['VDPSNAP_CORE']} if os.environ.get('VDPSNAP_CORE') else {}
+        h = libretro_host.Host(options=dict(REF_OPTIONS, beetle_saturn_cart=cart), **kw)
         h.load_game(cue)
         _hosts[key] = h
     return _hosts[key]

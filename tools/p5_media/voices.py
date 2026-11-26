@@ -4,6 +4,7 @@ samples read from the player's disc (never written anywhere). A clip found whole
 clip as the disc holds it, played through the stream path the sound test compares with Beetle sample for sample.
 
     python tools/p5_media/voices.py identify RUN.wav [--file VOICE.DAT|VOICEEG.DAT] [--from S] [--to S]   (numpy)
+    python tools/p5_media/voices.py search RUN.wav [--file ...] [--from S] [--to S]   (each clip's best place)
 """
 import os, sys, json, wave, struct, argparse
 import numpy as np
@@ -46,13 +47,31 @@ def ncc(a, b):
     return k, float(v[k])
 
 
+def search(a):
+    """every clip of the file looked for in the whole window (its first 0.18 s): where it fits best, how well (a run
+    with other sound mixed in: Beetle's full mix)"""
+    w = wave.open(a.wav)
+    w.setpos(int(a.t0 * 44100))
+    x = np.frombuffer(w.readframes(int(min(a.t1 - a.t0, 3600) * 44100)), dtype='<i2').reshape(-1, 2).astype(np.float64)
+    x = x.sum(axis=1)
+    out = []
+    for sec, rate, pcm in clips(a.file):
+        hd = np.repeat(pcm, 2)[:8000] if rate == 22050 else np.interp(np.arange(0, len(pcm), rate / 44100),
+                                                                      np.arange(len(pcm)), pcm)[:8000]
+        k, v = ncc(hd, x)
+        out.append(dict(sector=sec, at_s=round(a.t0 + k / 44100, 2), corr=round(v, 4)))
+    print(json.dumps(dict(file=a.file, clips=out), indent=1))
+
+
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest='cmd', required=True)
-    p = sub.add_parser('identify'); p.add_argument('wav')
-    p.add_argument('--file', default='VOICE.DAT'); p.add_argument('--from', dest='t0', type=float, default=0)
-    p.add_argument('--to', dest='t1', type=float, default=1e9)
+    for n in ('identify', 'search'):
+        p = sub.add_parser(n); p.add_argument('wav')
+        p.add_argument('--file', default='VOICE.DAT'); p.add_argument('--from', dest='t0', type=float, default=0)
+        p.add_argument('--to', dest='t1', type=float, default=1e9)
     a = ap.parse_args()
+    if a.cmd == 'search': return search(a)
     w = wave.open(a.wav)
     x = np.frombuffer(w.readframes(w.getnframes()), dtype='<i2').reshape(-1, 2).astype(np.float64).sum(axis=1)
     x = x[int(a.t0 * 44100):int(min(a.t1 * 44100, len(x)))]

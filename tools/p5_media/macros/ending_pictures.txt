@@ -1,0 +1,123 @@
+# P5 media: the ending film's pictures (the route of ending.txt; X049's state word 0x0604F39C: 1 from a clip's first
+# picture, 2 when it ended), three consecutive frames at three points, on both sides.
+# S3's ending from the player's last battle save (Ch7 SFORCE33_11, scene 32.1, the final battle, imported
+# alone). Continue from the title; in the battle, debug mode on (TEST WRITE: the byte 0x06023A1E, as the translation
+# patcher's "Enable Debug Mode" makes 1ST write it) with Z held: the retail debug function that sets every monster's HP
+# to 0 after each action (X007 x007_debug_kills), the force AI-controlled; then the game's own story to the ending
+# (scene 3, X1ENDING: F33ED.CPK's clips through X049 with the credits; X049's mode word 0x0604F390 is 1 while a
+# clip plays), X1DREAM's after-ending (scene 1.9: the save
+# menu, the lines, the picture) and, with no button for 0x707 frames, the epilogue (scene 164, X1EPILOG: VOICEEG.DAT).
+until 06024600 1 == 2 3000
+wait 120
+press START 8 8
+until 06024600 1 == 0 3000
+wait 300
+press START 8 8
+until 06030C60 4 == 00010001 3000
+tapuntil A 150 06030C60 2 == 0020 6000
+mark battle_loaded
+wait 600
+poke 06023A1E 1 1
+mark debug_on
+ai on
+hold Z
+tapuntil A 20 06030C60 2 != 0020 30000
+release all
+mark battle_left
+# the hall after the last lines (scene 122.13, message 0x97E): free to walk. The way on is to talk to one of two people
+# at the back of the hall and answer yes (X1LECHA2 0x0605F3D0 / 0x0605F458: exit 3, scene 3.1); here the game's own
+# debug menu (Start in the field with debug mode on: X003 export 40) and its scene select (X018 x018_scenes: Left / L
+# -1 / -5, Up or Down the entry, Right +1, A go; B then leaves the debug menu and the field takes the warp) take the
+# player to scene 3 entry 1, the ending, from 122.13
+tapuntil A 20 06030C60 4 == 007A000D 40000
+tapuntil A 20 06023B04 4 == 0000097E 20000
+wait 300
+mark hall_free
+press START 8 8
+wait 60
+press A 8 8
+wait 60
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press LEFT 4 4
+press LEFT 4 4
+press LEFT 4 4
+press LEFT 4 4
+press DOWN 4 4
+press RIGHT 4 4
+wait 20
+dumpv scene_select_3
+press A 8 8
+wait 30
+press B 8 8
+mark ending_scene
+until 0604F390 4 == 00000001 6000
+mark ending_film_start
+until 0604F39C 2 == 0001 9000
+mark clip0_start
+until 0604F39C 2 == 0002 9000
+mark clip0_end
+until 0604F39C 2 == 0001 9000
+mark clip1_start
+wait 600
+dumpv clip1_1
+wait 1
+dumpv clip1_2
+wait 1
+dumpv clip1_3
+until 0604F39C 2 == 0002 9000
+mark clip1_end
+until 0604F39C 2 == 0001 9000
+mark clip2_start
+until 0604F39C 2 == 0002 9000
+mark clip2_end
+until 0604F39C 2 == 0001 9000
+mark clip3_start
+wait 1200
+dumpv clip3_1
+wait 1
+dumpv clip3_2
+wait 1
+dumpv clip3_3
+until 0604F39C 2 == 0002 9000
+mark clip3_end
+until 0604F39C 2 == 0001 9000
+mark clip4_start
+until 0604F39C 2 == 0002 9000
+mark clip4_end
+until 0604F39C 2 == 0001 9000
+mark clip5_start
+until 0604F39C 2 == 0002 9000
+mark clip5_end
+until 0604F39C 2 == 0001 9000
+mark clip6_start
+wait 300
+dumpv clip6_1
+wait 1
+dumpv clip6_2
+wait 1
+dumpv clip6_3
+until 0604F39C 2 == 0002 9000
+mark clip6_end
+end

@@ -5,8 +5,11 @@ The editor: X048 (S3 file 0x1E5), which X013's action start (0x06080B5C) loads t
 battle action when debug mode (0x06023A1E) and story flag 0x128 are on (docs/DEBUG_FUNCTIONS.md #25, #26: the
 action's kind, spell, level, a forced roll result, the critical's special; A applies, B keeps). Both switches are
 TEST WRITES here (the translation patcher's "Enable Debug Mode" and the debug menu's Flg would set them; the retail
-pad 2 code needs a save the debug menu writes). The force is AI-controlled (the macro's "ai on"), so every action, the
-monsters' too, comes to the editor without menus; each gets the next fire:
+pad 2 code needs a save the debug menu writes). The force is AI-controlled (the macro's "ai on"), and its monster
+allies too ("aimon on", TEST WRITE: their records get the same AI flag; without it the battle waited for their
+menus), so every action, the monsters' too, comes to the editor without menus and no button is pressed while the
+macro waits for it (a tap that met the editor's first pass applied or kept the action unchanged). Each action gets the
+next fire:
 - spells (kind MAG): number, level 1..the spell's levels (Work/data/S3/spells.csv; 0x00 and 0x19 have none);
 - attacks (kind FIT): the rolls normal, critical, miss, counter, miss and counter;
 - specials (kind FIT, roll critical): one special id per (effect type, variant) of Work/data/S3/special_effects.csv;
@@ -15,23 +18,33 @@ monsters' too, comes to the editor without menus; each gets the next fire:
 An action with no target (or none) is kept as it is. The editor running is told by its number buffer (0x060493EC,
 just past X048's file: only x048_num writes it, a space first, every pass of the editor's loop) with X048's entry
 literal (0x06048D08 = x048_edit) in place; after each fire the macro writes 0 into that buffer's first byte (TEST WRITE,
-no code or data reads it: the next editor writes it again). (A first version wrote 0 over the entry literal itself:
-when X013's reload of X048 found nothing to read, the call ran into the 0 and stopped, on the Saturn as on the PC.)
+no code or data reads it: the next editor writes it again), and only while X048's literal is there (the same bytes are
+an effect section's once the combat scene loads one). A first version wrote 0 over the entry literal itself: when
+X013's reload found X048 already in place the call ran into the 0 and stopped (the test's own write, not the PC).
 Item use is left out: with the editor's override X013 takes the typed number as the inventory slot to empty
 (x013_use_item), past the unit's record; each item's effect is its spell, fired here at its level.
 
+Beetle cannot follow this route: with the editor loaded before an action (flag 0x128 and debug mode), the first
+combat scene of this battle ended in the game's address-error loop there, whether the editor's change was applied or
+not; debug mode alone, or neither switch, plays the same action. The PC plays the route. Beetle's pictures of the
+effects come from the SF3Sync session's captures instead (refs, below; X046's effect test, synthetic fires).
+
     python -I tools/p5_media/effects.py plan OUT.json
     python -I tools/p5_media/effects.py macro PLAN.json FROM OUT.txt [--count N] [--dumps 250,400]
-    python -I tools/p5_media/effects.py run PLAN.json OUTDIR --exe EXE [--side pc|beetle] [--count N]
+    python -I tools/p5_media/effects.py run PLAN.json OUTDIR --exe EXE [--side pc|beetle] [--count N] [--only I,...]
     python -I tools/p5_media/effects.py summary OUTDIR [--side pc|beetle]
+    python -I tools/p5_media/effects.py refs OUT [--cap DIR] [--frame N]
+    python -I tools/p5_media/effects.py compare PC_OUTDIR BEETLE_OUTDIR [--skip-pictures]
 
 run: macros of --count fires from the battle save (the player's Ch7 image, SFORCE33_03: scene 31.1, Bulzome Temple
 Shrines, 36 of the force against 47) until every fire was tried: a run that ends (the battle won or lost, the editor
 not coming back within its wait) is followed by one from the next fire. Each fire's mark, the effect id X014 took
-(0x0609D36C), faults and hangs are in the runs' logs; summary sums them up.
+(0x0609D36C), the effect sounds 1ST was asked for, faults and hangs are in the runs' logs; summary sums them up, with
+EFFECT.BIN's blocks the effect ids reached.
 """
 import os, re, sys, csv, json, argparse, subprocess
 HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import media
 
@@ -45,7 +58,9 @@ CRIT_WORD = '06087F44'                            # the critical's special the o
 FX_ID = '0609D36C'                                # X014: the combat scene's effect id
 FLAG_128 = ('06030FC5', '01')                     # story flag 0x128: FLAGS (0x06030FA0) + 0x25, bit 0
 DEBUG = '06023A1E'
-LOGIC = '06030C60:4,06023B04:4,0609D36C:2,0605DC00:10,06087F40:8'
+TRACE_CORE = 'P:/sf3-toolchain/beetle-saturn/mednafen_saturn_libretro.dll'   # the core the captures' states are from
+CAP_DISC = os.path.join(media.PROJECT, 'SF3Sync', 'GS-9203_V1.001.cue')          # ... and their disc image
+LOGIC = '06030C60:4,06023B04:4,0609D36C:2,0605DC00:10,06087F40:8,0602387C:4,060238A0:20'   # + 1ST's effect queue
 
 BOOT = """# power-on, skip the opening, the title, Continue (the only record: the battle save), the battle
 until 06024600 1 == 2 3000
@@ -57,6 +72,7 @@ press START 8 8
 until 06030C60 4 == 00010001 3000
 tapuntil A 150 06030C60 2 == 001F 6000
 ai on
+aimon on
 tapuntil A 150 06029A18 4 > 00000040 6000
 mark battle_on
 poke {debug} 1 1
@@ -92,12 +108,16 @@ def macro(fires, idx, dumps):
     for i in idx:
         f = fires[i]
         t = f'f{i}'
-        ln += [f'label {t}', f'tapuntil A 20 {X048_NUM} 1 == 20 9000',
-               f'jumpif {X048_LIT} 4 != {X048_WORD} {t}_false',   # an effect section's byte, not the editor
-               'wait 8',
-               # the editor already gone (a tap of the wait landed on it and applied the action unchanged: its
-               # override word, which X013's snapshot clears, is set): wait for the next action
-               f'jumpif 06087F40 1 != 0 {t}_false',
+        x048 = f'jumpif {X048_LIT} 4 != {X048_WORD} {t}_wait'      # X048 not in place (an effect section is):
+        # no write to its buffer then, and look again a frame later
+        # A tapped (battle messages, a menu) only while X048 isn't in place: its load comes frames before its first
+        # pass, so no tap reaches the editor (one that did applied or kept the action as it was: below)
+        ln += [f'label {t}', f'until {X048_NUM} 1 == 20 9000', x048,
+               'wait 8', x048,
+               # still running? (it writes its number buffer every pass; a tap of the wait that met its first pass
+               # made it leave with the action as it was, B: nothing kept): else wait for the next action
+               f'poke {X048_NUM} 1 0', 'wait 6', x048,
+               f'jumpif {X048_NUM} 1 != 20 {t}_wait',
                f'jumpif {ACT:08X} 2 == FFFF {t}_keep',          # no action
                f'jumpif {ACT + 6:08X} 2 == 0 {t}_keep',         # no target
                f'adjust {ACT:08X} 2 {f["kind"]} UP DOWN', 'press RIGHT 4 4',
@@ -106,14 +126,16 @@ def macro(fires, idx, dumps):
                f'adjust {ROLL} 1 {f["roll"]} UP DOWN', 'press RIGHT 4 4',
                f'adjust ={0} {f["crit"]} UP DOWN X',
                'press A 4 4',
+               f'jumpif {X048_LIT} 4 != {X048_WORD} {t}_fired',
                f'poke {X048_NUM} 1 0',
+               f'label {t}_fired',
                f'mark fire_{i}_{f["tag"]}']
         if f.get('poke'): ln.append(f'poke {CRIT_WORD} 2 {f["poke"]:X}')
         prev = 0
         for d in dumps:
             ln += [f'wait {d - prev}', f'dumpv {i}_{f["tag"]}_{d}']; prev = d
-        ln += [f'jump {t}_done', f'label {t}_keep', 'press B 4 4', f'label {t}_false', f'poke {X048_NUM} 1 0',
-               f'jump {t}', f'label {t}_done']
+        ln += [f'jump {t}_done', f'label {t}_keep', 'press B 4 4', f'jumpif {X048_LIT} 4 != {X048_WORD} {t}_wait',
+               f'poke {X048_NUM} 1 0', f'label {t}_wait', 'wait 1', f'jump {t}', f'label {t}_done']
     ln.append('wait 300\nend')
     return '\n'.join(ln) + '\n'
 
@@ -167,28 +189,149 @@ def cmd_summary(a):
         faults = [ln for ln in out.splitlines() if re.search(r'stopped|unmapped|hang:|no host function|exception|'
                                                              r'fatal|crash', ln, re.I)]
         end = [ln for ln in out.splitlines() if 'sf3pc: macro' in ln or 'frames done' in ln]
-        # the effect ids X014 took after each fire (the logic log's 0x0609D36C)
+        # the effect ids X014 took after each fire (the logic log's 0x0609D36C) and the effect sounds 1ST was asked
+        # for (its effect queue: write index 0x0602387C, eight ids from 0x060238A0)
         logic = os.path.join(p, 'pc.logic' if a.side == 'pc' else 'emu.logic')
-        ids = []
+        ids, snd = [], []
         if os.path.exists(logic):
             rng, recs = media.read_log(logic)
-            off = 0
-            for x, n in rng:
-                if x == 0x0609D36C: break
-                off += n
-            last = None
+            offs, o = {}, 0
+            for x, n in rng: offs[x] = o; o += n
+            last, wlast = None, None
             for fr, gf, b in recs:
-                v = int.from_bytes(b[off:off + 2], 'big')
+                v = int.from_bytes(b[offs[0x0609D36C]:offs[0x0609D36C] + 2], 'big')
                 if v != last: ids.append((fr, v)); last = v
+                if 0x0602387C in offs:
+                    w = int.from_bytes(b[offs[0x0602387C]:offs[0x0602387C] + 4], 'big') & 7
+                    if wlast is not None and w != wlast:
+                        i = wlast
+                        while i != w:
+                            q = offs[0x060238A0] + 4 * i
+                            snd.append((fr, int.from_bytes(b[q:q + 4], 'big'))); i = (i + 1) & 7
+                    wlast = w
         for j, (f, name) in enumerate(marks):
             nxt = marks[j + 1][0] if j + 1 < len(marks) else 1 << 30
             seen = sorted({v for fr, v in ids if f <= fr < nxt and v != 0xFFFF})
-            res['fires'][name] = dict(frame=f, run=d, effect_ids=[f'{v:04X}' for v in seen])
+            res['fires'][name] = dict(frame=f, run=d, effect_ids=[f'{v:04X}' for v in seen],
+                                      sounds=[f'{v:03X}' for fr, v in snd if f <= fr < nxt])
         res['runs'].append(dict(run=d, fires=len(marks), faults=faults[:5], end=end[-1:] if end else
                                 [t for _, t in lines[-1:]]))
-    json.dump(res, open(os.path.join(a.outdir, f'{a.side}_summary.json'), 'w'), indent=1)
+    # EFFECT.BIN's blocks reached: a spell's effect id (number | level << 8) by spells.csv's slot, a special's
+    # (0x8000 | variant << 8 | type) by effect_types.csv's
+    slots = {int(r['id'], 0): int(r['effect_slot']) for r in csv.DictReader(open(os.path.join(DATA, 'spells.csv'),
+                                                                                 encoding='utf-8'))}
+    tslots = {int(r['type']): int(r['slot']) for r in csv.DictReader(open(os.path.join(DATA, 'effect_types.csv')))}
+    blocks = set()
+    for v in res['fires'].values():
+        for x in v['effect_ids']:
+            c = int(x, 16)
+            b = tslots.get(c & 0xFF) if c & 0x8000 else slots.get(c & 0xFF)
+            if b is not None: blocks.add(b)
+    res['blocks'] = sorted(blocks)
+    json.dump(res, open(os.path.join(a.outdir, f'{"pc" if a.side == "pc" else "beetle"}_summary.json'), 'w'), indent=1)
     print(json.dumps(dict(runs=res['runs'], fires=len(res['fires']),
-                          with_effect=sum(1 for v in res['fires'].values() if v['effect_ids'])), indent=1))
+                          with_effect=sum(1 for v in res['fires'].values() if v['effect_ids']),
+                          blocks=len(res['blocks'])), indent=1))
+
+
+def cmd_compare(a):
+    """the PC's fires against Beetle's (each side's summary): the effect id X014 took, the effect sounds asked for
+    (the same ids in the same order: the sounds themselves are the sound test's, in band with Beetle), the pictures
+    (GPU = CPU at 1x on the PC's snapshots; Beetle's states through the CPU reference against Beetle's own frames)"""
+    import subprocess as sp
+    pcs = json.load(open(os.path.join(a.pc, 'pc_summary.json')))['fires']
+    ems = json.load(open(os.path.join(a.beetle, 'beetle_summary.json')))['fires']
+    rows, same_fx, same_snd, both = [], 0, 0, 0
+    for name, p in pcs.items():
+        e = ems.get(name)
+        if not e: continue
+        both += 1
+        fx = p['effect_ids'] == e['effect_ids']
+        # the effect's own sounds: the ids the effect section and the combat scene asked for; a combat scene's start
+        # (the attack's swing, the voice) is the same kind of request on both sides
+        sd = p['sounds'] == e['sounds']
+        same_fx += fx; same_snd += sd
+        if not (fx and sd): rows.append(dict(fire=name, pc_fx=p['effect_ids'], emu_fx=e['effect_ids'],
+                                             pc_sounds=p['sounds'], emu_sounds=e['sounds']))
+    res = dict(fires_on_both=both, same_effect_id=same_fx, same_sounds=same_snd, differing=rows[:40])
+    if not a.skip_pictures:
+        binp = os.path.join(media.WORK, 'sf3pc', 'p5media', 'bin')
+        gate = dict(snapshots=0, equal=0)
+        for d in sorted(os.listdir(a.pc)):
+            dd = os.path.join(a.pc, d)
+            if not os.path.isdir(dd) or not any(f.endswith('.vdps') for f in os.listdir(dd)): continue
+            csvf = os.path.join(dd, 'gpu_vs_cpu.csv')
+            if not os.path.exists(csvf):
+                sp.run([os.path.join(binp, 'vdpgpu.exe'), '--dir', dd, '--csv', csvf], capture_output=True, text=True)
+            for ln in open(csvf).read().splitlines()[1:]:
+                x = ln.split(',')
+                gate['snapshots'] += 1
+                gate['equal'] += x[3] == '0' and x[5] == '0' and x[6] == '0'
+        res['gpu_vs_cpu_1x'] = gate
+        ref = dict(states=0, equal=0, differing=[])
+        for d in sorted(os.listdir(a.beetle)):
+            dd = os.path.join(a.beetle, d)
+            if not os.path.isdir(dd): continue
+            for f in sorted(os.listdir(dd)):
+                if not f.endswith('.state'): continue
+                st = os.path.join(dd, f); vd = st[:-6] + '.vdps'
+                if not os.path.exists(vd):
+                    sp.run([sys.executable, os.path.join(REPO, 'tools', 'vdpsnap.py'), 'dump', st, vd, '--ref', media.S3],
+                           capture_output=True, text=True, env=dict(os.environ, SF3_WORK=media.WORK))
+                if not os.path.exists(vd): continue
+                r = sp.run([os.path.join(binp, 'vdpreplay.exe'), vd, '--quiet', '--pick-vram', '--pick-fb',
+                            '--pick-vram-split', '--pick-vram-cmd'], capture_output=True, text=True)
+                line = [x for x in r.stdout.splitlines() if ',' in x]
+                if not line: continue
+                c = line[-1].split(',')
+                ref['states'] += 1
+                if c[9] == '0': ref['equal'] += 1
+                else: ref['differing'].append(dict(state=f, vdp1_diff=c[5], vdp2_diff=c[7], full_diff=c[9]))
+        res['cpu_vs_beetle'] = ref
+    json.dump(res, open(os.path.join(a.pc, 'compare.json'), 'w'), indent=1)
+    print(json.dumps({k: v for k, v in res.items() if k != 'differing'}, indent=1))
+
+
+def cmd_refs(a):
+    """the CPU reference against Beetle on the SF3Sync session's effect captures (Work/runs/effect/cap/E<nn>: X046's
+    effect test, in X014's debug viewer from a combat-test state, firing every spell at each level and every special
+    effect type with its variants: SYNTHETIC fires, labelled so; the PC's own fires are in play): per fire, the captured
+    state nearest --frame frames into it, made a snapshot with Beetle's own frame (tools/vdpsnap.py dump --ref) and
+    rendered by vdpreplay with its timing oracles: full_diff 0 is the reference drawing what Beetle showed"""
+    import subprocess as sp, gzip
+    binp = os.path.join(media.WORK, 'sf3pc', 'p5media', 'bin')
+    os.makedirs(a.out, exist_ok=True)
+    res = dict(fires=0, equal=0, vdp2_equal=0, differing=[])
+    tags = {}
+    for b in sorted(os.listdir(a.cap)):
+        d = os.path.join(a.cap, b)
+        if not os.path.isdir(d): continue
+        for f in os.listdir(d):
+            m = re.match(r'(.+)_f(\d+)\.state\.gz$', f)
+            if m: tags.setdefault((b, m.group(1)), []).append(int(m.group(2)))
+    for (b, tag), frames in sorted(tags.items()):
+        fr = min(frames, key=lambda x: abs(x - a.frame))
+        vd = os.path.join(a.out, f'{b}_{tag}_f{fr}.vdps')
+        if not os.path.exists(vd):
+            st = os.path.join(a.out, 'tmp.state')
+            open(st, 'wb').write(gzip.decompress(open(os.path.join(a.cap, b, f'{tag}_f{fr}.state.gz'), 'rb').read()))
+            sp.run([sys.executable, os.path.join(REPO, 'tools', 'vdpsnap.py'), 'dump', st, vd, '--ref', CAP_DISC],
+                   capture_output=True, text=True, env=dict(os.environ, SF3_WORK=media.WORK,
+                                                            VDPSNAP_CORE=TRACE_CORE))
+        if not os.path.exists(vd): continue
+        r = sp.run([os.path.join(binp, 'vdpreplay.exe'), vd, '--quiet', '--pick-vram', '--pick-fb', '--pick-vram-split',
+                    '--pick-vram-cmd'], capture_output=True, text=True)
+        line = [x for x in r.stdout.splitlines() if ',' in x]
+        if not line: continue
+        c = line[-1].split(',')
+        res['fires'] += 1
+        res['equal'] += c[9] == '0'
+        res['vdp2_equal'] += c[7] == '0'
+        if c[9] != '0': res['differing'].append(dict(block=b, fire=tag, frame=fr, vdp1_diff=int(c[5]),
+                                                   vdp2_diff=int(c[7]), full_diff=int(c[9])))
+    json.dump(res, open(os.path.join(a.out, 'refs.json'), 'w'), indent=1)
+    print(json.dumps(dict(fires=res['fires'], equal=res['equal'], vdp2_equal=res['vdp2_equal'],
+                          differing=len(res['differing'])), indent=1))
 
 
 def main():
@@ -205,6 +348,11 @@ def main():
     r.add_argument('--run-from', type=int, default=0, help="the first run's number (its folder name)")
     r.add_argument('--wav', action='store_true')
     s = sub.add_parser('summary'); s.add_argument('outdir'); s.add_argument('--side', default='pc')
+    rf = sub.add_parser('refs'); rf.add_argument('out')
+    rf.add_argument('--cap', default=os.path.join(media.WORK, 'runs', 'effect', 'cap'))
+    rf.add_argument('--frame', type=int, default=250)
+    c = sub.add_parser('compare'); c.add_argument('pc'); c.add_argument('beetle')
+    c.add_argument('--skip-pictures', action='store_true')
     a = ap.parse_args()
     if a.cmd == 'plan':
         f = plan(); json.dump(f, open(a.out, 'w'), indent=0); print(len(f), 'fires')
@@ -213,6 +361,8 @@ def main():
         idx = list(range(a.first, min(len(fires), a.first + a.count)))
         open(a.out, 'w', newline='\n').write(macro(fires, idx, [int(x) for x in a.dumps.split(',') if x]))
     elif a.cmd == 'run': cmd_run(a)
+    elif a.cmd == 'compare': cmd_compare(a)
+    elif a.cmd == 'refs': cmd_refs(a)
     else: cmd_summary(a)
 
 

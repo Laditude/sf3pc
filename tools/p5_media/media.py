@@ -25,6 +25,7 @@ PROJECT = os.path.normpath(os.environ.get('SF3_PROJECT') or os.path.join(REPO, '
 WORK = os.environ.get('SF3_WORK', os.path.join(PROJECT, 'Work'))
 ROOT = os.path.normpath(os.environ.get('SF3SYNC_ROOT', os.path.join(PROJECT, 'SF3Sync', 'sf3sync')))
 POKE_CORE = 'P:/sf3-toolchain/beetle-saturn/mednafen_saturn_poke_libretro.dll'
+STOCK_CORE = 'P:/sf3-toolchain/beetle-saturn/mednafen_saturn_libretro.dll'
 S3 = os.path.join(PROJECT, 'SF3Sync', 'Shining Force III - Scenario 3 - Hyouheki no Jashinguu (Japan).cue')
 # the Saturn pad's buttons as the core maps the RetroPad (the project's Beetle map: RetroPad B = Saturn A, A = B,
 # R = C, Y = X, X = Y, L = Z, L2 = L, R2 = R)
@@ -156,7 +157,7 @@ class Macro:
         self.steps, self.h, self.log, self.prefix = steps, host, log, prefix
         self.k, self.started, self.count, self.queue = 0, False, 0, []
         self.hold, self.press = [set(), set()], [set(), set()]
-        self.ai, self.done = False, False
+        self.ai, self.done, self.aimon = False, False, False
         self.states = True                                    # write a state at dump steps (--no-states: marks only)
 
     def rd(self, addr, size):
@@ -180,6 +181,12 @@ class Macro:
     def frame(self, frame):
         """the end of frame `frame`: returns the buttons (port 1, port 2) for the next frame"""
         self.press = [set(), set()]
+        if self.aimon:                                        # macro.cpp's "aimon": the force's monster allies too
+            recs = self.h.read(0x060312A0, 0x3C * 0xB0)
+            for m in range(0x3C):
+                o = 0xB0 * m
+                if recs[o + 0x99] and recs[o + 0x97] == 0 and (recs[o + 0x82] or recs[o + 0x83]) and not recs[o + 0x96]:
+                    self.h.write(0x060312A0 + o + 0x96, bytes([1]))
         guard = 0
         while self.k < len(self.steps) and guard < 1000 and not self.done:
             guard += 1
@@ -253,6 +260,7 @@ class Macro:
             elif op == 'or': self.wr(int(a[0], 16), int(a[1]), self.rd(int(a[0], 16), int(a[1])) | int(a[2], 16))
             elif op == 'and': self.wr(int(a[0], 16), int(a[1]), self.rd(int(a[0], 16), int(a[1])) & int(a[2], 16))
             elif op == 'ai': self.ai = bool(a) and a[0] == 'on'
+            elif op == 'aimon': self.aimon = bool(a) and a[0] == 'on'
             elif op == 'mark': self.out(frame, 'mark ' + (a[0] if a else '-'))
             elif op in ('dump', 'dumpv'):                        # Beetle: a state (tools/vdpsnap.py renders it)
                 p = f'{self.prefix}_{a[0] if a else "dump"}'
@@ -297,13 +305,16 @@ def cmd_beetle(a):
         shutil.copyfile(img, os.path.join(bram, base + ('.bcr' if dev == 'cartridge' else '.bkr')))
         if dev == 'cartridge': cart = 'Backup Memory'
     kw = dict(saves=bram.replace('\\', '/'), audio=bool(a.wav))
+    if a.cart: cart = {'4mb': 'Extended RAM (4MB)', 'backup': 'Backup Memory', 'none': 'None'}[a.cart]
     if cart: kw['options'] = {'beetle_saturn_cart': cart}
-    h = Host(core=POKE_CORE, **kw)
+    # from a player's state: the stock core, which reads RetroArch's states (the tracing core's are its own)
+    h = Host(core=STOCK_CORE if a.state else POKE_CORE, **kw)
     L = h.lib
-    L.retro_sf3trace_captures.restype = C.c_size_t
     h.load_game(a.disc)
-    L.retro_sf3trace_watch(0x06004000, 1)
-    L.retro_sf3trace_set(4)
+    if not a.state:
+        L.retro_sf3trace_captures.restype = C.c_size_t
+        L.retro_sf3trace_watch(0x06004000, 1)
+        L.retro_sf3trace_set(4)
     ranges = parse_ranges(a.logic)
     lf = open(os.path.join(a.outdir, 'emu.logic'), 'wb') if ranges else None
     if lf: write_header(lf, ranges)
@@ -316,6 +327,10 @@ def cmd_beetle(a):
     m = Macro(read_steps(a.macro), h, log, os.path.join(a.outdir, 'emu'))
     m.states = not a.no_states
     entry, last, f = None, None, 0
+    if a.state:                                              # a Beetle state (the player's own: read, never written):
+        h.load_state(a.state)                                # its frames count from 0
+        entry = 0
+        if a.wav: h.audio = []
     b1, b2 = set(), set()
     while True:
         h.buttons = {RETRO[x] for x in b1}
@@ -377,6 +392,8 @@ def main():
         q.add_argument('--save', action='append')
     b.add_argument('--frame-hash', action='store_true', help="the CRC-32 of Beetle's output picture each frame it "
                    "changed (emu.fhash: what the display showed, for the PC's VRAM hashes)")
+    b.add_argument('--state', help="start from this Beetle state instead of power-on (frames from 0; no saves)")
+    b.add_argument('--cart', choices=['4mb', 'backup', 'none'], help="Beetle's cartridge (a state's own: 4mb)")
     b.add_argument('--no-states', action='store_true', help='dump steps only logged (no Beetle states written)')
     b.add_argument('--frame-rows', type=lambda x: tuple(int(v) for v in x.split('-')), default=(0, 1024),
                    help='the output rows hashed (A-B; default all)')

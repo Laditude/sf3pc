@@ -17,6 +17,8 @@
 //                                  TEN held (X048's editor: X)
 //   poke ADDR SIZE VALUE           a test's own write (reports say so); or / and ADDR SIZE MASK: bits set / kept
 //   ai on|off                      the force AI-controlled (--ai-vs-ai's rule) from now on / no longer
+//   aimon on|off                   the same flag (+0x96 = 1) on the force's monster allies (monster records 0x80-0xBB,
+//                                  0x060312A0 + 0xB0 each, on the field, side 0, HP), at the end of every frame
 //   mark NAME                      the frame logged
 //   dump NAME                      a VDP snapshot and work RAM (the --dump prefix + "_" + NAME, as --dump-at's)
 //   dumpv NAME                     the VDP snapshot alone
@@ -51,7 +53,7 @@ std::vector<std::pair<u16, u16>> g_queue;   // adjust: the presses still to make
 u16 g_hold[2], g_press[2];
 FILE *g_log;
 std::string g_prefix = "pc";
-bool g_on;
+bool g_on, g_aimon;
 
 u32 num(const std::string &s) { return (u32)strtoul(s.c_str(), 0, 16); }
 u32 dec(const std::string &s) { return (u32)strtoul(s.c_str(), 0, 10); }
@@ -138,6 +140,11 @@ u16 macro_pad(int port) { return (u16)(g_hold[port & 1] | g_press[port & 1]); }
 void macro_frame(u32 frame)
 {
     if (!g_on) return;
+    if (g_aimon)
+        for (u32 m = 0; m < 0x3C; m++) {
+            u32 r = 0x060312A0 + 0xB0 * m;
+            if (rd8(r + 0x99) && rd8(r + 0x97) == 0 && rd16(r + 0x82)) wr8(r + 0x96, 1);
+        }
     g_press[0] = g_press[1] = 0;
     for (int guard = 0; g_k < g_steps.size() && guard < 1000; guard++) {
         const MStep &s = g_steps[g_k];
@@ -223,6 +230,7 @@ void macro_frame(u32 frame)
         else if (s.op == "or") write_sized(num(a[0]), dec(a[1]), read_sized(num(a[0]), dec(a[1])) | num(a[2]));
         else if (s.op == "and") write_sized(num(a[0]), dec(a[1]), read_sized(num(a[0]), dec(a[1])) & num(a[2]));
         else if (s.op == "ai") harness_ai_set(a.size() && a[0] == "on");
+        else if (s.op == "aimon") g_aimon = a.size() && a[0] == "on";
         else if (s.op == "mark") logf(frame, "mark %s", a.size() ? a[0] : std::string("-"));
         else if (s.op == "dump") {
             std::string p = g_prefix + "_" + (a.size() ? a[0] : std::string("dump"));

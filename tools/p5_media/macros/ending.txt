@@ -2,7 +2,8 @@
 # alone). Continue from the title; in the battle, debug mode on (TEST WRITE: the byte 0x06023A1E, as the translation
 # patcher's "Enable Debug Mode" makes 1ST write it) with Z held: the retail debug function that sets every monster's HP
 # to 0 after each action (X007 x007_debug_kills), the force AI-controlled; then the game's own story to the ending
-# (scene 3, X1ENDING: F33ED.CPK's clips through X049 with the credits), X1DREAM's after-ending (scene 1.9: the save
+# (scene 3, X1ENDING: F33ED.CPK's clips through X049 with the credits; X049's mode word 0x0604F390 is 1 while a
+# clip plays), X1DREAM's after-ending (scene 1.9: the save
 # menu, the lines, the picture) and, with no button for 0x707 frames, the epilogue (scene 164, X1EPILOG: VOICEEG.DAT).
 until 06024600 1 == 2 3000
 wait 120
@@ -24,7 +25,8 @@ mark battle_left
 # the hall after the last lines (scene 122.13, message 0x97E): free to walk. The way on is to talk to one of two people
 # at the back of the hall and answer yes (X1LECHA2 0x0605F3D0 / 0x0605F458: exit 3, scene 3.1); here the game's own
 # debug menu (Start in the field with debug mode on: X003 export 40) and its scene select (X018 x018_scenes: Left / L
-# -1 / -5, Up or Down the entry, Right +1, A go) take the player to scene 3 entry 1, the ending, from 122.13
+# -1 / -5, Up or Down the entry, Right +1, A go; B then leaves the debug menu and the field takes the warp) take the
+# player to scene 3 entry 1, the ending, from 122.13
 tapuntil A 20 06030C60 4 == 007A000D 40000
 tapuntil A 20 06023B04 4 == 0000097E 20000
 wait 300
@@ -65,15 +67,16 @@ press RIGHT 4 4
 wait 20
 dumpv scene_select_3
 press A 8 8
-tapuntil A 20 06030C60 2 == 0003 20000
+wait 30
+press B 8 8
 mark ending_scene
-until 06024600 1 != 0 3000
+until 0604F390 4 == 00000001 6000
 mark ending_film_start
 until 06030C60 4 == 00010009 60000
 mark after_ending
-tapuntil A 20 06023B04 4 == 000009C9 20000
-wait 30
-press A 4 4
+# X1DREAM 1.9: the lines, the save menu, more lines, then music 0x46 and a picture: with no button for 0x707 frames
+# the epilogue follows (a button goes to the title), so A only until that music starts
+tapuntil A 20 06023850 4 == 00000046 20000
 mark last_line
 until 06030C60 2 == 00A4 6000
 mark epilogue
