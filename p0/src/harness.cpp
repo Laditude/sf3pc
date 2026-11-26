@@ -72,15 +72,17 @@ void harness_poke(const char *list)
 }
 
 // --ai-vs-ai FROM (test only; SF3Sync's emu/combat_test.py and autobattle.py rule, there done by the emulator host):
-// from frame FROM on, every 30 frames each character on the battlefield (record 0x06033BE0 + 0xB0 x id, id 0-59:
-// +0x99 set, side +0x97 = 0, HP +0x82 not 0) gets the AI-controlled flag +0x96 = 1, as S3's side-0 guests have it,
-// so the force fights without menus. Beetle's side of a comparison writes the same bytes at its own frame count.
+// from frame FROM on, each character on the battlefield (record 0x06033BE0 + 0xB0 x id, id 0-59: +0x99 set, side
+// +0x97 = 0, HP +0x82 not 0) gets the AI-controlled flag +0x96 = 1, as S3's side-0 guests have it, so the force
+// fights without menus. Written at the end of every frame (SF3Sync's tools write every 30 frames): a unit gets it at
+// the frame it becomes eligible, a moment of the game's own, so Beetle's side of a comparison (lockstep_input.py,
+// the same rule after each frame) writes it in the same game state.
 static u32 g_ai_from;
 void harness_ai(const char *spec) { g_ai_from = (u32)strtoul(spec, 0, 10); if (!g_ai_from) g_ai_from = 1; }
 
 static void ai_flags(u32 frame)
 {
-    if (!g_ai_from || frame < g_ai_from || frame % 30) return;
+    if (!g_ai_from || frame < g_ai_from) return;
     for (u32 id = 0; id < 60; id++) {
         u32 r = 0x06033BE0 + 0xB0 * id;
         if (rd8(r + 0x99) && rd8(r + 0x97) == 0 && rd16(r + 0x82)) wr8(r + 0x96, 1);

@@ -21,8 +21,9 @@ M2 (26 Nov 2026) additions:
   --import-saves; with `--cart` the cartridge stays on), `beetle --bram IMAGE [--cart backup]` (the image copied under
   the disc's name into OUTDIR/bram, Beetle's save folder for the run). Without them both sides start with empty saves.
 - pad 2: a script line "FRAME[-LAST] BUTTONS port 2" (sf3pc's syntax) goes to Beetle's second pad.
-- AI vs AI: `pc --ai-from FRAME` (sf3pc64 --ai-vs-ai FRAME, test only) is anchored like a press; Beetle writes the
-  same flags (character records with +0x99 set, side +0x97 0 and HP: +0x96 = 1) every 30 frames from that moment.
+- AI vs AI: `pc --ai-from FRAME` (sf3pc64 --ai-vs-ai FRAME, test only) is anchored like a press; from that moment
+  Beetle writes the same flags (character records with +0x99 set, side +0x97 0 and HP: +0x96 = 1) after every frame,
+  as the PC does.
 - `pc --pc-arg=ARG` passes ARG to sf3pc64 (repeatable).
 - `pc --anchor-pos`: the leader's place (0x06023AD0, x y z) is part of each anchor's state, so a walk's presses come at
   the same places on Beetle (the logic ranges don't change while the player walks, and a press a frame off there
@@ -226,12 +227,13 @@ def cmd_beetle(a):
         if hold > 0:
             hold -= 1
             if hold == 0: h.buttons = set(); h.buttons2 = set()
-        if ai_on is not None and (f - entry) % 30 == 0:         # AI vs AI: the PC's --ai-vs-ai rule
-            for cid in range(60):
-                r = 0x06033BE0 + 0xB0 * cid
-                if h.read(r + 0x99, 1)[0] and h.read(r + 0x97, 1)[0] == 0 and h.r16(r + 0x82):
-                    h.write(r + 0x96, b'\x01')
         h.run(1)
+        if ai_on is not None:                                 # AI vs AI: the PC's --ai-vs-ai rule, after each frame
+            recs = h.read(0x06033BE0, 60 * 0xB0)
+            for cid in range(60):
+                o = 0xB0 * cid
+                if recs[o + 0x99] and recs[o + 0x97] == 0 and (recs[o + 0x82] or recs[o + 0x83]) and not recs[o + 0x96]:
+                    h.write(0x06033BE0 + o + 0x96, b'\x01')
         k = L.retro_sf3trace_captures(None, 0, 0)
         hit = set()
         if k:

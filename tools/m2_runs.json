@@ -4,7 +4,7 @@
    "name": "opening_battle1_ai",
    "what": "power-on, new game, the opening to S3 battle 1, the force AI-controlled from the battle on (to its end)",
    "script": "{repo}/tools/m2_inputs/opening_battle1_ai.txt",
-   "seed": "1AD5FE49,AE267E84@0602BBB4",
+   "seed": "1AD5FE49,E5255278@0602BBB4",
    "frames": 50000,
    "ai_from": 29300,
    "quick": true,
