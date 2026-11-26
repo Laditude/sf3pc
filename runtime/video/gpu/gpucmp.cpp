@@ -84,6 +84,84 @@ static void prepare(VdpSnapshot &s, bool pick_vram, bool pick_fb)
     }
 }
 
+// Synthetic VDP1 lists (labelled fuzz_N; not states the game made): a random command list over random textures, for
+// paths the game's frames rarely reach (half transparency over overlapping lines, shadow, MSB on, mesh, user clipping
+// both ways, end codes, high-speed shrink, flips, zoom points, lines, skips, huge coordinates). Only the GPU = CPU
+// comparison of the VDP1 framebuffer means anything here.
+struct Rng {
+    uint32_t s;
+    uint32_t next() { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s; }
+    int range(int lo, int hi) { return lo + (int)(next() % (uint32_t)(hi - lo + 1)); }
+    bool chance(int pct) { return (int)(next() % 100) < pct; }
+};
+
+static void put16(std::vector<u8> &m, u32 a, u16 v) { m[a & 0x7FFFF] = (u8)(v >> 8); m[(a + 1) & 0x7FFFF] = (u8)v; }
+
+static void fuzz_vram(VdpSnapshot &s, uint32_t seed, int ncmds)
+{
+    Rng r{seed * 2654435761u + 12345u};
+    std::vector<u8> &m = s.vdp1_vram;
+    // textures and tables from 0x10000: mostly opaque, some transparent dots and end codes
+    for (u32 a = 0x10000; a < 0x80000; a += 2) {
+        u16 v = (u16)r.next();
+        int k = r.range(0, 99);
+        if (k < 3) v = 0x7FFF;                                  // RGB end code
+        else if (k < 6) v = 0;                                  // transparent
+        else if (k < 9) v = (u16)(v | 0xF0F0);                  // 4- and 8-bit end codes
+        else if (k < 80) v |= 0x8000;                           // opaque RGB
+        put16(m, a, v);
+    }
+    // Gouraud tables at 0x8000
+    for (u32 a = 0x8000; a < 0x9000; a += 2) put16(m, a, (u16)(r.next() & 0x7FFF));
+    u32 a = 0;
+    auto cmd = [&](u16 ctrl, u16 link, u16 pmod, u16 colr, u16 srca, u16 size, const s32 *v, u16 grda) {
+        put16(m, a, ctrl); put16(m, a + 2, link); put16(m, a + 4, pmod); put16(m, a + 6, colr); put16(m, a + 8, srca);
+        put16(m, a + 10, size);
+        for (int i = 0; i < 8; i++) put16(m, a + 12 + 2 * i, (u16)v[i]);
+        put16(m, a + 0x1C, grda); put16(m, a + 0x1E, 0);
+        a += 32;
+    };
+    s32 v[8] = {0, 0, 0, 0, r.range(200, 352), r.range(150, 255), 0, 0};
+    cmd(9, 0, 0, 0, 0, 0, v, 0);                                // system clip
+    for (int k = 0; k < ncmds && a < 0x7FE0; k++) {
+        int t = r.range(0, 99);
+        if (t < 5) {                                            // user clip
+            s32 u[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+            u[0] = r.range(0, 200); u[1] = r.range(0, 150); u[4] = u[0] + r.range(0, 200); u[5] = u[1] + r.range(0, 120);
+            cmd(8, 0, 0, 0, 0, 0, u, 0);
+            continue;
+        }
+        if (t < 8) {                                            // local coordinates
+            s32 u[8] = {r.range(-40, 40), r.range(-40, 40), 0, 0, 0, 0, 0, 0};
+            cmd(10, 0, 0, 0, 0, 0, u, 0);
+            continue;
+        }
+        int type = r.range(0, 99) < 60 ? r.range(2, 4) : r.range(0, 99) < 50 ? r.range(0, 1) : r.range(5, 6);
+        u16 ctrl = (u16)(type | (r.chance(40) ? 0x10 : 0) | (r.chance(40) ? 0x20 : 0));
+        if (type == 1) ctrl |= (u16)(r.range(0, 15) << 8);
+        if (r.chance(3)) ctrl |= 0x4000;                        // skip
+        int mode = r.range(0, 5);
+        u16 pmod = (u16)(r.range(0, 7) | mode << 3);
+        if (r.chance(15)) pmod |= 0x40;                         // transparent dots drawn
+        if (r.chance(30)) pmod |= 0x80;                         // end codes off
+        if (r.chance(15)) pmod |= 0x100;                        // mesh
+        if (r.chance(15)) pmod |= (u16)(r.chance(50) ? 0x400 : 0x600);   // user clip in / out
+        if (r.chance(25)) pmod |= 0x1000;                       // high-speed shrink
+        if (r.chance(3)) pmod |= 0x8000;                        // MSB on
+        u16 colr = mode == 1 ? (u16)(0x8000 / 8 + r.range(0, 0x100)) : (u16)r.next();
+        u16 srca = (u16)(0x10000 / 8 + r.range(0, 0xD000));
+        u16 size = (u16)(r.range(1, 8) << 8 | r.range(1, r.chance(20) ? 255 : 48));
+        bool huge = r.chance(4);
+        int span = huge ? 3000 : r.chance(50) ? 40 : 160;
+        int cx = r.range(-20, 340), cy = r.range(-20, 250);
+        s32 q[8];
+        for (int i = 0; i < 8; i += 2) { q[i] = cx + r.range(-span, span); q[i + 1] = cy + r.range(-span, span); }
+        if (type == 1 && (ctrl & 0xF00)) { q[2] = r.range(-60, 120); q[3] = r.range(-60, 120); }   // width, height
+        cmd(ctrl, 0, pmod, colr, srca, size, q, (u16)(0x8000 / 8 + r.range(0, 0x1F0)));
+    }
+    put16(m, a, 0x8000);                                        // end
+}
+
 static bool gpu_frame(GpuRenderer &g, const VdpSnapshot &s, const RenderOptions &o, FrameInfo *fi, double *total_ms)
 {
     double t0 = now_ms();
@@ -111,7 +189,8 @@ int main(int argc, char **argv)
     std::string out, csv, driver;
     bool pick_vram = false, pick_fb = false, debug = false, verbose = false, filter = false, mesh = false;
     std::vector<int> scales;
-    int time_n = 0;
+    int time_n = 0, fuzz = 0, fuzz_cmds = 200;
+    uint32_t seed = 1;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (a == "--out" && i + 1 < argc) out = argv[++i];
@@ -124,6 +203,9 @@ int main(int argc, char **argv)
         else if (a == "--filter") filter = true;
         else if (a == "--mesh") mesh = true;
         else if (a == "--time" && i + 1 < argc) time_n = atoi(argv[++i]);
+        else if (a == "--fuzz" && i + 1 < argc) fuzz = atoi(argv[++i]);
+        else if (a == "--fuzz-cmds" && i + 1 < argc) fuzz_cmds = atoi(argv[++i]);
+        else if (a == "--seed" && i + 1 < argc) seed = (uint32_t)strtoul(argv[++i], nullptr, 0);
         else if (a == "--scales" && i + 1 < argc) {
             std::string v = argv[++i];
             size_t p = 0;
@@ -151,11 +233,19 @@ int main(int argc, char **argv)
     printf("%s\n", hdr);
     if (cf) fprintf(cf, "%s\n", hdr);
     int pass = 0, n = 0;
-    for (const std::string &path : snaps) {
+    // jobs: the snapshots, or (--fuzz N) N synthetic VDP1 lists over the first snapshot's VDP2 state
+    std::vector<std::pair<std::string, int>> jobs;
+    if (fuzz > 0) for (int k = 0; k < fuzz; k++) jobs.push_back({snaps[0], k});
+    else for (const std::string &p : snaps) jobs.push_back({p, -1});
+    for (const auto &job : jobs) {
+        const std::string &path = job.first;
         VdpSnapshot s;
         if (!load_snapshot(path.c_str(), s, err)) { fprintf(stderr, "%s: %s\n", path.c_str(), err.c_str()); continue; }
         std::string name = std::filesystem::path(path).stem().string();
-        prepare(s, pick_vram, pick_fb);
+        if (job.second >= 0) {
+            name = "fuzz_" + std::to_string(seed + (uint32_t)job.second);
+            fuzz_vram(s, seed + (uint32_t)job.second, fuzz_cmds);
+        } else prepare(s, pick_vram, pick_fb);
         // CPU reference
         std::vector<u16> cfb(512 * 256);
         Vdp1Ref r1;
