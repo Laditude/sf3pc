@@ -1073,18 +1073,97 @@ battle's placement locks poorly (envelope correlation 0.31), its 2.2 dB is partl
 above are the exact ones. A macro-driven opening and battle on both sides (waits on game state, as P5's media macros)
 would give sample-aligned stretches; not built. S1's battle is outside the bench's stream (368 s of 552).
 
-Not done (the rest of the early P6): The PD Standalone has no builder recipe (`banks_build.py --scenario PD` by hand; the Saturn session's
-image of 26 Nov has no build record, from the JP PD disc and a pre-merge commit): not tried. The player's own S1 and S2
-saves: the template's unified save (OPT_SAVE_UNIFIED) lists an original S1 file (0x3268 bytes, `su_refused` passes it)
-but X002 then reads S3's layout from it (`x002_save_data`, 0xF310 under the switch), so these images can't continue
-them until the conversion is built (options.h says so); not tried in play.
+### 18.1 P6 next: the build record, the PD, the player's S1/S2 saves (27 Nov 2026, branch `p6-next`)
+
+Report: `Work/sf3pc/p6next_report.md`. Since SF3Sync's request 21 (26 Nov) a build record (`IMAGE.sf3sync.json`) has
+`build`: the SF3Sync commit (none when the builder ran from an export, as ours do), the SHA-1 of the C the image was
+compiled from (`decomp_sha1`: the build copy's decomp/, which is the commit's plus the layer's `banks_map.h`), the
+work folder (`banks`, `banks_rel`), every stage's flags (`stages`: the -D flags on top of hybrid.py's own) and every
+built file on the image (`files`: stage, layout relinked | packed | linked | driver | disc, the build it came from,
+the bank step's copy when it changed words afterwards, its map, the SHA-1s).
+
+**image_units.py reads the record** (`main_record`; the work folder only for a record without `build.files`, or with
+`--work-folder`):
+- the C: the read-only export of the record's commit (`--src`, default `Work/sf3pc/sf3sync_src/<commit>`), else the
+  export whose decomp/ with the layer stage's `banks_map.h` has the record's `decomp_sha1` (checked either way; the
+  map goes to the units' `include/`, so the export is never written to);
+- per file: its unit by the build it came from (`1ST.BIN`, `X0nn.BIN`: the module; `pd_own`: the PD's own X026 /
+  X032 / X044; `X1*.BIN`: the scene file of the stage's disc), its flags from its stage, its layout from its map (a
+  relinked module's `<file>.map`: every function's old and new address, the pins = kept in place plus the `jump at`
+  lines; a scene file's relink map; an overlay's nm map), several files of one unit as its rows (`_S1X007.BIN` after
+  `X007.BIN`); the 1ST of `modules_high` / `modules_cart` is just its stage now, `BANK_TITLE_SCENE` its stage's flag;
+- checks: each file's bytes against the record's SHA-1 (a mismatch is reported, not fatal unless a quarter of the
+  files differ: see below), each map's SHA-1, the record's switches against the engine stage's `-DOPT_` flags, the
+  driver stage's FIX_SND switches against the record's;
+- **the HQ bestiary in C** (`ov_bestiary`, `_S1X004.BIN` / `_S2X004.BIN`): bestiary.c linked normally at 0x06078000,
+  its stage's flags (the switches, OPT_HQ_BESTIARY, BST_X003_GLYPH / BST_X017_ICON: both pinned in the relinked X003 /
+  X017), its 24 functions and 22 data where `bestiary.map` says (fn_at / data_at, as the layer), resident over its
+  code, constants and data block (9,856 bytes on S1: up to its first .bss symbol; its state lies in the file's
+  padding). The HQ map built with it (`_SM00AF.MPD`, `_2M0129.MPD`) has no code: no unit;
+- layout `disc` (the PD's EFFECT.BIN: the PD disc's blocks with 1ST's addresses re-pointed, no C) and files whose unit
+  has no C run as SH-2 code, listed.
+
+The record path gives the same units as the work-folder path on the same S1 image (`--work-folder`: every unit's
+file, size, CRC, base and layout equal; flags equal but the effect blocks', which now carry their stage's two
+non-switch flags `BANK_OWN_TITLE` and `SPEC_BLOCK_FILE` as the build did), plus the bestiary.
+
+Found on the way: the S1 record's SHA-1 of five HQ scene files (`_SS01CD`, `_SS01DC`, `_SS01E7`, `_SS01FB`,
+`_SS01FD`: the voice file's only readers) is the file before the image's space step, which trims the voice file and
+rewrites their voice table (18 bytes each) after `image_files.json` is written; data words, so the units take the
+image's bytes (a request to the Saturn session). m3/tools/rt_model.py's switch list missed switches whose `#ifndef`
+comment runs on over lines (06db4e78's MENU_DIFFICULTY, MENU_INSTANT_TEXT, MENU_SOUND_MUTE: the image build stopped,
+"the preset names switches options.h does not define"); fixed there and in tools/idsites/cfront.py.
+
+**Images and programs** (the builder from the 06db4e78 export, sf3sync main, its defaults, into `Work/sf3pc/p6next`):
+S1 20 minutes, 88 switches, 275 units (+ the bestiary); S2 22 minutes, 313 units (1ST from modules_high); every unit
+eligible on its image (S1 284 rows, S2 320). The PD: the Saturn's nightly image
+(`Work/nightly/2026-11-26pcreq21/img_pd`, a builder-format record, commit a5cea6b3, the JP PD disc), the C exported
+from that commit: 64 units (1ST and 31 modules relinked, the PD's X026 / X032 / X044 packed, 28 PD scene files: 26
+relinked, 2 packed; the layer), all eligible.
+
+**The PD on the PC.** Its boot: no title scene and no file menu: scene 0, 14.4 (X1HNSNOP), 27.1 (X1OPPREM: the
+logos, the title page, Start, Mode Select). The Special Battles take an S3 save from the backup memory as the party
+(the hub imports any SFORCE3 file but the PD's own and the backup data), so the run's "new game" is the player's S3
+save (`InternalBackupRAM - Sc3 Complete.bin`, SFORCE33_01, the original disc's) through the hub.
+`tools/p5_story.py --pd` (`Story.boot_pd`, every step on the game's state): at 27, Start on the title page, then the
+top right panel (Right, Right, A); in the hub (23) A every 62 frames through its lines, the file list and X033's new
+game (14) to "Select the members of your force" (message 0x9AF) and four A more; B, and A at "Are you prepared...?"
+(0x9B0): Special Battle 1 (scene 4). The SF3Sync proof's pad names are libretro's (its "B" is the Saturn's A).
+
+| Check | PD |
+|---|---|
+| Boot | Mode Select at frame 53 (the PC's CD at once; Beetle 377) |
+| The Special Battles from the save | the hub (23.1) at 2,573, member selection, Special Battle 1 (4.4, X1BTLP01) at 4,053 |
+| Battle 1 AI vs AI | to its end in 19,900 frames: the force fell (enemies left standing), back to the hub (23.4); no fault |
+| Against Beetle (same image, same rules, Beetle's seeds) | equal from power-on through Mode Select, the hub, the save's import (the PD's X032 in C), X033's new game and the member selection (the PD's X026 in C) into the battle; first difference PC 4,255 / Beetle 5,290 (200 / 555 frames into it) in the turn order (GS +44: keys and the random draw), SGL's random state parted before: **drift**. Seeded, both win by the forced win (5 enemies) and go on to Special Battle 2 |
+
+One warning: at frame 78 in Mode Select, `s1st_decompress` (0x06012FF8, entered after X006's x006_texanim_init and
+x006_flag_groups_init) reads 0x00010000 and 0x00010004 (the BIOS area; the PC answers 0, a Saturn its BIOS's bytes):
+X006's texture animation with a data base of 0 on X1OPPREM's map; the game C's, to the Saturn session.
+
+**The player's S1 and S2 saves.** The unified save converts an original file (`su_load` -> `su_widen`) before X002
+reads it; on the PC an original continues as on a Saturn. The player's cartridge dumps (`Work/saves`, SSF's
+`ExternalBackupRAM`) imported into each run's own save folder (`--import-saves`, one record), the image's own title,
+Start, the file menu's Continue, the file:
+
+| | S1: SFORCE31_04 (12,904 bytes, word 0xF310, scene 44.1, after battle 1) | S2: SFORCE32_04 (16,248 bytes, 0xF321, 54.1, Saraband's church after battle 1) |
+|---|---|---|
+| Continue (PC) | the file's scene 44.1 at frame 1,710 | 54.1 at 1,670 |
+| To the next battle | battle 2 (scene 7) by the logged forced move (the rules found no way from the church), AI vs AI, a forced win after 30,000 frames, on to 54.3; no fault | out to 52.8, battle 2 (scene 8, Balsamo) by the forced move, AI vs AI: the force fell, back to the church 54.1; no fault |
+| Beetle loading the same save (`--force-battle-at` the save's scene, both machines) | equal from power-on through the title, Continue, the loaded (widened) file, the church and the forced move into battle 2; first difference PC 14,376 / Beetle 16,516 (11,300 / 12,250 frames into the battle), character record 2 +0x7E, random state parted: **drift**; both win by the forced win, 54.3 | (not a battle: the forced move at the church's first control set scene 8 while the priest's menu was open, and both machines stayed in that menu, equal; the test's move, not the game) |
+| A battle save, S2 SFORCE32_05 (8.1, battle 2 in progress) | | Continue loads the battle (8.1 at 1,670), AI vs AI, the forced win (8 enemies), on to 62.1; no fault. Against Beetle: equal from power-on through the load of the battle; first difference PC 1,931 / Beetle 3,245 (261 / 730 frames into it), character record 0x16 +0x7C (a cell), random state parted: **drift**; both end the same way (62.1) |
+
+Beetle continues the same files with the same rules (the save under the image's name, the backup memory cartridge):
+our tools do load them (the Saturn session's own check started a new game: its harness). The equal stretch includes the
+load, so the PC's widened records (`su_widen`: the 60 characters, the game state, the flags) are Beetle's.
 
 ```
-python -I m3/tools/image_units.py IMAGE.cue --out UNITS [--from-disc BUILDER_DATA/from_disc/KEY]
-SF3SYNC_ROOT=<the image's build_work/<name>/copy> python -I m3/build.py --image UNITS --out BUILD
+python -I m3/tools/image_units.py IMAGE.cue --out UNITS [--src EXPORT] [--from-disc BUILDER_DATA/from_disc/KEY]
+SF3SYNC_ROOT=<the C: the export> python -I m3/build.py --image UNITS --out BUILD
 SF3PC_IMAGE=UNITS python -I p0/tools/lockstep_pc.py beetle IMAGE.cue EMU.logic --frames 9000   (then pc, compare)
 SF3PC_IMAGE=UNITS python -I tools/p5_story.py OUT --exe BUILD/sf3pc64.exe --disc IMAGE.cue --standalone --new-game ...
-python -I tools/m2_runs.py OUT --only p6_s1_battle1,p6_s2_battle1 [--beetle]
+SF3PC_IMAGE=UNITS python -I tools/p5_story.py OUT --exe BUILD/sf3pc64.exe --disc PD.cue --pd --save S3SAVE --record SFORCE33_01 ...
+python -I tools/m2_runs.py OUT --only p6_s1_battle1,p6_s2_battle1,p6_pd_battle1,p6_s1_save,p6_s2_save [--beetle]
 ```
 
 ## 19. P8, first part: runtime switches at every switch site (26 Nov 2026, branch `rt-switches`)

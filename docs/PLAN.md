@@ -125,10 +125,21 @@ built for the image (`m3/tools/image_units.py`, `m3/build.py --image`: each unit
 addresses, resident from the image's files). Both boot to their own title, start a new game and play their first
 battle AI vs AI to its end with no fault; against Beetle on the same image they are equal from power-on through the
 new game and the opening into the battle, where the AI's draws drift (the random state parted before: the M2 rule's
-drift). S1's battle 1 is reached by a forced move (the story rules found no way to it). Open: the images' sound driver
-(built from C) isn't the native one's (silent stand-in); the PD Standalone (no builder recipe); the owner's S1/S2 saves
-(the unified save can't read originals yet). The installed folder (P7) takes the same seam: the files' units, flags and
-layouts from the installer's record instead of an image's build.
+drift). S1's battle 1 is reached by a forced move (the story rules found no way to it). The images' sound: the native
+driver built with their FIX_SND switches (27 Nov, `img-sound`). The installed folder (P7) takes the same seam: the
+files' units, flags and layouts from the installer's record instead of an image's build.
+
+P6, next (27 Nov 2026, `Work/sf3pc/p6next_report.md`, `PC_NATIVE.md` §18.1): the program is built from the image's
+build record (SF3Sync's request 21: each file's stage flags, layout and map, the C's commit and SHA-1; the builder's
+work folder only for older images), the HQ bestiary is a C unit (not reached in play yet), and the C comes from a
+read-only export identified by
+the record's decomp SHA-1. Rebuilt S1 and S2 images (06db4e78) reach their first battle and its end with no fault. The
+Definitive Standalone PD (the Saturn nightly's image, a builder-format record) boots to Mode Select, takes an S3 save
+into the Special Battles and plays Special Battle 1 AI vs AI to its end with no fault; against Beetle it is equal from
+power-on into the battle, where the AI's draws drift. The player's original S1 and S2 saves continue on the images (the
+unified save widens them) and play on to their next battle (S2 also from a battle save); against Beetle equal through
+the load into the battle, then drift. Open: P6 proper (the banks' layout, the campaign select) waits on the Saturn
+side; the PD has no builder template yet (the owner's call).
 
 ## Order
 

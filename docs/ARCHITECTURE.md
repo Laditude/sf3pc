@@ -145,9 +145,11 @@ start, and ahead of wherever the game last read); the game's thread copies secto
 whole, only if it needs one the copy hasn't reached. The counted time is unchanged, so runs stay deterministic; a busy
 disk no longer stalls a frame for each sector (`--disc-cache 0` reads per sector as before). The installed folder replaces the Saturn's disc, RAM and cartridge
 budgets for S1, S2 and the PD: the installer runs the project's port and bank tools once. Since 26 Nov (P6, early: `PC_NATIVE.md` §18) an image made by SF3Sync's builder runs too, with a program built
-for it: its build record and the builder's work folder give each built file's unit, compile flags and layout (the
-image's modules, 1ST and scene files are relinked: functions laid out afresh), and the program's registry checks each
-file by the image's bytes. The installed folder takes the same seam with the installer's own record, its files in the
+for it: its build record gives each built file's stage (compile flags), layout and map, and the SF3Sync commit and
+decomp SHA-1 of the C (since 27 Nov; the builder's work folder only for older images): the image's modules, 1ST and
+scene files are relinked (functions laid out afresh), the layer and the HQ bestiary linked normally, and the program's
+registry checks each file by the image's bytes. The Definitive Standalone PD (the nightly's, a builder-format record)
+runs the same way. The installed folder takes the same seam with the installer's own record, its files in the
 ORIG layout (the PC has no room limits to relink for). Tables are not limited by
 the Saturn's budgets; the engine's own id limits (for example 126 characters) stay until raised in the shared C.
 
