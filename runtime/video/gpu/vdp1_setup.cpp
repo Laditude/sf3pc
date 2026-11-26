@@ -3,6 +3,7 @@
 #include "vdp1_setup.h"
 #include "gpu_shared.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -247,25 +248,62 @@ struct Builder {
         }
     }
 
+    // the tiles of row ty a record can touch: [tx0, tx1] (empty when tx0 > tx1). Bounding box, and for quads the convex
+    // hull of the four vertices (every scan line runs between two edge points, so all dots lie inside it): the hull's
+    // extent across the row's band is the extent of the six vertex-to-vertex segments clipped to the band
+    void row_span(size_t r, int ty, int &tx0, int &tx1) const
+    {
+        const int T = f.tile;
+        tx0 = bb[4 * r] / T; tx1 = bb[4 * r + 2] / T;
+        const u32 *c = &f.cmds[r * CMD_WORDS];
+        if (c[C_KIND] != K_QUAD) return;
+        double ylo = ty * T - 1.5, yhi = ty * T + T + 0.5;
+        double px[4], py[4];
+        for (int i = 0; i < 4; i++) { px[i] = (s32)c[C_XA + 2 * i]; py[i] = (s32)c[C_YA + 2 * i]; }
+        double xmin = 1e30, xmax = -1e30;
+        for (int a = 0; a < 4; a++)
+            for (int b = a + 1; b < 4; b++) {
+                double x0 = px[a], y0 = py[a], x1 = px[b], y1 = py[b];
+                if ((y0 < ylo && y1 < ylo) || (y0 > yhi && y1 > yhi)) continue;
+                double t0 = 0, t1 = 1;
+                if (y0 != y1) {
+                    double ta = (ylo - y0) / (y1 - y0), tb = (yhi - y0) / (y1 - y0);
+                    t0 = std::max(0.0, std::min(ta, tb)); t1 = std::min(1.0, std::max(ta, tb));
+                    if (t0 > t1) continue;
+                }
+                double xa = x0 + (x1 - x0) * t0, xb = x0 + (x1 - x0) * t1;
+                xmin = std::min({xmin, xa, xb}); xmax = std::max({xmax, xa, xb});
+            }
+        if (xmin > xmax) { tx0 = 1; tx1 = 0; return; }
+        tx0 = std::max(tx0, (int)std::floor((xmin - 1.5) / T));
+        tx1 = std::min(tx1, (int)std::floor((xmax + 1.5) / T));
+    }
+
     void bin()
     {
         int nt = f.tiles_x * f.tiles_y;
         std::vector<u32> cnt((size_t)nt, 0);
         size_t nrec = bb.size() / 4;
         for (size_t r = 0; r < nrec; r++)
-            for (int ty = bb[4 * r + 1] / TILE; ty <= bb[4 * r + 3] / TILE; ty++)
-                for (int tx = bb[4 * r] / TILE; tx <= bb[4 * r + 2] / TILE; tx++) cnt[(size_t)ty * f.tiles_x + tx]++;
+            for (int ty = bb[4 * r + 1] / f.tile; ty <= bb[4 * r + 3] / f.tile; ty++) {
+                int tx0, tx1;
+                row_span(r, ty, tx0, tx1);
+                for (int tx = tx0; tx <= tx1; tx++) cnt[(size_t)ty * f.tiles_x + tx]++;
+            }
         f.tile_ranges.assign((size_t)nt * 2, 0);
         u32 total = 0;
         for (int t = 0; t < nt; t++) { f.tile_ranges[2 * t] = total; total += cnt[t]; }
         f.tile_cmds.assign(total, 0);
         std::vector<u32> fill((size_t)nt, 0);
         for (size_t r = 0; r < nrec; r++)
-            for (int ty = bb[4 * r + 1] / TILE; ty <= bb[4 * r + 3] / TILE; ty++)
-                for (int tx = bb[4 * r] / TILE; tx <= bb[4 * r + 2] / TILE; tx++) {
+            for (int ty = bb[4 * r + 1] / f.tile; ty <= bb[4 * r + 3] / f.tile; ty++) {
+                int tx0, tx1;
+                row_span(r, ty, tx0, tx1);
+                for (int tx = tx0; tx <= tx1; tx++) {
                     size_t t = (size_t)ty * f.tiles_x + tx;
                     f.tile_cmds[f.tile_ranges[2 * t] + fill[t]++] = (u32)r;
                 }
+            }
         for (int t = 0; t < nt; t++) f.tile_ranges[2 * t + 1] = cnt[t];
     }
 };
@@ -279,8 +317,9 @@ void vdp1_setup(const VdpSnapshot &s, const Vdp1SetupOptions &o, Vdp1Frame &f)
     int S = f.scale;
     if (S == 1) { f.area_w = 512; f.area_h = 256; }
     else { f.area_w = std::min(o.disp_w, 512) * S; f.area_h = std::min(o.disp_h, 256) * S; }
-    f.tiles_x = (f.area_w + TILE - 1) / TILE;
-    f.tiles_y = (f.area_h + TILE - 1) / TILE;
+    f.tile = TILE;
+    f.tiles_x = (f.area_w + f.tile - 1) / f.tile;
+    f.tiles_y = (f.area_h + f.tile - 1) / f.tile;
     f.eos = (s.v1.fbcr >> 4) & 1;
     // erase window: EWLR (x1 / 8 in 14-9, y1 in 8-0), EWRR (x3 / 8 in 15-9, y3 in 8-0); x from x1 below x3, y from y1
     // to y3 inclusive (16-bit framebuffer)

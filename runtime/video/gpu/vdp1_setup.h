@@ -18,6 +18,7 @@ struct Vdp1SetupOptions {
 struct Vdp1Frame {
     int scale = 1;
     int area_w = 512, area_h = 256;     // framebuffer dots drawn (row stride area_w)
+    int tile = 16;                      // tile size (TILE)
     int tiles_x = 0, tiles_y = 0;
     std::vector<uint32_t> cmds;         // CMD_WORDS per command
     std::vector<uint32_t> tile_ranges;  // per tile: first entry in tile_cmds, count

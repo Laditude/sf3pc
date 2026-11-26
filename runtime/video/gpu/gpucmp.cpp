@@ -263,6 +263,7 @@ int main(int argc, char **argv)
                     if (it >= 2) { cpu.push_back(f2.cpu_ms); tot.push_back(t); }
                 }
                 tm[k][0] = median(cpu); tm[k][1] = median(tot);
+                if (verbose) { FrameInfo f3; gpu_frame(g, s, ot, &f3, nullptr); fprintf(stderr, "  %dx: records %d tile entries %d ec lines %d\n", sc[k], f3.records, f3.tile_entries, f3.ec_lines); }
             }
         }
         char line[512];

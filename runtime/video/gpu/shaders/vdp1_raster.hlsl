@@ -1,17 +1,22 @@
-// VDP1 rasteriser: one workgroup per TILE x TILE framebuffer tile. The CPU bins the commands by bounding box; each
+// VDP1 rasteriser: one workgroup (256 threads) per TILE x TILE framebuffer tile (TILE 16 or 32). The CPU bins the commands by bounding box; each
 // tile starts from the erase value and applies its commands in list order, so every dot sees the writes in the
 // order the hardware makes them.
 //
 // Inside one command, the dots of one scan line never repeat a framebuffer dot (the walk moves one step along the
 // major axis per dot and a gap-filling dot is never on another dot of its line), so only different lines of a command
-// can meet on a dot, and then the later line wins. Per command, the tile's threads walk all the command's lines that
-// reach the tile at once (thread t takes lines t, t + 256, ...) and combine the dots with shared-memory atomics:
-//   replace, half luminance, Gouraud:  atomic max of (line + 1) << 16 | colour, so the last line's colour survives
-//   MSB on:                            a hit flag (idempotent)
-//   shadow:                            a hit count (each hit halves; order free)
-//   half transparency:                 colour and hit count; if any dot of the tile is hit twice, the command is
-//                                      redone line by line (one barrier per line), as order matters there
-// then each thread resolves its own dot. Two barriers per command and tile.
+// can meet on a dot, and then the later line wins. Per command and tile:
+//   1. the command's lines are tested in chunks (one chunk per thread) for reaching the tile, giving a line range;
+//   2. one thread per line of the range sets the line up (end points, texel row, Gouraud ends, the dot span inside
+//      the tile, the end-code limit) into shared memory;
+//   3. one thread per dot of those lines (at most TILE + 2 per line) computes its position, texel and colour and
+//      combines it with shared-memory atomics:
+//        replace, half luminance, Gouraud:  atomic max of (line + 1) << 16 | colour: the last line's colour survives
+//        MSB on:                            a hit flag (idempotent)
+//        shadow:                            a hit count (each hit halves; order free)
+//        half transparency:                 colour and hit count; if any dot of the tile is hit twice, the command
+//                                           is redone line by line (one barrier per line), as order matters there;
+//   4. each thread resolves its own framebuffer dots.
+// Dots run in parallel rather than one line per thread because a line's dots each wait on a VRAM read.
 #include "vdp1_common.hlsli"
 
 StructuredBuffer<uint> tile_ranges : register(t2, space0);   // per tile: first entry, count
@@ -19,13 +24,27 @@ StructuredBuffer<uint> tile_cmds : register(t3, space0);     // command indices,
 StructuredBuffer<uint> ec_end : register(t4, space0);        // end-code table (vdp1_ec.hlsl)
 RWStructuredBuffer<uint> fb : register(u0, space1);          // the framebuffer, one 16-bit value per word
 
-#define TN (TILE * TILE)
-groupshared uint tpix[TN];
-groupshared uint tkey[TN];
-groupshared uint tcnt[TN];
+#define TN 256                 // threads
+#define TP (TILE * TILE)       // framebuffer dots of a tile (each thread owns TP / TN of them)
+#define DOTS (TILE + 2)        // a line's dots that can touch a tile (one step either side for gap dots)
+groupshared uint tpix[TP];
+groupshared uint tkey[TP];
+groupshared uint tcnt[TP];
+groupshared uint tdbg[TP];
 groupshared uint tflag[2];
-groupshared uint tdbg[TN];
+groupshared uint srng[4];      // per command (double-buffered): first chunk of lines reaching the tile, last + 1
 groupshared uint scmd[2 * CMD_WORDS];
+// line slots (step 2)
+groupshared int sl_x0[TN];
+groupshared int sl_y0[TN];
+groupshared int sl_x1[TN];
+groupshared int sl_y1[TN];
+groupshared int sl_jlo[TN];
+groupshared int sl_jhi[TN];
+groupshared int sl_v[TN];
+groupshared uint sl_g0[TN];
+groupshared uint sl_g1[TN];
+groupshared float sl_tc[TN];
 
 bool in_tile(int2 p, int tx0, int ty0) { return p.x >= tx0 && p.y >= ty0 && p.x < tx0 + TILE && p.y < ty0 + TILE; }
 
@@ -57,52 +76,65 @@ bool line_reaches(Line L, int tx0, int ty0)
              max(L.y0, L.y1) < ty0 - 1 || min(L.y0, L.y1) > ty0 + TILE);
 }
 
-void line_span(Cmd c, int i, Walk w, int tx0, int ty0, out int jlo, out int jhi)
+// the dots of line i that can touch the tile: [jlo, jhi] (empty when jlo > jhi)
+void line_span(Cmd c, int i, Line L, Walk w, int tx0, int ty0, out int jlo, out int jhi)
 {
+    jlo = 1; jhi = 0;
+    if (!line_reaches(L, tx0, ty0)) return;
     walk_range(w, tx0, tx0 + TILE - 1, ty0, ty0 + TILE - 1, jlo, jhi);
     if (c.ecoff != EC_NONE) jhi = min(jhi, (int)ec_end[c.ecoff + (uint)i] - 1);
 }
 
-// all of line i's dots in the tile, through the atomics
-void walk_line(Cmd c, uint mode, int i, int tx0, int ty0, uint fl)
+// can any of lines i0..i1 reach the tile? Edge points move monotonically with the line index, so the lines' bounding
+// box is the box of the four end points of the first and last line
+bool chunk_reaches(Cmd c, int i0, int i1, int tx0, int ty0)
 {
-    Line L = line_setup(c, i);
-    if (!line_reaches(L, tx0, ty0)) return;
-    Walk w = make_walk(L);
-    int jlo, jhi;
-    line_span(c, i, w, tx0, ty0, jlo, jhi);
-    if (jlo > jhi) return;
-    int k, err;
-    walk_at(w, jlo, k, err);
-    bool aa = (c.flags & F_AA) != 0;
-    for (int j = jlo; j <= jhi; j++) {
-        int2 p = walk_pos(w, j, k);
-        bool diag = j < w.n && err + 2 * w.amin >= 0;
-        int2 q = gap_dot(p.x, p.y, w.sx, w.sy);
-        bool in_p = in_tile(p, tx0, ty0), in_q = aa && diag && in_tile(q, tx0, ty0);
-        if (in_p || in_q) {
-            uint col, g;
-            if (dot_colour(c, L, w, j, col, g)) {
-                uint s = dot_src(c, mode, col, g);
-                if (p_debug == 3) s = g;
-                else if (p_debug == 4) s = ((uint)dot_column(c, w, j) << 8) | (uint)L.v;
-                if (in_p) emit(c, mode, p, s, i, tx0, ty0, fl);
-                if (in_q) emit(c, mode, q, s, i, tx0, ty0, fl);
-            }
-        }
-        err += 2 * w.amin;
-        if (err >= 0) { k++; err -= 2 * w.amaj; }
+    if (c.kind == K_LINES) return true;
+    int x0, x1, y0, y1;
+    if (c.kind == K_NORMAL) {
+        x0 = c.xa; x1 = c.xa + c.texw - 1; y0 = c.ya + i0; y1 = c.ya + i1;
+    } else {
+        int n = c.n;
+        int ax0 = edge_at(c.xa, c.xd, i0, n), ax1 = edge_at(c.xa, c.xd, i1, n);
+        int bx0 = edge_at(c.xb, c.xc, i0, n), bx1 = edge_at(c.xb, c.xc, i1, n);
+        int ay0 = edge_at(c.ya, c.yd, i0, n), ay1 = edge_at(c.ya, c.yd, i1, n);
+        int by0 = edge_at(c.yb, c.yc, i0, n), by1 = edge_at(c.yb, c.yc, i1, n);
+        x0 = min(min(ax0, ax1), min(bx0, bx1)); x1 = max(max(ax0, ax1), max(bx0, bx1));
+        y0 = min(min(ay0, ay1), min(by0, by1)); y1 = max(max(ay0, ay1), max(by0, by1));
     }
+    return !(x1 < tx0 - 1 || x0 > tx0 + TILE || y1 < ty0 - 1 || y0 > ty0 + TILE);
+}
+
+// dot j of line i (slot s) through the atomics
+void dot_item(Cmd c, uint mode, int i, uint s, int j, int tx0, int ty0, uint fl)
+{
+    Line L;
+    L.x0 = sl_x0[s]; L.y0 = sl_y0[s]; L.x1 = sl_x1[s]; L.y1 = sl_y1[s];
+    L.v = sl_v[s]; L.tc = sl_tc[s]; L.g0 = sl_g0[s]; L.g1 = sl_g1[s]; L.skip = false;
+    Walk w = make_walk(L);
+    int k, err;
+    walk_at(w, j, k, err);
+    int2 p = walk_pos(w, j, k);
+    bool diag = j < w.n && err + 2 * w.amin >= 0;
+    int2 q = gap_dot(p.x, p.y, w.sx, w.sy);
+    bool in_p = in_tile(p, tx0, ty0), in_q = (c.flags & F_AA) != 0 && diag && in_tile(q, tx0, ty0);
+    if (!in_p && !in_q) return;
+    uint col, g;
+    if (!dot_colour(c, L, w, j, col, g)) return;
+    uint sv = dot_src(c, mode, col, g);
+    if (p_debug == 3) sv = g;
+    else if (p_debug == 4) sv = ((uint)dot_column(c, w, j) << 8) | (uint)L.v;
+    if (in_p) emit(c, mode, p, sv, i, tx0, ty0, fl);
+    if (in_q) emit(c, mode, q, sv, i, tx0, ty0, fl);
 }
 
 // line i applied directly to the tile, one dot per thread (the order-dependent path)
 void seq_line(Cmd c, int i, int tx0, int ty0, uint gi)
 {
     Line L = line_setup(c, i);
-    if (!line_reaches(L, tx0, ty0)) return;
     Walk w = make_walk(L);
     int jlo, jhi;
-    line_span(c, i, w, tx0, ty0, jlo, jhi);
+    line_span(c, i, L, w, tx0, ty0, jlo, jhi);
     bool aa = (c.flags & F_AA) != 0;
     for (int j = jlo + (int)gi; j <= jhi; j += TN) {
         int k, err;
@@ -149,34 +181,74 @@ void main(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
 {
     uint tile = gid.y * p_tiles_x + gid.x;
     int tx0 = (int)gid.x * TILE, ty0 = (int)gid.y * TILE;
-    int px = tx0 + (int)(gi % TILE), py = ty0 + (int)(gi / TILE);
-    bool er = (uint)px >= p_er_x0 && (uint)px < p_er_x1 && (uint)py >= p_er_y0 && (uint)py < p_er_y1;
-    tpix[gi] = er ? p_ewdr : 0;
-    tkey[gi] = 0;
-    tcnt[gi] = 0;
-    tdbg[gi] = 0;
+    for (uint d0 = gi; d0 < TP; d0 += TN) {
+        int px = tx0 + (int)(d0 % TILE), py = ty0 + (int)(d0 / TILE);
+        bool er = (uint)px >= p_er_x0 && (uint)px < p_er_x1 && (uint)py >= p_er_y0 && (uint)py < p_er_y1;
+        tpix[d0] = er ? p_ewdr : 0;
+        tkey[d0] = 0;
+        tcnt[d0] = 0;
+        tdbg[d0] = 0;
+    }
     uint start = tile_ranges[tile * 2], count = tile_ranges[tile * 2 + 1];
     if (gi < 2) tflag[gi] = 0;
+    if (gi < 4) srng[gi] = (gi & 1) != 0 ? 0u : 0xFFFFFFFFu;
     if (count > 0 && gi < CMD_WORDS) scmd[gi] = cmds[tile_cmds[start] * CMD_WORDS + gi];
     GroupMemoryBarrierWithGroupSync();
     for (uint ci = 0; ci < count; ci++) {
         uint b = ci & 1;
         Cmd c = shared_cmd(b);
         uint mode = cmd_mode(c.pmod);
-        for (int i = (int)gi; i < c.nlines; i += TN) walk_line(c, mode, i, tx0, ty0, b);
+        // 1. the lines that reach the tile
+        int CH = max(1, (c.nlines + TN - 1) / TN);
+        int c0 = (int)gi * CH;
+        if (c0 < c.nlines && chunk_reaches(c, c0, min(c0 + CH - 1, c.nlines - 1), tx0, ty0)) {
+            InterlockedMin(srng[b * 2], gi);
+            InterlockedMax(srng[b * 2 + 1], gi + 1);
+        }
         GroupMemoryBarrierWithGroupSync();
+        int lo = (int)min(srng[b * 2], (uint)TN) * CH, hi = min((int)srng[b * 2 + 1] * CH, c.nlines) - 1;
+        for (int base = lo; base <= hi; base += TN) {
+            // 2. line slots
+            int i = base + (int)gi;
+            int jlo = 1, jhi = 0;
+            if (i <= hi) {
+                Line L = line_setup(c, i);
+                Walk w = make_walk(L);
+                line_span(c, i, L, w, tx0, ty0, jlo, jhi);
+                sl_x0[gi] = L.x0; sl_y0[gi] = L.y0; sl_x1[gi] = L.x1; sl_y1[gi] = L.y1;
+                sl_v[gi] = L.v; sl_tc[gi] = L.tc; sl_g0[gi] = L.g0; sl_g1[gi] = L.g1;
+            }
+            sl_jlo[gi] = jlo;
+            sl_jhi[gi] = jhi;
+            GroupMemoryBarrierWithGroupSync();
+            // 3. dots
+            int nl = min(TN, hi - base + 1);
+            for (int k = (int)gi; k < nl * DOTS; k += TN) {
+                uint s = (uint)(k / DOTS);
+                int j = sl_jlo[s] + k % DOTS;
+                if (j <= sl_jhi[s]) dot_item(c, mode, base + (int)s, s, j, tx0, ty0, b);
+            }
+            GroupMemoryBarrierWithGroupSync();
+        }
+        // 4. resolve
         bool seq = mode == M_HALF && tflag[b] != 0;
         if (ci + 1 < count && gi < CMD_WORDS) scmd[(b ^ 1) * CMD_WORDS + gi] = cmds[tile_cmds[start + ci + 1] * CMD_WORDS + gi];
         if (gi == 0) tflag[b ^ 1] = 0;
-        if (!seq) resolve(gi, mode, c.pmod, scmd[b * CMD_WORDS + C_INDEX]);
-        else { tkey[gi] = 0; tcnt[gi] = 0; }
+        if (gi == 1) { srng[(b ^ 1) * 2] = 0xFFFFFFFFu; srng[(b ^ 1) * 2 + 1] = 0; }
+        for (uint d1 = gi; d1 < TP; d1 += TN) {
+            if (!seq) resolve(d1, mode, c.pmod, scmd[b * CMD_WORDS + C_INDEX]);
+            else { tkey[d1] = 0; tcnt[d1] = 0; }
+        }
         GroupMemoryBarrierWithGroupSync();
         if (seq) {
-            for (int i2 = 0; i2 < c.nlines; i2++) {
+            for (int i2 = lo; i2 <= hi; i2++) {
                 seq_line(c, i2, tx0, ty0, gi);
                 GroupMemoryBarrierWithGroupSync();
             }
         }
     }
-    if ((uint)px < p_area_w && (uint)py < p_area_h) fb[(uint)py * p_area_w + (uint)px] = tpix[gi] | (p_debug != 0 ? tdbg[gi] << 16 : 0u);
+    for (uint d2 = gi; d2 < TP; d2 += TN) {
+        uint px = (uint)tx0 + d2 % TILE, py = (uint)ty0 + d2 / TILE;
+        if (px < p_area_w && py < p_area_h) fb[py * p_area_w + px] = tpix[d2] | (p_debug != 0 ? tdbg[d2] << 16 : 0u);
+    }
 }

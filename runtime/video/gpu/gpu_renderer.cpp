@@ -62,7 +62,7 @@ bool GpuRenderer::init(const char *driver, bool debug, std::string &err)
 #define SH(n) sh_##n##_dxil, sizeof(sh_##n##_dxil), sh_##n##_spv, sizeof(sh_##n##_spv)
     p_ec = make_compute(SH(vdp1_ec), 3, 1, 0, 64, "vdp1_ec", err);
     if (!p_ec) return false;
-    p_raster = make_compute(SH(vdp1_raster), 5, 1, 0, TILE * TILE, "vdp1_raster", err);
+    p_raster = make_compute(SH(vdp1_raster), 5, 1, 0, 256, "vdp1_raster", err);
     if (!p_raster) return false;
     p_compose = make_compute(SH(vdp2_compose), 5, 0, 1, 16, "vdp2_compose", err);
     if (!p_compose) return false;
@@ -199,12 +199,13 @@ bool GpuRenderer::render(SDL_GPUCommandBuffer *cmd, const VdpSnapshot &s, const 
     }
     SDL_EndGPUCopyPass(cp);
 
-    if (!o.fb_override) run_vdp1(cmd, 0);
-    run_vdp2(cmd, 0, 0);
+    int skip = getenv("VDPGPU_SKIP") ? atoi(getenv("VDPGPU_SKIP")) : 0;     // profiling: 1 skips VDP1, 2 skips VDP2
+    if (!o.fb_override && skip != 1) run_vdp1(cmd, 0);
+    if (skip != 2) run_vdp2(cmd, 0, o.texture_filter ? 1u : 0u);
     last_mesh_blend = o.mesh_transparency && v1.has_mesh && !o.fb_override;
     if (last_mesh_blend) {
         run_vdp1(cmd, 1);
-        run_vdp2(cmd, 1, 0);
+        run_vdp2(cmd, 1, o.texture_filter ? 1u : 0u);
     }
     if (info) {
         info->cpu_ms = cpu_ms;
@@ -228,7 +229,7 @@ void GpuRenderer::run_vdp1(SDL_GPUCommandBuffer *cmd, uint32_t mesh_parity)
     P.mesh_parity = mesh_parity;
     P.ec_lines = (uint32_t)v1.ec_line_cmd.size();
     if (const char *d = getenv("VDPGPU_DEBUG")) P.pad[0] = (uint32_t)atoi(d);
-    if (P.ec_lines) {
+    if (P.ec_lines && !(getenv("VDPGPU_SKIP") && atoi(getenv("VDPGPU_SKIP")) == 4)) {
         SDL_GPUStorageBufferReadWriteBinding rw;
         SDL_zero(rw);
         rw.buffer = bufs[B_ECEND].b;

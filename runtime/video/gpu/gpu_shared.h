@@ -53,7 +53,11 @@
 // end-code table: per line of a command that can meet end codes, the first dot not drawn
 #define EC_NONE     0xFFFFFFFFu
 
-#define TILE        16   // VDP1 tiles are TILE x TILE dots, one workgroup each
+// VDP1 tiles are TILE x TILE dots, one workgroup of 256 threads each (the shader also builds with TILE 32: 4x-8x frames
+// measured slower with it, 8.6 against 7.9 ms at 8x)
+#ifndef TILE
+#define TILE        16
+#endif
 
 // ---- VDP2 ------------------------------------------------------------------------------------------------------------
 // Frame constants: five layer blocks (NBG0-3, RBG0) then the globals.

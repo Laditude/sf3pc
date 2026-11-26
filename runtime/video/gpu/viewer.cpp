@@ -5,7 +5,7 @@
 //
 // Keys: 1-8 internal resolution; S scale mode (integer, fit, stretch); F filter (sharp pixels, sharp bilinear,
 // smooth); C CRT on/off; [ and ] CRT strength; M mesh as transparency; T texture filtering; Left/Right previous/next
-// snapshot; P or F12 screenshot (PNG to the shots folder, default Work/sf3pc/gpu); Esc quits. The window title shows
+// snapshot; P or F12 screenshot (PNG to the shots folder, default Work/sf3pc/gpu/screenshots); Esc quits. The window title shows
 // the settings and the frame's times. --shot renders one picture offscreen at --size and exits.
 #include "gpu_renderer.h"
 #include "../ref/png_write.h"
@@ -131,7 +131,7 @@ int main(int argc, char **argv)
     if (snaps.empty()) { fprintf(stderr, "usage: vdpview SNAP.vdps... | --dir DIR [--shot SPEC]\n"); return 2; }
     if (shots.empty()) {
         const char *bp = SDL_GetBasePath();     // the programs sit in Work/sf3pc/gpu/bin
-        shots = bp ? (std::filesystem::path(bp) / "..").lexically_normal().string() : ".";
+        shots = bp ? (std::filesystem::path(bp) / ".." / "screenshots").lexically_normal().string() : "screenshots";
     }
     std::filesystem::create_directories(shots);
     if (!SDL_Init(SDL_INIT_VIDEO)) { fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return 1; }

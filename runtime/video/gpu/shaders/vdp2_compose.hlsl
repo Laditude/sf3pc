@@ -3,9 +3,11 @@
 // (ratio, add, extended, line colour insertion), shadow and colour offset, windows. A port of
 // runtime/video/ref/vdp2_ref.cpp's compose(): the per-line work is done on the CPU (vdp2_setup.cpp).
 //
-// Above 1x, output dot (X, Y) belongs to 1x dot (X / S, Y / S); the scroll screens are sampled at the dot's own position
-// inside it (offsets from the 1x sample point of -1/2 + (k + 1/2) / S), so planes and rotation get the extra detail
-// while windows, line parameters and the back screen stay per 1x dot and line. At 1x every sample is the integer one.
+// Above 1x, output dot (X, Y) belongs to 1x dot (X / S, Y / S) and covers the same part of it that the VDP1 framebuffer's
+// dot (X, Y) covers; the scroll screens are sampled at the output dot's centre ((k + 1/2) / S past the 1x dot's left
+// edge, which is where the hardware samples), so planes and rotation get the extra detail while windows, line
+// parameters and the back screen stay per 1x dot and line. At 1x every sample is the hardware's integer one.
+// q_filter adds bilinear filtering of the scroll screens' colours.
 #include "../gpu_shared.h"
 
 ByteAddressBuffer vram2 : register(t0, space0);   // VDP2 VRAM, 512 KB, Saturn byte order
@@ -22,7 +24,7 @@ cbuffer Vdp2Params : register(b0, space2)
     uint q_out_h;
     uint q_fb_w;
     uint q_fb_h;
-    uint q_filter;      // bilinear sampling of the scroll screens (above 1x)
+    uint q_filter;      // bilinear filtering of the scroll screens
     uint q_pad0;
     uint q_pad1;
 };
@@ -220,6 +222,31 @@ bool scroll_dot(uint l, uint x, uint y, out Dot d)
     return true;
 }
 
+// a scroll screen's dot with bilinear filtering: the nearest dot (nx, ny) decides transparency, priority and colour
+// calculation; its colour becomes the weighted mean of the four dots around (s, t) (plane dots, centres at integers)
+// that are opaque at the same priority
+bool filtered_dot(uint l, uint nx, uint ny, float s, float t, out Dot d)
+{
+    if (!scroll_dot(l, nx, ny, d)) return false;
+    float s0 = floor(s), t0 = floor(t);
+    float fs = s - s0, ft = t - t0;
+    float3 acc = 0;
+    float wsum = 0;
+    [unroll] for (int k = 0; k < 4; k++) {
+        float w = ((k & 1) != 0 ? fs : 1 - fs) * ((k >> 1) != 0 ? ft : 1 - ft);
+        Dot e;
+        if (w > 0 && scroll_dot(l, (uint)((int)s0 + (k & 1)), (uint)((int)t0 + (k >> 1)), e) && e.prio == d.prio) {
+            acc += w * float3(e.rgb & 0xFF, (e.rgb >> 8) & 0xFF, (e.rgb >> 16) & 0xFF);
+            wsum += w;
+        }
+    }
+    if (wsum > 0) {
+        uint3 q = (uint3)clamp(round(acc / wsum), 0, 255);
+        d.rgb = q.x | (q.y << 8) | (q.z << 16);
+    }
+    return true;
+}
+
 // the window control byte's verdict at x: true = the layer is transparent here
 bool masked(uint ctl, int x, bool sw, int4 win)
 {
@@ -357,6 +384,7 @@ void main(uint3 id : SV_DispatchThreadID)
     bool spmixed = fc[FC_SPMIXED] != 0;
     bool sw = fc[FC_SPWINEN] != 0 && sptype >= 2 && sptype < 8 && (p & 0x8000) != 0 && !(spmixed && (p & 0x8000) != 0);
 
+    bool filt = q_filter != 0;
     Dot layer[6];
     [unroll] for (int li = 0; li < 6; li++) layer[li] = no_dot();
 
@@ -367,14 +395,17 @@ void main(uint3 id : SV_DispatchThreadID)
         if (wctl != 0 && masked(wctl, x, sw, win)) continue;
         int sx0 = (int)lp[lb + LP_SX(n)], py = (int)lp[lb + LP_PY(n)], step = (int)lp[lb + LP_STEP(n)];
         int px = sx0 + step * x;
-        int tx, ty;
-        if (S == 1) { tx = px >> 8; ty = py >> 8; }
-        else {
-            tx = (int)floor(((float)px + (float)step * fxo) * (1.0f / 256.0f));
-            ty = (int)floor(((float)py + (float)(int)LY(n, LY_ZY) * fyo) * (1.0f / 256.0f));
-        }
         Dot d;
-        if (scroll_dot(n, (uint)tx, (uint)ty, d)) layer[n] = d;
+        if (S == 1 && !filt) {
+            if (scroll_dot(n, (uint)(px >> 8), (uint)(py >> 8), d)) layer[n] = d;
+            continue;
+        }
+        // the plane position of this output dot's centre (the 1x dot's left edge samples at px / 256)
+        float ux = ((float)px + (float)step * (fxo + 0.5f)) * (1.0f / 256.0f);
+        float uy = ((float)py + (float)(int)LY(n, LY_ZY) * (fyo + 0.5f)) * (1.0f / 256.0f);
+        uint tx = S == 1 ? (uint)(px >> 8) : (uint)(int)floor(ux), ty = S == 1 ? (uint)(py >> 8) : (uint)(int)floor(uy);
+        bool on = filt ? filtered_dot(n, tx, ty, ux - 0.5f, uy - 0.5f, d) : scroll_dot(n, tx, ty, d);
+        if (on) layer[n] = d;
     }
 
     // rotation screen
@@ -382,23 +413,27 @@ void main(uint3 id : SV_DispatchThreadID)
         Rot r0 = rot_eval(x, y);
         if (!r0.transparent) {
             float ox = 0, oy = 0;
-            if (S > 1) {
-                // sample between 1x dots: the position's change toward the neighbouring dot and line
-                Rot rx = rot_eval(fxo >= 0 ? x + 1 : x - 1, y);
+            if (S > 1 || filt) {
+                // the position at this output dot's centre: the change toward the next dot and line, weighted by the
+                // centre's offset from the 1x dot's left and top edges (the 1x sample point)
+                float ax = S > 1 ? fxo + 0.5f : 0.5f, ay = S > 1 ? fyo + 0.5f : 0.5f;
+                Rot rx = rot_eval(x + 1, y);
                 if (!rx.transparent && rx.k == r0.k) {
-                    ox += abs(fxo) * f64(sub64(rx.X, r0.X));
-                    oy += abs(fxo) * f64(sub64(rx.Y, r0.Y));
+                    ox += ax * f64(sub64(rx.X, r0.X));
+                    oy += ax * f64(sub64(rx.Y, r0.Y));
                 }
-                int ny = clamp(fyo >= 0 ? y + 1 : y - 1, 0, (int)fc[FC_HEIGHT] - 1);
-                if (ny != y) {
+                int h = (int)fc[FC_HEIGHT];
+                int ny = y + 1 < h ? y + 1 : y - 1;
+                float sg = y + 1 < h ? 1.0f : -1.0f;
+                if (ny >= 0) {
                     Rot ry = rot_eval(x, ny);
                     if (!ry.transparent && ry.k == r0.k) {
-                        ox += abs(fyo) * f64(sub64(ry.X, r0.X));
-                        oy += abs(fyo) * f64(sub64(ry.Y, r0.Y));
+                        ox += sg * ay * f64(sub64(ry.X, r0.X));
+                        oy += sg * ay * f64(sub64(ry.Y, r0.Y));
                     }
                 }
             }
-            int ix = coord16(r0.X, ox), iy = coord16(r0.Y, oy);
+            int ix = S > 1 ? coord16(r0.X, ox) : (int)sar16(r0.X).lo, iy = S > 1 ? coord16(r0.Y, oy) : (int)sar16(r0.Y).lo;
             uint rovr = fc[FC_ROVR];
             bool over = false;
             if (LY(4, LY_BITMAP) != 0) {
@@ -413,7 +448,14 @@ void main(uint3 id : SV_DispatchThreadID)
             uint wctl = LY(4, LY_WCTL);
             if (!over && !(wctl != 0 && masked(wctl, x, sw, win))) {
                 Dot d;
-                if (scroll_dot(4, (uint)ix, (uint)iy, d)) layer[L_RBG0] = d;
+                bool on;
+                if (filt) {
+                    // continuous plane position (dot centres at integers)
+                    float fsx = (float)(int)sar16(r0.X).lo + ((float)(r0.X.lo & 0xFFFF) + ox) * (1.0f / 65536.0f) - 0.5f;
+                    float fsy = (float)(int)sar16(r0.Y).lo + ((float)(r0.Y.lo & 0xFFFF) + oy) * (1.0f / 65536.0f) - 0.5f;
+                    on = filtered_dot(4, (uint)ix, (uint)iy, fsx, fsy, d);
+                } else on = scroll_dot(4, (uint)ix, (uint)iy, d);
+                if (on) layer[L_RBG0] = d;
             }
         }
     }
