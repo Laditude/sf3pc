@@ -154,3 +154,9 @@ V2"
 **Films' volume.** "Agree, FMV volume slider for films specifically"
 
 **X012's null slot read** ((a) the Saturn's two values, 0x20 and 0x00; (b) a neutral value; (c) 0). "Go with A"
+
+**Wider ids on PC** (26 Nov, in chat; recommended: each widening an Extension switch in the shared C, always on for
+PC, 16-bit ids where the layout allows, a static checker listing every site touching an id; not a PC-only transform
+of the C). "this is perfect, 10s of thousands is more than enough. If that can be done stably as a PC only extension,
+that's ideal." So: the switches are PC-only (`PLATFORM_PC`), the Saturn builds unchanged; the C work is the main
+session's.
