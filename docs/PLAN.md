@@ -57,6 +57,13 @@ track read through a RAM copy (no stalls under disk load). A new game headless s
 continued after a restart with the logic state of the save; a player's own S3 save imported and continued to the
 Destonia church; a PC save exported and continued in Beetle with the same logic state.
 
+Renderer polish (26 Nov 2026, `Work/sf3pc/rpolish_report.md`; P2 and P4's renderer completeness): a survey of 5,335
+states finds no frame using mosaic, RBG1, vertical cell scroll, hi-res, interlace or 8-bit frame buffers; S3's 69
+spell effects added two VDP2 rules (the rotation screen's VRAM banks, sprite colour code 0), VDP2 exact on all 69; the
+1x frame-buffer shadow (VDP1's two buffers as the CPU sees them: 1ST's frame-buffer copy works); 8x about 40% faster
+with the 1x gate exact on both backends; presentation locked to the display (no repeated refreshes at 60 Hz), the
+pipelines ready before the window shows, compressed screenshots.
+
 ## Order
 
 P1 first; P2, P3 and P1b alongside once the build and scheduler exist. P4 needs P2 and P3. P5 after P4, P6 after P5

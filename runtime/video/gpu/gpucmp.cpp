@@ -12,7 +12,7 @@
 //   vdp2  the GPU's VDP2 composing the CPU's framebuffer against the CPU's composition (VDP2 alone)
 //   full  the GPU frame (its own VDP1 + VDP2) against the CPU frame
 // One CSV line per snapshot on stdout; a summary on stderr. --out writes NAME_gpu1x.png (and NAME_gpuSx.png for
-// --scales, NAME_diff.png where the 1x frames differ). --time N renders each snapshot N times at 1x, 4x and 8x.
+// --scales, NAME_diff.png where the 1x frames differ). --time N renders each snapshot N times at 1x, 4x, 8x and 2x.
 #include "gpu_renderer.h"
 #include "../ref/png_write.h"
 #include "../ref/vdp1_ref.h"
@@ -391,7 +391,8 @@ int main(int argc, char **argv)
     if (!out.empty()) std::filesystem::create_directories(out);
     FILE *cf = csv.empty() ? nullptr : fopen(csv.c_str(), "w");
     const char *hdr = "name,w,h,fb_diff,fb_area,vdp2_diff,full_diff,area,commands,records,ec_lines,cpu_ms_1x,total_ms_1x,"
-                      "cpu_ms_4x,total_ms_4x,cpu_ms_8x,total_ms_8x,vram_lag,vram_split,vram_cmd,vram_copies,min_ms_1x,min_ms_4x,min_ms_8x";
+                      "cpu_ms_4x,total_ms_4x,cpu_ms_8x,total_ms_8x,vram_lag,vram_split,vram_cmd,vram_copies,min_ms_1x,min_ms_4x,min_ms_8x,"
+                      "cpu_ms_2x,total_ms_2x,min_ms_2x";
     printf("%s\n", hdr);
     if (cf) fprintf(cf, "%s\n", hdr);
     int pass = 0, n = 0;
@@ -505,10 +506,10 @@ int main(int argc, char **argv)
                     write_png((out + "/" + name + "_gpu" + std::to_string(sc) + "x.png").c_str(), g.out_w, g.out_h, hr.data());
             }
         }
-        double tm[3][3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}};   // setup median, frame median, frame minimum (ms)
+        double tm[4][3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}};   // setup median, frame median, frame minimum (ms)
         if (time_n > 0) {
-            const int sc[3] = {1, 4, 8};
-            for (int k = 0; k < 3; k++) {
+            const int sc[4] = {1, 4, 8, 2};
+            for (int k = 0; k < 4; k++) {
                 std::vector<double> cpu, tot;
                 RenderOptions ot = o;
                 ot.scale = sc[k];
@@ -522,10 +523,11 @@ int main(int argc, char **argv)
                 if (verbose) { FrameInfo f3; gpu_frame(g, s, ot, &f3, nullptr); fprintf(stderr, "  %dx: records %d tile entries %d ec lines %d\n", sc[k], f3.records, f3.tile_entries, f3.ec_lines); }
             }
         }
-        char line[512];
-        snprintf(line, sizeof line, "%s,%d,%d,%ld,%d,%ld,%ld,%d,%d,%d,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%d,%d,%.3f,%.3f,%.3f", name.c_str(), w, h, fb_diff,
-                 512 * 256, vdp2_diff, full_diff, w * h, fi.commands, fi.records, fi.ec_lines, tm[0][0], tm[0][1], tm[1][0],
-                 tm[1][1], tm[2][0], tm[2][1], orc.lag, orc.split, orc.picks, (int)o.vram_copies.size(), tm[0][2], tm[1][2], tm[2][2]);
+        char line[640];
+        snprintf(line, sizeof line, "%s,%d,%d,%ld,%d,%ld,%ld,%d,%d,%d,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%d,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f",
+                 name.c_str(), w, h, fb_diff, 512 * 256, vdp2_diff, full_diff, w * h, fi.commands, fi.records, fi.ec_lines,
+                 tm[0][0], tm[0][1], tm[1][0], tm[1][1], tm[2][0], tm[2][1], orc.lag, orc.split, orc.picks,
+                 (int)o.vram_copies.size(), tm[0][2], tm[1][2], tm[2][2], tm[3][0], tm[3][1], tm[3][2]);
         printf("%s\n", line);
         fflush(stdout);
         if (cf) fprintf(cf, "%s\n", line);

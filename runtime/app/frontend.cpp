@@ -539,7 +539,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         // late, the frame on screen is presented again and counted as a repeat
         bool locked = lock_k > 0 && g_ctl.display_lock && !g_ctl.fast && !g_ctl.paused && !hidden;
         bool due = !locked || presents % (u32)lock_k == 0;
-        FrameOut *f = g_handover.take(locked ? (due && cur ? 12 : 0) : (cur ? 3 : 10));
+        FrameOut *f = g_handover.take(!cur ? 10 : locked ? (due ? 12 : 0) : 3);
         if (f) {
             cur = f;
             redraw = rerender = true;

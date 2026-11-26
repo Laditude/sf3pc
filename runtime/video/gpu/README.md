@@ -97,6 +97,19 @@ memory, which was most of the composition's cost above 1x (2.6 of 3.8 ms at 8x o
   output scaling integer/fit (4:3)/stretch; filters sharp pixels, sharp bilinear (whole texels, one output dot of blend
   at their edges), smooth; a CRT look (scanlines by the 1x line, an aperture mask, gamma) with a strength.
 
+## Timings (26 Nov 2026, RTX 3060 Ti)
+
+Median over the 65 test states of each state's best of 15 frames (CPU setup, upload, passes, submit to fence), ms:
+
+| | 1x | 2x | 4x | 8x | 8x worst state |
+|---|---|---|---|---|---|
+| Vulkan | 0.42 | 0.68 | 1.20 | 3.28 | 4.83 |
+| D3D12 | 0.51 | 0.76 | 1.34 | 3.85 | 5.92 |
+
+The first round measured 0.54 / 1.93 / 6.29 ms (Vulkan) and 0.62 / 1.78 / 5.29 ms (D3D12) at 1x / 4x / 8x. The shared
+scan lines, the separate fill of empty tiles, the VDP2 pre-pass and the composition's fixed indices made the
+difference (`Work/sf3pc/rpolish_report.md`).
+
 ## Exactness
 
 `vdpgpu` runs both renderers on the same inputs (the replay's test oracles choose them, as `vdpreplay` does) and
