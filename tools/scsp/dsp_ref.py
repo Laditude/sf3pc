@@ -14,7 +14,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import scsp_case as K
 
-EXE = os.path.join(K.WORK, 'sf3pc', 'scsp2', 'build', 'dsp_run.exe')
+EXE = os.path.join(K.WORK, 'sf3pc', 'scsp', 'build', 'dsp_run.exe')
 STATE = r'E:\RetroArch-Win64\states\Beetle Saturn\GS-9203_V1.001.state13'
 PARK = 0x1000                     # the 68000's loop (bra.s to itself)
 

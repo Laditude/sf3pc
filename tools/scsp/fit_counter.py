@@ -1,12 +1,12 @@
-"""The reference's envelope clock for a case: the model's sample counter at the case's start that lines the envelope's
-steps up with the reference's (scsp.cpp: the steps follow one count; the reference's count at our 68000 program's
-first tick is not the state's GlobalCounter plus a constant across states, so it is fitted per case).
+"""Diagnostic (superseded): the envelope clock's offset for a case, searched. Stage 2 found the rule (scsp_replay: the
+state's GlobalCounter / 32 + 1, for every state), so the replay no longer reads meta "counter_delta"; this searches the
+offset K (SCSP_COUNTER_K: the model's count = GlobalCounter / 32 + K) by the whole case's signal-to-error ratio, to
+check a new state against the rule.
 
     python tools/scsp/fit_counter.py CASE_DIR [--bits 13]
 
-Every count modulo 512 (the envelope's clock parity and its periods up to 256 samples), then the higher bits one at
-a time, each kept or flipped by which gives the higher signal-to-error ratio over the whole case (a quick measure:
-compare.py's global one). Writes "counter_delta" into meta.json (scsp_replay adds it to "counter").
+Every K modulo 512, then the higher bits one at a time, each kept or flipped by which gives the higher ratio. Prints
+the best K (1 when the rule holds); writes nothing.
 """
 import os, sys, json, argparse, subprocess
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -21,7 +21,7 @@ _ref = {}
 
 def score(case, delta):
     import numpy as np
-    env = dict(os.environ, SCSP_COUNTER_DELTA=str(delta))
+    env = dict(os.environ, SCSP_COUNTER_K=str(delta))
     subprocess.run([EXE, case], env=env, capture_output=True, check=True)
     if case not in _ref:
         meta, recs = K.read_case(case)
@@ -39,20 +39,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('case'); ap.add_argument('--bits', type=int, default=13)
     a = ap.parse_args()
-    meta_p = os.path.join(a.case, 'meta.json')
-    meta = json.load(open(meta_p))
-    meta.pop('counter_delta', None)
-    json.dump(meta, open(meta_p, 'w'), indent=1)
     best, d = max((score(a.case, x), x) for x in range(512))
-    print(f'low 9 bits: delta {d} score {best:.3f}', flush=True)
+    print(f'low 9 bits: K {d} score {best:.3f}', flush=True)
     for b in range(9, a.bits):
-        s = score(a.case, d | (1 << b))
-        if s > best: best, d = s, d | (1 << b)
-        print(f'bit {b}: delta {d} score {best:.3f}', flush=True)
-    meta['counter_delta'] = d
-    json.dump(meta, open(meta_p, 'w'), indent=1)
-    subprocess.run([EXE, a.case], capture_output=True, check=True)
-    print(a.case, 'counter_delta', d)
+        sc = score(a.case, d | (1 << b))
+        if sc > best: best, d = sc, d | (1 << b)
+        print(f'bit {b}: K {d} score {best:.3f}', flush=True)
+    print(a.case, 'K', d)
 
 
 if __name__ == '__main__':
