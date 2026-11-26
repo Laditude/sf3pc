@@ -65,6 +65,16 @@ def main():
     d_audio = np.array([o for _, o, _ in offs])
     res = dict(sound=dict(windows=len(offs), offset_samples=dict(min=int(d_audio.min()), max=int(d_audio.max())),
                           correlation_min=round(min(c for _, _, c in offs), 6)))
+    if d_audio.min() == d_audio.max():                     # one offset: the film's span compared sample for sample
+        def raw(p):
+            w = wave.open(p)
+            return np.frombuffer(w.readframes(w.getnframes()), dtype='<i2').reshape(-1, 2)
+        rp, re_ = raw(os.path.join(a.outdir, 'pc.wav')), raw(os.path.join(a.outdir, 'emu.wav'))
+        o = int(d_audio[0])
+        t0, t1 = offs[0][0], offs[-1][0] + win
+        x, y = rp[t0:t1], re_[t0 + o:t1 + o]
+        res['sound']['span_seconds'] = round((t1 - t0) / sr, 2)
+        res['sound']['stereo_samples_differing'] = int((x != y).any(axis=1).sum()) if len(x) == len(y) else 'short'
     # the pictures (films.py's common decoded pictures): Beetle's frame minus the PC's, in samples, against the sound's
     seqs = {}
     for side, s, e in (('pc', s_p, e_p), ('emu', s_e, e_e)):

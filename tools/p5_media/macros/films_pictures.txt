@@ -1,0 +1,97 @@
+# P5 media: the title films' pictures, PC against Beetle: each picked picture (the CRC-32 of the decoded
+# picture in work RAM, 0x0603D410, 320 x 224 x 4 bytes; picked from pictures both sides decoded in an earlier run)
+# waited for, then until the player starts the next one (the picture is in VDP2 RAM by then: one picture buffer),
+# then the VDP state at the next three frames
+until 06024600 1 == 2 3000
+mark op1_start
+untilcrc 0603D410 46000 afdd695e 20000
+whilecrc 0603D410 46000 afdd695e 600
+mark op1_p0
+wait 1
+dumpv op1_p0_1
+wait 1
+dumpv op1_p0_2
+wait 1
+dumpv op1_p0_3
+untilcrc 0603D410 46000 1313e1df 20000
+whilecrc 0603D410 46000 1313e1df 600
+mark op1_p1
+wait 1
+dumpv op1_p1_1
+wait 1
+dumpv op1_p1_2
+wait 1
+dumpv op1_p1_3
+untilcrc 0603D410 46000 67b6783e 20000
+whilecrc 0603D410 46000 67b6783e 600
+mark op1_p2
+wait 1
+dumpv op1_p2_1
+wait 1
+dumpv op1_p2_2
+wait 1
+dumpv op1_p2_3
+untilcrc 0603D410 46000 c598a6b7 20000
+whilecrc 0603D410 46000 c598a6b7 600
+mark op1_p3
+wait 1
+dumpv op1_p3_1
+wait 1
+dumpv op1_p3_2
+wait 1
+dumpv op1_p3_3
+untilcrc 0603D410 46000 d7fa2e85 20000
+whilecrc 0603D410 46000 d7fa2e85 600
+mark op1_p4
+wait 1
+dumpv op1_p4_1
+wait 1
+dumpv op1_p4_2
+wait 1
+dumpv op1_p4_3
+until 06024600 1 == 0 20000
+until 06024600 1 == 2 20000
+mark logo2_start
+untilcrc 0603D410 46000 4117cc94 20000
+whilecrc 0603D410 46000 4117cc94 600
+mark logo2_p0
+wait 1
+dumpv logo2_p0_1
+wait 1
+dumpv logo2_p0_2
+wait 1
+dumpv logo2_p0_3
+untilcrc 0603D410 46000 bffdb88d 20000
+whilecrc 0603D410 46000 bffdb88d 600
+mark logo2_p1
+wait 1
+dumpv logo2_p1_1
+wait 1
+dumpv logo2_p1_2
+wait 1
+dumpv logo2_p1_3
+until 06024600 1 == 0 3000
+until 06024600 1 == 2 3000
+mark op2_start
+untilcrc 0603D410 46000 1e0ef420 20000
+whilecrc 0603D410 46000 1e0ef420 600
+mark op2_p0
+wait 1
+dumpv op2_p0_1
+wait 1
+dumpv op2_p0_2
+wait 1
+dumpv op2_p0_3
+untilcrc 0603D410 46000 96b14887 20000
+whilecrc 0603D410 46000 96b14887 600
+mark op2_p1
+wait 1
+dumpv op2_p1_1
+wait 1
+dumpv op2_p1_2
+wait 1
+dumpv op2_p1_3
+until 06024600 1 == 0 20000
+mark op2_end
+wait 300
+end

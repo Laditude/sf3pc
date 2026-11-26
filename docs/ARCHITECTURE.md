@@ -112,12 +112,14 @@ slots, envelope generator, LFO, FM, timers, DMA, the effect DSP). Since 26 Nov (
   `--audio` the device's clock paces the game thread. The window paces the frames by its own clock and turns the device
   on (`sound_set_output`, `[audio]` in sf3pc.ini): the device's play rate then follows the queue within +-0.5 %, and
   frames faster than real time (fast forward) are dropped beyond three times the latency.
-- **Mixer** (the options menu's Master, Music, Effects and Voice, 0-100 %; `vol_master`, `vol_music`, `vol_sfx`,
-  `vol_voice` in sf3pc.ini's `[audio]`, or `--vol`): each of the chip's 32 slots gets a
-  gain where its output enters the direct send and the effect DSP, by its owner in the driver's slot records: a PCM
-  stream's slots (voices, and the films' sound) are voice; otherwise the song player that keyed it: players 0 and 1
-  (music and jingles, 1ST's sound pump) music, 2-7 effects. Master scales the final mix. At 100 % the chip's arithmetic
-  is untouched.
+- **Mixer** (the options menu's Master, Music, Effects, Voice and Films, 0-100 %; `vol_master`, `vol_music`,
+  `vol_sfx`, `vol_voice`, `vol_films` in sf3pc.ini's `[audio]`, or `--vol`; decided, round 2: perceptual, the gain is
+  (percent / 100) squared, so 50 % is -12 dB): each of the chip's 32 slots gets a gain where its output enters the
+  direct send and the effect DSP, by its owner in the driver's slot records: a PCM stream's slots (+0x34 bit 7) are
+  films when the slot's sample start lies in the movie library's rings (sound RAM 0x70000 left, 0x78000 right: X009's
+  and X049's player give the library 0x25A70000), else voice (X039's ring, 0x7C000); otherwise the song player that
+  keyed it: players 0 and 1 (music and jingles, 1ST's sound pump) music, 2-7 effects. Master scales the final mix. At
+  100 % the chip's arithmetic is untouched (P5 media: `PC_NATIVE.md` §14).
 - **Verified**: the native driver's chip writes, host interface and work area equal the original's on SF3Sync's tick
   bench (`tools/drv`), from game states and on command streams recorded from the PC's own boot (`--sound-record`); the
   films' PCM sound equals Beetle's sample for sample; sequenced music has Beetle's notes and spectrum but not its
@@ -170,7 +172,9 @@ peripheral parts with SGL's continue request between them; `--input FILE` script
 ## FMV
 
 The games' own players (X009, X049) run as C over the CD-block and slave models, so films play as on the Saturn
-(decided: recommended, Q13). A PC decoder only for replacement videos, later.
+(decided: recommended, Q13). A PC decoder only for replacement videos, later. Since 26 Nov (P5 media, `PC_NATIVE.md`
+§14): S3's title films decode the same pictures as Beetle, in the same order, with the same sound sample for sample
+and the pictures shown at the same moments of the sound within a frame; the skip rules are the Saturn's.
 
 ## Switches as runtime flags
 

@@ -8,6 +8,8 @@
 //                                  unsigned, & any bit of VALUE set, !& none); after MAX frames the run fails
 //   press BUTTONS [N [GAP]]        held for N latches (default 4), then GAP latches released (default 4)
 //   tapuntil BUTTONS PERIOD ADDR SIZE OP VALUE [MAX]   BUTTONS held 3 latches in every PERIOD until the condition
+//   untilcrc ADDR LEN CRC [MAX]    until the CRC-32 (zlib's) of LEN bytes at ADDR is CRC (a film's decoded picture)
+//   whilecrc ADDR LEN CRC [MAX]    while it is (the player went on to the next picture: this one is in VDP2 RAM)
 //   hold BUTTONS / release BUTTONS|all   held until released
 //   press2 / hold2 / release2      the same on pad 2
 //   adjust SRC TARGET UP DOWN [TEN [N [GAP]]]  UP or DOWN pressed |TARGET - start| times; SRC "ADDR SIZE" (the value
@@ -17,6 +19,9 @@
 //   ai on|off                      the force AI-controlled (--ai-vs-ai's rule) from now on / no longer
 //   mark NAME                      the frame logged
 //   dump NAME                      a VDP snapshot and work RAM (the --dump prefix + "_" + NAME, as --dump-at's)
+//   dumpv NAME                     the VDP snapshot alone
+//   label NAME / jump NAME / jumpif ADDR SIZE OP VALUE NAME   go on at the step after "label NAME" (always, or when
+//                                  the condition holds), in the same frame's end
 //   end                            the run ends here
 //
 // The log (--macro-log, else stdout): "FRAME step K: TEXT" for each step done, "FRAME mark NAME", "FRAME timeout ...".
@@ -31,6 +36,7 @@
 void vdps_write(const char *path, u32 frame);       // harness.cpp
 void sched_finish(const char *why);                 // sched.cpp
 void harness_ai_set(bool on);                       // harness.cpp
+u32 crc32_of(const u8 *p, u32 n);                   // harness.cpp
 
 namespace {
 struct MStep {
@@ -108,6 +114,13 @@ void macro_load(const char *path)
         g_steps.push_back(s);
     }
     fclose(f);
+    for (auto &s : g_steps)                                   // every jump's label must be there
+        if (s.op == "jump" || s.op == "jumpif") {
+            const std::string &l = s.a.back();
+            bool ok = false;
+            for (auto &t : g_steps) ok |= t.op == "label" && t.a.size() && t.a[0] == l;
+            if (!ok) fatal("--macro: no label %s", l.c_str());
+        }
     g_on = true;
 }
 
@@ -139,6 +152,15 @@ void macro_frame(u32 frame)
             if (!cond(a)) {
                 done = false;
                 if (a.size() > 4 && ++g_count > dec(a[4])) {
+                    logf(frame, "timeout: %s", s.text);
+                    sched_finish("macro timeout");
+                }
+            }
+        } else if (s.op == "untilcrc" || s.op == "whilecrc") {
+            if (!g_started) { g_started = true; g_count = 0; }
+            if ((crc32_of(sat_ptr(num(a[0])), num(a[1])) == num(a[2])) == (s.op == "whilecrc")) {
+                done = false;
+                if (a.size() > 3 && ++g_count > dec(a[3])) {
                     logf(frame, "timeout: %s", s.text);
                     sched_finish("macro timeout");
                 }
@@ -207,12 +229,29 @@ void macro_frame(u32 frame)
             dump_ram(p.c_str());
             vdps_write((p + ".vdps").c_str(), frame);
             logf(frame, "dump %s", p);
+        } else if (s.op == "dumpv") {
+            std::string p = g_prefix + "_" + (a.size() ? a[0] : std::string("dump")) + ".vdps";
+            vdps_write(p.c_str(), frame);
+            logf(frame, "dump %s", p);
+        } else if (s.op == "label") {
+        } else if (s.op == "jump" || s.op == "jumpif") {
+            if (s.op == "jump" || cond(a)) {
+                for (size_t j = 0; j < g_steps.size(); j++)
+                    if (g_steps[j].op == "label" && g_steps[j].a.size() && g_steps[j].a[0] == a.back()) {
+                        logf(frame, "%s", s.text);
+                        g_k = j + 1;
+                        g_started = false;
+                        break;
+                    }
+                continue;
+            }
         } else if (s.op == "end") {
             logf(frame, "end%s", std::string());
             sched_finish("macro end");
         } else fatal("--macro: unknown step %s", s.op.c_str());
         if (!done) break;
-        if (s.op != "mark" && s.op != "dump" && s.op != "adjust") logf(frame, "%s", s.text);
+        if (s.op != "mark" && s.op != "dump" && s.op != "dumpv" && s.op != "adjust" && s.op != "label")
+            logf(frame, "%s", s.text);
         g_k++;
         g_started = false;
         if (blocks) break;

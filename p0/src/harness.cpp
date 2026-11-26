@@ -371,7 +371,7 @@ void harness_frame(u32 frame)
 static FILE *g_hash;
 static std::vector<std::pair<u32, u32>> g_hash_ranges;
 static std::vector<u32> g_hash_last;
-static u32 crc32_of(const u8 *p, u32 n)
+u32 crc32_of(const u8 *p, u32 n)
 {
     static u32 t[256];
     if (!t[1]) for (u32 i = 0; i < 256; i++) { u32 c = i; for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1; t[i] = c; }

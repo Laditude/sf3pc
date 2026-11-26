@@ -21,7 +21,51 @@ hold Z
 tapuntil A 20 06030C60 2 != 0020 30000
 release all
 mark battle_left
-tapuntil A 20 06030C60 2 == 0003 60000
+# the hall after the last lines (scene 122.13, message 0x97E): free to walk. The way on is to talk to one of two people
+# at the back of the hall and answer yes (X1LECHA2 0x0605F3D0 / 0x0605F458: exit 3, scene 3.1); here the game's own
+# debug menu (Start in the field with debug mode on: X003 export 40) and its scene select (X018 x018_scenes: Left / L
+# -1 / -5, Up or Down the entry, Right +1, A go) take the player to scene 3 entry 1, the ending, from 122.13
+tapuntil A 20 06030C60 4 == 007A000D 40000
+tapuntil A 20 06023B04 4 == 0000097E 20000
+wait 300
+mark hall_free
+press START 8 8
+wait 60
+press A 8 8
+wait 60
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press L 4 4
+press LEFT 4 4
+press LEFT 4 4
+press LEFT 4 4
+press LEFT 4 4
+press DOWN 4 4
+press RIGHT 4 4
+wait 20
+dumpv scene_select_3
+press A 8 8
+tapuntil A 20 06030C60 2 == 0003 20000
 mark ending_scene
 until 06024600 1 != 0 3000
 mark ending_film_start

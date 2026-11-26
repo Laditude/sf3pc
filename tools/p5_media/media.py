@@ -157,6 +157,7 @@ class Macro:
         self.k, self.started, self.count, self.queue = 0, False, 0, []
         self.hold, self.press = [set(), set()], [set(), set()]
         self.ai, self.done = False, False
+        self.states = True                                    # write a state at dump steps (--no-states: marks only)
 
     def rd(self, addr, size):
         return int.from_bytes(self.h.read(addr, size), 'big')
@@ -193,6 +194,13 @@ class Macro:
                     done = False
                     self.count += 1
                     if len(a) > 4 and self.count > int(a[4]):
+                        self.out(frame, 'timeout: ' + ' '.join([op] + a)); self.done = True
+            elif op in ('untilcrc', 'whilecrc'):                  # ADDR LEN CRC [MAX]
+                if not self.started: self.started, self.count = True, 0
+                if (zlib.crc32(self.h.read(int(a[0], 16), int(a[1], 16))) == int(a[2], 16)) == (op == 'whilecrc'):
+                    done = False
+                    self.count += 1
+                    if len(a) > 3 and self.count > int(a[3]):
                         self.out(frame, 'timeout: ' + ' '.join([op] + a)); self.done = True
             elif op == 'tapuntil':                                # BUTTONS PERIOD ADDR SIZE OP VALUE [MAX]
                 if not self.started: self.started, self.count = True, 0
@@ -246,15 +254,22 @@ class Macro:
             elif op == 'and': self.wr(int(a[0], 16), int(a[1]), self.rd(int(a[0], 16), int(a[1])) & int(a[2], 16))
             elif op == 'ai': self.ai = bool(a) and a[0] == 'on'
             elif op == 'mark': self.out(frame, 'mark ' + (a[0] if a else '-'))
-            elif op == 'dump':
+            elif op in ('dump', 'dumpv'):                        # Beetle: a state (tools/vdpsnap.py renders it)
                 p = f'{self.prefix}_{a[0] if a else "dump"}'
-                open(p + '.state', 'wb').write(self.h.state_bytes())
+                if self.states: open(p + '.state', 'wb').write(self.h.state_bytes())
                 self.out(frame, 'dump ' + p)
+            elif op == 'label': pass
+            elif op in ('jump', 'jumpif'):
+                if op == 'jump' or self.cond(a):
+                    self.out(frame, ' '.join([op] + a))
+                    self.k = next(j for j, (o, x) in enumerate(self.steps) if o == 'label' and x and x[0] == a[-1]) + 1
+                    self.started = False
+                    continue
             elif op == 'end':
                 self.out(frame, 'end'); self.done = True
             else: raise SystemExit(f'macro: unknown step {op}')
             if not done: break
-            if op not in ('mark', 'dump', 'adjust', 'end'): self.out(frame, ' '.join([op] + a))
+            if op not in ('mark', 'dump', 'dumpv', 'adjust', 'end', 'label'): self.out(frame, ' '.join([op] + a))
             self.k += 1; self.started = False
             if blocks: break
         return self.hold[0] | self.press[0], self.hold[1] | self.press[1]
@@ -299,6 +314,7 @@ def cmd_beetle(a):
     flast = None
     log = open(os.path.join(a.outdir, 'emu.log'), 'w')
     m = Macro(read_steps(a.macro), h, log, os.path.join(a.outdir, 'emu'))
+    m.states = not a.no_states
     entry, last, f = None, None, 0
     b1, b2 = set(), set()
     while True:
@@ -361,6 +377,7 @@ def main():
         q.add_argument('--save', action='append')
     b.add_argument('--frame-hash', action='store_true', help="the CRC-32 of Beetle's output picture each frame it "
                    "changed (emu.fhash: what the display showed, for the PC's VRAM hashes)")
+    b.add_argument('--no-states', action='store_true', help='dump steps only logged (no Beetle states written)')
     b.add_argument('--frame-rows', type=lambda x: tuple(int(v) for v in x.split('-')), default=(0, 1024),
                    help='the output rows hashed (A-B; default all)')
     p.add_argument('--seed'); p.add_argument('--vol'); p.add_argument('--pc-arg', action='append')
