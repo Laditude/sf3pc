@@ -64,6 +64,15 @@ spell effects added two VDP2 rules (the rotation screen's VRAM banks, sprite col
 with the 1x gate exact on both backends; presentation locked to the display (no repeated refreshes at 60 Hz), the
 pipelines ready before the window shows, compressed screenshots.
 
+M2 (26 Nov 2026, `Work/sf3pc/m2_report.md`, `PC_NATIVE.md` §13; P4's exit): S3's first battle plays to its end from
+power-on, headless and in the window (lost to A taps, won AI vs AI); 31 battles AI vs AI (the opening's and 30 from
+the player's S3 chapter saves) run to their end or 40,000 frames with no stop, crash or hang; a town walked from the
+player's Destonia church save (a talk, the priest's menu, out into the port); a save written at a church after a
+battle and continued with the saved logic, PC and Beetle equal into the church. Fixed on the way: residency after X007's
+frame-buffer copy back, a 2,048-sector CD buffer (1ST's loader stalled on a full buffer). `tools/m2_runs.py` runs the
+scripted runs for faults, hangs and logic splits against Beetle (its hang check self-tested); DSP-written textures
+reach the GPU (GPU = CPU on 40 consecutive battle frames).
+
 ## Order
 
 P1 first; P2, P3 and P1b alongside once the build and scheduler exist. P4 needs P2 and P3. P5 after P4, P6 after P5

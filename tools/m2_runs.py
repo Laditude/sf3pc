@@ -18,8 +18,9 @@ runtime/scu_dsp/tests/lockstep_input.py's `pc` (headless, the logic log, the anc
 - with --beetle (runs marked "beetle"): Beetle gets the same presses at the same game moments (lockstep_input.py
   `beetle`, A taps of its own once the runs part: --free-after), and p0/tools/lockstep_pc.py compares the logic:
   EQUAL, or the first difference classified: "drift" when SGL's random state already differed between the two at
-  the last equal state (the turn order, hits and AI choices follow it: the AI-drift rule), "split" otherwise (to
-  look at: logic parting with the random state equal is not the drift the rule allows).
+  the last equal state and the first difference is in the turn order or the units' records (the turn order, hits
+  and AI choices follow it: the AI-drift rule), "split" otherwise (to look at: event flags or other game state
+  parting, or logic parting with the random state equal, is not the drift the rule allows).
 OUT_DIR/summary.txt (one page) and summary.json; exit 0 when no run had a fault or a hang (and, with --beetle, no
 "split"), 1 otherwise. Inputs that aren't there (the player's saves are never in git) skip their run, listed.
 """
@@ -179,9 +180,13 @@ def classify(rundir):
     pr = rng_before(os.path.join(rundir, 'pc_full.logic'), res['pc_frame'])
     er = rng_before(os.path.join(rundir, 'emu_full.logic'), res['emu_frame'])
     out.update(rng_pc=pr, rng_emu=er)
-    out['class'] = 'drift' if pr and er and pr != er else 'split'
-    if out['first_bytes']:
-        out['where'] = what_is(int(out['first_bytes'][0].split()[0], 16))
+    a0 = int(out['first_bytes'][0].split()[0], 16) if out['first_bytes'] else 0
+    out['where'] = what_is(a0)
+    # drift: the random state already differed AND the first difference is where battles draw on it (the turn order,
+    # the units' records: hits, damage, statuses, level-ups, the AI's word); anything else (event flags, the game
+    # state's other fields) is a split to look at, whatever the random state
+    random_place = GS + 44 <= a0 < GS + 44 + 2 * 101 or CHARS <= a0 < CHARS + 60 * REC or MONS <= a0 < MONS + 60 * REC
+    out['class'] = 'drift' if pr and er and pr != er and random_place else 'split'
     return out
 
 
