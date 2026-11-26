@@ -28,6 +28,8 @@ M2 (26 Nov 2026) additions:
 - `pc --anchor-pos`: the leader's place (0x06023AD0, x y z) is part of each anchor's state, so a walk's presses come at
   the same places on Beetle (the logic ranges don't change while the player walks, and a press a frame off there
   ends elsewhere); C (talk, the text) is pressed again like A when it changed nothing (Beetle's text is slower).
+- `beetle --seed-fn ADDR`: SGL's random state at the end of each frame entering ADDR (emu_presses.json seeds), for
+  the PC's `--rng-seed-at SEED@ADDR` (a battle continued from a save starting from Beetle's numbers).
 - both logs also carry SGL's random state (0x060FFF3C) after the anchors' ranges: OUTDIR/pc_full.logic and
   OUTDIR/emu_full.logic (lockstep's ranges + the module words + the game-frame counter + the random state).
 """
@@ -208,7 +210,9 @@ def cmd_beetle(a):
     free_on = None                                            # Beetle's frame its own taps started (--free-after)
     L = h.lib
     h.load_game(a.disc)
-    L.retro_sf3trace_watch(0x06004000, 1); L.retro_sf3trace_watch(LP.SEED_FN, 1); L.retro_sf3trace_set(4)
+    L.retro_sf3trace_watch(0x06004000, 1); L.retro_sf3trace_watch(LP.SEED_FN, 1)
+    if a.seed_fn: L.retro_sf3trace_watch(a.seed_fn, 1)
+    L.retro_sf3trace_set(4)
     seeds = []                                                # SGL's random state at the end of each frame that
                                                               # enters X002's new-game data (the boot's rolls, a new game's)
     out = open(os.path.join(a.outdir, 'emu.logic'), 'wb')
@@ -244,6 +248,8 @@ def cmd_beetle(a):
             else: continue
         rel = f - entry
         if LP.SEED_FN in hit: seeds.append(dict(frame=rel, seed=f'{h.r32(LP.SGL_RANDOM):08X}'))
+        if a.seed_fn and a.seed_fn in hit:                    # --seed-fn: the random state there (sf3pc --rng-seed-at)
+            seeds.append(dict(frame=rel, fn=f'{a.seed_fn:08X}', seed=f'{h.r32(LP.SGL_RANDOM):08X}'))
         if rel > frames: break
         b = b''.join(h.read(x, m) for x, m in RANGES)
         gf = h.r32(GFC[0])
@@ -356,6 +362,8 @@ def main():
     b.add_argument('--retry', type=int, default=120, help='frames after an A that changed nothing before A again')
     b.add_argument('--bram', action='append', help='a backup image for Beetle (.bkr internal; .bcr with --cart backup)')
     b.add_argument('--cart', choices=['none', 'backup', '4mb'], help="Beetle's cartridge (default the host's: 4 MB RAM)")
+    b.add_argument('--seed-fn', type=lambda v: int(v, 16), help="a function whose entries' frames record SGL's random "
+                   'state too (for sf3pc --rng-seed-at SEED@ADDR, e.g. a battle start 0605A1D0)')
     b.add_argument('--free-after', type=int, default=0, help='with AI vs AI: A taps of its own once no anchored press '
                    'came for this many frames (the runs parted)')
     a = ap.parse_args()

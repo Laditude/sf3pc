@@ -210,7 +210,8 @@ def run_one(a, spec, exe):
     d = os.path.join(a.out, name)
     if a.beetle_only:                                         # the PC part as it ran before: Beetle's part only
         if not spec.get('beetle') or not os.path.exists(os.path.join(d, 'result.json')):
-            r = json.load(open(os.path.join(d, 'result.json'))) if os.path.exists(os.path.join(d, 'result.json'))                 else dict(name=name, result='SKIP', why='no PC run', faults=[])
+            f = os.path.join(d, 'result.json')
+            r = json.load(open(f)) if os.path.exists(f) else dict(name=name, result='SKIP', why='no PC run', faults=[])
             return r
         res = json.load(open(os.path.join(d, 'result.json')))
         save = next((os.path.join(d, f) for f in ('save.bcr', 'save.bkr') if os.path.exists(os.path.join(d, f))), None)

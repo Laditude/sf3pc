@@ -172,6 +172,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--poke") && i + 1 < argc) { void harness_poke(const char *); harness_poke(argv[++i]); }
         else if (!strcmp(argv[i], "--rng-seed") && i + 1 < argc) { void harness_seed(const char *); harness_seed(argv[++i]); }
         else if (!strcmp(argv[i], "--ai-vs-ai") && i + 1 < argc) { void harness_ai(const char *); harness_ai(argv[++i]); }
+        else if (!strcmp(argv[i], "--rng-seed-at") && i + 1 < argc) { void harness_seed_at(const char *); harness_seed_at(argv[++i]); }
         else if (!strcmp(argv[i], "--hang-frames") && i + 1 < argc) { void harness_hang(const char *); harness_hang(argv[++i]); }
         else if (!strcmp(argv[i], "--low-read") && i + 1 < argc) { void io_low_read(const char *); io_low_read(argv[++i]); }
         else if (!strcmp(argv[i], "--input") && i + 1 < argc) {

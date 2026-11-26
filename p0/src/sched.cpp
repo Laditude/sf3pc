@@ -38,6 +38,8 @@ void (*g_fe_vblank_in)(u32 frame);            // the front end's hooks (frontend
 void (*g_fe_finish)(const char *why);
 extern u32 g_seed_addr;                       // harness.cpp: --rng-seed's function (0: none)
 void harness_seed_entry(void);
+extern u32 g_seed2_addr;                      // harness.cpp: --rng-seed-at's function (0: none)
+void harness_seed2_entry(void);
 // TEST HOOK (tests/pc_funcdiff): with g_test_frozen the clock moves no lines and delivers no interrupts (functions run
 // as sh2emu.py runs them: no time, no interrupts); g_test_enter sees every C function's entry (its address) and every
 // loop back edge (0)
@@ -236,6 +238,7 @@ void irq_call(void (*h)(void), int level)
 extern "C" void pc_enter(u32 addr)
 {
     if (addr == g_seed_addr) harness_seed_entry();
+    if (addr == g_seed2_addr) harness_seed2_entry();
     if (g_test_enter) g_test_enter(addr);                     // TEST HOOK
     if (addr == g_stop_addr && ++g_stop_seen == g_stop_nth) {
         dump_ram(g_dump);

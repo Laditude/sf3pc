@@ -56,6 +56,25 @@ void harness_seed_entry(void)
     g_seed_addr = 0;
 }
 
+// --rng-seed-at SEED@ADDR (test only; M2): a second point, as --rng-seed's: SGL's random state SEED written at the end
+// of the frame that first enters ADDR (e.g. a battle's start, x007_battle 0x0605A1D0: the emulator's random state
+// there, from lockstep_input.py beetle --seed-fn), so a battle continued from a save starts from the emulator's
+// numbers whatever frames the two took to reach it
+u32 g_seed2_addr;                               // sched.cpp's pc_enter compares every entry with it too (0: off)
+static u32 g_seed2_value, g_seed2_fn;
+static bool g_seed2_armed;
+void harness_seed_at(const char *spec)
+{
+    char *e;
+    g_seed2_value = strtoul(spec, &e, 16);
+    g_seed2_addr = g_seed2_fn = *e == '@' ? strtoul(e + 1, &e, 16) : 0;
+}
+void harness_seed2_entry(void)
+{
+    g_seed2_armed = true;
+    g_seed2_addr = 0;
+}
+
 // --poke FRAME:ADDR:VALUE[,...]: a 32-bit word written at the end of FRAME (a test's own change, e.g. the random seed
 // the emulator had, to show what a difference comes from)
 void harness_poke(const char *list)
@@ -193,6 +212,12 @@ void harness_frame(u32 frame)
         wr32(SGL_RANDOM, g_seed_values[k]);
         g_seed_armed = false;
         if (g_seed_next < g_seed_count) g_seed_addr = g_seed_fn;   // watched again from the next frame on
+    }
+    if (g_seed2_armed) {
+        printf("sf3pc: --rng-seed-at: SGL's random state %08X (was %08X) at the end of frame %u, the frame of 0x%08X's "
+               "first entry\n", g_seed2_value, rd32(SGL_RANDOM), frame, g_seed2_fn);
+        wr32(SGL_RANDOM, g_seed2_value);
+        g_seed2_armed = false;
     }
     if (g_logic) {
         std::vector<u8> cur;
