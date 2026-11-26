@@ -113,8 +113,14 @@ public:
 
     // a slot's state, for tools: the envelope phase (0 attack, 1 decay 1, 2 decay 2, 3 release), its attenuation
     // (0x000-0x3FF), whether it is playing, its key-on count
-    struct SlotView { int phase; int level; bool active; u32 keyons; u32 pos; };
+    struct SlotView { int phase; int level; bool active; u32 keyons; u32 pos; u32 frac14; };
     SlotView slot_view(int s) const;
+    // a slot's running state put in place (tools: a case starting from the reference's state): playing or not, the
+    // envelope's phase and attenuation, the read point (whole samples from SA and a 14-bit fraction), backwards,
+    // past the loop start, the LFO's step and countdown
+    struct SlotState { bool active; int phase; int eg; u32 pos; u32 frac14; bool backward; bool looped; u8 lfo_pos;
+                       u32 lfo_count; };
+    void set_slot_state(int s, const SlotState &st);
     // a hook told of every key-on and key-off as it happens (tools: per-note measures)
     void (*on_key)(void *ctx, int slot, bool on, u64 sample) = nullptr;
     void *on_key_ctx = nullptr;
@@ -135,6 +141,7 @@ private:
         u32 frac;           // its fraction (FRAC_BITS)
         int dir;            // +1 forward, -1 backward (reverse and alternating loops)
         bool looped;        // the read point has passed LSA once (LPSLNK) / reached LEA once (reverse loop)
+        u8 ending;          // the release reached its end in this sample (the read point moves twice)
         u32 lfo_count;      // samples to the LFO's next step
         u8 lfo_pos;         // the LFO's step (0-255)
         u32 keyons;

@@ -22,6 +22,11 @@ SIN8 = WAVE_AT + 0x2800          # 8-bit sine, 64 samples
 NOISE = WAVE_AT + 0x2900         # 16-bit noise, 4096 samples (a deterministic generator of ours)
 DCT = WAVE_AT + 0x8000           # 16-bit constants, 16 blocks of 16 samples: DC_VALUES
 DC_VALUES = [32767, 16384, 8192, 4096, 1024, 256, 64, 16, 4, 1, 0, -1, -4, -256, -16384, -32768]
+DC3_STEPS = [32 * k for k in range(2, 33)] + [-32 * k for k in range(2, 33)] + [32 * k + d for k in (7, 8, 15, 16, 23, 24)
+                                                                                for d in (-1, 1)]
+DC3_STEPS += [-v for v in DC3_STEPS[-12:]]
+DC3_VALUES = sorted(set(DC3_STEPS + [v // 4 for v in DC3_STEPS] + [480, 481, 482, -512, -513, -511, 16, 17, -1, 0]))
+DCT3 = WAVE_AT + 0xA000          # 16-bit constants for fm4: 16 samples each, DC3_VALUES (up to 192 of them)
 DCT2 = WAVE_AT + 0x9000          # 16-bit constants for FM's precision (fm3): 64 blocks of 16 samples, DC2_VALUES
 DC2_VALUES = [1, 2, 15, 16, 17, 31, 32, 33, 63, 64, 65, 511, 512, 513, 1000, 1008, 1023, 1024, 1025, 1040, 2047, 2048,
               3000, 4095, 4096, 8191, 12345, 16383, 20000, 32767, -1, -2, -15, -16, -17, -32, -33, -64, -65, -512, -513,
@@ -47,6 +52,8 @@ def waves():
     put16(NOISE, vals)
     for k, v in enumerate(DC_VALUES): put16(DCT + 32 * k, [v] * 16)
     for k, v in enumerate(DC2_VALUES): put16(DCT2 + 32 * k, [v] * 16)
+    assert len(DC3_VALUES) <= 192
+    for k, v in enumerate(DC3_VALUES): put16(DCT3 + 32 * k, [v] * 16)
     return bytes(out)
 
 
@@ -303,6 +310,77 @@ def fm3(b):
     k1 = DC2_VALUES.index(1000)
     fmnote(k1, 5, 0x1F, 0x00, 'FM3 X=prev Y=slot 0')      # y: slot 2 + 0 = itself (its own output)
     fmnote(k1, 5, 0x3F, 0x1F, 'FM3 X=slot 1 now Y=prev')
+
+
+@case
+def fm4(b):
+    """FM's second read point: constants from 1/16 to 1 sample (MDL 5) in 1/32 steps and their negatives, the
+    same offsets at MDL 7 (a quarter of the constant), the stack's two inputs unequal (their sum odd)"""
+    def fmnote(dcx, dcy, mdl, label):
+        mx = slot_regs(DCT3 + 32 * DC3_VALUES.index(dcx), 0, 16, disdl=0, sdir=1)
+        my = slot_regs(DCT3 + 32 * DC3_VALUES.index(dcy), 0, 16, disdl=0, sdir=1)
+        car = slot_regs(RAMP, 0, 256, mdl=mdl, mdxsl=0x1F, mdysl=0x21, fns=0, oct_=10, sdir=1)
+        b.note({1: mx, 3: my, 2: car}, 600, 200, label, dcx=dcx, dcy=dcy, mdl=mdl)
+    for v in DC3_STEPS:
+        fmnote(v, v, 5, f'FM4 dc={v} MDL=5')
+    for v in DC3_STEPS[::3]:
+        fmnote(v // 4, v // 4, 7, f'FM4 dc={v // 4} MDL=7')
+    for vx, vy in ((480, 481), (481, 482), (-512, -513), (-511, -512), (16, 17), (-1, 0)):
+        fmnote(vx, vy, 5, f'FM4 x={vx} y={vy} MDL=5')
+
+
+@case
+def fm5(b):
+    """FM's second read point against the stack inputs: one constant on slots 1, 3 and 4, the carrier (slot 2)
+    taking X and Y from each pair of them, and from a silent slot (5)"""
+    sels = {'s1': 0x1F, 's3': 0x21, 's4': 0x22, 'z5': 0x23, 's1now': 0x3F}
+    for v in (512, 480, -512, 64, 992):
+        for xs, ys in (('s1', 's1'), ('s1', 's3'), ('s3', 's1'), ('s3', 's3'), ('s3', 's4'), ('s1', 'z5'), ('z5', 's1'),
+                       ('s1now', 's1now'), ('s1now', 's1')):
+            k = DC3_VALUES.index(v)
+            mods = {sl: slot_regs(DCT3 + 32 * k, 0, 16, disdl=0, sdir=1) for sl in (1, 3, 4)}
+            car = slot_regs(RAMP, 0, 256, mdl=5, mdxsl=sels[xs], mdysl=sels[ys], fns=0, oct_=10, sdir=1)
+            b.note({**mods, 2: car}, 600, 200, f'FM5 dc={v} X={xs} Y={ys}', dcx=v if xs != 'z5' else 0,
+                   dcy=v if ys != 'z5' else 0, mdl=5)
+
+
+@case
+def fm6(b):
+    """FM's second read point against what the carrier slot did before: a plain note on slot 2 (1/64 of a sample a
+    sample, for 600 + L samples, or 8-bit, or none) before each FM note (constant 512, MDL 5: half a sample)"""
+    k = DC3_VALUES.index(512)
+    for prep in ('none', 0, 16, 32, 48, 63, 'pcm8', 'slot3'):
+        if prep == 'pcm8':
+            b.note({2: slot_regs(SIN8, 0, 64, pcm8=1, fns=300, disdl=0)}, 300, 100, 'FM6 prep 8-bit')
+        elif prep == 'slot3':
+            b.note({3: slot_regs(RAMP, 0, 256, fns=0, oct_=10, disdl=0)}, 632, 100, 'FM6 prep slot 3')
+        elif prep != 'none':
+            b.note({2: slot_regs(RAMP, 0, 256, fns=0, oct_=10, disdl=0)}, 600 + prep, 100, f'FM6 prep {prep}')
+        mod = slot_regs(DCT3 + 32 * k, 0, 16, disdl=0, sdir=1)
+        car = slot_regs(RAMP, 0, 256, mdl=5, mdxsl=0x1F, mdysl=0x1F, fns=0, oct_=10, sdir=1)
+        b.note({1: mod, 2: car}, 600, 200, f'FM6 dc=512 after {prep}', dc=512, mdl=5)
+
+
+@case
+def fm7(b):
+    """FM's second read point against the next slot (3) playing alongside the carrier (2): its pitch (and so its
+    read point's fraction) chosen: still (OCT 0, FNS 0), half a sample a sample, 1/64 as the carrier, 3/64, an
+    8-bit sine; and the next slot keyed on earlier than the carrier"""
+    k = DC3_VALUES.index(512)
+    mod = slot_regs(DCT3 + 32 * k, 0, 16, disdl=0, sdir=1)
+    car = slot_regs(RAMP, 0, 256, mdl=5, mdxsl=0x1F, mdysl=0x1F, fns=0, oct_=10, sdir=1)
+    for label, nxt in (('still', dict(fns=0, oct_=0)), ('half', dict(fns=0, oct_=15)), ('1/64', dict(fns=0, oct_=10)),
+                       ('3/64', dict(fns=512, oct_=11)), ('fns 300', dict(fns=300, oct_=12))):
+        n3 = slot_regs(RAMP, 0, 256, disdl=0, **nxt)
+        b.note({1: mod, 3: n3, 2: car}, 600, 200, f'FM7 next {label}', dc=512, mdl=5)
+    # the next slot keyed on 21 samples before the carrier (its fraction ahead)
+    n3 = slot_regs(RAMP, 0, 256, disdl=0, fns=0, oct_=10)
+    t = b.t
+    for off in sorted(n3):
+        if off: b.timed.append((t, 3 * 0x20 + off, 2, n3[off])); t += K.GAP
+    b.timed.append((t, 3 * 0x20, 2, n3[0] | 0x1800)); t += 21
+    b.t = t
+    b.note({1: mod, 2: car}, 600, 200, 'FM7 next 1/64 keyed 21 earlier', dc=512, mdl=5)
 
 
 @case

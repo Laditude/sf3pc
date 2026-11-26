@@ -186,7 +186,23 @@ int Scsp::sound_irq_level() const
 Scsp::SlotView Scsp::slot_view(int s) const
 {
     const Slot &sl = slot_[s & 31];
-    return SlotView{sl.phase, sl.eg, sl.active, sl.keyons, sl.pos};
+    return SlotView{sl.phase, sl.eg, sl.active, sl.keyons, sl.pos, sl.frac >> (FRAC_BITS - 14)};
+}
+
+void Scsp::set_slot_state(int s, const SlotState &st)
+{
+    Slot &sl = slot_[s & 31];
+    sl.active = st.active;
+    sl.phase = st.phase & 3;
+    sl.keyed = sl.phase != 3;
+    sl.fresh = false;
+    sl.eg = st.eg & 0x3FF;
+    sl.pos = st.pos & 0xFFFF;
+    sl.frac = (st.frac14 & 0x3FFF) << (FRAC_BITS - 14);
+    sl.dir = st.backward ? -1 : 1;
+    sl.looped = st.looped;
+    sl.lfo_pos = st.lfo_pos;
+    sl.lfo_count = st.lfo_count;
 }
 
 // ---- keys -----------------------------------------------------------------------------------------------------------
@@ -294,7 +310,9 @@ void Scsp::eg_tick(int s)
         int inc = 1 << (up > 3 ? 3 : up);
         sl.eg += inc;
         if (sl.eg >= 0x3FF) sl.eg = 0x3FF;
-        if (sl.phase == 3 && sl.eg >= EG_END) sl.active = false;   // the release ends a little before silence
+        // the release ends a little before silence (the read point still moves one more step: measured, the
+        // reference's stopped slot is one step further on, which FM's second read point of the slot before sees)
+        if (sl.phase == 3 && sl.eg >= EG_END) { sl.active = false; sl.ending = 1; }
         if (sl.phase == 1 && (sl.eg >> 5) >= ((e2 >> 5) & 31)) sl.phase = 2;
     }
 }
@@ -414,25 +432,27 @@ void Scsp::slot_sample(int s, s32 &l, s32 &r)
     // (measured: the step keeps 14 bits of fraction, the lower ones are lost at the low octaves)
     u32 inc = ((u32)fn << (8 + oct)) & ~((1u << (FRAC_BITS - 14)) - 1);
 
-    // FM: the sound stack's two inputs, averaged, scaled by MDL (2^MDL samples at full scale, from MDL 5), offset the
-    // read point, fraction included (measured); the whole samples wrap as an 11-bit signed number (the manual: 10
-    // bits of shift and a sign)
+    // FM (measured): the sound stack's two inputs, averaged, times 2^MDL in 2^-15 samples (2^MDL samples at full scale,
+    // from MDL 5), of which 5 bits of fraction count (rounded down); the whole samples wrap as an 11-bit signed number
+    // (the manual: 10 bits of shift and a sign)
     s32 mod = 0;
     u32 modf = 0;                                  // the offset's fraction, FRAC_BITS
     u16 md = reg(s, W_MOD);
-    int mdl = md >> 12;
-    if (mdl >= 5) {
+    bool fm = (md >> 12) >= 5;
+    if (fm) {
         s32 x = stack_[(stack_base_ + s + ((md >> 6) & 63)) & 63];
         s32 y = stack_[(stack_base_ + s + (md & 63)) & 63];
-        s32 m15 = ((x + y) >> 1) * (1 << mdl);    // in 2^-15 samples
-        mod = ((m15 >> 15) + 1024) & 2047;
-        mod -= 1024;
+        s32 m15 = (((x + y) >> 1) * (1 << (md >> 12))) & ~0x3FF;
+        mod = sext((m15 >> 15) & 2047, 11);
         modf = (u32)(m15 & 0x7FFF) << (FRAC_BITS - 15);
     }
 
     // the sample, interpolated (6 bits of the fraction) between the read point and the next. Backward the read point
     // is pos - frac, read as sample pos - 1 with the fraction's ones' complement (measured: 1/64 short of pos itself
-    // when the fraction is 0)
+    // when the fraction is 0). With FM forward (measured on the reference): the first point is the position plus the
+    // offset, fraction carried; the second is the slot's whole position + 1 + the offset's whole samples + the carry of
+    // the offset's fraction with the NEXT slot's fraction (so it is the first + 1 only when the two carries agree; the
+    // reference takes the next slot's read point there, unit case fm7)
     s32 v;
     {
         s32 p0;
@@ -441,7 +461,9 @@ void Scsp::slot_sample(int s, s32 &l, s32 &r)
         u32 f6 = (fr & ((1u << FRAC_BITS) - 1)) >> (FRAC_BITS - 6);
         if (sl.dir < 0) { p0 = (s32)sl.pos - 1 + mod + carry; f6 = 63 - f6; }
         else p0 = (s32)sl.pos + mod + carry;
-        s32 a = fetch(s, (u32)p0), b = fetch(s, (u32)(p0 + 1));
+        s32 p1 = p0 + 1;
+        if (fm && sl.dir > 0) p1 = (s32)sl.pos + 1 + mod + (s32)((slot_[(s + 1) & 31].frac + modf) >> FRAC_BITS);
+        s32 a = fetch(s, (u32)p0), b = fetch(s, (u32)p1);
         v = a + (((b - a) * (s32)f6) >> 6);
     }
     int ssctl = (ctl >> 7) & 3;
@@ -465,11 +487,14 @@ void Scsp::slot_sample(int s, s32 &l, s32 &r)
     sl.out = (s16)out;
 
     // move the read point (the loop's ends are dealt with at the next sample's start, above)
-    u32 f = sl.frac + (inc & ((1u << FRAC_BITS) - 1));
-    u32 step = (inc >> FRAC_BITS) + (f >> FRAC_BITS);
-    sl.frac = f & ((1u << FRAC_BITS) - 1);
-    if (sl.dir > 0) sl.pos = (sl.pos + step) & 0xFFFF;   // a 16-bit count from SA (measured: a runaway read wraps)
-    else sl.pos = (sl.pos - step) & 0xFFFF;
+    for (int n = sl.ending ? 2 : 1; n; n--) {
+        u32 f = sl.frac + (inc & ((1u << FRAC_BITS) - 1));
+        u32 step = (inc >> FRAC_BITS) + (f >> FRAC_BITS);
+        sl.frac = f & ((1u << FRAC_BITS) - 1);
+        if (sl.dir > 0) sl.pos = (sl.pos + step) & 0xFFFF;   // a 16-bit count from SA (measured: a runaway read wraps)
+        else sl.pos = (sl.pos - step) & 0xFFFF;
+    }
+    sl.ending = 0;
 
     sends(s, out, l, r);
 }

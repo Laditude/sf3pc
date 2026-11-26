@@ -84,6 +84,21 @@ int main(int argc, char **argv)
     for (int i = 0; i < 0x400; i += 2) rf[i >> 1] = (u16)(regs[i] << 8 | regs[i + 1]) & (((i & 0x1F) == 0) ? 0xEFFF : 0xFFFF);
     rf[0x200] = (u16)(regs[0x400] << 8 | regs[0x401]);
     rf[0x201] = (u16)(regs[0x402] << 8 | regs[0x403]);
+    // the slots' running state as the reference's state has it (meta "slots", scsp_case.state_slots), so the state's
+    // own notes play on as in the reference until the set-up ends them, and every slot's read point (FM's second read
+    // point takes the next slot's fraction) starts as the reference's; SCSP_NO_SLOTS leaves them stopped
+    size_t ks = m.find("\"slots\"");
+    if (ks != std::string::npos && !getenv("SCSP_NO_SLOTS")) {
+        const char *q = m.c_str() + m.find('[', ks) + 1;
+        for (int sl = 0; sl < 32; sl++) {
+            long v[9];
+            q = strchr(q, '[') + 1;
+            for (int i = 0; i < 9; i++) { v[i] = strtol(q, (char **)&q, 10); q = strchr(q, i < 8 ? ',' : ']') + 1; }
+            Scsp::SlotState st{v[0] != 0, (int)v[1], (int)v[2], (u32)v[3], (u32)v[4], v[5] != 0, v[6] != 0, (u8)v[7],
+                               (u32)v[8]};
+            chip.set_slot_state(sl, st);
+        }
+    }
     // an effect case (meta "dsp"): MDEC_CT as given, and with "keep_program" the state's DSP program and constants
     // (0x700-0xBFF of regs.bin); the DSP's own storage starts cleared (as the reference's state is patched)
     size_t kdsp = m.find("\"dsp\"");
@@ -135,8 +150,8 @@ int main(int argc, char **argv)
         pcm.push_back(r);
         if (tr_at >= 0 && (long long)t >= tr_at && (long long)t < tr_at + tr_n) {
             Scsp::SlotView sv = chip.slot_view(tr_slot);
-            printf("t %llu slot %d pos %u eg %X phase %d active %d out %d -> %d %d\n", (unsigned long long)t, tr_slot,
-                   sv.pos, sv.level, sv.phase, sv.active, chip.slot_out(tr_slot), l, r);
+            printf("t %llu slot %d pos %u frac %X eg %X phase %d active %d out %d -> %d %d\n", (unsigned long long)t,
+                   tr_slot, sv.pos, sv.frac14, sv.level, sv.phase, sv.active, chip.slot_out(tr_slot), l, r);
         }
         while (dsp_out && dsp_i < dsp_at.size() && dsp_at[dsp_i] <= t + 1) {
             if (dsp_at[dsp_i] == t + 1) {

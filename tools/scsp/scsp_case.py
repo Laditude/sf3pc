@@ -81,6 +81,19 @@ def ring_fill(ram, regs, word=0x6000):
     return bytes(ram)
 
 
+def state_slots(blob):
+    """the slots' running state in a Beetle state, for the model's start (scsp_replay: meta "slots"): per slot
+    [playing, envelope phase, attenuation, read point, its 14-bit fraction, backwards, past the loop start, LFO step,
+    LFO countdown]"""
+    import state_patch
+    offs = state_patch.offsets(blob)
+    g = lambda v: blob[offs[('SCSP', v)][0]:offs[('SCSP', v)][0] + offs[('SCSP', v)][1]]
+    pw = struct.unpack('<32I', g('Slots->PhaseWhacker')); ca = struct.unpack('<32H', g('Slots->CurrentAddr'))
+    ph, il, ls, wf, lc = g('Slots->EnvPhase'), g('Slots->InLoop'), g('Slots->LoopSub'), g('Slots->WFAllowAccess'), g('Slots->LFOCounter')
+    lv = struct.unpack('<32I', g('Slots->EnvLevel')); lt = struct.unpack('<32H', g('Slots->LFOTimeCounter'))
+    return [[wf[s], ph[s], lv[s], ca[s], pw[s], ls[s], il[s], lc[s], lt[s]] for s in range(32)]
+
+
 def state_counter(blob):
     """the reference's own sample counter at the state (its envelope steps follow it)"""
     import state_patch
@@ -184,6 +197,7 @@ def write_case(name, state, ram, regs, recs, length, meta=None):
             f.write(struct.pack('<IHH', t, a | (0x1000 if n == 1 else 0), v))
     m = {'state': state, 'length': length, 'records': len(recs)}
     m.update(meta or {})
+    if 'slots' not in m: m['slots'] = state_slots(state_blob(state))
     json.dump(m, open(os.path.join(d, 'meta.json'), 'w'), indent=1)
     return d
 
