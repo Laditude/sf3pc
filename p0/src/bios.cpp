@@ -90,7 +90,7 @@ template <int... V> struct MakeStubs<0, V...> : Stubs<V...> {};
 // adds about the original's instruction count to the clock. P0's versions differed at the edges (0x06020D3C logical
 // with the count masked, 0x06021024 giving 0 for a zero divisor) ----
 extern "C" u32 pc_cyc_pending;
-u32 kept_call(u32 addr, u32 a, u32 b, u32 c, u32 d);        // kept.cpp
+u32 kept_call(u32 addr, u32 a, u32 b, u32 c, u32 d, u32 e = 0, u32 f = 0, u32 g = 0, u32 h = 0);        // kept.cpp
 static u32 rt_shl(u32 v, u32 n) { pc_cyc_pending += 6; return rt::shl(v, n); }
 static u32 rt_ashr(u32 v, u32 n) { pc_cyc_pending += 8; return rt::ashr(v, n); }
 static u32 rt_sdiv(u32 a, u32 b) { pc_cyc_pending += 74; return rt::sdiv(a, b); }

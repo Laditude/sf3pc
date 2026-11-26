@@ -70,7 +70,10 @@ bool g_trace_on = getenv("SF3PC_KEPT_TRACE") != nullptr;
 u32 g_pcs[64], g_npc;
 void trace_pc(sh2::Cpu &, u32 pc, void *) { g_pcs[g_npc++ & 63] = pc; }
 
-u32 run_at(u32 addr, u32 a, u32 b, u32 c, u32 d)
+// Eight argument words: R4-R7 take the first four, the rest go on the stack as the SH-2 ABI has them (@r15 is the fifth
+// at entry, @(4,r15) the sixth ...). A C call with fewer passes whatever the caller's frame holds there (harmless: the
+// callee reads only the words it declares).
+u32 run_at(u32 addr, u32 a, u32 b, u32 c, u32 d, u32 e, u32 f, u32 g, u32 h)
 {
     if (!g_cpu) g_cpu = new sh2::Cpu(sh2_memory(), g_bus, 0);
     sh2::Cpu &cpu = *g_cpu;
@@ -82,6 +85,8 @@ u32 run_at(u32 addr, u32 a, u32 b, u32 c, u32 d)
     // its own slots below this code's frames again (host_enter); M2's C has no such slots
     u32 sp = (pc_ssp ? pc_ssp : g_depth ? cpu.r[15] : 0x060FFB00u) & ~3u;
     cpu.r[15] = sp - 64;
+    // the arguments 5-8: inside the 64 bytes just reserved (this call's own frame, nothing else of the C's lives there)
+    bus_wr32(cpu.r[15], e); bus_wr32(cpu.r[15] + 4, f); bus_wr32(cpu.r[15] + 8, g); bus_wr32(cpu.r[15] + 12, h);
     cpu.gbr = pc_gbr_get();
     cpu.set_sr(pc_sr_get());
     cpu.r[4] = a; cpu.r[5] = b; cpu.r[6] = c; cpu.r[7] = d;
@@ -128,8 +133,11 @@ u32 run_at(u32 addr, u32 a, u32 b, u32 c, u32 d)
     return r0;
 }
 
-template <int K> u32 thunk(u32 a, u32 b, u32 c, u32 d) { return run_at(g_thunk_addr[K], a, b, c, d); }
-typedef u32 (*ThunkFn)(u32, u32, u32, u32);
+template <int K> u32 thunk(u32 a, u32 b, u32 c, u32 d, u32 e, u32 f, u32 g, u32 h)
+{
+    return run_at(g_thunk_addr[K], a, b, c, d, e, f, g, h);
+}
+typedef u32 (*ThunkFn)(u32, u32, u32, u32, u32, u32, u32, u32);
 template <int... K> struct Thunks { static constexpr ThunkFn t[] = {thunk<K>...}; };
 template <int N, int... K> struct MakeThunks : MakeThunks<N - 1, N - 1, K...> {};
 template <int... K> struct MakeThunks<0, K...> : Thunks<K...> {};
@@ -138,12 +146,16 @@ template <int... K> struct MakeThunks<0, K...> : Thunks<K...> {};
 
 // a platform function (dispatch.cpp's disp_hle: the BIOS's routines, the backup library, GFS's watched copy, the
 // runtime helpers) reached from code the interpreter runs: a hook at its address calls it with R4-R7 and puts its
-// result in R0 (kept code calls the BIOS's routines through the same pointers the C uses)
+// result in R0 (kept code calls the BIOS's routines through the same pointers the C uses). Arguments 5-8 are read from
+// @r15 (the hook runs at the function's entry, so @r15 is the fifth word). The one hooked function with more than four
+// is GFS's CPU copy (cdblock.cpp, five); the BIOS routines and the backup library take at most four.
 static void hle_bridge(sh2::Cpu &cpu, void *ctx)
 {
     u32 save_gbr = pc_gbr_get(), ssp = host_enter(cpu);
     pc_gbr_set(cpu.gbr);
-    cpu.r[0] = ((u32 (*)(u32, u32, u32, u32))ctx)(cpu.r[4], cpu.r[5], cpu.r[6], cpu.r[7]);
+    cpu.r[0] = ((u32 (*)(u32, u32, u32, u32, u32, u32, u32, u32))ctx)(
+        cpu.r[4], cpu.r[5], cpu.r[6], cpu.r[7], bus_rd32(cpu.r[15]), bus_rd32(cpu.r[15] + 4), bus_rd32(cpu.r[15] + 8),
+        bus_rd32(cpu.r[15] + 12));
     cpu.gbr = pc_gbr_get();
     pc_gbr_set(save_gbr);
     host_leave(ssp);
@@ -169,17 +181,18 @@ void *kept_thunk(u32 addr)
     return (void *)MakeThunks<NTHUNK>::t[k];
 }
 
-// a platform shim may run kept code too (with its arguments). A platform function that hands its own address to the
-// original (bios.cpp: 1ST's memory helpers on registers or overlapping ranges) has its hook there off meanwhile, so
-// the original's bytes run instead of the hook calling the function again (which recursed until the stack ran out)
-u32 kept_call(u32 addr, u32 a, u32 b, u32 c, u32 d)
+// a platform shim may run kept code too (with its arguments; words 5-8 default to 0). A platform function that hands
+// its own address to the original (bios.cpp: 1ST's memory helpers on registers or overlapping ranges) has its hook
+// there off meanwhile, so the original's bytes run instead of the hook calling the function again (which recursed until
+// the stack ran out)
+u32 kept_call(u32 addr, u32 a, u32 b, u32 c, u32 d, u32 e, u32 f, u32 g, u32 h)
 {
     addr &= 0x1FFFFFFF;
-    auto h = g_hle_of.find(addr);
-    if (h == g_hle_of.end()) return run_at(addr, a, b, c, d);
+    auto i = g_hle_of.find(addr);
+    if (i == g_hle_of.end()) return run_at(addr, a, b, c, d, e, f, g, h);
     sh2_memory().clear_hook(addr);
-    u32 r = run_at(addr, a, b, c, d);
-    sh2_memory().set_hook(addr, hle_bridge, (void *)h->second, 1);
+    u32 r = run_at(addr, a, b, c, d, e, f, g, h);
+    sh2_memory().set_hook(addr, hle_bridge, (void *)i->second, 1);
     return r;
 }
 

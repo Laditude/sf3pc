@@ -49,8 +49,6 @@
 // - writes to the BIOS range and the cartridge (unmapped on the PC) count by their final bytes, as funcdiff's RAM list
 //   has them; the module's own image is written before both runs (funcdiff's module write);
 // - with stackfill, the PC stack's top holds the word too (the Saturn build's frames lay in the filled window);
-// - a kept-code callee (the interpreter) gets the C's 5th argument on at the r15 kept.cpp gives it (its thunks pass
-//   r4-r7 only: a platform bug the test works around, reported).
 // Debugging: SF3PC_FD_VERBOSE (both sides' calls out and hardware writes per case, stderr), SF3PC_FD_TRACE=LO-HI (the
 // original's registers at each instruction in [LO, HI)), SF3PC_FD_WATCH=ADDR (the original's instruction before each
 // change of the byte at ADDR).
@@ -414,11 +412,6 @@ u64 th_run(int K, u64 a, u64 b, u64 c, u64 d, u64 e, u64 f, u64 g, u64 h, u64 i,
     }
     if (t.stub) return 0;
     if (!t.real) abort_case("a call to 0x" + [&] { char s[16]; snprintf(s, sizeof s, "%08X", t.addr); return std::string(s); }() + ", which has no host function");
-    // the 5th argument on, where kept.cpp's run_at puts the interpreted code's r15 (pc_ssp - 64): its thunks take r4-r7
-    // only, so kept code called with more arguments reads an empty frame there (a platform bug, reported in
-    // Work/sf3pc/pc_tests_report.md); placed here so that the test measures the C
-    u32 ksp = (pc_ssp & ~3u) - 64;
-    for (int x = 0; x < 8; x++) wr32(ksp + 4 * x, (u32)v[4 + x]);
     g_in_kept++;
     u64 r = ((F12)t.real)(a, b, c, d, e, f, g, h, i, j, k, l);
     g_in_kept--;
