@@ -80,6 +80,8 @@ const char *disp_name(u32 addr);                          // the C function's na
 // ---- the clock and interrupts (sched.cpp) ----
 void sched_init(void);
 void sched_cycles(u32 n);                                 // time passes (an I/O access, a call)
+void sched_budget_set(u32 n);                             // the play-time CPU budget: the master's work counted at 1/n
+u32 sched_budget(void);
 u32 sched_line(void);                                     // the display line now (0-262)
 bool sched_vblank(void);
 u64 sched_now(void);

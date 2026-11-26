@@ -32,6 +32,12 @@
 //   sf3pc64 --export-saves FILE --format bkr|bcr|bkr-expanded|internal-interleaved|cart-interleaved
 //           [--from internal|cartridge] [--saves DIR]
 // --disc-cache 0|1: the disc image read through its RAM copy (default 1; cdfile.cpp).
+//
+// --cpu-budget N (1-16; sched.cpp, PC_NATIVE.md 17): the master's counted work at 1/N, so a frame whose work exceeds
+// the Saturn's budget waits for fewer V-blanks (the Saturn's slowdown, less of it). Play (the window) takes it from the
+// command line, else sf3pc.ini's [run] cpu_budget, else CPU_BUDGET_PLAY; headless runs (tests, the nightly, parity
+// runs) only from the command line, else 1. --fn-log FILE --fn ADDR[,...] and --profile FILE[@ADDR:MASK] (test only,
+// sched.cpp): the listed functions' entries with the frame and line; the counted work by function.
 #include "sat.h"
 #include "frontend.h"
 #include "saves.h"
@@ -52,9 +58,17 @@ int frontend_arg(int argc, char **argv, int i);                   // runtime/app
 int frontend_run(const char *disc, void *(*start_game)(void));    // the window on this thread; the game on its own
 std::string frontend_saves_ini(int *cartridge);                   // sf3pc.ini's [saves] folder ("": none) and cartridge
 std::string frontend_saves_default(void);                         // SDL's preference path + "saves"
+int frontend_cpu_budget_ini(void);                                // sf3pc.ini's [run] cpu_budget (-1: none, empty)
 #endif
 bool sound_option(int argc, char **argv, int *i);                 // runtime/audio/sound.cpp: its options
 void sound_init(void);
+void sched_profile(const char *spec);                             // sched.cpp (test only)
+void sched_fn_log(const char *path);
+void sched_fn_list(const char *list);
+
+// the play-time CPU budget when neither --cpu-budget nor sf3pc.ini sets one: the owner's call (the question sheet's row
+// 4, PC_NATIVE.md 17); 1 keeps the Saturn's slowdown. Headless runs always default to 1.
+static const int CPU_BUDGET_PLAY = 1;
 #ifndef SF3PC_VERSION
 #define SF3PC_VERSION "sf3pc (unknown build)"
 #endif
@@ -143,10 +157,17 @@ int main(int argc, char **argv)
     bool layout = false, headless = false, window = false, test_out = false;
     std::string saves_dir, export_path, export_fmt, rtc;
     std::vector<std::string> imports, lists;
-    int to = -1, from = -1, cart = -1;
+    int to = -1, from = -1, cart = -1, budget = -1;
     bool replace = false;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--saves") && i + 1 < argc) saves_dir = argv[++i];
+        else if (!strcmp(argv[i], "--cpu-budget") && i + 1 < argc) {
+            budget = atoi(argv[++i]);
+            if (budget < 1 || budget > 16) { fprintf(stderr, "sf3pc: --cpu-budget is 1 to 16\n"); return 1; }
+        }
+        else if (!strcmp(argv[i], "--profile") && i + 1 < argc) sched_profile(argv[++i]);
+        else if (!strcmp(argv[i], "--fn-log") && i + 1 < argc) sched_fn_log(argv[++i]);
+        else if (!strcmp(argv[i], "--fn") && i + 1 < argc) sched_fn_list(argv[++i]);
         else if (!strcmp(argv[i], "--import-saves") && i + 1 < argc) imports.push_back(argv[++i]);
         else if (!strcmp(argv[i], "--list-saves") && i + 1 < argc) lists.push_back(argv[++i]);
         else if (!strcmp(argv[i], "--export-saves") && i + 1 < argc) export_path = argv[++i];
@@ -249,7 +270,11 @@ int main(int argc, char **argv)
     bool play = false;
 #ifdef SF3PC_FRONTEND
     play = !headless && (window || !test_out);
+    if (budget < 0 && play) budget = frontend_cpu_budget_ini();
 #endif
+    if (budget < 0) budget = play ? CPU_BUDGET_PLAY : 1;
+    sched_budget_set((u32)budget);
+    if (budget > 1) printf("sf3pc: CPU budget %d (the game's counted work at 1/%d)\n", budget, budget);
     // the SMPC clock's start: --rtc, else the local time in play (headless runs keep io.cpp's fixed start)
     if (rtc == "now" || (rtc.empty() && play)) {
         time_t t = time(nullptr);

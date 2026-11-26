@@ -11,10 +11,14 @@
 // chosen function's n-th entry with work RAM dumped (pc/tools/ramcmp.py).
 #include "sat.h"
 #include "frontend.h"
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 u32 g_sr = 0xF0;
 u32 g_frames = 0;
@@ -99,6 +103,75 @@ void dump_ram(const char *prefix)
     fwrite(sat_ptr(0x06000000), 1, 0x100000, f); fclose(f);
 }
 
+// ---- the play-time CPU budget (--cpu-budget N, sf3pc.ini [run] cpu_budget; PC_NATIVE.md 17) ----
+// Everything that comes through sched_cycles is the master's counted work: the C's function entries, memory and
+// register accesses and loop back edges, the runtime helpers' cycles, kept SH-2 code's instructions (kept.cpp). With a
+// budget of N that work goes onto the clock at 1/N (the remainder carried, so nothing is lost to rounding). The clock's
+// own units stay the Saturn's: a line is 1,707 cycles, so the display's lines and blanks, the SCU's timers, the
+// free-running timer, the sound (sound_line, per line) and the CD drive (cd_tick, per line) keep real time; the slave,
+// DMA and the SCU DSP take no master time at any budget. 1: the Saturn's budget (tests, the nightly, parity runs).
+static u32 g_budget = 1, g_budget_rem;
+void sched_budget_set(u32 n) { g_budget = n ? n : 1; g_budget_rem = 0; }
+u32 sched_budget(void) { return g_budget; }
+
+// TEST HOOK (--profile FILE[@ADDR:MASK], test only; PC_NATIVE.md 17): the master's counted work in Saturn cycles
+// (before the budget) by the function entered last, a flat profile (a caller's own work after a callee returned counts
+// to that callee), while the byte at ADDR has a bit of MASK set (always without @); FILE at the end of the run.
+static FILE *g_prof_f;
+static bool g_prof_on;
+static u32 g_prof_addr, g_prof_mask;
+static std::unordered_map<u32, std::pair<u64, u64>> g_prof;    // address -> cycles, entries
+static bool prof_active(void) { return !g_prof_addr || (rd8(g_prof_addr) & g_prof_mask); }
+void sched_profile(const char *spec)
+{
+    std::string s = spec;
+    size_t at = s.rfind('@');
+    if (at != std::string::npos) {
+        char *e;
+        g_prof_addr = strtoul(s.c_str() + at + 1, &e, 16);
+        g_prof_mask = *e == ':' ? strtoul(e + 1, 0, 16) : 0xFF;
+        s.resize(at);
+    }
+    g_prof_f = fopen(s.c_str(), "w");
+    if (!g_prof_f) fatal("cannot write %s", s.c_str());
+    g_prof_on = true;
+}
+static void prof_write(void)
+{
+    if (!g_prof_f) return;
+    std::vector<std::pair<u32, std::pair<u64, u64>>> v(g_prof.begin(), g_prof.end());
+    std::sort(v.begin(), v.end(), [](const auto &a, const auto &b) { return a.second.first > b.second.first; });
+    u64 all = 0;
+    for (auto &e : v) all += e.second.first;
+    fprintf(g_prof_f, "# cycles (Saturn's, before the budget), entries, address; %llu cycles in all\n",
+            (unsigned long long)all);
+    for (auto &e : v)
+        fprintf(g_prof_f, "%llu %llu %08X\n", (unsigned long long)e.second.first, (unsigned long long)e.second.second,
+                e.first);
+    fclose(g_prof_f);
+    g_prof_f = nullptr;
+}
+
+// TEST HOOK (--fn-log FILE --fn ADDR[,ADDR...], test only; PC_NATIVE.md 17): a line "frame line address" at each entry
+// of the listed functions (32 at most)
+static FILE *g_fn_f;
+static u32 g_fn[32], g_fn_n;
+void sched_fn_log(const char *path)
+{
+    g_fn_f = fopen(path, "w");
+    if (!g_fn_f) fatal("cannot write %s", path);
+}
+void sched_fn_list(const char *list)
+{
+    for (const char *p = list; *p && g_fn_n < 32;) {
+        char *e;
+        u32 a = strtoul(p, &e, 16);
+        if (e == p) break;
+        g_fn[g_fn_n++] = a;
+        p = *e == ',' ? e + 1 : e;
+    }
+}
+
 void slave_report(void);                                      // slave.cpp
 void kept_report(FILE *f);                                    // kept.cpp
 void harness_frame(u32 frame);                                // harness.cpp
@@ -128,6 +201,8 @@ void run_report(void)
 static void finish(const char *why)
 {
     harness_close();
+    prof_write();
+    if (g_fn_f) { fclose(g_fn_f); g_fn_f = nullptr; }
     run_report();
     printf("sf3pc: %s (frame %u, line %u, %llu cycles; %.2f s)\n", why, g_frames, g_line, (unsigned long long)g_cyc,
            std::chrono::duration<double>(std::chrono::steady_clock::now() - g_t0).count());
@@ -182,10 +257,38 @@ static void line_start(void)
 extern "C" u32 pc_cyc_pending;
 u32 pc_cyc_pending;                           // cycles of memory accesses not yet on the clock (the IR helpers count)
 
+static void clock_add(u32 n);
+
 void sched_cycles(u32 n)
 {
     n += pc_cyc_pending;
     pc_cyc_pending = 0;
+    if (g_prof_on && prof_active()) g_prof[g_ring[(g_ring_n - 1) & 63]].first += n;   // TEST HOOK
+    if (g_budget > 1) {
+        n += g_budget_rem;
+        g_budget_rem = n % g_budget;
+        n /= g_budget;
+    }
+    clock_add(n);
+}
+
+// With a budget over 1, SGL's frame wait goes to the next line's start at each pass: 1ST's sgl_frame_synch
+// (0x0600E722) calls the callback at GBR+972 until the V-blank-out handler takes the frame countdown (GBR+19) below 0,
+// and that callback is SGL's empty function (0x0600443C) unless a game sets its own. At 1/N a pass costs a few counted
+// cycles, so the wait spun N times as many passes for the same displayed time (16: 27 ms of host time a V-blank in S3's
+// first battle, slower than the display; PC_NATIVE.md 17). The interrupts the wait waits for are raised at line starts
+// and delivered at the next entry, so the wait ends at the same line as without the skip (at most one pass's cycles
+// sooner). Two entries of the empty function in a row (no other entry between) are the loop; any other caller loses at
+// most a line. Budget 1 never skips: the Saturn's count, as the tests and the nightly compare it.
+static const u32 SGL_EMPTY_FN = 0x0600443C;
+static void idle_skip(void)
+{
+    sched_cycles(0);                                          // what the pass counted, then the rest of the line
+    if (u32 r = (u32)(g_cyc % CYC_LINE)) clock_add(CYC_LINE - r);
+}
+
+static void clock_add(u32 n)
+{
     g_cyc += n;
     if (g_test_frozen) return;                                // TEST HOOK
     onchip_frc_tick(n);
@@ -254,6 +357,11 @@ extern "C" void pc_enter(u32 addr)
     }
     g_ring[g_ring_n++ & 63] = addr;
     if (g_trace) fwrite(&addr, 4, 1, g_trace);
+    if (g_fn_n)                                               // TEST HOOK (--fn-log)
+        for (u32 i = 0; i < g_fn_n; i++)
+            if (g_fn[i] == addr) { if (g_fn_f) fprintf(g_fn_f, "%u %u %08X\n", g_frames, g_line, addr); break; }
+    if (g_prof_on && prof_active()) g_prof[addr].second++;    // TEST HOOK (--profile)
+    if (g_budget > 1 && addr == SGL_EMPTY_FN && g_ring[(g_ring_n - 2) & 63] == SGL_EMPTY_FN) idle_skip();
     sched_cycles(COST_CALL);
     irq_check();
 }
