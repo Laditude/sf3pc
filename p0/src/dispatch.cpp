@@ -159,6 +159,20 @@ void disp_hle(u32 addr, hostfn f, const char *name)
     kept_hle(addr & 0x1FFFFFFF, f);
 }
 
+// (P6) a 1ST function the platform names by its ORIG() address, where the program's image has it: a built image's 1ST
+// is laid out afresh (m3/build.py --image); the original disc's is the address itself
+static u32 pair_find(const unsigned (*t)[2], int n, u32 a)
+{
+    int lo = 0, hi = n;
+    while (lo < hi) {
+        int mid = (lo + hi) / 2;
+        if (t[mid][0] < a) lo = mid + 1; else hi = mid;
+    }
+    return lo < n && t[lo][0] == a ? t[lo][1] : a;
+}
+
+u32 img_fn(u32 orig) { return pair_find(pc_image_remap, pc_image_remap_n, orig); }
+
 const char *disp_name(u32 addr)
 {
     auto i = g_names.find(addr & 0x1FFFFFFF);
@@ -236,8 +250,13 @@ void disp_init(void)
                 if (!m.eligible) differ++;
             }
         }
-        if (m.always && !m.eligible)
-            fatal("1ST.BIN on this disc is not the one the build's C stands for (the original S3 V1.001)");
+        if (m.always && !m.eligible) {
+            if (pc_image_name[0])
+                fatal("1ST.BIN on this disc is not the one this program was built for (%s: m3/build.py --image)",
+                      pc_image_name);
+            fatal("1ST.BIN on this disc is not the one the build's C stands for (the original S3 V1.001; an image made by "
+                  "SF3Sync's builder needs a program built for it: m3/tools/image_units.py, m3/build.py --image)");
+        }
         eligible += m.eligible;
         for (int i = 0; i < *m.u->disp_n; i++) {
             g_at[m.u->disp[i].a].push_back({k, m.u->disp[i].f});
@@ -404,6 +423,10 @@ void *kept_thunk(u32 addr);                                // kept.cpp
 extern "C" void *pc_fn(u32 a)
 {
     // (the game's C never holds a host function's address: every function it calls by address is a Saturn address)
+    if (pc_image_alias_n) {                                 // (P6: an image's aliases)
+        u32 b = pair_find(pc_image_alias, pc_image_alias_n, a & 0x1FFFFFFF);
+        if (b != (a & 0x1FFFFFFF)) a = b;
+    }
     void *f = lookup(a, 0);
     // no C there: the original code at the address runs in the SH-2 interpreter (kept.cpp), as the Saturn would run it
     u32 m = a & 0x1FFFFFFF;

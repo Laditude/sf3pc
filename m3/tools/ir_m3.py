@@ -184,11 +184,14 @@ def helpers():
 
 # ---- the module's symbols ------------------------------------------------------------------------------------------
 class Module:
-    """what the unit defines and declares, and where its data goes"""
+    """what the unit defines and declares, and where its data goes. LINKED_DATA: names of data the C defines that a
+    built image holds at linked addresses of its own (an overlay linked normally: the scenario layer); they are left
+    out of the PC data region and named by their address, as declared data is (their lines in self.linked_lines)"""
 
-    def __init__(self, lines):
+    def __init__(self, lines, linked_data=()):
         self.layout = ir_data.Layout(lines)
         self.fns, self.decl_fns, self.data, self.ext = {}, set(), [], set()
+        self.linked_lines = set()
         self.data_at = []                    # DATA_AT() (sf3.h): (name, line, rest, address) of bytes over the module's own
         for k, ln in enumerate(lines):
             m = DEFINE.match(ln)
@@ -201,6 +204,9 @@ class Module:
                 if not m.group(1).startswith('llvm.'): self.decl_fns.add(m.group(1))
                 continue
             m = GLOBAL_DEF.match(ln)
+            if m and m.group(1) in linked_data:
+                self.ext.add(m.group(1)); self.linked_lines.add(k)
+                continue
             if m and not m.group(1).startswith('llvm.'):
                 at = re.search(r'section "\.data_at\.(0x[0-9A-Fa-f]+)"', ln)
                 if at: self.data_at.append((m.group(1), k, m.group(4), int(at.group(1), 16)))
@@ -237,9 +243,34 @@ def data_size(lines):
     return Module(lines).data_size
 
 
-def rewrite(lines, module, stats, syms=None, data_base=None, pcfn_base=None, bss_syms=()):
+def rewrite(lines, module, stats, syms=None, data_base=None, pcfn_base=None, bss_syms=(), layout=None):
+    """LAYOUT (--layout, P6: a unit of a built image, m3/tools/image_units.py): where the image has the unit's code.
+    remap {ORIG address: the image's address} (a relinked file: its functions laid out afresh), pins [ORIG addresses
+    the image keeps callable too: a function or a jump there], fn_at {name: address} (an overlay linked normally: its
+    functions with no ORIG()), data_at {name: address} (its data the C defines, held by the file at those addresses).
+    The dispatch table and every value naming a function then follow the image; the entry probes keep the ORIG
+    address (the tools' traces, --stop and the seed points name functions by it)"""
     syms = dict(syms or {})
-    mod = Module(lines)
+    lay = layout or {}
+    remap = {int(k): int(v) for k, v in (lay.get('remap') or {}).items()}
+    pins = {int(p) for p in lay.get('pins') or ()}
+    fn_at = {k: int(v) for k, v in (lay.get('fn_at') or {}).items()}
+    data_link = {k: int(v) for k, v in (lay.get('data_at') or {}).items()}
+    syms.update(data_link)
+    mod = Module(lines, set(data_link))
+    for nm, a in list(mod.fns.items()):
+        if a is not None: mod.fns[nm] = remap.get(a, a)
+        elif nm in fn_at: mod.fns[nm] = fn_at[nm]
+    if remap: stats['layout_moved'] += sum(1 for a in remap if remap[a] != a)
+    if lay.get('funcs') is not None:            # the image's own list of the unit's functions: the C must have the same
+        have = {int(SECTION.search(ln).group(1), 16) for ln in lines if DEFINE.match(ln) and SECTION.search(ln)}
+        want = {int(x) for x in lay['funcs']}
+        stats['layout_c_not_in_image'] += len(have - want)
+        stats['layout_image_not_in_c'] += len(want - have)
+        if have != want:
+            sys.stderr.write(f'LAYOUT {module}: C functions the image lacks: '
+                             f'{" ".join(f"{x:08X}" for x in sorted(have - want)[:8])}; image functions the C lacks: '
+                             f'{" ".join(f"{x:08X}" for x in sorted(want - have)[:8])}\n')
     if mod.data and data_base is None: raise SystemExit(f'{module}: C-defined data ({len(mod.data)} items) and no --data-base')
     if bss_syms:                        # an overlay's linker-script bounds of its zero-initialised data
         start, end = bss_syms
@@ -292,7 +323,7 @@ def rewrite(lines, module, stats, syms=None, data_base=None, pcfn_base=None, bss
 
     out, i, n = [], 0, len(lines)
     table, uid = [], 0
-    data_lines = {k for _, k, _ in mod.data} | {k for _, k, _, _ in mod.data_at}
+    data_lines = {k for _, k, _ in mod.data} | {k for _, k, _, _ in mod.data_at} | mod.linked_lines
     while i < n:
         ln = lines[i]
         if ln.startswith('target datalayout'):
@@ -311,7 +342,8 @@ def rewrite(lines, module, stats, syms=None, data_base=None, pcfn_base=None, bss
             i += 1; continue
         um = re.match(r'^(@llvm\.(?:compiler\.)?used = appending global )\[\d+ x ptr\] \[(.*)\](, section "llvm\.metadata")?$', ln)
         if um:                                             # data moved out of the module leaves the used list
-            keep = [e for e in split_args(um.group(2)) if e.split('@')[-1] not in mod.places and e.split('@')[-1] not in data_at]
+            keep = [e for e in split_args(um.group(2)) if e.split('@')[-1] not in mod.places and e.split('@')[-1] not in data_at
+                    and e.split('@')[-1] not in data_link]
             if keep: out.append(f'{um.group(1)}[{len(keep)} x ptr] [{", ".join(keep)}]{um.group(3) or ""}')
             i += 1; continue
         if GLOBAL_EXT.match(ln):                           # an extern: the platform's (kept) or at its address (gone)
@@ -327,7 +359,11 @@ def rewrite(lines, module, stats, syms=None, data_base=None, pcfn_base=None, bss
         sec = SECTION.search(ln)
         internal = ' internal ' in ' ' + m.group(1)
         if sec:
-            table.append((int(sec.group(1), 16), name, internal))
+            a0 = int(sec.group(1), 16)
+            table.append((remap.get(a0, a0), name, internal))
+            if a0 in pins and remap.get(a0, a0) != a0: table.append((a0, name, internal))
+        elif name in fn_at:
+            table.append((fn_at[name], name, internal))
         # stack slots that never leave the function: every use the address of a load or store, or a lifetime mark
         allocas = {a.group(1) for a in map(ALLOCA.match, body) if a}
         escaped = set()
@@ -589,12 +625,14 @@ def main():
     ap.add_argument('--data-base', type=lambda x: int(x, 0))
     ap.add_argument('--pcfn-base', type=lambda x: int(x, 0))
     ap.add_argument('--bss-syms', help='START,END: the names an overlay\'s linker script gives its .bss bounds')
+    ap.add_argument('--layout', help='a built image\'s layout of the unit (JSON: remap, pins, fn_at, data_at; rewrite())')
     ap.add_argument('--stats', action='store_true')
     a = ap.parse_args()
     lines = open(a.inp, encoding='utf-8').read().split('\n')
     syms = {k: int(v) for k, v in json.load(open(a.syms, encoding='utf-8')).items()} if a.syms else {}
     stats = collections.Counter()
-    out = rewrite(lines, a.module, stats, syms, a.data_base, a.pcfn_base, a.bss_syms.split(',') if a.bss_syms else ())
+    lay = json.load(open(a.layout, encoding='utf-8')) if a.layout else None
+    out = rewrite(lines, a.module, stats, syms, a.data_base, a.pcfn_base, a.bss_syms.split(',') if a.bss_syms else (), lay)
     open(a.out, 'w', encoding='utf-8', newline='\n').write('\n'.join(out) + '\n')
     if a.stats:
         print(a.module + ': ' + ', '.join(f'{k} {v}' for k, v in sorted(stats.items())))

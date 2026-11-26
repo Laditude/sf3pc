@@ -172,7 +172,8 @@ def cmd_seed(a):
     h, C = host()
     L = h.lib
     h.load_game(a.disc)
-    L.retro_sf3trace_watch(0x06004000, 1); L.retro_sf3trace_watch(LP.SEED_FN, 1); L.retro_sf3trace_set(4)
+    seed_emu = LP.emu_fn(LP.SEED_FN, 's3_x002')               # (P6: an image's own address; SF3PC_IMAGE)
+    L.retro_sf3trace_watch(0x06004000, 1); L.retro_sf3trace_watch(seed_emu, 1); L.retro_sf3trace_set(4)
     entry = None
     for f in range(3000):
         h.run(1)
@@ -182,7 +183,7 @@ def cmd_seed(a):
             buf = (C.c_uint32 * (6 * k))(); L.retro_sf3trace_captures(buf, k, 1)
             hit = {buf[6 * i] & 0x1FFFFFFF for i in range(k)}
         if entry is None and 0x06004000 in hit: entry = f
-        if entry is not None and LP.SEED_FN in hit:
+        if entry is not None and seed_emu in hit:
             s = h.r32(LP.SGL_RANDOM)
             open(a.out, 'w').write(f'{s:08X}@{LP.SEED_FN:08X}  # SGL random state at the end of frame {f - entry}\n')
             print(f'{s:08X} at frame {f - entry}')
@@ -210,8 +211,10 @@ def cmd_beetle(a):
     free_on = None                                            # Beetle's frame its own taps started (--free-after)
     L = h.lib
     h.load_game(a.disc)
-    L.retro_sf3trace_watch(0x06004000, 1); L.retro_sf3trace_watch(LP.SEED_FN, 1)
-    if a.seed_fn: L.retro_sf3trace_watch(a.seed_fn, 1)
+    seed_emu = LP.emu_fn(LP.SEED_FN, 's3_x002')               # (P6: an image's own addresses; SF3PC_IMAGE)
+    fn_emu = LP.emu_fn(a.seed_fn) if a.seed_fn else None
+    L.retro_sf3trace_watch(0x06004000, 1); L.retro_sf3trace_watch(seed_emu, 1)
+    if a.seed_fn: L.retro_sf3trace_watch(fn_emu, 1)
     L.retro_sf3trace_set(4)
     seeds = []                                                # SGL's random state at the end of each frame that
                                                               # enters X002's new-game data (the boot's rolls, a new game's)
@@ -247,8 +250,8 @@ def cmd_beetle(a):
             if 0x06004000 in hit: entry = f
             else: continue
         rel = f - entry
-        if LP.SEED_FN in hit: seeds.append(dict(frame=rel, seed=f'{h.r32(LP.SGL_RANDOM):08X}'))
-        if a.seed_fn and a.seed_fn in hit:                    # --seed-fn: the random state there (sf3pc --rng-seed-at)
+        if seed_emu in hit: seeds.append(dict(frame=rel, seed=f'{h.r32(LP.SGL_RANDOM):08X}'))
+        if a.seed_fn and fn_emu in hit:                    # --seed-fn: the random state there (sf3pc --rng-seed-at)
             seeds.append(dict(frame=rel, fn=f'{a.seed_fn:08X}', seed=f'{h.r32(LP.SGL_RANDOM):08X}'))
         if rel > frames: break
         b = b''.join(h.read(x, m) for x, m in RANGES)

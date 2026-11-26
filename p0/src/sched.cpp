@@ -280,6 +280,8 @@ void sched_cycles(u32 n)
 // and delivered at the next entry, so the wait ends at the same line as without the skip (at most one pass's cycles
 // sooner). Two entries of the empty function in a row (no other entry between) are the loop; any other caller loses at
 // most a line. Budget 1 never skips: the Saturn's count, as the tests and the nightly compare it.
+// (P6: the entry probes name functions by their ORIG() address in a program built for an image too, m3/build.py
+// --image, where the image lays 1ST out afresh: the address holds there)
 static const u32 SGL_EMPTY_FN = 0x0600443C;
 static void idle_skip(void)
 {

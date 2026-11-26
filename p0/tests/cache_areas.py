@@ -39,7 +39,11 @@ def build(model, out, env):
     sh2 = os.path.join(REPO, 'runtime', 'sh2')                # the SH-2 interpreter (the platform's slave, kept code)
     reg = os.path.join(out, 'units_reg.cpp')                  # dispatch.cpp's unit registry (since P1): none here
     open(reg, 'w', newline='\n').write('#include "units.h"\nextern "C" { extern const PcUnit pc_units[1] = {}; '
-                                       'extern const int pc_units_n = 0; }\n')
+                                       'extern const int pc_units_n = 0; extern const char pc_image_name[] = ""; '
+                                       'extern const unsigned pc_image_remap[][2] = {{0, 0}}; '
+                                       'extern const int pc_image_remap_n = 0; '
+                                       'extern const unsigned pc_image_alias[][2] = {{0, 0}}; '
+                                       'extern const int pc_image_alias_n = 0; }\n')
     plat += [os.path.join(sh2, 'sh2.cpp'), reg, os.path.join(HERE, 'cache_areas_main.cpp'),
              os.path.join(REPO, 'runtime', 'audio', 'sound_standin_only.cpp')]   # the sound without the native driver
     for f in plat:

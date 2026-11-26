@@ -204,7 +204,8 @@ class BeetleHost:
         hits = set()
         for _ in range(n):
             self.h.run(1)
-            hits |= self._captures()
+            self.frame_hits = self._captures()               # (the frame's own: the hook may look at them)
+            hits |= self.frame_hits
             self.frame += 1
             self.gf = self.r32(0x06029A18)
             if self.frame_hook: self.frame_hook()            # the test's own work after each frame (the PC's harness

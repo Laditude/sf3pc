@@ -111,6 +111,18 @@ the GPU, with GPU = CPU at 1x on every set on both backends; the window's two th
 100 % CPU no longer costs it frames (normal priority: 2-1,637 missed per 3,600, with audio dropouts; raised: 0-11, no
 dropouts); a fatal stop in the window writes a crash log and tells the player where it is.
 
+P6, early (26 Nov 2026, `Work/sf3pc/p6early_report.md`, `PC_NATIVE.md` §18; P6 proper waits for the banks' layout):
+the Definitive Standalone S1 and S2 images SF3Sync's builder makes run on the PC, built from the same SF3Sync commit
+as the program. Such an image's 1ST and modules are compiled with its switches and laid out afresh, so the program is
+built for the image (`m3/tools/image_units.py`, `m3/build.py --image`: each unit with the image's flags, at the image's
+addresses, resident from the image's files). Both boot to their own title, start a new game and play their first
+battle AI vs AI to its end with no fault; against Beetle on the same image they are equal from power-on through the
+new game and the opening into the battle, where the AI's draws drift (the random state parted before: the M2 rule's
+drift). S1's battle 1 is reached by a forced move (the story rules found no way to it). Open: the images' sound driver
+(built from C) isn't the native one's (silent stand-in); the PD Standalone (no builder recipe); the owner's S1/S2 saves
+(the unified save can't read originals yet). The installed folder (P7) takes the same seam: the files' units, flags and
+layouts from the installer's record instead of an image's build.
+
 ## Order
 
 P1 first; P2, P3 and P1b alongside once the build and scheduler exist. P4 needs P2 and P3. P5 after P4, P6 after P5

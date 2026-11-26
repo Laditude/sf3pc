@@ -131,7 +131,7 @@ static DWORD WINAPI game_thread(void *)
     pc_gbr_set(0x060FFC00);
     pc_io_wr8(0xFFFFFE92, 0x11);
     wr8(0x0600402C, 0);
-    ((void (*)(void))pc_fn(0x0601019C))();
+    ((void (*)(void))pc_fn(img_fn(0x0601019C)))();
     printf("sf3pc: 1ST's main returned\n");
     return 0;
 }

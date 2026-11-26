@@ -36,6 +36,27 @@ SGL_RANDOM = 0x060FFF3C                                      # SGL's random stat
 SEED_FN = 0x0602BBB4                                         # X002's new-game data: the start-up's rolls follow it
 NAMES = {0x06033BE0: 'character records', 0x060312A0: 'monster records', 0x06030C50: 'game state',
          0x06030FA0: 'event flags'}
+_REMAP = None
+
+
+def emu_fn(a, unit=None):
+    """(P6) a function named by its ORIG() address where the emulator finds it on the image under test: an image made by
+    SF3Sync's builder has its code laid out afresh (its 1ST and modules relinked), so a watch on the emulator needs the
+    image's address. SF3PC_IMAGE names m3/tools/image_units.py's folder for that image (its layout/<unit>.json maps);
+    unset, the original disc: the address itself. The PC's entry probes keep the ORIG() address, so its side (--rng-seed
+    SEED@ADDR) still names that. UNIT: the unit whose function it is (default: the one module or 1ST that has it)"""
+    global _REMAP
+    d = os.environ.get('SF3PC_IMAGE')
+    if not d: return a
+    if _REMAP is None:
+        _REMAP = {}
+        lay = os.path.join(d, 'layout')
+        for f in sorted(os.listdir(lay)) if os.path.isdir(lay) else []:
+            _REMAP[f[:-5]] = {int(o): n for o, n in (json.load(open(os.path.join(lay, f))).get('remap') or {}).items()}
+    if unit: return _REMAP.get(unit, {}).get(a, a)
+    hits = {m[a] for u, m in _REMAP.items() if u.startswith('s3_') and a in m}
+    if len(hits) > 1: raise SystemExit(f'0x{a:08X}: more than one module of the image moved a function from there; name the unit')
+    return hits.pop() if hits else a
 
 
 def write_header(f, ranges):
@@ -65,7 +86,8 @@ def beetle(a):
     L.retro_sf3trace_captures.restype = C.c_size_t
     h.load_game(a.disc)
     L.retro_sf3trace_watch(0x06004000, 1)
-    L.retro_sf3trace_watch(SEED_FN, 1)
+    seed_emu = emu_fn(SEED_FN, 's3_x002')
+    L.retro_sf3trace_watch(seed_emu, 1)
     L.retro_sf3trace_set(4)
     out = open(a.out, 'wb')
     write_header(out, LOGIC)
@@ -85,7 +107,7 @@ def beetle(a):
         if rel > a.frames: break
         # the start-up's random rolls follow X002's new-game data (SEED_FN): SGL's random state at the end of the frame
         # that first entered it is what the PC's --rng-seed writes at the end of its own such frame
-        if seed is None and SEED_FN in hit:
+        if seed is None and seed_emu in hit:
             seed = (h.r32(SGL_RANDOM), rel)
             L.retro_sf3trace_set(0)
         cur = b''.join(h.read(x, m) for x, m in LOGIC)
@@ -106,7 +128,7 @@ def pc(a):
     if a.dump_at: cmd += ['--dump-at', a.dump_at, '--dump', a.dump]
     seed = a.rng_seed or (open(a.seed_from).read().split()[0] if a.seed_from else None)
     if seed: cmd += ['--rng-seed', seed]
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    r = subprocess.run(cmd, capture_output=True, text=True, errors='replace')
     sys.stdout.write(r.stdout[-3000:]); sys.stderr.write(r.stderr[-3000:])
     _, recs = read_log(a.out)
     print(json.dumps(dict(frames=a.frames, states=len(recs), exit=r.returncode)))

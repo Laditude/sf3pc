@@ -20,4 +20,13 @@ struct PcUnit {
 };
 extern const PcUnit pc_units[];
 extern const int pc_units_n;
+// (P6) the built image the program was made for ("": the original discs; m3/build.py --image) and where that image's
+// 1ST has the functions the platform names by their ORIG() address (sorted {ORIG, image} pairs; none: the same)
+extern const char pc_image_name[];
+extern const unsigned pc_image_remap[][2];
+extern const int pc_image_remap_n;
+// addresses the image's own code names in place of others (sorted {named, where it is} pairs): S1's engine functions
+// SF3X's port placed in cartridge RAM, which S1's scene files name, and where the image has them
+extern const unsigned pc_image_alias[][2];
+extern const int pc_image_alias_n;
 }

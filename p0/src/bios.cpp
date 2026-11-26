@@ -110,7 +110,7 @@ static bool plain_range(u32 a, u32 n)
 static u32 rt_memset(u32 dst, u32 c, u32 n)
 {
     if ((s32)n <= 0) { pc_cyc_pending += 8; return dst; }
-    if (!plain_range(dst, n)) return kept_call(0x06020EB4, dst, c, n, 0);
+    if (!plain_range(dst, n)) return kept_call(img_fn(0x06020EB4), dst, c, n, 0);
     rt::memset_host(sat_ptr(dst), dst, c, n);
     void code_written(u32 a, u32 n);                         // slave.cpp
     code_written(dst, n);
@@ -123,7 +123,7 @@ static u32 rt_memcpy(u32 dst, u32 src, u32 n)
 {
     if ((s32)n <= 0) { pc_cyc_pending += 10; return dst; }
     bool overlap = dst < src + n && src < dst + n;
-    if (overlap || !plain_range(dst, n) || !plain_range(src, n)) return kept_call(0x06020F08, dst, src, n, 0);
+    if (overlap || !plain_range(dst, n) || !plain_range(src, n)) return kept_call(img_fn(0x06020F08), dst, src, n, 0);
     rt::memcpy_host(sat_ptr(dst), sat_ptr(src), dst, n);
     void code_written(u32 a, u32 n);
     code_written(dst, n);
@@ -148,13 +148,15 @@ void bios_init(void)
         u32 st = rd32(0x0602101C + 4 * (u32)v);
         if (st >= 0x06021364 && st < 0x06021480) disp_hle(st, MakeStubs<128>::t[v], "1ST interrupt stub");
     }
-    disp_hle(0x0602137C, (hostfn)sys_chgscuim, "1ST: SCU mask changed (hand-written)");
-    disp_hle(0x06020C6C, (hostfn)rt_shl, "1ST runtime: shift left");
-    disp_hle(0x06020D3C, (hostfn)rt_ashr, "1ST runtime: arithmetic shift right");
-    disp_hle(0x06020E14, (hostfn)rt_sdiv, "1ST runtime: signed divide");
-    disp_hle(0x06021024, (hostfn)rt_udiv, "1ST runtime: unsigned divide");
-    disp_hle(0x06020EB4, (hostfn)rt_memset, "1ST runtime: memset");
-    disp_hle(0x06020F08, (hostfn)rt_memcpy, "1ST runtime: memcpy");
+    // (P6: where the program's image has them; a built image's 1ST is laid out afresh and its old places hold other
+    // code: 0x0602137C, C since SF3Sync's pc-ground-1, moved, and a hook left at the old address ran in its stead)
+    disp_hle(img_fn(0x0602137C), (hostfn)sys_chgscuim, "1ST: SCU mask changed (hand-written)");
+    disp_hle(img_fn(0x06020C6C), (hostfn)rt_shl, "1ST runtime: shift left");
+    disp_hle(img_fn(0x06020D3C), (hostfn)rt_ashr, "1ST runtime: arithmetic shift right");
+    disp_hle(img_fn(0x06020E14), (hostfn)rt_sdiv, "1ST runtime: signed divide");
+    disp_hle(img_fn(0x06021024), (hostfn)rt_udiv, "1ST runtime: unsigned divide");
+    disp_hle(img_fn(0x06020EB4), (hostfn)rt_memset, "1ST runtime: memset");
+    disp_hle(img_fn(0x06020F08), (hostfn)rt_memcpy, "1ST runtime: memcpy");
     void bup_register(void);                    // bup.cpp: the backup library (BUP_Init at 0x06000358)
     bup_register();
 }

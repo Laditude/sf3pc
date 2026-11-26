@@ -16,6 +16,9 @@ runtime/scu_dsp/tests/lockstep_input.py's `pc` (headless, the logic log, the anc
   included) or the wall-clock time-out (no frames at all);
 - course: the scenes it went through; for a battle run (ai_from) whether the battle ended within the frame budget and
   how (the force or the enemies left standing), else "budget";
+- an image made by SF3Sync's builder (P6): the run names its disc (a .cue path), the program built for it ("exe":
+  m3/build.py --image) and the image's units folder ("image": m3/tools/image_units.py's; the Beetle side's watches then
+  follow the image's layout, SF3PC_IMAGE);
 - with --beetle (runs marked "beetle"): Beetle gets the same presses at the same game moments (lockstep_input.py
   `beetle`, A taps of its own once the runs part: --free-after), and p0/tools/lockstep_pc.py compares the logic:
   EQUAL, or the first difference classified: "drift" when SGL's random state already differed between the two at
@@ -226,7 +229,7 @@ def run_story(a, spec, exe):
     shutil.rmtree(d, ignore_errors=True); os.makedirs(d)
     res = dict(name=name, what=spec.get('what', ''), expect=spec.get('expect'), kind='story')
     args = [subst(x) for x in spec['story']]
-    need = [x for x in args if os.sep in os.path.normpath(x) and x.lower().endswith(('.bin', '.bcr', '.bkr'))]
+    need = [x for x in args if os.sep in os.path.normpath(x) and x.lower().endswith(('.bin', '.bcr', '.bkr', '.cue'))] + [exe]
     missing = [p for p in need if not os.path.exists(p)]
     if missing:
         res.update(result='SKIP', why='missing: ' + ', '.join(missing)); return res
@@ -235,7 +238,7 @@ def run_story(a, spec, exe):
     t = time.time()
     try:
         r = subprocess.run([sys.executable, '-I', P5, d, '--exe', exe] + args + pc_extra, capture_output=True,
-                           text=True, timeout=spec.get('timeout_s', 3600))
+                           text=True, timeout=spec.get('timeout_s', 3600), env=spec_env(spec))
         open(os.path.join(d, 'story_stdout.txt'), 'w', encoding='utf-8').write(r.stdout + r.stderr)
     except subprocess.TimeoutExpired:
         res['faults'] = [dict(kind='hang', what=f'wall-clock time-out ({spec.get("timeout_s", 3600)} s)')]
@@ -265,7 +268,7 @@ def run_story(a, spec, exe):
         bargs = [x for x in args]
         if '--frames' in bargs: bargs[bargs.index('--frames') + 1] = str(frames + spec.get('beetle_extra', 3000))
         rb = subprocess.run([sys.executable, '-I', P5, d, '--exe', exe, '--host', 'beetle', '--logic'] + bargs,
-                            capture_output=True, text=True, timeout=spec.get('beetle_timeout_s', 7200))
+                            capture_output=True, text=True, timeout=spec.get('beetle_timeout_s', 7200), env=spec_env(spec))
         open(os.path.join(d, 'beetle_stdout.txt'), 'w', encoding='utf-8').write(rb.stdout + rb.stderr)
         res['beetle_seconds'] = round(time.time() - t, 1)
         res['parity'] = classify(d)
@@ -274,9 +277,15 @@ def run_story(a, spec, exe):
     return res
 
 
+def spec_env(spec):
+    """the run's environment: an image's units folder for the Beetle side's watches (lockstep_pc.emu_fn)"""
+    return dict(os.environ, SF3PC_IMAGE=subst(spec['image'])) if spec.get('image') else None
+
+
 def run_one(a, spec, exe):
     name = spec['name']
     d = os.path.join(a.out, name)
+    if spec.get('exe'): exe = os.path.abspath(subst(spec['exe']))      # (P6: the program built for the run's image)
     if 'story' in spec and not a.beetle_only: return run_story(a, spec, exe)
     if a.beetle_only:                                         # the PC part as it ran before: Beetle's part only
         if not spec.get('beetle') or not os.path.exists(os.path.join(d, 'result.json')):
@@ -294,7 +303,7 @@ def run_one(a, spec, exe):
     res = dict(name=name, what=spec.get('what', ''), expect=spec.get('expect'))
     disc = subst(DISCS.get(spec.get('disc', 'S3'), spec.get('disc')))
     frames = int(spec['frames'] * a.frames_scale)
-    need = [disc] + [subst(spec[k]) for k in ('save', 'script') if k in spec]
+    need = [disc, exe] + [subst(spec[k]) for k in ('save', 'script', 'image') if k in spec]
     missing = [p for p in need if not os.path.exists(p)]
     if missing:
         res.update(result='SKIP', why='missing: ' + ', '.join(missing)); return res
@@ -314,7 +323,7 @@ def run_one(a, spec, exe):
     cmd += [f'--pc-arg={x}' for x in spec.get('pc_args', [])]
     t = time.time()
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=spec.get('timeout_s', 900))
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=spec.get('timeout_s', 900), env=spec_env(spec))
         to = False
     except subprocess.TimeoutExpired:
         to = True
@@ -361,7 +370,7 @@ def beetle_part(a, spec, res, d, disc, frames, save):
     if save: bcmd += ['--bram', save] + (['--cart', 'backup'] if save.endswith('.bcr') else [])
     if spec.get('ai_from'): bcmd += ['--free-after', '600']
     t = time.time()
-    rb = subprocess.run(bcmd, capture_output=True, text=True, timeout=spec.get('beetle_timeout_s', 3600))
+    rb = subprocess.run(bcmd, capture_output=True, text=True, timeout=spec.get('beetle_timeout_s', 3600), env=spec_env(spec))
     open(os.path.join(d, 'beetle_stdout.txt'), 'w').write(rb.stdout + rb.stderr)
     res['beetle_seconds'] = round(time.time() - t, 1)
     if os.path.exists(os.path.join(d, 'emu_full.logic')):

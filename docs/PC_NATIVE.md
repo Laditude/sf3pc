@@ -975,3 +975,82 @@ entered last, while the byte at ADDR has a bit of MASK set; entries per function
 
 **Ready to flip.** If the owner answers row 4 with a budget, `CPU_BUDGET_PLAY` in `p0/src/main.cpp` is the one line;
 the ini's key stays empty (it follows the program's default), headless runs stay at 1.
+## 18. P6, early: SF3Sync's builder images as the PC's input (26 Nov 2026, branch `p6-early`)
+
+Report: `Work/sf3pc/p6early_report.md`. P6 proper waits for the Saturn side's banks' layout (one bank or three); this is
+the groundwork that doesn't: the Definitive Standalone S1 and S2 images SF3Sync's builder makes run on the PC, from the
+same SF3Sync commit as the PC's build, and are compared with Beetle on the same image.
+
+**What such an image is** (the builder's `definitive-s1` / `definitive-s2` recipes, `tools/builder/recipes.py`
+banks_run, over `tools/decomp/banks_build.py`): the player's S3 disc with the scenario's files added. 1ST and all 34
+engine modules are compiled with the image's switches (77 for the Definitive template) and **laid out afresh**
+(`relink_modules.py`: functions one after another, 617 of 1ST's 762 at a new address, the pins kept or reached through a
+jump left at the old address, the export stubs and the words in the files' own data rewritten); the scenario's scene
+files are built from its own C and relinked as well (S1 159, S2 196 of 197); the scenario layer (`banks.c`) is linked
+normally at 0x06024620; nine modules have a scenario build of their own (`_S1X007.BIN` ...: the same code with the
+scenario's tables, S1's transplanted SH-2 battle code after X007's and X013's); EFFECT.BIN's blocks a switch touches
+are rebuilt (packed, ORIG addresses kept); the sound driver is built from its C. Its build record
+(`IMAGE.sf3sync.json`) names the template, the mods, the switches and the scene files rebuilt.
+
+**Why not the switches alone.** The PC's 124 runtime switches (`sf3_opt_X`) cover the 32 `OPT(X)` sites; the game C
+has 532 `#if OPT_X` lines, so a switch's code is still compiled in or out (the source transform is P8's). And a
+relinked file's functions are not at their ORIG() addresses: a call through an export stub, a task or callback word
+in the file's data, or a number in the image's own code names the new place, where the PC registered nothing or
+another function (198 such collisions in the modules, 575 in S1's scene files). So the program is **built for the
+image**, as the image itself was built:
+
+| Step | Where | What |
+|---|---|---|
+| The image's units | `m3/tools/image_units.py IMAGE.cue --out DIR [--from-disc FOLDER]` | reads the build record, the builder's work folder beside the image (`build_work/<name>`: its copy of the code, every stage's flags, the relink manifest and maps, the layer's map, the bank report) and the folder the builder made from the player's discs; runs `m3/tools/units.py` over the image's copy (SF3SYNC_ROOT = the copy, SF3_WORK = that folder) and changes each unit to what the image has: its compile flags (the relink's flags.txt and BANK_TITLE_SCENE for the modules and 1ST, high1st's or cart1st's 1ST with its directory flag, the scenario's scene flags, none for S3's own scene files, the switches for the effect blocks, the layer's own ids), its layout (below), its file(s) on the image with their size and CRC-32. Checks: the record's switches give the build's flags; each relinked unit's function list equals the image's (only 1ST's PC-only runtime helpers and X018's config table, a HELPER data object, differ) |
+| Layout | `m3/tools/ir_m3.py --layout` | a relinked unit's dispatch table and every value naming one of its functions take the image's address (the map), pinned ones keep the old address too; numbers in a module's C naming its own functions are written FN() as the relink does (`relink_modules.symbolise`, imported) and every FN() is a symbol at the function's new place (-DFN_LINKED); a grown scene file's variables move up as relink.py's GROW moves them; the layer's functions and data are where its map says (its state stays in Saturn memory, in the file's bytes). The entry probes keep the ORIG() address, so traces, `--stop` and the seed points name functions as before |
+| Program | `m3/build.py --image DIR` (SF3SYNC_ROOT = the image's copy) | each unit with its own flags; the registry has a row per file holding the unit's code (X007.BIN and _S1X007.BIN), no DATA_AT bytes written over a load (the image's files hold theirs), the image's switch values as the runtime flags, `pc_image_remap` (1ST's moved functions) and `pc_image_alias` (S1's engine functions SF3X's port put in cartridge RAM, 0x02718xxx, which S1's scene files name, and where the image has them: the transplant in X007 / X013, the layer's stubs) |
+| Platform | `dispatch.cpp`, `bios.cpp`, `cdblock.cpp`, `main.cpp` | `img_fn(ORIG)`: the 1ST functions the platform names by address where the image has them (main 0x0601019C, GFS's CPU copy 0x0601D7D0, the hooks of 0x0602137C and the runtime helpers); aliases applied in `pc_fn`; the start's message for an image whose 1ST isn't the build's names the image |
+| Tools | `p0/tools/lockstep_pc.py` (emu_fn), `lockstep_input.py`, `tools/p5_story.py`, `tools/m2_runs.py` | `SF3PC_IMAGE=DIR`: Beetle's watches (the start-up's seed point X002 0x0602BBB4, `--seed-fn`) at the image's address; `p5_story.py --disc CUE --standalone` (the scenario's own title and new game; story battles from the scene table), Beetle's seeds at each entry of the seed point written (`emu_seeds.txt`), `--force-battle-at SCENE` / `--force-battle-after N` (the next story battle by P5's logged forced move); m2_runs: a run's own `exe`, `disc` and `image` |
+
+The original discs' path is unchanged: without `--image` the registry has no remap or alias, `img_fn` is the address
+itself, and the nightly passes as before.
+
+**Found on the way** (PC side, fixed): a platform hook at 0x0602137C (the SCU mask's routine, C since pc-ground-1,
+moved by the relink) stood over the function the image put there, and the SCU mask copy took an address as a mask:
+V-blank-in masked, 1ST's load queue never ran. The layer's residency spanned its state, where the bank files load:
+its own file's load ended it and its stubs ran as SH-2 code. The jumped pins (87 in 1ST) are in the manifest's `jumps`,
+not `pinned`. The sound program's name check printed the image's raw bytes, which broke a tool's decoding.
+
+**The installed folder (P7) takes the same seam.** The installer runs the port and bank tools once (ARCHITECTURE "CD
+and files"); their output replaces the disc. The PC needs from it what image_units.py now gathers from an image: per
+file, the unit whose code it holds, its flags and its layout, and the bytes' CRC; per install, the switches. Nothing on
+the PC forces a relink (no room limits), so the tools can write those files in the ORIG layout (the packed builds: every
+ORIG() entry callable) and the layouts are empty; the record the installer writes takes the place of `units.json` /
+`image.json`, and until P8's runtime switches the program is built for the profile as here.
+
+**Results** (images built by the builder from the 50aff43b export, the program from the same export):
+
+| Check | S1 (Definitive Standalone, 77 switches) | S2 (the same template) |
+|---|---|---|
+| Images (the builder from the export, `definitive-s1` / `-s2`, its defaults; discs: the translation's S1, S2, S3) | 25 min; 50 S3 files replaced, 627 added | 23 min (the first's caches); 50 replaced, 652 added; 1ST with the directory table from 0x0020B800 (high1st) |
+| The program for the image (image_units.py + `m3/build.py --image`) | 274 units (1ST, 34 modules, the layer, 69 effect blocks, 159 S1 and 10 S3 scene files), 20 aliases; 80-110 s | 312 units (196 S2 scene files relinked, 1 packed) |
+| Boot, headless, no input | the film, S1's own title (2.1) at frame 58, the attract; the kept SH-2 code the original disc's (7 entries) | the same, S2's title |
+| Lockstep from power-on, no input, 9,000 frames (`lockstep_pc.py`, SF3PC_IMAGE) | equal apart from the start-up reset's halfway states (11 Beetle states against 9), as S3's | the same |
+| A new game to the first battle and its end, headless (`p5_story.py --standalone`) | 38.1, 39.1, 40.1 (the opening, English text from the translation's banks); battle 1 (scene 6) by the forced move once the player has control in 40 (the rules found no way to it: the town's exits always lead somewhere); AI vs AI to its end in 6,700 frames: lost (Synbios alone, the opening's joins not made), the church 44.1; no fault | 46.1, 47.1; battle 1 (scene 7, the ship) by the story at frame 14,105; AI vs AI to its end (back to 47); no fault |
+| The same against Beetle (the same rules, Beetle's seeds, `--compare`) | equal through the boot, the new game, the opening, the forced move and 2,600 frames of the battle; first difference PC 32,255 / Beetle 34,527, character record 1 +0x7C, the random state parted before it: **drift** (M2's rule); both lose, both end in 44.1 | equal through the opening into the battle; first difference PC 14,237 / Beetle 15,871 (132 frames into it), record 0x14 +0x7C, random state parted: **drift**; both end the battle by the story (47.9 / 47.3) |
+
+Where the random state parts: right after each seed point (the boot's and the new game's start-up rolls take
+Beetle's seed), SGL's random number steps once a game frame and the two machines' loads take other frame counts, so it
+differs from the next load on; the logic stays equal until the battle's AI draws from it. The AI's choices then follow
+other numbers: the drift the rule allows.
+
+Not done: the sound program on these images is the driver built from its C with six FIX_SND switches; the native driver
+checks for the original's version string and the silent stand-in takes the commands (no sound; the logic's comparison
+is unaffected). The PD Standalone has no builder recipe (`banks_build.py --scenario PD` by hand; the Saturn session's
+image of 26 Nov has no build record, from the JP PD disc and a pre-merge commit): not tried. The player's own S1 and S2
+saves: the template's unified save (OPT_SAVE_UNIFIED) lists an original S1 file (0x3268 bytes, `su_refused` passes it)
+but X002 then reads S3's layout from it (`x002_save_data`, 0xF310 under the switch), so these images can't continue
+them until the conversion is built (options.h says so); not tried in play.
+
+```
+python -I m3/tools/image_units.py IMAGE.cue --out UNITS [--from-disc BUILDER_DATA/from_disc/KEY]
+SF3SYNC_ROOT=<the image's build_work/<name>/copy> python -I m3/build.py --image UNITS --out BUILD
+SF3PC_IMAGE=UNITS python -I p0/tools/lockstep_pc.py beetle IMAGE.cue EMU.logic --frames 9000   (then pc, compare)
+SF3PC_IMAGE=UNITS python -I tools/p5_story.py OUT --exe BUILD/sf3pc64.exe --disc IMAGE.cue --standalone --new-game ...
+python -I tools/m2_runs.py OUT --only p6_s1_battle1,p6_s2_battle1 [--beetle]
+```

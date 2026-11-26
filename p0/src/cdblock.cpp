@@ -640,14 +640,15 @@ void cd_buffer_set(int n) { g_cd_buffer = n; }
 
 // GFS's CPU copy (1ST 0x0601D7D0, fs_cpu_copy(dst, dst stride, src, src stride, bytes)), the transfer method 1ST's
 // files use, is called through GFS's method table, so by address: the platform's function there makes the C's call
-// and, when the source is the data port, reports where the file's bytes went, as for a DMA
+// and, when the source is the data port, reports where the file's bytes went, as for a DMA. (A built image's 1ST has it
+// elsewhere: img_fn, P6)
 void *disp_unit_fn(u32 a);                                // dispatch.cpp
 bool cd_is_port(u32 a);
 void cd_dma_landed(u32 to, u32 n, u32 port_pos_before);
 static void cpu_copy_watch(u32 dst, s32 dstride, u32 src, s32 sstride, u32 size)
 {
-    void *f = disp_unit_fn(0x0601D7D0);
-    if (!f) fatal("GFS's CPU copy (0x0601D7D0) has no C");
+    void *f = disp_unit_fn(img_fn(0x0601D7D0));
+    if (!f) fatal("GFS's CPU copy (0x0601D7D0, here 0x%08X) has no C", img_fn(0x0601D7D0));
     u32 pos = g.xpos;
     ((void (*)(u32, s32, u32, s32, u32))f)(dst, dstride, src, sstride, size);
     if (cd_is_port(src) && sstride == 0 && dstride == 1 && dst) cd_dma_landed(dst, size, pos);
@@ -655,7 +656,7 @@ static void cpu_copy_watch(u32 dst, s32 dstride, u32 src, s32 sstride, u32 size)
 
 void cd_init(void)
 {
-    disp_hle(0x0601D7D0, (hostfn)cpu_copy_watch, "GFS CPU copy (watched: residency)");
+    disp_hle(img_fn(0x0601D7D0), (hostfn)cpu_copy_watch, "GFS CPU copy (watched: residency)");
     g = Cd();
     NSLOT = g_cd_buffer > 0 ? g_cd_buffer : g_cd_speed ? NSLOT_SATURN : NSLOT_PC;
     if (NSLOT > 0xFFFF) NSLOT = 0xFFFF;

@@ -690,6 +690,62 @@
    "quick": false,
    "beetle": true,
    "timeout_s": 3600
+  },
+  {
+   "name": "p6_s1_battle1",
+   "what": "P6: an image made by SF3Sync's builder (Definitive Standalone S1; its program m3/build.py --image): power-on, S1's own title, a new game, the opening (scenes 38-40), battle 1 (scene 6) by a forced move once the player has control in 40, the force AI-controlled to the battle's end (the church, 44)",
+   "exe": "{work}/sf3pc/p6early/build_s1/sf3pc64.exe",
+   "image": "{work}/sf3pc/p6early/units_s1",
+   "story": [
+    "--disc",
+    "{work}/sf3pc/p6early/img_s1/SF3Sync Definitive Standalone (Scenario 1).cue",
+    "--standalone",
+    "--new-game",
+    "--frames",
+    "45000",
+    "--ai",
+    "30000",
+    "--stuck",
+    "40000",
+    "--force-battle-at",
+    "40",
+    "--until-after",
+    "6",
+    "--until",
+    "41,42,43,44,45,46,47,48,49,50"
+   ],
+   "seed": "9B773605,8DE159D4@0602BBB4",
+   "quick": false,
+   "beetle": true,
+   "timeout_s": 3600,
+   "until_required": true
+  },
+  {
+   "name": "p6_s2_battle1",
+   "what": "P6: an image made by SF3Sync's builder (Definitive Standalone S2; its program m3/build.py --image): power-on, S2's own title, a new game, the opening (46, 47), battle 1 on the ship (scene 7) reached by the story, the force AI-controlled to the battle's end (back to 47)",
+   "exe": "{work}/sf3pc/p6early/build_s2/sf3pc64.exe",
+   "image": "{work}/sf3pc/p6early/units_s2",
+   "story": [
+    "--disc",
+    "{work}/sf3pc/p6early/img_s2/SF3Sync Definitive Standalone (Scenario 2).cue",
+    "--standalone",
+    "--new-game",
+    "--frames",
+    "45000",
+    "--ai",
+    "30000",
+    "--stuck",
+    "40000",
+    "--until-after",
+    "7",
+    "--until",
+    "47"
+   ],
+   "seed": "70B38D7C,F5A6306A@0602BBB4",
+   "quick": false,
+   "beetle": true,
+   "timeout_s": 3600,
+   "until_required": true
   }
  ]
 }

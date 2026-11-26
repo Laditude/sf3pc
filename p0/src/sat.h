@@ -72,6 +72,7 @@ void pc_memset(u32 dst, u8 v, u32 n);
 typedef void (*hostfn)(void);
 void disp_init(void);
 void disp_hle(u32 addr, hostfn f, const char *name);     // a platform function for a Saturn address (BIOS, GFS ...)
+u32 img_fn(u32 orig);                                     // a 1ST function by its ORIG() address, where this program's image has it (P6)
 void unit_data_reset(int k);                              // unit k's C-defined data back to its initial bytes
 void unit_patches_apply(int k);                           // unit k's DATA_AT() bytes over its loaded file's
 const char *disp_name(u32 addr);                          // the C function's name at addr, or 0

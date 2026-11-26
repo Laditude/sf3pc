@@ -141,7 +141,11 @@ time is modelled). Since 26 Nov the data track is copied into RAM by a thread of
 start, and ahead of wherever the game last read); the game's thread copies sectors out of RAM and reads a chunk itself,
 whole, only if it needs one the copy hasn't reached. The counted time is unchanged, so runs stay deterministic; a busy
 disk no longer stalls a frame for each sector (`--disc-cache 0` reads per sector as before). The installed folder replaces the Saturn's disc, RAM and cartridge
-budgets for S1, S2 and the PD: the installer runs the project's port and bank tools once. Tables are not limited by
+budgets for S1, S2 and the PD: the installer runs the project's port and bank tools once. Since 26 Nov (P6, early: `PC_NATIVE.md` §18) an image made by SF3Sync's builder runs too, with a program built
+for it: its build record and the builder's work folder give each built file's unit, compile flags and layout (the
+image's modules, 1ST and scene files are relinked: functions laid out afresh), and the program's registry checks each
+file by the image's bytes. The installed folder takes the same seam with the installer's own record, its files in the
+ORIG layout (the PC has no room limits to relink for). Tables are not limited by
 the Saturn's budgets; the engine's own id limits (for example 126 characters) stay until raised in the shared C.
 
 ## Saves
@@ -183,6 +187,10 @@ run on the build's copy of the C (`#if OPT_X` inside functions becomes `if (pc_o
 always compiled; the rest is fixed by hand and listed). Each switch is classed Live, On load or New game; a new
 switch is New game until reviewed. Capacity extensions (wide monster ids, extended specials, registry items,
 cartridge specials, unified save, scenario banks) are always on.
+
+Today (26 Nov 2026): every switch is a runtime flag (`sf3_opt_X`, 124) that the 32 `OPT(X)` sites read; the 532
+`#if OPT_X` lines are still compiled in or out (the transform above is P8's), so a build with switches on is compiled
+with them (`m3/build.py --preset`, or `--image` for an image made by SF3Sync's builder: `PC_NATIVE.md` §18).
 
 ## Parity testing
 

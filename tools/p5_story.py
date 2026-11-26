@@ -27,6 +27,10 @@ the room visits are SF3Sync's emu/npc_visit.py, imported read-only from SF3SYNC_
   logged as a forced move).
 Stops at the first scene of --until (after 600 frames there), at --frames, or when the program ends.
 
+--disc CUE --standalone (P6): an image made by SF3Sync's builder (a Definitive Standalone S1 or S2; the PC program built
+for it, m3/build.py --image): the boot is Start at the scenario's own title (scene 2) and A through the file menu and
+the new game; the story battles are the scene table's rows with a battle, in scene order. On Beetle the same image.
+
 OUT_DIR: story.md (the steps: frame, scene, file, battle, how reached, result), story.json, pc_stdout.txt /
 pc_stderr.txt (the program's own output), saves/ (the run's save folder: the game's own saves on the way), shots/
 (with --shots: a VDP snapshot 240 frames into each scene, rendered by runtime/video's vdpreplay). Exit 0 when the run
@@ -76,11 +80,11 @@ class Retro:
     def buttons(self, ids): self.h.buttons = {self.MAP[i] for i in ids if i in self.MAP}
 
 
-def scene_rows(h):
+def scene_rows(h, disc=DISC):
     """{scene: (X1 file name, battle id)} from X002's table in RAM and the disc's directory"""
     sys.path.insert(0, os.path.join(SF3SYNC, 'tools', 'disc'))
     from iso import Iso
-    track = DISC[:-4] + ' (Track 1).bin'
+    track = disc[:-4] + ' (Track 1).bin'
     by = {e['dirindex']: e['name'] for e in Iso(track).walk()}
     t = h.r32(0x06030260)
     if not 0x06000000 <= t < 0x06100000: t = SCENE_TABLE
@@ -96,8 +100,10 @@ STORY_BATTLES = range(4, 33)              # scenes 4-32 (X1BTL301-329): battles 
                                           # scene, 31), 31; 33-42 are the ruins' battles (the hero's tests)
 
 
-def story_battles(rows):
-    """S3's story battles in order: (scene, file, battle id)"""
+def story_battles(rows, standalone=False):
+    """S3's story battles in order: (scene, file, battle id); a standalone image's (P6): every row with a battle, in
+    scene order"""
+    if standalone: return [(k, rows[k][0], rows[k][1]) for k in sorted(rows) if rows[k][1]]
     return [(k, rows[k][0], rows[k][1]) for k in STORY_BATTLES if rows.get(k, ('', 0))[1]]
 
 
@@ -145,15 +151,21 @@ class Story:
                 args += ['--logic-log', os.path.join(self.out, 'pc_full.logic'), '--logic',
                          ','.join(f'{x:08X}:{n:X}' for x, n in LOGIC_FULL)]
             args += a.pc_arg or []
-            self.h = PcHost(a.exe, DISC, self.out, args=args, watch=WATCH)
+            self.h = PcHost(a.exe, a.disc, self.out, args=args, watch=WATCH)
         else:
             from pc_host import BeetleHost
             if a.save:                                       # the save under the disc's name: Beetle's backup memory
-                base = os.path.splitext(os.path.basename(DISC))[0]
+                base = os.path.splitext(os.path.basename(a.disc))[0]
                 shutil.copyfile(img, os.path.join(self.saves, base + ('.bcr' if dev == 'cartridge' else '.bkr')))
-            self.h = BeetleHost(DISC, SF3SYNC, saves=self.saves, cart='backup' if dev == 'cartridge' else None)
+            self.h = BeetleHost(a.disc, SF3SYNC, saves=self.saves, cart='backup' if dev == 'cartridge' else None)
             self.h.frame_hook = self.emu_frame
             if a.probe is not None: self.h.watch_fn(0x06060B98)
+            # SGL's random state at the end of each frame entering X002's new-game data (the boot's start-up rolls and a
+            # new game's): the PC's --rng-seed S1,S2@0602BBB4 for a comparison from power-on (at the image's own
+            # address on a built image: lockstep_pc.emu_fn, SF3PC_IMAGE)
+            import lockstep_pc as LP
+            self.seed_fn, self.seeds = LP.emu_fn(LP.SEED_FN, 's3_x002'), []
+            self.h.watch_fn(self.seed_fn)
             if a.logic:
                 self.logf = open(os.path.join(self.out, 'emu_full.logic'), 'wb')
                 write_header(self.logf, LOGIC_FULL)
@@ -195,6 +207,8 @@ class Story:
     def emu_frame(self):
         """Beetle after each frame: the PC's --ai-vs-ai rule (the force's units on a field AI-controlled), the logic log"""
         h = self.h
+        if self.seed_fn in getattr(h, 'frame_hits', ()):
+            self.seeds.append((h.frame, f'{h.r32(0x060FFF3C):08X}'))
         recs = h.read(CHARS, 60 * REC)
         for i in range(60):
             o = REC * i
@@ -255,6 +269,7 @@ class Story:
     # boot: power-on to the save's scene (or the new game's first)
     def boot(self):
         h = self.h
+        if self.a.standalone: return self.boot_standalone()
         title_seen, dream_seen, left = False, False, None
         while h.alive and h.frame < 40000:
             sc, en = self.scene()
@@ -272,6 +287,30 @@ class Story:
             if dream_seen and sc2 is not None and sc2 not in DREAM + (0,):
                 if left is None: left = h.frame; self.say(f'left Gabriel\'s room for scene {sc2}.{self.scene()[1]}')
             if left is not None and h.frame - left > 120: return True
+        return False
+
+    def boot_standalone(self):
+        """(P6) a Definitive Standalone image's boot: Start at its own title (scene 2: the film, then the title) every 120
+        frames from 900 until the scene changes; then A (4 frames in 40) through the file menu (4: Begin with no save)
+        and the new game (X002's 43), to its first scene"""
+        h = self.h
+        title_seen = left_title = False
+        last = None
+        while h.alive and h.frame < 40000:
+            sc, en = self.scene()
+            f = h.frame
+            if (sc, en) != last: self.say(f'boot: scene {sc}.{en}'); last = (sc, en)
+            if sc == 2: title_seen = True
+            if title_seen and sc not in (0, 2, None): left_title = True      # (43 runs before the title as well)
+            if not left_title:
+                b = {'START'} if sc == 2 and f > 900 and f % 120 in range(60, 64) else set()
+            else:
+                b = {'A'} if f % 40 in range(20, 24) else set()
+            self.tick(b)
+            sc2 = self.scene()[0]
+            if left_title and sc2 not in (0, 2, 4, 43, None):
+                self.say(f'the new game, its first scene: {sc2}.{self.scene()[1]}')
+                return True
         return False
 
     def next_exit(self, sc, tried, later, next_b, visited, rows):
@@ -343,8 +382,8 @@ class Story:
         a, h = self.a, self.h
         if not self.boot():
             self.say('the boot did not reach the game'); return self.finish('boot')
-        rows = scene_rows(h)
-        battles = story_battles(rows)
+        rows = scene_rows(h, a.disc)
+        battles = story_battles(rows, a.standalone)
         later = {k: i for i, (k, fn, b) in enumerate(battles)}
         until = [tuple(int(x) for x in u.split('.')) for u in a.until.split(',')] if a.until else []
         sc0 = self.scene()[0]
@@ -413,7 +452,15 @@ class Story:
                     self.say(f'  forced win ({len(e)} enemies to 0 HP after {h.frame - b_start} frames)')
             control = menu_at is not None and h.frame - menu_at > 600
             if since <= a.stuck and not control: continue
-            if not in_battle:
+            # (P6) --force-battle-after N: a field the rules wander in (exits that always lead somewhere) for N frames
+            # since the last battle: the next story battle by the forced move below (logged as one)
+            # --force-battle-at SCENE: the same as soon as the player has control in that scene (a game moment both
+            # machines reach alike, for a comparison with Beetle)
+            wander = not in_battle and control and (
+                (a.force_battle_at is not None and sc == a.force_battle_at and not any(s.get('battle') for s in self.steps)) or
+                (a.force_battle_after and
+                 h.frame - max([s['frame'] for s in self.steps if s.get('battle')] or [0]) > a.force_battle_after))
+            if not in_battle and not wander:
                 key = (sc, h.r32(0x06023AB0))
                 if a.visit and control and key not in rooms_visited:
                     rooms_visited.add(key)
@@ -450,7 +497,8 @@ class Story:
                     self.say('  stuck, no story battle left'); self.steps[-1]['result'] = 'stuck'; break
                 continue
             k, fn, bid = battles[next_b]
-            self.steps[-1]['result'] = 'battle did not end' if in_battle else 'stuck, no exit moved the game on'
+            self.steps[-1]['result'] = ('battle did not end' if in_battle else 'wandered (--force-battle-after)' if wander
+                                        else 'stuck, no exit moved the game on')
             self.steps[-1]['next'] = f'forced move to story battle {fn} (scene {k})'
             self.say(f'  {self.steps[-1]["result"]}: forced move to {fn} (scene {k})')
             if not in_battle:
@@ -734,6 +782,9 @@ class Story:
         full = os.path.join(self.out, f'{self.side}_full.logic')
         if os.path.exists(full): cut_logic(full, os.path.join(self.out, f'{self.side}.logic'))
         saves = sorted(os.path.relpath(os.path.join(d, f), self.saves) for d, _, fs in os.walk(self.saves) for f in fs)
+        if not pc and getattr(self, 'seeds', None):          # (the PC's --seed for the same run from power-on)
+            open(os.path.join(self.out, 'emu_seeds.txt'), 'w').write(
+                ','.join(x for _, x in self.seeds) + '@0602BBB4  # frames ' + ' '.join(str(f) for f, _ in self.seeds) + chr(10))
         res = dict(host=self.a.host, why=why, frames=h.frame, seconds=round(time.time() - self.f0), exit=code,
                    faults=faults, bios=M2.bios_reads(text), steps=self.steps, rooms=self.events, saves=saves,
                    battles=[s for s in self.steps if s.get('battle')])
@@ -776,6 +827,8 @@ def main():
     ap.add_argument('--exe', default=os.path.join(WORK, 'pc_tests', 'nightly', 'build', 'sf3pc64.exe'))
     ap.add_argument('--save'); ap.add_argument('--record')
     ap.add_argument('--new-game', action='store_true')
+    ap.add_argument('--disc', default=DISC, help='the disc image (P6: an image made by the SF3Sync builder)')
+    ap.add_argument('--standalone', action='store_true', help='a Definitive Standalone image: its own title and new game')
     ap.add_argument('--seed', help='--rng-seed for the PC (lockstep from power-on with Beetle)')
     ap.add_argument('--until', help='SCENE[.ENTRY][,...]: the run ends 600 frames after reaching one')
     ap.add_argument('--until-after', type=int, help='--until counts only once this scene was entered (a battle)')
@@ -784,6 +837,10 @@ def main():
     ap.add_argument('--stuck', type=int, default=9000)
     ap.add_argument('--hang-frames', type=int, default=3600)
     ap.add_argument('--next-battle', type=int, help='the index of the next story battle from a field save')
+    ap.add_argument('--force-battle-at', type=int, help='SCENE: the first story battle by a forced move (logged) once the '
+                    'player has control there (a game moment, alike on both machines)')
+    ap.add_argument('--force-battle-after', type=int, default=0, help='frames in the field since the last battle after '
+                    'which the next story battle is reached by a forced move (logged), where the rules only wander')
     ap.add_argument('--no-visit', dest='visit', action='store_false')
     ap.add_argument('--visit-frames', type=int, default=20000, help='frames at most for one room\'s visit')
     ap.add_argument('--shots', action='store_true')
