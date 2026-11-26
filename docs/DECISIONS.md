@@ -120,6 +120,14 @@ instant and nothing on screen changes. Not taken: the Saturn's 2x drive with 200
 instant reads with 200 sectors and the stall fix on (a half-second pause whenever it triggers). `--cd-speed N` and
 `--cd-buffer N` give Saturn-like timing for parity runs.
 
+**Capacity extensions as flags** (P8 runtime switches, `Work/sf3pc/rtswitch_report.md`). "Always on" (Q7's
+architecture) is kept for players by the install and its profiles turning them on; in the program they are runtime
+flags that default off, so the original-disc path (tests, parity runs, the nightly) stays the original game's
+(fixing them on at compile time would change it: the unified save format, the wide-id record writes).
+
+**CONFIG_PAGE stays compile-time off on PC** (the Saturn's options page builds its table from the switch list at
+compile time); the PC's own options menu sets the same flags.
+
 ## 26 Nov 2026, round 2
 
 The owner's answers, verbatim (the questions in `Work/sf3pc/answers_2.md`; "recommended" is the sheet's first option).
