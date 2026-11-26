@@ -17,7 +17,7 @@ static const u32 RESERVED = 2;
 // The fewest blocks holding a file: its first block has B - 34 bytes after the head, every further one B - 4; the
 // list takes 2 bytes per further block and a 2-byte 0, then the data. So k further blocks hold
 // (B - 34) + k (B - 4) >= 2k + 2 + size bytes, k = ceil((size + 36 - B) / (B - 6)), at least 0. Measured: every file
-// the BIOS wrote in the players' images (internal and cartridge, 400 files) and every size the BIOS's library was run
+// the BIOS wrote in the players' SSF and memory-dump images (internal and cartridge) and every size the BIOS's library was run
 // with (tools/bios_measure.py) has exactly these.
 u32 blocks_for(u32 size, u32 B)
 {

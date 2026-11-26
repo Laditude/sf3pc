@@ -102,7 +102,7 @@ for another folder). The kind of an image is read from its content, not its name
 The block size is the header's length (block 0 is all header). An import goes to the device of the image's kind
 (`--to` another); a name already there is kept unless `--replace`; a file that doesn't fit is reported. Files keep
 their blocks where the device has the image's geometry, so an export gives the same image back: the players' 51
-images (S1, S2 and S3 saves; 400 files) all read, and every file's blocks render again byte for byte; an import and
+images (S1, S2 and S3 saves; 593 files) all read, and every file's blocks render again byte for byte; an import and
 export round trip changes only free blocks (a deleted file's leftovers become zeros). Exports place files at their
 own blocks where those suit the format's geometry, the rest as the BIOS would (first-fit); a file that doesn't fit is
 left out and named.
