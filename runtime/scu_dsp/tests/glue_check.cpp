@@ -8,6 +8,7 @@
 #include <cstring>
 
 static u8 g_wramh[0x100000];
+u32 g_frames;                                    // the platform's frame count (sat.h), for the run log
 static int g_irq, g_code;
 
 u32 bus_rd32(u32 a)
@@ -88,6 +89,7 @@ int main()
 {
     job(0);
     job(1);
+    CHECK(scu_dsp_runs() == 2);                  // counted over the process (both modes ran one program)
     printf(fails ? "glue_check: %d failures\n" : "glue_check: ok\n", fails);
     return fails != 0;
 }

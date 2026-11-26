@@ -1,11 +1,12 @@
 // The Saturn's registers as the game's C sees them (PC P0): every access to an MB pc_memmap marks as registers comes here
 // (values in the CPU's order). Registers in a mapped area keep their value there, in the Saturn's byte order; what a
 // read or write sets off is done at once: the SH-2's divider and DMA controller, the SCU's DMA, interrupt mask and
-// status, the SMPC's commands, the display's status bits from the clock, the SCSP's registers (runtime/audio). The DSP
-// programs and VDP1 drawing are later work: their registers are kept, nothing runs.
+// status, the SMPC's commands, the display's status bits from the clock, the SCSP's registers (runtime/audio), the SCU
+// DSP's port (runtime/scu_dsp: its programs run there). VDP1 drawing is later work: its registers are kept.
 #include "sat.h"
 #include "onchip.h"
 #include "frontend.h"
+#include "../../runtime/scu_dsp/scu_dsp_platform.h"
 #include <cstdio>
 #include <cstring>
 #include <utility>
@@ -18,7 +19,6 @@ void io_cycles(void);                                   // sched.cpp
 void irq_onchip(int vector, int level);
 static u8 g_cache_data[0x1000];                         // the cache's data array (0xC0000000)
 static u32 g_ist;                                       // SCU interrupt status
-static u32 g_dsp_prog[256], g_dsp_pc, g_dsp_data[4][64], g_dsp_da;
 bool g_slave_on;                                        // the slave CPU switched on (SMPC SSHON: slave.cpp)
 extern bool g_in_slave;                                 // slave.cpp: the slave runs (its accesses take no master time)
 void slave_power(bool on);
@@ -124,8 +124,7 @@ static u32 scu_rd(u32 o)
     if (o == 0xA4) return g_ist;
     if (o == 0xC8) return 4;                     // the SCU's version
     if (o == 0x7C) return 0;                     // DMA status: idle
-    if (o == 0x80) return rd32(0x25FE0080) & ~0x10000u;
-    if (o == 0x8C) return g_dsp_data[(g_dsp_da >> 6) & 3][g_dsp_da++ & 63];
+    if (o >= 0x80 && o <= 0x8C) return scu_dsp_read(o);    // the DSP's port (runtime/scu_dsp)
     return rd32(0x25FE0000 + o);
 }
 
@@ -136,13 +135,9 @@ static void scu_wr(u32 o, u32 v)
     case 0x10: case 0x30: case 0x50:
         if ((v & 0x101) == 0x101 && (rd32(0x25FE0000 + o + 4) & 7) == 7) scu_dma((int)(o >> 5));
         break;
-    case 0x80:
-        if (v & 0x8000) g_dsp_pc = v & 0xFF;
-        if (v & 0x10000) wr32(0x25FE0080, (v & ~0x10000u) | 0x40000);   // "ran": the end flag (P1 runs the program)
+    case 0x80: case 0x84: case 0x88: case 0x8C:
+        scu_dsp_write(o, v);                            // the DSP's port (runtime/scu_dsp, the immediate mode)
         break;
-    case 0x84: g_dsp_prog[g_dsp_pc++ & 255] = v; break;
-    case 0x88: g_dsp_da = v & 0xFF; break;
-    case 0x8C: g_dsp_data[(g_dsp_da >> 6) & 3][g_dsp_da & 63] = v; g_dsp_da++; break;
     case 0xA0: wr32(0x25FE00A0, v & 0xBFFF); irq_check(); break;
     case 0xA4: g_ist &= v; break;
     }
@@ -360,4 +355,5 @@ void io_init(void)
     g_ist = 0;
     smpc_reg(0x63, 0);
     smpc_reg(0x61, 0x80);
+    scu_dsp_reset();
 }

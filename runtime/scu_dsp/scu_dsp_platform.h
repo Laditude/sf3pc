@@ -18,4 +18,5 @@ void scu_dsp_clock(uint32_t sh2_cycles);
 // 1: clocked by scu_dsp_clock (the end interrupt when the ENDI is reached in time).
 void scu_dsp_set_clocked(int on);
 void scu_dsp_reset(void);
+uint32_t scu_dsp_runs(void);            // programs started so far (SF3PC_DSP_LOG=FILE logs each)
 scudsp::Dsp &scu_dsp_state(void);       // the DSP itself (tools, snapshots)

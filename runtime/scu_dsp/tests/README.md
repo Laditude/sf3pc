@@ -39,6 +39,24 @@ stopped), then requires a control run to show the master held (its PC still in i
 cases where it is not are skipped and listed (`skipped_states.json`). Words that something else writes in the
 control run (a transfer in flight) are left out of the comparison and counted.
 
+## In the game (the platform hooked up)
+
+`lockstep_input.py` runs lockstep from power-on with pad input: the PC plays an `--input` script; Beetle gets each
+press at the same game moment (the state at the frame before the press, lockstep's logic ranges plus the modules'
+first words and the current message id, which entry of it, and the frames into it), not at the same frame number,
+since Beetle's boot and CD loads take other frame counts. Its logs are `p0/tools/lockstep_pc.py`'s. With `--dump-at`
+both sides dump memory at the same moments (Beetle also the three frames after), and `dsp_e2e_compare.py` compares
+what the running DSP jobs write there (WaveMania's fields, TexMan's textures, TransMix's destinations; taken from
+1ST's job table). Use a copy of the disc under a new name, so Beetle starts with an empty backup memory as the PC does.
+
+```
+python -I lockstep_input.py seed DISC.cue emu.seed
+python -I lockstep_input.py pc sf3pc64.exe DISC.cue SCRIPT OUT --frames 33000 --seed SEED --dump-at 29420,30000 --dsp-log OUT_dsp.txt
+python -I lockstep_input.py beetle DISC.cue OUT --frames 33000
+python -I p0/tools/lockstep_pc.py compare OUT/emu.logic OUT/pc.logic
+python -I dsp_e2e_compare.py OUT
+```
+
 ## Running
 
 ```

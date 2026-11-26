@@ -31,15 +31,19 @@ dsp.run_to_end();                             // or: the program to its END/ENDI
 
 `scu_dsp_platform.cpp` is the only file that knows the platform (`p0/src/sat.h`): its bus is `bus_rd32/bus_wr32/
 bus_wr16` on Saturn addresses (work RAM-H's mirrors folded to its first MB; writes there reported to the SH-2
-interpreter with `code_written`), its end interrupt `irq_scu(5)`. The platform calls five functions
-(`scu_dsp_platform.h`, marked `PLATFORM HOOK`):
+interpreter with `code_written`), its end interrupt `irq_scu(5)`. The platform calls these functions
+(`scu_dsp_platform.h`, marked `PLATFORM HOOK`); the first three are in place since 26 Nov 2026 (immediate mode), and
+`p0/src/scu_dsp_unit.cpp` compiles the interpreter and the hook into every build that takes `p0/src/*.cpp`:
 
 | Where | Call |
 |---|---|
-| `p0/src/io.cpp` `scu_rd()` | `case 0x80: case 0x84: case 0x88: case 0x8C: return scu_dsp_read(o);` |
-| `p0/src/io.cpp` `scu_wr()` | `case 0x80: case 0x84: case 0x88: case 0x8C: scu_dsp_write(o, v); break;` (replaces io.cpp's stub: `g_dsp_prog`, `g_dsp_data`, the faked end flag) |
+| `p0/src/io.cpp` `scu_rd()` | offsets 0x80-0x8C: `return scu_dsp_read(o);` |
+| `p0/src/io.cpp` `scu_wr()` | `case 0x80: case 0x84: case 0x88: case 0x8C: scu_dsp_write(o, v); break;` (io.cpp's stub arrays and its faked end flag are gone) |
 | `io_init()` | `scu_dsp_reset();` |
-| clocked mode only | `scu_dsp_set_clocked(1)` once; `scu_dsp_clock(n)` wherever `sched.cpp` lets n SH-2 cycles pass |
+| clocked mode only (not used yet) | `scu_dsp_set_clocked(1)` once; `scu_dsp_clock(n)` wherever `sched.cpp` lets n SH-2 cycles pass |
+
+`SF3PC_DSP_LOG=FILE` (or `-`) logs each program run (frame, start address, the word at program address 0 that names
+the program, cycles, instructions, DMAs) and a summary at exit; `scu_dsp_runs()` counts them.
 
 Two modes. **Immediate** (the default, no scheduler change needed): a start write to PPAF runs the program to its end
 at once, raises the end interrupt (delivered at the platform's next delivery point) and lets the last DMA's T0 run
