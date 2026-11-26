@@ -35,15 +35,18 @@ static std::vector<Poke> g_pokes;
 // beetle records it). It is written here at the end of the same frame (the V-blank-in after ADDR's first entry), so
 // the rolls start from the emulator's numbers whatever the two boots' lengths (the CD's timing decides them). Play
 // never uses it: there the boot's length moves the seed, as a drive's timing does on the Saturn.
+// SEED,SEED2,...[@ADDR]: the k-th seed at the end of the k-th frame that enters ADDR (a new game enters X002's new-game
+// data again, and its rolls follow the frame timing the same way: runtime/scu_dsp/tests/lockstep_input.py).
 static const u32 SGL_RANDOM = 0x060FFF3C;
 u32 g_seed_addr;                                // sched.cpp's pc_enter compares every entry with it (0: off)
-static u32 g_seed_value, g_seed_fn;
+static u32 g_seed_values[8], g_seed_count, g_seed_next, g_seed_fn;
 static bool g_seed_armed;
 
 void harness_seed(const char *spec)
 {
-    char *e;
-    g_seed_value = strtoul(spec, &e, 16);
+    char *e = (char *)spec;
+    do g_seed_values[g_seed_count++] = strtoul(e + (*e == ','), &e, 16);
+    while (*e == ',' && g_seed_count < 8);
     g_seed_addr = g_seed_fn = *e == '@' ? strtoul(e + 1, &e, 16) : 0x0602BBB4u;
 }
 
@@ -139,10 +142,12 @@ void harness_frame(u32 frame)
     for (const Poke &k : g_pokes)
         if (k.frame == frame) wr32(k.addr, k.value);
     if (g_seed_armed) {
-        printf("sf3pc: --rng-seed: SGL's random state %08X (was %08X) at the end of frame %u, the frame of 0x%08X's first "
-               "entry\n", g_seed_value, rd32(SGL_RANDOM), frame, g_seed_fn);
-        wr32(SGL_RANDOM, g_seed_value);
+        u32 k = g_seed_next++;
+        printf("sf3pc: --rng-seed: SGL's random state %08X (was %08X) at the end of frame %u, the frame of 0x%08X's %s "
+               "entry\n", g_seed_values[k], rd32(SGL_RANDOM), frame, g_seed_fn, k ? "next" : "first");
+        wr32(SGL_RANDOM, g_seed_values[k]);
         g_seed_armed = false;
+        if (g_seed_next < g_seed_count) g_seed_addr = g_seed_fn;   // watched again from the next frame on
     }
     if (g_logic) {
         std::vector<u8> cur;

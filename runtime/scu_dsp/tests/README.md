@@ -42,17 +42,23 @@ control run (a transfer in flight) are left out of the comparison and counted.
 ## In the game (the platform hooked up)
 
 `lockstep_input.py` runs lockstep from power-on with pad input: the PC plays an `--input` script; Beetle gets each
-press at the same game moment (the state at the frame before the press, lockstep's logic ranges plus the modules'
-first words and the current message id, which entry of it, and the frames into it), not at the same frame number,
-since Beetle's boot and CD loads take other frame counts. Its logs are `p0/tools/lockstep_pc.py`'s. With `--dump-at`
-both sides dump memory at the same moments (Beetle also the three frames after), and `dsp_e2e_compare.py` compares
-what the running DSP jobs write there (WaveMania's fields, TexMan's textures, TransMix's destinations; taken from
-1ST's job table). Use a copy of the disc under a new name, so Beetle starts with an empty backup memory as the PC does.
+press at the same game moment, not at the same frame number (Beetle's boot, CD loads and voiced text take other frame
+counts): the state at the frame before the press (lockstep's logic ranges, the first words of the load areas that
+only ever hold module code, and the current message id), which entry of it, and the frames into it. Beetle presses
+again when an A changed nothing (its text still printing) and skips ahead when it is already in a later press's
+state. A new game rolls the characters' stats from SGL's random number like the boot does, so its seed follows the
+frame timing too: Beetle records its random state at every entry of X002's new-game data, and the PC takes them all
+(`sf3pc --rng-seed SEED,SEED2@0602BBB4`, test only). The logs are `p0/tools/lockstep_pc.py`'s. With `--dump-at` both
+sides dump memory (Beetle when the DSP jobs have the same call counts as in the PC's dump, and the three frames
+after), and `dsp_e2e_compare.py` compares what the running jobs write (WaveMania's fields, TexMan's textures,
+TransMix's destinations; from 1ST's job table). Use a copy of the disc under a new name, so Beetle starts with an
+empty backup memory; the PC gets an empty save folder of its own and no backup cartridge.
 
 ```
-python -I lockstep_input.py seed DISC.cue emu.seed
-python -I lockstep_input.py pc sf3pc64.exe DISC.cue SCRIPT OUT --frames 33000 --seed SEED --dump-at 29420,30000 --dsp-log OUT_dsp.txt
-python -I lockstep_input.py beetle DISC.cue OUT --frames 33000
+python -I lockstep_input.py seed DISC.cue emu.seed                       # the boot's seed
+python -I lockstep_input.py pc sf3pc64.exe DISC.cue SCRIPT OUT --frames 33000 --seed SEED --dump-at 29420,30000
+python -I lockstep_input.py beetle DISC.cue OUT --frames 40000           # OUT/emu_presses.json: Beetle's seeds
+python -I lockstep_input.py pc ... --seed SEED,SEED2@0602BBB4            # again with the new game's seed, then beetle
 python -I p0/tools/lockstep_pc.py compare OUT/emu.logic OUT/pc.logic
 python -I dsp_e2e_compare.py OUT
 ```

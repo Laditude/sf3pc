@@ -2,7 +2,7 @@
 //
 //   sf3pc DISC.cue [--stop ADDR[:N] --dump PREFIX] [--trace FILE] [--frames N] [--vdp2 DIR] [--layout]
 //                  [--dump-at N[-M][,...] --dump PREFIX] [--logic-log FILE --logic ADDR:LEN[,...]]
-//                  [--poke FRAME:ADDR:VALUE[,...]] [--rng-seed SEED[@ADDR]] [--input FILE]
+//                  [--poke FRAME:ADDR:VALUE[,...]] [--rng-seed SEED[,SEED...][@ADDR]] [--input FILE]
 //                  [--headless | --window] [the window's options: runtime/app/frontend.cpp]
 //
 // Does what the BIOS does before 1ST runs (IP.BIN to 0x06002000, 1ST.BIN, file 2, to 0x06004000, from the player's

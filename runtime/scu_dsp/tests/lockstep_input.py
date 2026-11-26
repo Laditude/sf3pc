@@ -63,6 +63,12 @@ def cmd_pc(a):
            ranges, '--input', a.script]
     if a.seed: cmd += ['--rng-seed', a.seed]
     if a.poke: cmd += ['--poke', a.poke]
+    # saves: an empty folder of the run's own and no backup cartridge, as Beetle has with a fresh disc name (the
+    # default folder is the player's own)
+    import shutil
+    sv = os.path.join(a.outdir, 'saves')
+    shutil.rmtree(sv, ignore_errors=True); os.makedirs(sv)
+    cmd += ['--saves', sv, '--cartridge', '0']
     if a.dump_at: cmd += ['--dump-at', a.dump_at, '--dump', os.path.join(a.outdir, 'pc')]
     env = dict(os.environ)
     if a.dsp_log: env['SF3PC_DSP_LOG'] = a.dsp_log
@@ -207,6 +213,14 @@ def cmd_beetle(a):
                                                                   if not k2.startswith('&') and 'RAM' not in k2 and 'Buf' not in k2}),
                           open(base + '.json', 'w'))
                 dump_left[i] -= 1
+        if hold == 0 and nxt < len(anchors) and s.hex() != anchors[nxt]['state']:
+            # Beetle ahead of the PC (a message that moved on by itself sooner there): on to the later press whose
+            # state it is in
+            for j in range(nxt + 1, min(nxt + 6, len(anchors))):
+                if anchors[j]['state'] == s.hex() and anchors[j]['occurrence'] == count[s]:
+                    pressed.append(dict(n=nxt, skipped_to=j, emu_frame=rel))
+                    nxt = j
+                    break
         if hold == 0 and nxt < len(anchors):
             p = anchors[nxt]
             if (s.hex() == p['state'] and count[s] == p['occurrence'] and rel - entry_rel >= p['delta']):
@@ -236,8 +250,9 @@ def cmd_beetle(a):
         why.append(f'occurrence emu {count.get(want, 0)} pc {anchors[nxt]["occurrence"]}')
     json.dump(dict(pressed=pressed, stuck=why, seeds=seeds), open(os.path.join(a.outdir, 'emu_presses.json'), 'w'),
               indent=0)
-    print(json.dumps(dict(entry_frame=entry, states=n, presses=len(pressed), of=len(anchors),
-                          retries=sum(1 for x in pressed if x.get('retry')), stuck=why, seeds=seeds,
+    print(json.dumps(dict(entry_frame=entry, states=n, presses=sum(1 for x in pressed if 'pc_frame' in x), of=len(anchors),
+                          retries=sum(1 for x in pressed if x.get('retry')),
+                          skips=sum(1 for x in pressed if 'skipped_to' in x), stuck=why, seeds=seeds,
                           waiting_for={k: v for k, v in anchors[nxt].items() if k != 'state'} if nxt < len(anchors)
                           else None), default=str))
 
