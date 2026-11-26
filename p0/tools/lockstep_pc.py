@@ -10,7 +10,10 @@ may differ (the PC never slows down, and its frames are counted from 1ST's entry
         the PC program headless, the same ranges at every frame end (sf3pc --logic-log)
     python -I p0/tools/lockstep_pc.py compare EMU.logic PC.logic [--show 40] [--json OUT]
         the verdict: EQUAL (the same distinct states in the same order, to the end of the shorter run), or the first
-        state that differs, with the frames on both sides and the bytes that differ (address, range, emulator, PC)
+        state that differs, with the frames on both sides and the bytes that differ (address, range, emulator, PC).
+        Stretches where the runs part and meet again at a common state are listed under "split" (the frames, the states
+        on each side, the ranges the stretch changes; "split" when its states hold each byte as one of the two ends,
+        "rejoined" when an operation spanning frames was caught halfway at other points)
 
 File (both sides): "SF3LOGIC", u32 range count, {u32 address, u32 length} per range, then records {u32 frame, u32 game
 frame counter (0x06029A18), the ranges' bytes} each time they changed; little-endian numbers, memory in the Saturn's
@@ -108,27 +111,51 @@ def compare(a):
         return R, 0
     E, skip_e = from_clear(E)
     P, skip_p = from_clear(P)
-    n = min(len(E), len(P))
-    first = None
-    for i in range(n):
-        if E[i][2] != P[i][2]: first = i; break
-    res = dict(emu_states=len(E), pc_states=len(P), compared=n, skipped_before_clear=dict(emu=skip_e, pc=skip_p))
-    if first is None:
-        res['verdict'] = 'EQUAL' if len(E) == len(P) else 'EQUAL TO THE END OF THE SHORTER RUN'
-        res['last'] = dict(emu_frame=E[n - 1][0], pc_frame=P[n - 1][0]) if n else None
+    res = dict(emu_states=len(E), pc_states=len(P), skipped_before_clear=dict(emu=skip_e, pc=skip_p), split=[])
+    # walk both sequences. Where they part, the next state both show again closes the stretch, which is listed: "split"
+    # when every state in it, on both sides, holds each byte as the last common state or the next one does (the same
+    # writes split across frames another way), "rejoined" when halfway values differ too (an operation spanning frames,
+    # its in-place work caught at other points). Runs that never meet again differ
+    index = {}
+    for j, r in enumerate(P): index.setdefault(r[2], []).append(j)
+    i = j = 0
+    bad = None
+    while i < len(E) and j < len(P):
+        if E[i][2] == P[j][2]: i += 1; j += 1; continue
+        nxt = None
+        for i2 in range(i, len(E)):
+            js = [k for k in index.get(E[i2][2], []) if k >= j]
+            if js: nxt = (i2, js[0]); break
+        if nxt is None or i == 0: bad = (i, j); break
+        i2, j2 = nxt
+        A, B = E[i - 1][2], E[i2][2]
+        def between(r):
+            return all(r[k] == A[k] or r[k] == B[k] for k in range(len(r)))
+        off = [x for x in E[i:i2] + P[j:j2] if not between(x[2])]
+        changed = sorted({where(re, k)[1] for k in range(len(A)) if A[k] != B[k]})
+        res['split'].append(dict(emu_frames=[E[i][0], E[i2][0]], pc_frames=[P[j][0], P[j2][0]], emu_states=i2 - i,
+                                 pc_states=j2 - j, kind='split' if not off else 'rejoined',
+                                 ranges_changed=changed))
+        i, j = i2, j2
+    res['compared'] = dict(emu=i, pc=j)
+    if bad is None:
+        res['verdict'] = 'EQUAL' if i == len(E) and j == len(P) else 'EQUAL TO THE END OF THE SHORTER RUN'
+        if res['split']:
+            res['verdict'] = ('EQUAL' if i == len(E) and j == len(P) else 'EQUAL TO THE END OF THE SHORTER RUN') +                 f' APART FROM {len(res["split"])} STRETCH(ES) WHERE THE RUNS PART AND MEET AGAIN (listed under split)'
+        res['last'] = dict(emu_frame=E[i - 1][0], pc_frame=P[j - 1][0]) if i and j else None
         print(json.dumps(res, indent=1))
     else:
-        e, p = E[first], P[first]
-        diffs = [i for i in range(len(e[2])) if e[2][i] != p[2][i]]
-        res.update(verdict='DIFFERS', state=first, emu_frame=e[0], pc_frame=p[0], emu_game_frame=e[1], pc_game_frame=p[1],
-                   bytes=len(diffs))
-        # is the PC's state the emulator's next or previous one (a state shown by one run and not the other)?
-        res['pc_state_in_emu'] = next((j for j in range(len(E)) if E[j][2] == p[2]), None)
-        res['emu_state_in_pc'] = next((j for j in range(len(P)) if P[j][2] == e[2]), None)
+        first_e, first_p = bad
+        e, p = E[first_e], P[first_p]
+        diffs = [k for k in range(len(e[2])) if e[2][k] != p[2][k]]
+        res.update(verdict='DIFFERS', state=dict(emu=first_e, pc=first_p), emu_frame=e[0], pc_frame=p[0],
+                   emu_game_frame=e[1], pc_game_frame=p[1], bytes=len(diffs))
+        res['pc_state_in_emu'] = next((k for k in range(len(E)) if E[k][2] == p[2]), None)
+        res['emu_state_in_pc'] = next((k for k in range(len(P)) if P[k][2] == e[2]), None)
         rows = []
-        for i in diffs[:a.show]:
-            ad, nm = where(re, i)
-            rows.append(f'{ad:08X} {nm}: emu {e[2][i]:02X} pc {p[2][i]:02X}')
+        for k in diffs[:a.show]:
+            ad, nm = where(re, k)
+            rows.append(f'{ad:08X} {nm}: emu {e[2][k]:02X} pc {p[2][k]:02X}')
         res['first_bytes'] = rows
         print(json.dumps(res, indent=1))
     if a.json: json.dump(res, open(a.json, 'w'), indent=1)

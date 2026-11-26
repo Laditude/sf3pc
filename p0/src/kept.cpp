@@ -21,9 +21,9 @@
 #include <cstring>
 #include <map>
 
-// m3/src/memmap.cpp: the PC stack (escaping slots of the C); M2 has none (its C uses the host stack), so its kept code
-// takes the Saturn master stack's area, which nothing else uses there
-extern "C" u32 pc_ssp __attribute__((weak));
+// m3/src/memmap.cpp: the PC stack (escaping slots of the C); M2 has none (its C uses the host stack: p0/src/memmap.cpp
+// keeps the variable at 0), so its kept code takes the Saturn master stack's area, which nothing else uses there
+extern "C" u32 pc_ssp;
 extern "C" u32 pc_cyc_pending;                   // sched.cpp
 sh2::Memory &sh2_memory(void);                   // slave.cpp: the decoded code both CPUs share
 
@@ -57,12 +57,12 @@ std::map<u32, int> g_thunk_of;
 // interpreted frames (M3's PC stack), and come back after
 u32 host_enter(sh2::Cpu &cpu)
 {
-    if (!&pc_ssp) return 0;
+    if (!pc_ssp) return 0;
     u32 old = pc_ssp, below = (cpu.r[15] - 256) & ~15u;
     if (below < pc_ssp) pc_ssp = below;
     return old;
 }
-void host_leave(u32 old) { if (&pc_ssp) pc_ssp = old; }
+void host_leave(u32 old) { if (pc_ssp) pc_ssp = old; }
 
 // SF3PC_KEPT_TRACE: the last 64 instructions' addresses kept, printed when kept code stops
 bool g_trace_on = getenv("SF3PC_KEPT_TRACE") != nullptr;
@@ -79,7 +79,7 @@ u32 run_at(u32 addr, u32 a, u32 b, u32 c, u32 d)
     memcpy(save_r, cpu.r, sizeof save_r);
     // the stack: below the C's slots on the PC stack (M3), where host code called from here (hooks, interrupts) puts
     // its own slots below this code's frames again (host_enter); M2's C has no such slots
-    u32 sp = (&pc_ssp ? pc_ssp : g_depth ? cpu.r[15] : 0x060FFB00u) & ~3u;
+    u32 sp = (pc_ssp ? pc_ssp : g_depth ? cpu.r[15] : 0x060FFB00u) & ~3u;
     cpu.r[15] = sp - 64;
     cpu.gbr = pc_gbr_get();
     cpu.set_sr(pc_sr_get());

@@ -22,6 +22,8 @@
 
 extern "C" uintptr_t pc_memmap[4096];
 uintptr_t pc_memmap[4096];                    // 32-bit here (this file is M2's: an i686 program)
+extern "C" u32 pc_ssp;
+u32 pc_ssp = 0;                               // M3's PC stack pointer; M2's C keeps its stack slots on the host stack
 
 struct Region { const char *name; u32 cached, uncached, size; bool io; };
 static const Region REGIONS[] = {

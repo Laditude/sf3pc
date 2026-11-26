@@ -46,6 +46,18 @@ static void load_file(const char *name, u32 to)
     residency_load(id, 0, to, size);
 }
 
+// 1ST's entry, then its main
+static DWORD WINAPI game_thread(void *)
+{
+    pc_sr_set(0xF0);
+    pc_gbr_set(0x060FFC00);
+    pc_io_wr8(0xFFFFFE92, 0x11);
+    wr8(0x0600402C, 0);
+    ((void (*)(void))pc_fn(0x0601019C))();
+    printf("sf3pc: 1ST's main returned\n");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -94,12 +106,15 @@ int main(int argc, char **argv)
     if (dump_at) harness_dump_at(dump_at, dump);
     if (logic_log) harness_logic(logic_log, logic);
     sched_frames(frames, vdp2);
-    // 1ST's entry
-    pc_sr_set(0xF0);
-    pc_gbr_set(0x060FFC00);
-    pc_io_wr8(0xFFFFFE92, 0x11);
-    wr8(0x0600402C, 0);
-    ((void (*)(void))pc_fn(0x0601019C))();
-    printf("sf3pc: 1ST's main returned\n");
+    // the game runs on a thread of its own with a large stack (the game's C, the platform under it, and kept code
+    // with the host calls it makes nest deeply). M2 (32-bit) stays on its main thread: a pointer to one of its C's
+    // stack slots is a host address taken as a Saturn one, so its stack must stay where P0 put it (64 KB, low)
+#if UINTPTR_MAX > 0xFFFFFFFFu
+    HANDLE t = CreateThread(NULL, 32u << 20, game_thread, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+    if (!t) { fprintf(stderr, "sf3pc: no game thread\n"); return 1; }
+    WaitForSingleObject(t, INFINITE);
+#else
+    game_thread(NULL);
+#endif
     return 0;
 }
