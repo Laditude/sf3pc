@@ -786,7 +786,7 @@ editor's override X013 empties the inventory slot the typed number names: past t
 | Faults (stops, crashes, hangs, unmapped accesses) | none in 757,000 frames of five parallel runs and the retries (the one unmapped read is M2's X012 null slot, 0x50) |
 | Effects reached | every EFFECT.BIN block the game uses (66 of 69; 16, 40 and 52 are never used): 140 of the 141 spell fires played an effect (*Level, the Brave Apple's, has none), 227 fires their intended block (16 another: the game's own map from spell to effect, e.g. Dispel and Confuse on Sleep's block, Fake Charm a random summon); specials: all 34 effect types, 92 of the 130 type-variant pairs with their own effect id (a forced critical that did not bring the special on the 38 others, after a retry on attack actions only); the five attack rolls |
 | GPU = CPU at 1x (two VDP snapshots in each combat scene, 250 and 400 frames after the editor) | 704 of 704, D3D12 and Vulkan |
-| CPU reference = Beetle (the SF3Sync session's captures of X046's effect test: SYNTHETIC fires of every spell level and every special type and variant; per fire the state nearest 250 frames in, `vdpsnap --ref`, vdpreplay's oracles) | 280 fires (146 spell levels, 134 special variants): VDP2 alone equal on all 280; the full frame on 263; 17 differ in VDP1 alone: E21 and E22 (Tiamat, Hell Dragon, Thanatos: 33,000-36,000 dots), E61 (5,245), E16 and E40 (blocks the game never fires, remapped: 3,500-8,000), E06 (Blaze level 2: 1,030; 123-1,538 at the frames around it), E26 and E25 (821, 41), E57 (278), E58 (10). The renderer polish traced E21, E22, E26, E40, E57, E58 and E61 at its frames to snapshot timing (the command words change between the frame's VRAM copies); E06 and E25 are new and not traced here |
+| CPU reference = Beetle (the SF3Sync session's captures of X046's effect test: SYNTHETIC fires of every spell level and every special type and variant; per fire the state nearest 250 frames in, `vdpsnap --ref`, vdpreplay's oracles) | 280 fires (146 spell levels, 134 special variants): VDP2 alone equal on all 280; the full frame on 263; 17 differ in VDP1 alone: E21 and E22 (Tiamat, Hell Dragon, Thanatos: 33,000-36,000 dots), E61 (5,245), E16 and E40 (blocks the game never fires, remapped: 3,500-8,000), E06 (Blaze level 2: 1,030; 123-1,538 at the frames around it), E26 and E25 (821, 41), E57 (278), E58 (10). The renderer polish traced E21, E22, E26, E40, E57, E58 and E61 at its frames to snapshot timing (the command words change between the frame's VRAM copies); E06 and E25 are snapshot timing too (§16: a texture and Gouraud tables the game rewrote while VDP1 drew) |
 | Effect sounds (the game's sound test, S.E. row: all 150 of bank 0, 0x200-0x295, in play on both) | 140 sound (10 are silent on both); all of them together within 0.18 dB of Beetle in every octave band; per effect the worst band (over 5 % of its energy) median 0.63 dB, 90th percentile 2.5 dB, level median 0.2 dB. The larger ones are envelopes that end or decay sooner on the PC (0x20A, 0x234 a window early; 0x288 decays slower): software envelopes on timer A, which runs about 1.35 times as often natively (the driver timing the owner kept, option (a)); the chip itself is within 0.21 dB per band on the original driver's writes (SCSP stage 3) |
 | Other effect banks | none: S3's SOUND.DAT holds one effect bank (SEQ bank 0, 150 effects); its SEQ bank 1 holds the 10 jingles, which the driver plays as music (players 0-1) |
 
@@ -810,3 +810,48 @@ python -I tools/p5_media/soundtest.py macro OUT.txt --effects all ; python tools
 python tools/p5_media/voices.py identify|search RUN.wav [--file VOICEEG.DAT] [--from S]
 python -I tools/p5_media/effects.py plan|run|summary|refs ...  ; python tools/p5_media/mixcheck.py BASE.wav NAME=RUN.wav ...
 ```
+
+## 16. P5 close: two effect captures, the S2 field's rotation frame, the window under load, the crash report (26 Nov 2026, branch `p5-close`)
+
+Report: `Work/sf3pc/p5close_report.md`. Work files: `Work/sf3pc/p5close/`.
+
+**E06 and E25 (§15's two untraced effect captures): the snapshot's timing.** Per differing command, the copy of what
+it reads that reproduces Beetle's dots (`e06/percmd.py`, `e25`): in E06 (Blaze level 2) the flame streaks' texture is
+being rewritten while VDP1 draws: drawn with its rows 39-43 from the frame after (cmd 401) and a later command with
+all of its new texture (cmd 636), the buffer goes from 1,646 differing dots to 47 with no other oracle, the 47 all in
+the one texture row being written as VDP1 read it; an earlier command on the same texture drew it before the rewrite.
+In E25 three Gouraud-shaded sprites were drawn with their Gouraud tables of the frame before: 41 dots to 0. No
+renderer change; both join E21, E22, E26, E40, E57, E58 and E61 on the known list. (The PC draws a list from one VRAM
+copy taken where VDP1 starts, so a texture the game rewrites mid-draw shows its old content for the whole list.)
+
+**The S2 JP field frame one texel off: a VDP2 rule.** When RAMCTL's RDBS gives no VRAM bank to coefficient data, RBG0
+reads its coefficient once per line (KAst + dKAst x line) and dKAx is not applied. The S2 field keeps its perspective
+coefficients in bank A1 given to pattern names; turning the camera gives dKAx = -1/1024 for a few frames, and Beetle
+shows no step along the line: x13 (1,681 dots) and three frames from it with R held (1,718-2,113) are exact with the
+rule; battles and effects that give A1 to coefficients need the step at the same dKAx (x19, E62). In the CPU reference
+(`vdp2_ref.cpp` `coef_per_dot`, `--coef-every-dot` to compare) and the GPU (`vdp2_setup.cpp`); details in
+`runtime/video/ref/README.md`. VDP2 alone: the 36 further states 36 of 36 (35 before), every other set and P5 media's
+280 effect captures unchanged. GPU = CPU at 1x on every set, D3D12 and Vulkan (65, 23, 4, 69, 36, the 4 new frames;
+fuzz 150 and 60).
+
+**The window under load.** Where the time went at 100 % CPU (16 busy processes started and stopped by the test,
+`window/load.py`, with and without a GPU job; the opening film from power-on, 3,600 frames, 60 Hz locked; the frame
+log's new columns): scheduling, not work. At normal priority the game's thread waited up to 11.5 ms (99th percentile)
+to run after the window's tick and its 3 ms of work stretched to 18-22 ms; the window's event pass and submit stalled
+up to 100-180 ms and its fence wait reached 123-143 ms (99th percentile). Both threads now run at
+`THREAD_PRIORITY_HIGHEST` (`thread_priority_raise`; `SF3PC_PRIORITY=normal|high|mmcss`, a test switch):
+
+| Load | normal priority (as before): frames missed | raised: frames missed |
+|---|---|---|
+| CPU | 2; 1,637 (6 underruns) | 11; 1 |
+| CPU and GPU | 103 (58,263 samples dropped); 636 (16,226 dropped, 1 underrun) | 0; 4 (MMCSS "Games": 1; 1) |
+
+Raised, no run had an underrun or a dropped sample; the game's work stayed at 4.3 ms and the fence wait at 14-18 ms
+(99th percentile). The presentation lock and the hand-over are as they were: the game never waits for the window.
+
+**A fatal stop in the window** (the coordinator's request after a crash in the test build): `fatal()` with a window
+writes the report a headless run prints (the message, the last calls, the run's report) to
+`%APPDATA%\SF3Sync\SF3PC\crash_YYYYMMDD-HHMMSS.log` (SDL's per-user folder, the default save folder's parent; next to
+the program without one), copies it to the console and shows a message box with the message and the path; the process
+ends with exit code 2. Headless runs, M2 and the tests are as before. `SF3PC_TEST_FATAL=FRAME` forces one
+(`fatal/forced.py`: the box read and closed, exit code 2, the log written).

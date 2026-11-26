@@ -104,6 +104,13 @@ timing plus two not traced); all 150 effect sounds in play within 0.18 dB of Bee
 the timer A difference). Mixer: a Films group (the movie library's sound RAM rings) and squared sliders, as decided.
 Tools: `--macro` (pad input waiting on the game's state, the same file on Beetle), `tools/p5_media`.
 
+P5 close (26 Nov 2026, `Work/sf3pc/p5close_report.md`, `PC_NATIVE.md` §16): the two untraced effect captures (E06,
+E25) are the snapshot's timing (a texture and Gouraud tables the game rewrote while VDP1 drew); the S2 JP field frame
+one texel off was a VDP2 rule (no bank given to coefficients: one coefficient per line), now in the CPU reference and
+the GPU, with GPU = CPU at 1x on every set on both backends; the window's two threads run raised, so a machine at
+100 % CPU no longer costs it frames (normal priority: 2-1,637 missed per 3,600, with audio dropouts; raised: 0-11, no
+dropouts); a fatal stop in the window writes a crash log and tells the player where it is.
+
 ## Order
 
 P1 first; P2, P3 and P1b alongside once the build and scheduler exist. P4 needs P2 and P3. P5 after P4, P6 after P5
