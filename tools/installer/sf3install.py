@@ -31,6 +31,12 @@ Test switches: --stop-after-files N (stop with exit code 3 after writing N files
 """
 import os, sys, json, time, zlib, shutil, hashlib, argparse, subprocess, platform
 
+# no bytecode anywhere: this process (the pipeline's modules it imports) and the child processes it starts, so a read-only
+# install location (a bundle under Program Files) is never written to. (A child started with -I ignores the environment;
+# the bundle's python has its own sitecustomize.py for those: bundle.py.)
+sys.dont_write_bytecode = True
+os.environ['PYTHONDONTWRITEBYTECODE'] = '1'
+
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -108,6 +114,17 @@ def git_head(repo):
         return None
 
 
+def decomp_sha1(root, recipes):
+    """decomp/'s SHA-1 as the builder records it (recipes._tree_sig). A bundle leaves decomp/ out (16 MB the pipeline never
+    reads, only hashes: just include/options.h stays) and carries the whole export's value in sf3pc_bundle.json (bundle.py,
+    worked out with this same function); a tree without that file (a checkout, an export) is hashed"""
+    p = os.path.join(root, 'sf3pc_bundle.json')
+    if os.path.isfile(p):
+        with open(p, encoding='utf-8') as f:
+            return json.load(f)['decomp_sha1']
+    return recipes._tree_sig(root, ('decomp',))
+
+
 def pipeline_identity():
     """the shared pipeline: SF3Sync's tree, its commit (a checkout's HEAD, else an export's folder name under
     sf3sync_src), decomp/'s SHA-1 as the builder records it (recipes._tree_sig) and the pipeline steps' own (workdisc's
@@ -118,7 +135,7 @@ def pipeline_identity():
     export = None
     if not commit and os.path.basename(os.path.dirname(root)) == 'sf3sync_src':
         export = os.path.basename(root)
-    return dict(sf3sync_root=root, commit=commit, export=export, decomp_sha1=recipes._tree_sig(root, ('decomp',)),
+    return dict(sf3sync_root=root, commit=commit, export=export, decomp_sha1=decomp_sha1(root, recipes),
                 tools_sha1=workdisc._tools_sig())
 
 

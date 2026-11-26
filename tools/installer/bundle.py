@@ -26,7 +26,7 @@ Nothing is listed by hand. What goes in is what a real install opened:
 
 Bundle layout:   python/  installer/  sf3sync_src/<export name>/ (SF3SYNC_ROOT's files)  sf3install.cmd  NOTICE.txt  MANIFEST.txt
 """
-import os, sys, shutil, hashlib, argparse, zipfile
+import os, sys, json, shutil, hashlib, argparse, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -115,6 +115,17 @@ def build(a):
     export, inst_dir = os.path.abspath(a.export), HERE
     PIPE = 'sf3sync_src/' + os.path.basename(export) + '/'     # the installer's pipeline_identity names an export by this folder
     files = {}                                   # bundle path -> source
+    dsha = None
+    if a.no_decomp:
+        # decomp/ is only hashed (the installer's decomp_sha1): its value, from the whole export by the installer's own
+        # function, goes into the bundle's sf3pc_bundle.json and the tree is left out
+        os.environ['SF3SYNC_ROOT'] = export
+        sys.path.insert(0, inst_dir)
+        import discid, sf3install
+        dsha = sf3install.decomp_sha1(export, discid.sf3sync_import('recipes')[0])
+        opened = {p for p in opened if not p.startswith(os.path.join(norm(export), 'decomp') + os.sep)}
+        # the one file of decomp/ the pipeline needs: SF3Sync's app_paths takes the tree for a repository only with it
+        opened.add(norm(os.path.join(export, 'decomp', 'include', 'options.h')))
     for p in under(opened, export):
         files[PIPE + os.path.relpath(p, export).replace('\\', '/')] = p
     for p in under(opened, inst_dir):
@@ -134,14 +145,30 @@ def build(a):
         d = os.path.join(out, dest)
         os.makedirs(os.path.dirname(d), exist_ok=True)
         shutil.copyfile(src, d)
+    if dsha:
+        with open(os.path.join(out, PIPE + 'sf3pc_bundle.json'), 'w', encoding='utf-8', newline='\n') as f:
+            json.dump(dict(decomp_sha1=dsha, export=os.path.basename(export), note='decomp/ left out of the bundle; this is the export\'s'), f, indent=1)
+    # the pipeline starts its steps with -I (environment ignored): the python folder's sitecustomize sets the flag in each.
+    # Shipped as bytecode (a .py would be compiled, and its cache written, by the first start, before it could say no)
+    import py_compile
+    sc = os.path.join(out, 'sitecustomize.tmp.py')
+    with open(sc, 'w', newline='\n') as f: f.write('import sys\nsys.dont_write_bytecode = True\n')
+    py_compile.compile(sc, cfile=os.path.join(out, 'python', 'sitecustomize.pyc'), doraise=True,
+                       invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
+    os.remove(sc)
     def text(rel, s):
         with open(os.path.join(out, rel), 'w', encoding='utf-8', newline='\n') as f: f.write(s)
     with open(os.path.join(out, 'python', 'python314._pth'), 'w', encoding='ascii', newline='\r\n') as f:
-        f.write('python314.zip\n.\n..\\installer\n')
-    shutil.copyfile(os.path.join(a.embed, 'LICENSE.txt'), os.path.join(out, 'NOTICE.txt'))
+        f.write('python314.zip\n.\n..\\installer\nimport site\n')
+    notice = open(os.path.join(a.embed, 'LICENSE.txt'), encoding='utf-8', newline='').read()
+    if a.expat:
+        # pyexpat.pyd is Expat (MIT): the package's LICENSE.txt does not hold its notice; CPython's Modules/expat/COPYING does
+        notice = notice.rstrip() + '\n\n' + '=' * 78 + '\nExpat (the pyexpat module)\n' + '=' * 78 + '\n' + \
+                 open(a.expat, encoding='utf-8', newline='').read()
+    with open(os.path.join(out, 'NOTICE.txt'), 'w', encoding='utf-8', newline='') as f: f.write(notice)
     with open(os.path.join(out, 'sf3install.cmd'), 'w', newline='\r\n') as f:
         f.write('@echo off\nset "SF3SYNC_ROOT=%~dp0' + PIPE.rstrip('/').replace('/', '\\') + '"\n'
-                '"%~dp0python\\python.exe" -I "%~dp0installer\\sf3install.py" %*\n')
+                '"%~dp0python\\python.exe" -I -B "%~dp0installer\\sf3install.py" %*\n')
     rows = []
     for root, _, names in os.walk(out):
         for n in sorted(names):
@@ -166,7 +193,8 @@ def main():
     sub = ap.add_subparsers(dest='cmd', required=True)
     t = sub.add_parser('tracer'); t.add_argument('out'); t.add_argument('--embed', required=True); t.set_defaults(fn=tracer)
     b = sub.add_parser('build'); b.add_argument('out'); b.add_argument('--embed', required=True)
-    b.add_argument('--export', required=True); b.add_argument('--trace', required=True); b.add_argument('--zip')
+    b.add_argument('--export', required=True); b.add_argument('--trace', required=True); b.add_argument('--zip'); b.add_argument('--no-decomp', action='store_true')
+    b.add_argument('--expat', help='Expat\'s COPYING (CPython Modules/expat/COPYING), appended to NOTICE.txt')
     b.set_defaults(fn=build)
     a = ap.parse_args()
     a.fn(a)

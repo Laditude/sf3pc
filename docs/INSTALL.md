@@ -203,7 +203,7 @@ proof run).
     NOTICE.txt        the package's LICENSE.txt (PSF licence, Microsoft distributable-code conditions, bzip2, libffi,
                       Zstandard, Apache-2.0 for OpenSSL, Tcl/Tk), MANIFEST.txt: size and SHA-1 of every file
 
-What it holds: 949 files, 37.3 MB unpacked, 14.2 MB zipped (the package alone: 21.8 MB, 12.0 MB). Dropped as not imported
+What it holds: 949 files, 37.3 MB unpacked, 14.2 MB zipped (first prototype; with `--no-decomp`: 221 files, 21.0 MB, 10.6 MB zipped) (the package alone: 21.8 MB, 12.0 MB). Dropped as not imported
 by any process of the full install (a measured fact of that run, not a proof for every use): the extension modules
 _asyncio, _ctypes, _decimal, _multiprocessing, _overlapped, _queue, _remote_debugging, _socket, _sqlite3, _ssl, _uuid,
 _zoneinfo, select, unicodedata, winsound, and the DLLs only they load (libssl, libffi, sqlite3). The stdlib zip stays whole.
@@ -219,3 +219,16 @@ passes.
 The pipeline's steps write `__pycache__` folders into their own tree (they run `python -I`, not `-B`): 10 appeared in the
 bundle's `sf3sync_src` after the proof, outside the recorded files and the key. A read-only install location would
 need `-B` on those steps (SF3Sync's `jobs`/launch code) or a cache folder: an open point for the install location.
+
+**Follow-up (26 Nov 2026, `bundle2`; report `Work/sf3pc/bundle2_report.md`).**
+- *No bytecode.* The installer sets `sys.dont_write_bytecode` and `PYTHONDONTWRITEBYTECODE` for itself and `sf3install.cmd`
+  runs `python.exe -I -B`. The pipeline's steps run `python -I`, which ignores the environment, so the bundle's python has
+  a `sitecustomize.pyc` (`sys.dont_write_bytecode = True`, shipped compiled so its own first start writes no cache) and its `python314._pth` now has `import site` (with `-I`: still
+  no user site, no PYTHONPATH). No `__pycache__` appears in the bundle.
+- *No decomp/.* `bundle.py build ... --no-decomp` leaves `decomp/` out (except `decomp/include/options.h`: SF3Sync's `app_paths` takes a
+  tree for a repository only with it) and writes `sf3pc_bundle.json` into the export's
+  folder with `decomp_sha1`, worked out from the whole export by `sf3install.decomp_sha1` (the same `recipes._tree_sig`).
+  `pipeline_identity` hashes `decomp/` when the tree has it and reads that file when it does not; with neither it stops.
+- *Expat notice.* `build --expat FILE` appends Expat's licence (MIT; pyexpat) to NOTICE.txt under its own heading. The file is
+  CPython tag v3.14.2 `Modules/expat/COPYING` (1,144 bytes, SHA-256 122f2c27...9534), fetched once with the owner's approval
+  to `Work/sf3pc/downloads/cpython-3.14.2-expat/COPYING`; it is not in the repository, `build` reads it.

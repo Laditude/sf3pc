@@ -73,9 +73,9 @@ Licence notes. What the release's **NOTICE** carries is the package's own `LICEN
 
 Not in that file, so not claimed to be: **zlib** (inside python314.dll; its licence needs no notice in a binary
 distribution), **xz/liblzma** (`_lzma.pyd`; public domain), **SQLite** (public domain; `_sqlite3` and sqlite3.dll left out of
-the bundle), **Expat** (`pyexpat.pyd`, MIT: the MIT text asks for its notice in copies, and the package does not ship it)
-and the HACL*/mpdecimal notices (the `_decimal` module is left out). Open: take Expat's licence text (CPython's source
-tree, `Modules/expat/COPYING`) into the NOTICE with the owner's approval to download it. The pipeline's own Python is
+the bundle), the HACL*/mpdecimal notices (the `_decimal` module is left out). **Expat** (`pyexpat.pyd`, MIT) is not in the
+package's file either, but its notice is now in the bundle's NOTICE.txt (CPython v3.14.2 `Modules/expat/COPYING`, appended
+by `bundle.py build --expat`; source in docs/INSTALL.md). The pipeline's own Python is
 SF3Sync's tools (the project's own code).
 
 ## The licence
