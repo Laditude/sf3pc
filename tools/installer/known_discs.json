@@ -1,0 +1,300 @@
+{
+ "format": 1,
+ "discs": [
+  {
+   "id": "s1-jp",
+   "name": "Shining Force III - Scenario 1 - Outo no Kyoshin (Japan)",
+   "slot": null,
+   "kind": "original",
+   "product": "GS-9175",
+   "version": "V1.006",
+   "region": "Japan",
+   "title": "SHINING FORCE 3 SCENARIO 1 OHTO NO KYOSHIN",
+   "translation_version": null,
+   "builder_state": "unknown",
+   "tracks": [
+    {
+     "n": 1,
+     "mode": "MODE1/2352",
+     "size": 247987824,
+     "sha1": "6ae4c9cc601ee02a432f871373e25cad3a65b8b8"
+    },
+    {
+     "n": 2,
+     "mode": "AUDIO",
+     "size": 1818096,
+     "sha1": "021edf3c2293243d6b6f52028fed44f569946249"
+    }
+   ],
+   "content_sha1": "d2b3a2c1db503d8e9f22ade8c1796fffa5099308",
+   "files": 1332,
+   "use": "not used"
+  },
+  {
+   "id": "s1-jp-reva",
+   "name": "Shining Force III - Scenario 1 - Outo no Kyoshin (Japan) (Rev A)",
+   "slot": null,
+   "kind": "original",
+   "product": "GS-9175",
+   "version": "V2.005",
+   "region": "Japan",
+   "title": "SHINING FORCE 3 SCENARIO 1 OHTO NO KYOSHIN A ver.",
+   "translation_version": null,
+   "builder_state": "unknown",
+   "tracks": [
+    {
+     "n": 1,
+     "mode": "MODE1/2352",
+     "size": 247717344,
+     "sha1": "4169bfb491046eac26688054c314233656d08c6b"
+    },
+    {
+     "n": 2,
+     "mode": "AUDIO",
+     "size": 1818096,
+     "sha1": "021edf3c2293243d6b6f52028fed44f569946249"
+    }
+   ],
+   "content_sha1": "001cfe716caaf2677e3baf8a3ebd99d89079a9f5",
+   "files": 1332,
+   "use": "not used"
+  },
+  {
+   "id": "pd-jp",
+   "name": "Shining Force III Premium Disc (Japan)",
+   "slot": "PD",
+   "kind": "original",
+   "product": "6106979",
+   "version": "V1.000",
+   "region": "Japan",
+   "title": "SHINING FORCE 3 PREMIUM DISC",
+   "translation_version": null,
+   "builder_state": "ok",
+   "tracks": [
+    {
+     "n": 1,
+     "mode": "MODE1/2352",
+     "size": 555869328,
+     "sha1": "1b5de342984618965d25494f329cb317452b7a6e"
+    },
+    {
+     "n": 2,
+     "mode": "AUDIO",
+     "size": 1818096,
+     "sha1": "021edf3c2293243d6b6f52028fed44f569946249"
+    }
+   ],
+   "content_sha1": "4bfa577ade1e7ebf40c7e77ff3c97a552a7e3c12",
+   "files": 818,
+   "use": "install"
+  },
+  {
+   "id": "s1-us",
+   "name": "Shining Force III (USA)",
+   "slot": "S1",
+   "kind": "original",
+   "product": "MK-81383",
+   "version": "V1.001",
+   "region": "USA",
+   "title": "SHINING FORCE 3 SCENARIO 1 OHTO NO KYOSHIN for U.S. ver.",
+   "translation_version": null,
+   "builder_state": "ok",
+   "tracks": [
+    {
+     "n": 1,
+     "mode": "MODE1/2352",
+     "size": 245934528,
+     "sha1": "9b1033304091b3dea7c2fd6d88914a1c7d0c6727"
+    },
+    {
+     "n": 2,
+     "mode": "AUDIO",
+     "size": 1820448,
+     "sha1": "b372a4c92930d2b93213460a443a2220e74a973a"
+    }
+   ],
+   "content_sha1": "14a4e22400c0e5f35ff148da5aa957f68364a5ac",
+   "files": 1192,
+   "use": "install"
+  },
+  {
+   "id": "s2-jp",
+   "name": "Shining Force III - Scenario 2 - Nerawareta Miko (Japan)",
+   "slot": "S2",
+   "kind": "original",
+   "product": "GS-9188",
+   "version": "V1.003",
+   "region": "Japan",
+   "title": "SHINING FORCE 3 SCENARIO 2 NERAWARETA MIKO",
+   "translation_version": null,
+   "builder_state": "other-version",
+   "tracks": [
+    {
+     "n": 1,
+     "mode": "MODE1/2352",
+     "size": 307023024,
+     "sha1": "82c157dbad2f50bd8d1fd9b417233221ab9fd8c8"
+    },
+    {
+     "n": 2,
+     "mode": "AUDIO",
+     "size": 1818096,
+     "sha1": "021edf3c2293243d6b6f52028fed44f569946249"
+    }
+   ],
+   "content_sha1": "187454254fc5d54bbb1e570766e7ae5463024eb1",
+   "files": 1278,
+   "use": "not used"
+  },
+  {
+   "id": "s2-jp-reva",
+   "name": "Shining Force III - Scenario 2 - Nerawareta Miko (Japan) (Rev A)",
+   "slot": "S2",
+   "kind": "original",
+   "product": "GS-9188",
+   "version": "V2.000",
+   "region": "Japan",
+   "title": "SHINING FORCE 3 SCENARIO 2 NERAWARETA MIKO",
+   "translation_version": null,
+   "builder_state": "ok",
+   "tracks": [
+    {
+     "n": 1,
+     "mode": "MODE1/2352",
+     "size": 307093584,
+     "sha1": "e21f7ad51af3ef57af9f9f7db58afb2dd642e3ad"
+    },
+    {
+     "n": 2,
+     "mode": "AUDIO",
+     "size": 1818096,
+     "sha1": "021edf3c2293243d6b6f52028fed44f569946249"
+    }
+   ],
+   "content_sha1": "a323cef15ab5bb22b57b8c19ac831f3a1a458a2d",
+   "files": 1278,
+   "use": "install"
+  },
+  {
+   "id": "s3-jp",
+   "name": "Shining Force III - Scenario 3 - Hyouheki no Jashinguu (Japan)",
+   "slot": "S3",
+   "kind": "original",
+   "product": "GS-9203",
+   "version": "V1.001",
+   "region": "Japan",
+   "title": "SHINING FORCE 3 SCENARIO 3 HYOHEKI NO JASHINKYU",
+   "translation_version": null,
+   "builder_state": "ok",
+   "tracks": [
+    {
+     "n": 1,
+     "mode": "MODE1/2352",
+     "size": 508594128,
+     "sha1": "6a2646030ff74a98b666726b78003e6505d24285"
+    },
+    {
+     "n": 2,
+     "mode": "AUDIO",
+     "size": 1818096,
+     "sha1": "021edf3c2293243d6b6f52028fed44f569946249"
+    }
+   ],
+   "content_sha1": "82dc88e83a0fcf49003b209fdb176cc78e848296",
+   "files": 1184,
+   "use": "install"
+  },
+  {
+   "id": "pd-t25.1",
+   "name": "6106979_V1.000",
+   "slot": "PD",
+   "kind": "translation",
+   "product": "SF3TRANS",
+   "version": "V25.1",
+   "region": "Japan",
+   "title": "SHINING FORCE 3 PREMIUM DISC TRANSLATION VERSION 25.1 SF3TRANS.SHININGFORCECENTRAL.COM",
+   "translation_version": "25.1",
+   "builder_state": "ok",
+   "tracks": [
+    {
+     "n": 1,
+     "mode": "MODE1/2352",
+     "size": 556038672,
+     "sha1": "e64878c6a110c491576bc79f3168b4f6d2b1535d"
+    }
+   ],
+   "content_sha1": "1a8e8923a4b5dd8f1d623393d53aa47f6f956c02",
+   "files": 818,
+   "use": "translation"
+  },
+  {
+   "id": "s1-t25.1",
+   "name": "MK-81383_V1.001",
+   "slot": "S1",
+   "kind": "translation",
+   "product": "SF3TRANS",
+   "version": "V25.1",
+   "region": "USA",
+   "title": "SHINING FORCE 3 SCENARIO 1 TRANSLATION VERSION 25.1 SF3TRANS.SHININGFORCECENTRAL.COM",
+   "translation_version": "25.1",
+   "builder_state": "ok",
+   "tracks": [
+    {
+     "n": 1,
+     "mode": "MODE1/2352",
+     "size": 246256752,
+     "sha1": "9f3c5fe3f20caf9960ac1623035864cc0a209a09"
+    }
+   ],
+   "content_sha1": "7715f41af24024c5a58b68ac14e71d32131c54e1",
+   "files": 1192,
+   "use": "translation"
+  },
+  {
+   "id": "s2-t25.1",
+   "name": "GS-9188_V2.000",
+   "slot": "S2",
+   "kind": "translation",
+   "product": "SF3TRANS",
+   "version": "V25.1",
+   "region": "Japan",
+   "title": "SHINING FORCE 3 SCENARIO 2 TRANSLATION VERSION 25.1 SF3TRANS.SHININGFORCECENTRAL.COM",
+   "translation_version": "25.1",
+   "builder_state": "ok",
+   "tracks": [
+    {
+     "n": 1,
+     "mode": "MODE1/2352",
+     "size": 305727072,
+     "sha1": "3f6a662ff21282ab9f661d26318161527fdd4c4a"
+    }
+   ],
+   "content_sha1": "294409e95dc9267e4158bbd4834361dfcc2f9d79",
+   "files": 1278,
+   "use": "translation"
+  },
+  {
+   "id": "s3-t25.1",
+   "name": "GS-9203_V1.001",
+   "slot": "S3",
+   "kind": "translation",
+   "product": "SF3TRANS",
+   "version": "V25.1",
+   "region": "Japan",
+   "title": "SHINING FORCE 3 SCENARIO 3 TRANSLATION VERSION 25.1 SF3TRANS.SHININGFORCECENTRAL.COM",
+   "translation_version": "25.1",
+   "builder_state": "ok",
+   "tracks": [
+    {
+     "n": 1,
+     "mode": "MODE1/2352",
+     "size": 507411072,
+     "sha1": "b30ed25db5aadf5f05707fa076d4c5ee1677ccdf"
+    }
+   ],
+   "content_sha1": "8d7a0e2264ce7a32be7d8348209dc3cbb8afab8f",
+   "files": 1184,
+   "use": "translation"
+  }
+ ]
+}

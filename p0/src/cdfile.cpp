@@ -19,13 +19,25 @@
 // waits went. --disc-cache 0 reads each sector from the file as before (the measurement's "before"). In the 32-bit
 // build (M2) chunks are only read when used. SF3PC_DISC_DELAY_MS (tests) adds that much to every request to the file,
 // as a busy disk does.
+//
+// An installed folder (P7, docs/INSTALL.md "A disc folder"): the path is a folder holding layout.txt (or an install
+// folder with S3/layout.txt) and the disc's files under their own names, written by tools/installer. The data track's
+// sectors are the layout's system sectors (_disc/system.bin: IP.BIN, the volume descriptors, the directory), then each
+// file of the root directory at its LBA, read from the file of that name and padded with zeros past its end, zeros
+// elsewhere; audio tracks are raw files. The tracks, the LBAs, the directory and every file id are the disc's, so GFS,
+// the CD block and the residency checks see the same disc (tools/installer/folderdisc.py reads it back the same way).
+// Each folder file is an image file of 2048-byte sectors in the same RAM copy; files are opened per read (a disc has
+// over a thousand). A sector held as 2048 bytes (a folder's, a 2048-byte image's) gets its raw form made up: sync,
+// header, EDC and ECC (ECMA-130), byte for byte a 2352-byte image's.
 #include "sat.h"
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -47,7 +59,9 @@ struct ImgFile {
     u32 sector_size, data_off;
     u32 lba0;                                            // the file's first sector's LBA
     u32 sectors;
+    u64 bytes;                                           // the file's size
     bool data;                                           // holds a data track (copied into RAM)
+    bool lazy;                                           // an installed folder's file: opened per read, its last sector padded
     std::vector<std::unique_ptr<u8[]>> chunk;
     std::unique_ptr<std::atomic<u8>[]> state;
     u32 chunks;
@@ -71,6 +85,8 @@ std::atomic<bool> g_stop{false};
 u64 g_chunk_waits, g_chunk_self, g_wait_us;
 std::atomic<u64> g_requests{0};
 int g_delay_ms = -1;
+bool g_folder;                                           // an installed folder (the data track's unmapped sectors are zeros)
+u32 g_folder_data_end;                                   // its data track's sectors
 
 u32 msf(const char *s) { int m = 0, sec = 0, f = 0; sscanf(s, "%d:%d:%d", &m, &sec, &f); return (u32)((m * 60 + sec) * 75 + f); }
 
@@ -84,27 +100,93 @@ bool file_read(FILE *f, long long off, void *dst, size_t n)
     return fread(dst, 1, n, f) == n;
 }
 
-bool add_file(const std::string &path, u32 sector_size, u32 data_off, u32 lba0, char *why, size_t n)
+// a request to an image file through handle h, or, for a folder's file, opened for it with zeros past the file's end
+bool img_read(ImgFile &f, FILE *h, long long off, void *dst, size_t n)
+{
+    if (!f.lazy) return file_read(h, off, dst, n);
+    size_t have = off >= (long long)f.bytes ? 0 : (size_t)std::min<u64>(n, f.bytes - (u64)off);
+    memset((u8 *)dst + have, 0, n - have);
+    if (!have) return true;
+    FILE *o = fopen(f.path.c_str(), "rb");
+    if (!o) return false;
+    bool ok = file_read(o, off, dst, have);
+    fclose(o);
+    return ok;
+}
+
+// a made-up raw sector's EDC and ECC (ECMA-130 annexes A and B), over its sync, header and user data
+void edc_ecc(u8 *s)
+{
+    static u32 edc[256];
+    static u8 ef[256], eb[256];
+    static bool init;
+    if (!init) {
+        for (u32 i = 0; i < 256; i++) {
+            u32 e = i;
+            for (int k = 0; k < 8; k++) e = (e >> 1) ^ ((e & 1) ? 0xD8018001u : 0);
+            edc[i] = e;
+            u32 j = (i << 1) ^ ((i & 0x80) ? 0x11D : 0);
+            ef[i] = (u8)j;
+            eb[i ^ j] = (u8)i;
+        }
+        init = true;
+    }
+    u32 e = 0;
+    for (int i = 0; i < 2064; i++) e = edc[(e ^ s[i]) & 0xFF] ^ (e >> 8);
+    s[2064] = (u8)e; s[2065] = (u8)(e >> 8); s[2066] = (u8)(e >> 16); s[2067] = (u8)(e >> 24);
+    memset(s + 2068, 0, 8);
+    auto block = [&](u32 majc, u32 minc, u32 majm, u32 mininc, u32 dest) {
+        u32 size = majc * minc;
+        for (u32 maj = 0; maj < majc; maj++) {
+            u32 idx = (maj >> 1) * majm + (maj & 1);
+            u8 a = 0, b = 0;
+            for (u32 m = 0; m < minc; m++) {
+                u8 t = s[12 + idx];
+                idx += mininc;
+                if (idx >= size) idx -= size;
+                a ^= t; b ^= t;
+                a = ef[a];
+            }
+            a = eb[ef[a] ^ b];
+            s[dest + maj] = a;
+            s[dest + maj + majc] = a ^ b;
+        }
+    };
+    block(86, 24, 2, 86, 0x81C);
+    block(52, 43, 86, 88, 0x8C8);
+}
+
+bool add_file(const std::string &path, u32 sector_size, u32 data_off, u32 lba0, char *why, size_t n, bool lazy = false)
 {
     FILE *f = fopen(path.c_str(), "rb");
     if (!f) { snprintf(why, n, "cannot open the image %s", path.c_str()); return false; }
     _fseeki64(f, 0, SEEK_END);
     long long size = _ftelli64(f);
+    if (lazy) { fclose(f); f = nullptr; }
     std::unique_ptr<ImgFile> p(new ImgFile());
     p->path = path; p->f = f; p->bg = nullptr;
-    p->sector_size = sector_size; p->data_off = data_off; p->lba0 = lba0; p->sectors = (u32)(size / sector_size);
-    p->data = false;
+    p->sector_size = sector_size; p->data_off = data_off; p->lba0 = lba0;
+    p->sectors = (u32)(lazy ? (size + sector_size - 1) / sector_size : size / sector_size);
+    p->bytes = (u64)size;
+    p->lazy = lazy;
+    p->data = lazy;
     p->chunks = 0;
     p->index = (u32)g_files.size();
     g_files.push_back(std::move(p));
     return true;
 }
 
+// (g_files is in LBA order: a cue's files follow one another, a folder's are added by LBA)
 ImgFile *file_at(u32 lba)
 {
-    for (auto &f : g_files)
-        if (lba >= f->lba0 && lba < f->lba0 + f->sectors) return f.get();
-    return 0;
+    size_t lo = 0, hi = g_files.size();
+    while (lo < hi) {
+        size_t mid = (lo + hi) / 2;
+        if (g_files[mid]->lba0 <= lba) lo = mid + 1; else hi = mid;
+    }
+    if (!lo) return 0;
+    ImgFile *f = g_files[lo - 1].get();
+    return lba < f->lba0 + f->sectors ? f : 0;
 }
 
 // a chunk read into RAM (by the game's thread or the copy's, whichever claimed it)
@@ -112,7 +194,7 @@ void load_chunk(ImgFile &f, u32 c, FILE *h)
 {
     u32 first = c * CHUNK_SECTORS, n = std::min(CHUNK_SECTORS, f.sectors - first);
     std::unique_ptr<u8[]> buf(new u8[(size_t)n * f.sector_size]);
-    bool ok = file_read(h, (long long)first * f.sector_size, buf.get(), (size_t)n * f.sector_size);
+    bool ok = img_read(f, h, (long long)first * f.sector_size, buf.get(), (size_t)n * f.sector_size);
     {
         std::lock_guard<std::mutex> l(g_mx);
         if (ok) f.chunk[c] = std::move(buf);
@@ -189,6 +271,7 @@ void cache_start(void)
         f.state.reset(new std::atomic<u8>[f.chunks]);
         for (u32 c = 0; c < f.chunks; c++) f.state[c].store(C_EMPTY);
 #if UINTPTR_MAX > 0xFFFFFFFFu
+        if (f.lazy) { any = true; continue; }
         f.bg = fopen(f.path.c_str(), "rb");
         if (f.bg) { setvbuf(f.bg, nullptr, _IONBF, 0); any = true; }
 #endif
@@ -224,6 +307,7 @@ int disc_read(u32 lba, u32 count, u8 *out)
 {
     for (u32 i = 0; i < count; i++) {
         ImgFile *f = file_at(lba + i);
+        if (!f && g_folder && lba + i < g_folder_data_end) { memset(out + 2048 * i, 0, 2048); continue; }
         if (!f) return (int)i;
         u32 off = f->sector_size == 2352 ? 16 : 0;
         if (f->chunks) {
@@ -232,7 +316,7 @@ int disc_read(u32 lba, u32 count, u8 *out)
             memcpy(out + 2048 * i, p + off, 2048);
         } else {
             auto t0 = std::chrono::steady_clock::now();
-            bool ok = file_read(f->f, (long long)(lba + i - f->lba0) * f->sector_size + off, out + 2048 * i, 2048);
+            bool ok = img_read(*f, f->f, (long long)(lba + i - f->lba0) * f->sector_size + off, out + 2048 * i, 2048);
             g_wait_us += (u64)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
             if (!ok) return (int)i;
         }
@@ -240,18 +324,18 @@ int disc_read(u32 lba, u32 count, u8 *out)
     return (int)count;
 }
 
-// a whole sector (2352 bytes: sync, header, data, EDC/ECC as the image has them; a 2048-byte image's sector gets its
-// sync and header made up, the rest zero); false past the disc's end
+// a whole sector (2352 bytes: sync, header, data, EDC/ECC as the image has them; a sector held as 2048 bytes, a
+// 2048-byte image's or an installed folder's, gets its sync, header, EDC and ECC made up); false past the disc's end
 bool disc_read_raw(u32 lba, u8 *out)
 {
     ImgFile *f = file_at(lba);
-    if (!f) return false;
-    const u8 *p = f->chunks ? sector_ptr(*f, lba - f->lba0) : nullptr;
-    if (f->chunks && !p) return false;
-    if (f->sector_size == 2352) {
+    if (!f && !(g_folder && lba < g_folder_data_end)) return false;
+    const u8 *p = f && f->chunks ? sector_ptr(*f, lba - f->lba0) : nullptr;
+    if (f && f->chunks && !p) return false;
+    if (f && f->sector_size == 2352) {
         if (p) { memcpy(out, p, 2352); return true; }
         auto t0 = std::chrono::steady_clock::now();
-        bool ok = file_read(f->f, (long long)(lba - f->lba0) * 2352, out, 2352);
+        bool ok = img_read(*f, f->f, (long long)(lba - f->lba0) * 2352, out, 2352);
         g_wait_us += (u64)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
         return ok;
     }
@@ -261,8 +345,11 @@ bool disc_read_raw(u32 lba, u8 *out)
     u32 fad = lba + 150, m = fad / 4500, s = fad / 75 % 60, fr = fad % 75;
     out[12] = (u8)((m / 10) << 4 | m % 10); out[13] = (u8)((s / 10) << 4 | s % 10); out[14] = (u8)((fr / 10) << 4 | fr % 10);
     out[15] = 1;
-    if (p) { memcpy(out + 16, p, 2048); return true; }
-    return file_read(f->f, (long long)(lba - f->lba0) * f->sector_size, out + 16, 2048);
+    bool ok = true;
+    if (p) memcpy(out + 16, p, 2048);
+    else if (f) ok = img_read(*f, f->f, (long long)(lba - f->lba0) * f->sector_size, out + 16, 2048);
+    if (ok) edc_ecc(out);
+    return ok;
 }
 
 int disc_track_count(void) { return (int)g_tracks.size(); }
@@ -274,8 +361,95 @@ bool disc_track(int i, int *number, bool *audio, u32 *lba)
 }
 u32 disc_leadout(void) { return g_leadout; }
 
+// the root directory (GFS's file ids) from the volume descriptor at sector 16
+bool read_root(const char *path, char *why, size_t n)
+{
+    u8 pvd[2048];
+    if (disc_read(16, 1, pvd) != 1 || memcmp(pvd + 1, "CD001", 5)) {
+        snprintf(why, n, "%s: no ISO 9660 volume at sector 16", path); return false;
+    }
+    u32 root = pvd[156 + 2] | pvd[156 + 3] << 8 | pvd[156 + 4] << 16 | (u32)pvd[156 + 5] << 24;
+    u32 rsize = pvd[156 + 10] | pvd[156 + 11] << 8 | pvd[156 + 12] << 16 | (u32)pvd[156 + 13] << 24;
+    std::vector<u8> d((rsize + 2047) & ~2047u);
+    disc_read(root, (u32)d.size() / 2048, d.data());
+    for (u32 o = 0; o < d.size();) {
+        u32 len = d[o];
+        if (!len) { o = (o / 2048 + 1) * 2048; continue; }
+        u32 lba = d[o + 2] | d[o + 3] << 8 | d[o + 4] << 16 | (u32)d[o + 5] << 24;
+        u32 size = d[o + 10] | d[o + 11] << 8 | d[o + 12] << 16 | (u32)d[o + 13] << 24;
+        std::string name((const char *)&d[o + 33], d[o + 32]);
+        size_t semi = name.find(';');
+        if (semi != std::string::npos) name.resize(semi);
+        g_dir.push_back({name, lba, size, d[o + 25]});
+        o += len;
+    }
+    return true;
+}
+
+// an installed disc folder (layout.txt; tools/installer/folderdisc.py writes and reads the same format)
+bool open_folder(std::string dir, char *why, size_t n)
+{
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    while (dir.size() > 1 && (dir.back() == '/' || dir.back() == '\\')) dir.pop_back();
+    if (!fs::exists(dir + "/layout.txt", ec) && fs::exists(dir + "/S3/layout.txt", ec)) dir += "/S3";   // an install folder
+    FILE *c = fopen((dir + "/layout.txt").c_str(), "rb");
+    if (!c) { snprintf(why, n, "%s: no layout.txt (a disc folder written by tools/installer)", dir.c_str()); return false; }
+    char line[1024];
+    if (!fgets(line, sizeof line, c) || strncmp(line, "SF3PC-DISC 1", 12)) {
+        fclose(c); snprintf(why, n, "%s/layout.txt: not a disc layout (SF3PC-DISC 1)", dir.c_str()); return false;
+    }
+    struct Aud { int track; u32 lba0, lba1; std::string file; };
+    std::vector<Aud> aud;
+    int data_track = 1;
+    u32 data_lba = 0, sys_sectors = 0, leadout = 0;
+    std::string sys_file;
+    g_folder_data_end = 0;
+    while (fgets(line, sizeof line, c)) {
+        char a[512];
+        int t;
+        unsigned x, y;
+        if (sscanf(line, "DATA %d %*s %u %u", &t, &x, &y) == 3) { data_track = t; data_lba = x; g_folder_data_end = y; }
+        else if (sscanf(line, "SYSTEM %u %511s", &x, a) == 2) { sys_sectors = x; sys_file = a; }
+        else if (sscanf(line, "AUDIO %d %u %u %511s", &t, &x, &y, a) == 4) aud.push_back({t, x, y, a});
+        else if (sscanf(line, "LEADOUT %u", &x) == 1) leadout = x;
+    }
+    fclose(c);
+    if (data_lba || !g_folder_data_end || !sys_sectors) { snprintf(why, n, "%s/layout.txt: no DATA or SYSTEM line", dir.c_str()); return false; }
+    g_folder = true;
+    if (!add_file(dir + "/" + sys_file, 2048, 0, 0, why, n, true)) return false;
+    if (g_files.back()->bytes != (u64)sys_sectors * 2048) {
+        snprintf(why, n, "%s: not %u sectors (the install is damaged: tools/installer verify)", sys_file.c_str(), sys_sectors); return false;
+    }
+    g_tracks.push_back({data_track, false, 0, 0});
+    if (!read_root(dir.c_str(), why, n)) return false;
+    std::vector<size_t> order;
+    for (size_t i = 2; i < g_dir.size(); i++)
+        if (!(g_dir[i].flags & 2) && g_dir[i].size && g_dir[i].lba >= sys_sectors && g_dir[i].lba < g_folder_data_end)
+            order.push_back(i);                          // (an empty file has no sectors: its directory entry only)
+    std::sort(order.begin(), order.end(), [](size_t a, size_t b) { return g_dir[a].lba < g_dir[b].lba; });
+    for (size_t i : order) {
+        if (!add_file(dir + "/" + g_dir[i].name, 2048, 0, g_dir[i].lba, why, n, true)) return false;
+        if (g_files.back()->bytes != g_dir[i].size) {
+            snprintf(why, n, "%s/%s: %llu bytes, the disc's directory says %u (the install is damaged: tools/installer verify)",
+                     dir.c_str(), g_dir[i].name.c_str(), (unsigned long long)g_files.back()->bytes, g_dir[i].size);
+            return false;
+        }
+    }
+    for (const Aud &a : aud) {
+        if (!add_file(dir + "/" + a.file, 2352, 16, a.lba0, why, n)) return false;
+        g_tracks.push_back({a.track, true, a.lba1, (int)g_files.size() - 1});
+    }
+    g_leadout = leadout ? leadout : g_files.back()->lba0 + g_files.back()->sectors;
+    cache_start();
+    printf("sf3pc: disc: the installed folder %s (%zu files, %zu audio track(s))\n", dir.c_str(), order.size(), aud.size());
+    return true;
+}
+
 bool disc_open(const char *path, char *why, size_t n)
 {
+    std::error_code ec;
+    if (std::filesystem::is_directory(path, ec)) return open_folder(path, why, n);
     std::string p = path;
     size_t L = p.size();
     std::string ext = L > 4 ? p.substr(L - 4) : "";
@@ -329,26 +503,7 @@ bool disc_open(const char *path, char *why, size_t n)
     }
     g_leadout = g_files.back()->lba0 + g_files.back()->sectors;
     cache_start();
-    u8 pvd[2048];
-    if (disc_read(16, 1, pvd) != 1 || memcmp(pvd + 1, "CD001", 5)) {
-        snprintf(why, n, "%s: no ISO 9660 volume at sector 16", path); return false;
-    }
-    u32 root = pvd[156 + 2] | pvd[156 + 3] << 8 | pvd[156 + 4] << 16 | (u32)pvd[156 + 5] << 24;
-    u32 rsize = pvd[156 + 10] | pvd[156 + 11] << 8 | pvd[156 + 12] << 16 | (u32)pvd[156 + 13] << 24;
-    std::vector<u8> d((rsize + 2047) & ~2047u);
-    disc_read(root, (u32)d.size() / 2048, d.data());
-    for (u32 o = 0; o < d.size();) {
-        u32 len = d[o];
-        if (!len) { o = (o / 2048 + 1) * 2048; continue; }
-        u32 lba = d[o + 2] | d[o + 3] << 8 | d[o + 4] << 16 | (u32)d[o + 5] << 24;
-        u32 size = d[o + 10] | d[o + 11] << 8 | d[o + 12] << 16 | (u32)d[o + 13] << 24;
-        std::string name((const char *)&d[o + 33], d[o + 32]);
-        size_t semi = name.find(';');
-        if (semi != std::string::npos) name.resize(semi);
-        g_dir.push_back({name, lba, size, d[o + 25]});
-        o += len;
-    }
-    return true;
+    return read_root(path, why, n);
 }
 
 bool disc_file(const char *name, u32 *lba, u32 *size, int *id)

@@ -1,0 +1,500 @@
+"""The installer's prototype (P7, docs/INSTALL.md): the player's discs into an install folder the PC runs from.
+
+    python -I tools/installer/sf3install.py install FOLDER --disc S3=IMAGE [--disc S1=IMAGE ...] [--translation PATCHES]
+                                            [--pipeline] [--build BUILD_DIR]
+    python -I tools/installer/sf3install.py verify FOLDER [--deep]
+
+SF3SYNC_ROOT names the shared pipeline (SF3Sync's tree, a checkout or a read-only export; nothing is written there).
+
+install, step by step; each step is recorded in FOLDER/sf3pc_install.json when it ends, and a step the record calls
+done is checked by hash and kept, so an install stopped anywhere (closed, killed, a full disk) goes on where it stopped
+when run again with the same arguments, and a damaged file is written again:
+1. identify   every --disc image by its header (SF3Sync's builder identification) and its hashes (known_discs.json);
+              each must be the slot it is given for; the translation's patch folder (--translation) by its items
+2. files:<S>  the disc's files into FOLDER/<S> in their original layout (each file's bytes as the disc holds them,
+              written to a .part file and renamed when whole; a file already there with the disc's SHA-1 is kept), the
+              system sectors and the audio tracks into FOLDER/<S>/_disc, layout.txt (tools/installer/folderdisc.py)
+3. pipeline:ports   (--pipeline; S3, S1 and S2 linked) the shared pipeline's preparation from the discs as SF3Sync's
+              builder runs it (tools/builder/workdisc.prepare 'ALL': the S1 and S2 ports to Scenario 3's layout and the
+              data tables, into FOLDER/pipeline/from_disc/<key>; the builder's data folder is FOLDER/pipeline)
+   pipeline:pd      (--pipeline; S3 and PD linked) the PD's port (tools/port/port_pd.py, FOLDER/pipeline/pd)
+   A step that fails is recorded as failed with the reason and the install goes on (exit code 2); run again to retry.
+4. banks      stops: the scenario banks (their files, ids, the layer) wait for the Saturn side's banks' layout
+5. record     every file's size and SHA-1, the sources, the pipeline's commit and decomp SHA-1, per scenario its files'
+              stage, layout and build (the builder record's seam) and, with --build, the program's units each file
+              holds and whether its bytes are the ones the unit stands for (the check the program makes at its start)
+
+verify: every file of the record by size and SHA-1, files the record doesn't name; --deep also reads each disc folder
+back as the program does (folderdisc.FolderDisc) and compares every sector with the source image (user data; a sample of
+raw sectors with their EDC/ECC), when the image is still where the record says.
+Test switches: --stop-after-files N (stop with exit code 3 after writing N files: an interrupted install).
+"""
+import os, sys, json, time, zlib, shutil, hashlib, argparse, subprocess, platform
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+import discid, folderdisc
+
+RECORD = 'sf3pc_install.json'
+FORMAT = 'sf3pc-install 1'
+SLOTS = ('S3', 'S1', 'S2', 'PD')
+
+
+class Stop(Exception):
+    pass
+
+
+class StepFailed(Exception):
+    """a step that failed: recorded as failed with the reason; the install goes on with the steps that don't need it"""
+
+
+def now():
+    return time.strftime('%Y-%m-%dT%H:%M:%S')
+
+
+def say(*a):
+    print(*a, flush=True)
+
+
+def sha1_bytes(b):
+    return hashlib.sha1(b).hexdigest()
+
+
+_HASHED = {}
+
+
+def sha1_file(p):
+    """a file's SHA-1 (hashed once per run while its size and time stay the same)"""
+    st = os.stat(p)
+    k = (os.path.normcase(os.path.abspath(p)), st.st_size, st.st_mtime_ns)
+    if k not in _HASHED: _HASHED[k] = discid.sha1_file(p)
+    return _HASHED[k]
+
+
+# ---- the record ---------------------------------------------------------------------------------------------------
+def load_record(folder):
+    p = os.path.join(folder, RECORD)
+    if not os.path.isfile(p): return None
+    r = json.load(open(p, encoding='utf-8'))
+    if r.get('format') != FORMAT: raise SystemExit(f'{p}: not an install record of this installer ({r.get("format")})')
+    return r
+
+
+def save_record(folder, rec):
+    p = os.path.join(folder, RECORD)
+    with open(p + '.part', 'w', encoding='utf-8', newline='\n') as f:
+        json.dump(rec, f, indent=1)
+        f.write('\n')
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(p + '.part', p)
+
+
+def write_file(path, data):
+    """DATA to PATH by a .part file renamed when whole (an interrupted write never leaves a short file under the name)"""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + '.part', 'wb') as f:
+        f.write(data)
+    os.replace(path + '.part', path)
+
+
+def git_head(repo):
+    try:
+        r = subprocess.run(['git', '-C', repo, 'rev-parse', 'HEAD'], capture_output=True, text=True)
+        return r.stdout.strip() or None if r.returncode == 0 else None
+    except OSError:
+        return None
+
+
+def pipeline_identity():
+    """the shared pipeline: SF3Sync's tree, its commit (a checkout's HEAD, else an export's folder name under
+    sf3sync_src), decomp/'s SHA-1 as the builder records it (recipes._tree_sig) and the pipeline steps' own (workdisc's
+    tools signature: what a from-disc folder is made from)"""
+    root = discid.sf3sync_root()
+    recipes, workdisc = discid.sf3sync_import('recipes', 'workdisc')
+    commit = git_head(root) if os.path.isdir(os.path.join(root, '.git')) else None
+    export = None
+    if not commit and os.path.basename(os.path.dirname(root)) == 'sf3sync_src':
+        export = os.path.basename(root)
+    return dict(sf3sync_root=root, commit=commit, export=export, decomp_sha1=recipes._tree_sig(root, ('decomp',)),
+                tools_sha1=workdisc._tools_sig())
+
+
+# ---- step 1: the discs -------------------------------------------------------------------------------------------
+def step_identify(rec, discs, translation):
+    cache = {s['path']: s for s in rec.get('sources', {}).values() if isinstance(s, dict) and s.get('path')}
+    out = {}
+    for slot, path in discs.items():
+        r = discid.identify(path, cache=cache)
+        h = r['header']
+        say(f'  {slot}: {discid.describe(r)}')
+        if h['state'] != 'ok' or h['slot'] != slot:
+            raise SystemExit(f'{path}: not a {slot} disc the installer takes ({h.get("state")}: {h.get("message") or h.get("slot")})')
+        if not r.get('known'):
+            say(f'  {slot}: not in known_discs.json: installed by its header and file system (docs/INSTALL.md, the owner\'s question)')
+        out[slot] = {k: r[k] for k in ('path', 'stamp', 'header', 'tracks', 'content_sha1', 'known', 'how', 'file_count')}
+    if translation:
+        (discs_mod,) = discid.sf3sync_import('discs')
+        t = discs_mod.patch_folder(translation)
+        items = {}
+        for name in t['items']:
+            d = os.path.join(t['path'], name)
+            h = hashlib.sha1()
+            for root, dirs, files in sorted(os.walk(d)):
+                dirs.sort()
+                for fn in sorted(files):
+                    p = os.path.join(root, fn)
+                    h.update(f'{os.path.relpath(p, d)} {os.path.getsize(p)} {sha1_file(p)}\n'.replace('\\', '/').encode())
+            items[name] = h.hexdigest()
+        out['translation'] = dict(path=t['path'], state=t['state'], message=t['message'], items=items)
+        say(f'  translation: {t["path"]}: {t["state"]}, {len(items)} items')
+    rec['sources'] = out
+
+
+# ---- step 2: a disc's files ---------------------------------------------------------------------------------------
+def cue_audio(path):
+    """[(track, the file's first LBA, INDEX 01's LBA, file)] of a .cue's audio tracks (files after the first, in order)"""
+    if not path.lower().endswith('.cue'): return []
+    base, out, lba0, cur, files = os.path.dirname(path), [], 0, None, []
+    for ln in open(path, encoding='utf-8', errors='replace'):
+        w = ln.strip().split()
+        if not w: continue
+        if w[0] == 'FILE':
+            if files: lba0 += os.path.getsize(files[-1]) // 2352
+            q = ln.split('"')
+            files.append(os.path.join(base, q[1] if len(q) >= 3 else w[1]))
+        elif w[0] == 'TRACK':
+            cur = (int(w[1]), w[2])
+        elif w[0] == 'INDEX' and w[1] == '01' and cur and cur[1] == 'AUDIO':
+            m, s, f = (int(x) for x in w[2].split(':'))
+            out.append((cur[0], lba0, lba0 + (m * 60 + s) * 75 + f, files[-1]))
+        elif w[0] in ('PREGAP', 'POSTGAP'):
+            raise SystemExit(f'{path}: {w[0]} lines are not handled by this prototype')
+    return out
+
+
+def step_files(folder, rec, slot, stop_after):
+    src = rec['sources'][slot]
+    (iso,) = discid.sf3sync_import('iso')
+    t1 = discid.tracks_of(src['path'])[0][2]
+    i = iso.Iso(t1)
+    entries = list(i.walk())
+    dest = os.path.join(folder, slot)
+    data_ent = [e for e in entries if e['lba'] + (e['size'] + 2047) // 2048 <= i.nsect]
+    first = min(e['lba'] for e in data_ent)
+    # sectors of the data track that no file covers must be empty (the layout keeps only the system sectors and files)
+    cover = bytearray(i.nsect)
+    for e in data_ent:
+        cover[e['lba']:e['lba'] + (e['size'] + 2047) // 2048] = b'\x01' * ((e['size'] + 2047) // 2048)
+    for s in range(first, i.nsect):
+        if not cover[s] and any(i.sector(s)):
+            raise SystemExit(f'{slot}: sector {s} holds data no file names; this layout writer keeps only files')
+    files, written, kept = {}, 0, 0
+    for e in sorted(data_ent, key=lambda e: e['lba']):
+        if '/' in e['name']: raise SystemExit(f'{slot}: {e["name"]}: a subdirectory (the PC reads the root directory only)')
+        b = i.read(e['lba'], e['size'])
+        s = sha1_bytes(b)
+        p = os.path.join(dest, e['name'])
+        if os.path.isfile(p) and os.path.getsize(p) == len(b) and sha1_file(p) == s:
+            kept += 1
+        else:
+            write_file(p, b)
+            written += 1
+            if stop_after and written >= stop_after:
+                raise Stop(f'{slot}: stopped after writing {written} files (--stop-after-files)')
+        files[e['name']] = dict(size=e['size'], sha1=s, crc32=zlib.crc32(b), lba=e['lba'], id=e['dirindex'])
+    sysb = i.sector(0, first)
+    write_file(os.path.join(dest, '_disc', 'system.bin'), sysb)
+    audio = []
+    for tn, l0, l1, fpath in cue_audio(src['path']):
+        name = f'_disc/track{tn:02d}.bin'
+        p = os.path.join(dest, name)
+        s = sha1_file(fpath)
+        if not (os.path.isfile(p) and os.path.getsize(p) == os.path.getsize(fpath) and sha1_file(p) == s):
+            shutil.copyfile(fpath, p + '.part')
+            os.replace(p + '.part', p)
+        audio.append((tn, l0, l1, name))
+    leadout = (audio[-1][1] + os.path.getsize(os.path.join(dest, audio[-1][3])) // 2352) if audio else i.nsect
+    folderdisc.write_layout(dest, 1, i.nsect, first, audio, leadout)
+    outside = [e['name'] for e in entries if e not in data_ent]
+    i.f.close()
+    say(f'  {slot}: {len(files)} files ({written} written, {kept} kept), {first} system sectors, {len(audio)} audio '
+        f'track(s); directory entries outside the data track: {", ".join(outside) or "none"}')
+    stages = {'orig': {'flags': []}}
+    pipe = rec['pipeline']
+    rec.setdefault('scenarios', {})[slot] = dict(
+        folder=slot, disc=slot, layout=f'{slot}/layout.txt', source=src.get('known') or src['tracks'][0]['sha1'],
+        state='runs' if slot == 'S3' else 'input: waits for the banks\' layout',
+        build=dict(commit=pipe.get('commit'), export=pipe.get('export'), decomp_sha1=pipe['decomp_sha1'], scenario=slot,
+                   stages=stages, files={n: dict(f, stage='orig', layout='orig', build=n) for n, f in files.items()}),
+        switches=[], outside=outside)
+
+
+# ---- step 3: the shared pipeline ----------------------------------------------------------------------------------
+class EchoJob:
+    """SF3Sync's builder job (tools/builder/jobs.py), its lines printed as they come"""
+    def __init__(self, jobs, title, log):
+        self.j = jobs.Job(title)
+        self.log = log
+        orig = self.j._add
+
+        def add(kind, text):
+            orig(kind, text)
+            line = f'[{kind}] {text}'
+            log.write(line + '\n'); log.flush()
+            if kind != 'out': say('   ', text)
+        self.j._add = add
+
+    def say(self, *a, **k): return self.j.say(*a, **k)
+    def run(self, *a, **k): return self.j.run(*a, **k)
+
+
+def pipeline_env(folder):
+    """the pipeline's folders: SF3Sync's builder data folder (app_paths.DATA_DIR, read when app_paths is first imported,
+    so set before any SF3Sync import) is FOLDER/pipeline; its temporary files in FOLDER/pipeline/tmp"""
+    pdir = os.path.join(folder, 'pipeline')
+    os.environ['SF3SYNC_BUILDER_DATA'] = pdir
+    return pdir
+
+
+def pipeline_log(folder):
+    os.makedirs(os.path.join(folder, 'logs'), exist_ok=True)
+    return open(os.path.join(folder, 'logs', 'pipeline.log'), 'a', encoding='utf-8')
+
+
+def step_ports(folder, rec, discs):
+    """the builder's own preparation from the discs (workdisc.prepare 'ALL': the S1 and S2 ports, the tables), into
+    FOLDER/pipeline/from_disc/<key>"""
+    pdir = pipeline_env(folder)
+    tmp = os.path.join(pdir, 'tmp')
+    os.makedirs(tmp, exist_ok=True)
+    workdisc, jobs, app_paths = discid.sf3sync_import('workdisc', 'jobs', 'app_paths')
+    if os.path.normcase(os.path.abspath(app_paths.DATA_DIR)) != os.path.normcase(pdir):
+        raise SystemExit(f'SF3Sync\'s builder data folder is {app_paths.DATA_DIR}, not {pdir}')
+    given = {s: discs[s] for s in ('S3', 'S1', 'S2', 'PD') if s in discs}
+    for n in os.listdir(os.path.join(pdir, 'from_disc')) if os.path.isdir(os.path.join(pdir, 'from_disc')) else []:
+        if '.tmp' in n: shutil.rmtree(os.path.join(pdir, 'from_disc', n), ignore_errors=True)   # (a stopped run's)
+    t = time.time()
+    with pipeline_log(folder) as log:
+        try:
+            d, k = workdisc.prepare(EchoJob(jobs, 'install', log), 'ALL', given, tmp)
+        except jobs.Failed as ex:
+            raise StepFailed(f'{ex} (logs/pipeline.log)')
+    rec.setdefault('pipeline_outputs', {})['from_disc'] = dict(
+        folder=os.path.relpath(d, folder).replace('\\', '/'), key=k, scenario='ALL', seconds=round(time.time() - t),
+        banks_layout_dependent=['port/S1bank', 'port/S2bank'])
+    say(f'  from the discs: {d} ({round(time.time() - t)} s)')
+
+
+def step_pd(folder, rec, discs):
+    """the PD's port (SF3Sync tools/port/port_pd.py) into FOLDER/pipeline/pd"""
+    pdir = pipeline_env(folder)
+    tmp = os.path.join(pdir, 'tmp')
+    os.makedirs(tmp, exist_ok=True)
+    (jobs,) = discid.sf3sync_import('jobs')
+    w = os.path.join(pdir, 'pd')
+    if os.path.isdir(w): shutil.rmtree(w)                # (a stopped port's: its steps skip work a folder already holds)
+    t = time.time()
+    env = dict(SF3_DISCS=json.dumps({s: discs[s] for s in ('S3', 'PD')}), PYTHONDONTWRITEBYTECODE='1', TMP=tmp, TEMP=tmp)
+    with pipeline_log(folder) as log:
+        rc = EchoJob(jobs, 'install', log).run(
+            [sys.executable, '-I', '-B', os.path.join(discid.sf3sync_root(), 'tools', 'port', 'port_pd.py'), w],
+            cwd=discid.sf3sync_root(), env=env)
+    if rc: raise StepFailed(f'the PD\'s port stopped (exit {rc}; logs/pipeline.log)')
+    rec.setdefault('pipeline_outputs', {})['pd'] = dict(folder='pipeline/pd', seconds=round(time.time() - t),
+                                                        banks_layout_dependent=['port/PDbank'])
+    say(f'  the PD\'s port: pipeline/pd ({round(time.time() - t)} s)')
+
+
+BANKS_WAIT = ('the scenario banks: S1, S2 and the PD as files the generic program runs (the bank files and their ids, '
+              'the scenario layer as a unit at PC-given addresses, the campaign select) wait for the Saturn side\'s '
+              'banks\' layout (one bank or three); the ports\' file ids (port_scenes --base-count) follow today\'s '
+              'numbering and are provisional')
+
+
+# ---- step 5: the record -------------------------------------------------------------------------------------------
+def hash_tree(folder):
+    files = {}
+    for root, dirs, names in os.walk(folder):
+        dirs.sort()
+        for n in sorted(names):
+            p = os.path.join(root, n)
+            rel = os.path.relpath(p, folder).replace('\\', '/')
+            if rel == RECORD or rel.endswith('.part') or rel.startswith(('logs/', 'pipeline/tmp/')): continue
+            if rel.startswith('pipeline/from_disc/') and '.tmp' in rel.split('/')[2]: continue    # (a running prepare's)
+            files[rel] = dict(size=os.path.getsize(p), sha1=sha1_file(p))
+    return files
+
+
+def units_check(folder, rec, build):
+    """the program's units each scenario file holds (the build's units.json, m3/build.py) and whether the file's bytes
+    are the unit's (size and CRC-32 at its offset: the check p0/src/dispatch.cpp makes at the start)"""
+    info = json.load(open(os.path.join(build, 'build_info.json'), encoding='utf-8'))
+    units = json.load(open(os.path.join(info['units_dir'], 'units.json'), encoding='utf-8'))['units']
+    for slot, sc in rec.get('scenarios', {}).items():
+        files = sc['build']['files']
+        ok, other = [], []
+        for u in units:
+            if u.get('disc') != slot or u.get('file') not in files or not u.get('size'): continue
+            b = open(os.path.join(folder, sc['folder'], u['file']), 'rb').read()
+            blk = b[u['offset']:u['offset'] + u['size']]
+            (ok if len(blk) == u['size'] and zlib.crc32(blk) == u['crc'] else other).append(u['name'])
+            files[u['file']].setdefault('units', []).append(u['name'])
+        sc['units'] = dict(build=os.path.abspath(build), units_dir=info['units_dir'], eligible=len(ok), other=sorted(other))
+        say(f'  {slot}: {len(ok)} of the program\'s units hold the folder\'s bytes' + (f'; other bytes: {", ".join(sorted(other)[:6])}' if other else ''))
+
+
+# ---- install / verify ---------------------------------------------------------------------------------------------
+def outputs_ok(folder, rec, prefix):
+    """every recorded file under PREFIX is there with its size and SHA-1"""
+    fs = {k: v for k, v in rec.get('files', {}).items() if k.startswith(prefix)}
+    if not fs: return False
+    for rel, f in fs.items():
+        p = os.path.join(folder, rel)
+        if not os.path.isfile(p) or os.path.getsize(p) != f['size'] or sha1_file(p) != f['sha1']: return False
+    return True
+
+
+def install(a):
+    folder = os.path.abspath(a.folder)
+    os.makedirs(folder, exist_ok=True)
+    discs = dict(x.split('=', 1) for x in a.disc)
+    for s in discs:
+        if s not in SLOTS: raise SystemExit(f'--disc {s}=...: the slots are {", ".join(SLOTS)}')
+    discs = {s: os.path.abspath(p) for s, p in discs.items()}
+    pipeline_env(folder)
+    rec = load_record(folder) or dict(format=FORMAT, created=now(), steps={}, files={})
+    if rec.get('discs') and rec['discs'] != discs:
+        say(f'note: other discs than the record\'s ({rec["discs"]}): the steps run again for them')
+        rec['steps'] = {}
+    rec['discs'] = discs
+    rec['installer'] = dict(sf3pc_commit=git_head(REPO), python=platform.python_version(), executable=sys.executable)
+    rec['pipeline'] = pipeline_identity()
+    steps = rec.setdefault('steps', {})
+
+    def run(name, fn, check_prefix=None):
+        st = steps.get(name, {})
+        if st.get('state') == 'done' and (check_prefix is None or outputs_ok(folder, rec, check_prefix)):
+            say(f'{name}: done before' + (', its files checked by hash' if check_prefix else '') + ': kept')
+            return
+        if st.get('state') == 'done': say(f'{name}: done before, but its files are not the record\'s: again')
+        say(f'{name}:')
+        steps[name] = dict(state='running', started=now())
+        save_record(folder, rec)
+        t = time.time()
+        try:
+            fn()
+        except StepFailed as ex:
+            steps[name] = dict(state='failed', ended=now(), why=str(ex))
+            save_record(folder, rec)
+            say(f'  failed: {ex}')
+            return
+        steps[name] = dict(state='done', ended=now(), seconds=round(time.time() - t, 1))
+        if check_prefix:                     # (the step's files into the record now: a later stop keeps them checked)
+            for rel, f in hash_tree(os.path.join(folder, check_prefix)).items():
+                rec['files'][check_prefix + rel] = f
+        save_record(folder, rec)
+
+    try:
+        run('identify', lambda: step_identify(rec, discs, a.translation))
+        for s in SLOTS:
+            if s in discs: run(f'files:{s}', lambda s=s: step_files(folder, rec, s, a.stop_after_files), f'{s}/')
+        if a.pipeline:
+            if all(s in discs for s in ('S3', 'S1', 'S2')):
+                run('pipeline:ports', lambda: step_ports(folder, rec, discs), 'pipeline/from_disc/')
+            if all(s in discs for s in ('S3', 'PD')):
+                run('pipeline:pd', lambda: step_pd(folder, rec, discs), 'pipeline/pd/')
+        steps['banks'] = dict(state='waiting', why=BANKS_WAIT)
+        say(f'banks: waits: {BANKS_WAIT}')
+        say('record:')
+        rec['files'] = hash_tree(folder)
+        if a.build: units_check(folder, rec, a.build)
+        rec['updated'] = now()
+        steps['record'] = dict(state='done', ended=now())
+        save_record(folder, rec)
+        say(f'  {len(rec["files"])} files, {sum(f["size"] for f in rec["files"].values()) / 2**20:.0f} MB -> {RECORD}')
+        failed = [k for k, v in steps.items() if v.get('state') == 'failed']
+        if failed:
+            say(f'failed: {", ".join(failed)} (run again to retry)')
+            return 2
+    except Stop as ex:
+        save_record(folder, rec)
+        say(f'stopped: {ex}')
+        return 3
+    return 0
+
+
+def verify(a):
+    folder = os.path.abspath(a.folder)
+    rec = load_record(folder)
+    if not rec: raise SystemExit(f'{folder}: no {RECORD}')
+    have = hash_tree(folder)
+    missing = sorted(set(rec['files']) - set(have))
+    changed = sorted(k for k in rec['files'] if k in have and have[k] != rec['files'][k])
+    extra = sorted(set(have) - set(rec['files']))
+    bad = bool(missing or changed)
+    say(f'{len(rec["files"])} files in the record: {len(rec["files"]) - len(missing) - len(changed)} as recorded, '
+        f'{len(missing)} missing, {len(changed)} changed; {len(extra)} not in the record')
+    for k in missing[:10]: say(f'  missing: {k}')
+    for k in changed[:10]: say(f'  changed: {k}')
+    for k in extra[:10]: say(f'  not in the record: {k}')
+    waiting = {k: v for k, v in rec['steps'].items() if v.get('state') != 'done'}
+    for k, v in waiting.items(): say(f'  step {k}: {v.get("state")}' + (f' ({v["why"][:100]}...)' if v.get('why') else ''))
+    if a.deep:
+        for slot, sc in rec.get('scenarios', {}).items():
+            src = rec['sources'].get(slot, {})
+            img = discid.tracks_of(src.get('path', ''))[0][2] if src.get('path') else None
+            if not img or not os.path.isfile(img):
+                say(f'  {slot}: the source image is not there: no deep check'); continue
+            bad |= not deep_check(os.path.join(folder, sc['folder']), img, slot)
+    say('verify: ' + ('FAILED' if bad else 'OK'))
+    return 1 if bad else 0
+
+
+def deep_check(dfolder, image, slot):
+    """the disc folder read back as the program reads it, against the image: every sector's user data, and every 64th
+    sector raw (sync, header, data, EDC/ECC made up as the program makes them)"""
+    disc = folderdisc.FolderDisc(dfolder)
+    (iso,) = discid.sf3sync_import('iso')
+    i = iso.Iso(image)
+    n, diff, raw_n, raw_diff = 0, [], 0, []
+    for lba, data in disc.track():
+        for k in range(len(data) // 2048):
+            s = lba + k
+            mine = data[k * 2048:(k + 1) * 2048]
+            if mine != i.sector(s): diff.append(s)
+            if i.ss == 2352 and s % 64 == 0:
+                i.f.seek(s * 2352)
+                raw_n += 1
+                if folderdisc.raw_sector(s, mine) != i.f.read(2352): raw_diff.append(s)
+            n += 1
+    ok = not diff and not raw_diff and n == i.nsect
+    say(f'  {slot}: {n} sectors read back from the folder against {i.nsect} on the image: {len(diff)} differ; '
+        f'{raw_n} raw sectors (EDC/ECC made up): {len(raw_diff)} differ' + (f'; first {diff[:5] or raw_diff[:5]}' if not ok else ''))
+    i.f.close()
+    return ok
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    sub = ap.add_subparsers(dest='cmd', required=True)
+    p = sub.add_parser('install')
+    p.add_argument('folder')
+    p.add_argument('--disc', action='append', default=[], help='SLOT=IMAGE (S3, S1, S2, PD), a .cue or a track image')
+    p.add_argument('--translation', help='the SF3 Translation Project\'s patch folder (its Patches folder)')
+    p.add_argument('--pipeline', action='store_true', help='run the shared pipeline\'s preparation (S1, S2, PD ports, tables)')
+    p.add_argument('--build', help='a program build folder (m3/build.py): record the units each file holds')
+    p.add_argument('--stop-after-files', type=int, default=0, help=argparse.SUPPRESS)
+    p.set_defaults(fn=install)
+    p = sub.add_parser('verify')
+    p.add_argument('folder')
+    p.add_argument('--deep', action='store_true')
+    p.set_defaults(fn=verify)
+    a = ap.parse_args()
+    sys.exit(a.fn(a))
+
+
+if __name__ == '__main__':
+    main()

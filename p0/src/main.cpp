@@ -1,13 +1,14 @@
 // sf3pc: the native PC build's P0 spike (docs/PC_NATIVE.md): 1ST, X001 and X002's C on the Saturn's memory map.
 //
-//   sf3pc DISC.cue [--stop ADDR[:N] --dump PREFIX] [--trace FILE] [--frames N] [--vdp2 DIR] [--layout]
+//   sf3pc DISC.cue|FOLDER [--stop ADDR[:N] --dump PREFIX] [--trace FILE] [--frames N] [--vdp2 DIR] [--layout]
 //                  [--dump-at N[-M][,...] --dump PREFIX] [--logic-log FILE --logic ADDR:LEN[,...]]
 //                  [--poke FRAME:ADDR:VALUE[,...]] [--rng-seed SEED[,SEED...][@ADDR]] [--input FILE]
 //                  [--ai-vs-ai FROM] [--hang-frames N] [--control LOG [--control-watch RANGES]] [--low-log]
 //                  [--headless | --window] [the window's options: runtime/app/frontend.cpp]
 //
-// Does what the BIOS does before 1ST runs (IP.BIN to 0x06002000, 1ST.BIN, file 2, to 0x06004000, from the player's
-// disc), then 1ST's entry (0x06004000, hand-written: SR 0xF0, GBR 0x060FFC00, the cache control byte, the byte at
+// DISC.cue: the player's disc image; FOLDER: an installed folder (tools/installer, docs/INSTALL.md: the disc as files,
+// cdfile.cpp's folder mode; an install folder runs its S3). Does what the BIOS does before 1ST runs (IP.BIN to
+// 0x06002000, 1ST.BIN, file 2, to 0x06004000, from the player's disc), then 1ST's entry (0x06004000, hand-written: SR 0xF0, GBR 0x060FFC00, the cache control byte, the byte at
 // 0x0600402C, then main 0x0601019C). --stop: at the N-th entry of the function at ADDR (default 1), work RAM goes to
 // PREFIX.l.bin / PREFIX.h.bin and the run ends (compared with pc/tools/beetle_point.py's by pc/tools/ramcmp.py).
 // --trace: every ORIG() function's entry as 32-bit addresses. --frames: stop after N frames; --vdp2: the VDP2 view
@@ -251,7 +252,7 @@ int main(int argc, char **argv)
     char why[512];
     if (!mem_init(why, sizeof why)) { fprintf(stderr, "sf3pc: %s\n", why); mem_report(); return 1; }
     if (layout) mem_report();
-    if (!disc) { fprintf(stderr, "usage: sf3pc DISC.cue [--headless] [--frames N] [--input FILE] ... (p0/src/main.cpp)\n"); return 1; }
+    if (!disc) { fprintf(stderr, "usage: sf3pc DISC.cue|FOLDER [--headless] [--frames N] [--input FILE] ... (p0/src/main.cpp)\n"); return 1; }
     if (!disc_open(disc, why, sizeof why)) { fprintf(stderr, "sf3pc: %s\n", why); return 1; }
     io_init();
     sound_init();
