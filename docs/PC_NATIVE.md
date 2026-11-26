@@ -794,3 +794,19 @@ Beetle cannot take this route: with the editor loaded before an action, its firs
 in the game's address-error loop on Beetle, whether the editor's change was applied or not (debug mode alone, or
 neither switch, plays the same action); the PC plays all 276 fires. Not traced (a debug-only path; the PC models no
 SH-2 cache, one candidate).
+
+**Mixer** (the owner's round 2): a Films group (`vol_films`, `--vol films=N`; a PCM stream's slot whose sample start is
+one of the movie library's rings, 0x70000 and 0x78000) beside Voice (X039's ring 0x7C000), and every slider squared
+(gain = (percent / 100)^2, 50 % = -12.04 dB). On the 60 s boot `films=0` silences only the film, `voice=0` leaves it
+identical; on the sound test's clips `voice=0` takes them 62-67 dB down and `films=0` leaves them identical.
+
+```
+python -I tools/p5_media/media.py pc EXE S3 MACRO OUT [--save IMAGE[:RECORD]] [--logic R] [--hash R] [--wav] [--vol ...]
+python -I tools/p5_media/media.py beetle S3 MACRO OUT [--save ...] [--logic R] [--hash R] [--frame-hash] [--wav]
+                                  [--state PLAYER.state --cart 4mb]
+python -I tools/p5_media/films.py OUT START END ; python tools/p5_media/sync.py OUT START END [--display 1]
+python tools/p5_media/pictures.py OUT ; python tools/p5_media/ending.py OUT
+python -I tools/p5_media/soundtest.py macro OUT.txt --effects all ; python tools/p5_media/soundtest.py compare OUT
+python tools/p5_media/voices.py identify|search RUN.wav [--file VOICEEG.DAT] [--from S]
+python -I tools/p5_media/effects.py plan|run|summary|refs ...  ; python tools/p5_media/mixcheck.py BASE.wav NAME=RUN.wav ...
+```
