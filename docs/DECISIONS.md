@@ -63,7 +63,7 @@ they're at least warned what mods are missing for the save they're trying to loa
 them once downloaded."
 
 **Q19, PC-only memory.** "Are we able to extend it further reliably/safely, or provide options for the user to
-determine?" (Open: the extension region's growth and a player setting are to be worked out.)
+determine?" (Settled in round 2 below: no player setting.)
 
 **Q20, pushing SF3PC.** "Sure, as they're written. I've made it private for now, I might open it when we approach
 open beta"
@@ -112,3 +112,45 @@ another seed than the emulator's (P1: 102 draws apart; `PC_NATIVE.md` section 11
   new-game data), stepped by the draws the PC made since its own last frame end, so its rolls start from the
   emulator's numbers whatever the two boots' lengths. `p0/tools/lockstep_pc.py beetle` records the emulator's seed
   (OUT.logic.seed); `lockstep_pc.py pc ... --seed-from OUT.logic.seed` passes it.
+
+**The CD buffer** (M2, `Work/sf3pc/m2_report.md`). 1ST's CD loader stalls for good when the CD block's 200-sector
+buffer is full of read-ahead (the original game's own stall, the decomp's `OPT_FIX_CD_STALL`); the Saturn's slow drive
+keeps read-ahead small, the PC's reads at once. The CD block takes 2,048 sectors while reads are instant: loads stay
+instant and nothing on screen changes. Not taken: the Saturn's 2x drive with 200 sectors (Saturn load times), or
+instant reads with 200 sectors and the stall fix on (a half-second pause whenever it triggers). `--cd-speed N` and
+`--cd-buffer N` give Saturn-like timing for parity runs.
+
+## 26 Nov 2026, round 2
+
+The owner's answers, verbatim (the questions in `Work/sf3pc/answers_2.md`; "recommended" is the sheet's first option).
+
+**Options menu categories** (the mockups' eight). "These are all fine for a base, we're still adding items so don't
+worry about finalising display/order yet"
+
+**Options menu concept** (A game look, scrolling; B mouse-first with search; C game look, two columns, a Quick
+page). "B or C are my preference, though I'm leaning more towards B as the first concept and we can maybe use C."
+
+**The Difficulty row.** "5 value list - 'Custom' difficulty preset being the 5th, all others being default." (As the
+Saturn side's Difficulty Config: four presets, then Custom, Standard as the base with the page's modifier rows.)
+
+**Rule items in the menu** (Battle > Rules). "Yes, sounds good"
+
+**Base and the PC rows** (display, mixer, controls). "Leave those alone, they can be edited by the user."
+
+**PC rows** (mixer sliders, Window Mode, VSync, Mouse Control, Button Prompts). "Yes"
+
+**Saves with missing mods** (Q18's rule: mod-qualified ids; missing mods listed with an offer to enable them; their
+units and items dormant; a mod that changes story progress must be enabled before the save continues). "Agree"
+
+**PC-only memory** (no player setting; each mod declares what it needs). "Agree, we only need the visual display for
+the emulator/hardware mod manager"
+
+**Sound driver timing** (timer A's rate, the key-on spacing; (a) keep the PC behaviour, (b) model the 68000's timing,
+(c) a fixed timer A factor plus a small fixed gap between chip writes). "Let's stay with A for now, but plan for C in
+V2"
+
+**Volume sliders.** "Perceptual squared is good"
+
+**Films' volume.** "Agree, FMV volume slider for films specifically"
+
+**X012's null slot read** ((a) the Saturn's two values, 0x20 and 0x00; (b) a neutral value; (c) 0). "Go with A"

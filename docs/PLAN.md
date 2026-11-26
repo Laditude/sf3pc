@@ -29,7 +29,7 @@ Effort in "sessions" (one focused working session); the ranges are rough, about 
 | P7 Installer | Disc identification by hash, translation link, port tools through an embedded Python, data folder with recorded hashes, resume | A clean Windows machine goes from discs to title | 4-6 |
 | P8 Mod manager | Runtime switches and the class table; profiles; catalog export; format 3 reader; plan view; data mods through the VFS; save mod record; SH-2 code mods | A profile with Definitive's switches plays; a data mod and a code mod load; a save refuses to load under a profile missing its save-affecting mod (see MOD_SYSTEM.md for the owner's softer rule) | 6-10 |
 | P9 Linux, Steam Deck, release | Native x86-64 Linux build (M3) or Proton, Steam Deck test, controller-first launcher, packaging, NOTICE files | v1 candidate on Windows and Steam Deck | 3-5 |
-| After v1 | macOS (the same M3 code); SGL-level 3D path (widescreen, 60 fps, perspective-correct); HD texture packs; replacement films and music; Definitive and Synchronology; 60/120 fps; Godot presentation or rework | | |
+| After v1 | macOS (the same M3 code); SGL-level 3D path (widescreen, 60 fps, perspective-correct); HD texture packs; replacement films and music; Definitive and Synchronology; 60/120 fps; the sound driver's timing, option (c) (DECISIONS.md, round 2); Godot presentation or rework | | |
 
 P1's status (26 Nov 2026, `PC_NATIVE.md` §11): the logic boot to the title's attract loop runs headless (the slave
 SH-2, the CD block under GFS, residency by file id, the hardware the boot uses); lockstep from power-on parts only at
