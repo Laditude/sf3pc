@@ -1,17 +1,19 @@
-// SF3PC: a model of the Saturn's sound chip (the SCSP), stages 1 and 2 (docs/ARCHITECTURE.md "Audio").
+// SF3PC: a model of the Saturn's sound chip (the SCSP), stages 1 to 3 (docs/ARCHITECTURE.md "Audio").
 //
 // What it models: the 32 slots (16- and 8-bit PCM from sound RAM, loop off / normal / reverse / alternating, pitch
 // from OCT and FNS with linear interpolation, the envelope generator with its four phases, key rate scaling, EGHOLD
-// and LPSLNK, the per-slot LFO on amplitude and pitch, FM through the sound stack, TL, SDIR, the direct send's level
-// and pan, the effect send into the DSP's input mixer), the effect DSP (stage 2, EffectDsp below and scsp_dsp.cpp:
+// and LPSLNK, the per-slot LFO on amplitude and pitch, FM through the sound stack (feedback included), TL, SDIR, the
+// direct send's level and pan, the effect send into the DSP's input mixer), the noise generator (SSCTL 1 and the
+// LFOs' noise waveform, stage 3), the effect DSP (stage 2, EffectDsp below and scsp_dsp.cpp:
 // the 128-step program, TEMP, MEMS, the ring buffer in sound RAM, EFREG back through slots 0-15's EFSDL/EFPAN, EXTS
 // through slots 16-17's), the timers A, B and C, both CPUs' interrupt registers and the sound CPU's interrupt level,
 // the chip's DMA, the slot monitor, the MIDI ports as a chip with nothing connected, and the final mix (master volume).
 //
 // Sources: Sega's SCSP user's manual (ST-077) for the register layout and behaviour, read as a lead only; every
 // constant the manual leaves open (envelope timing, the level and pan arithmetic, interpolation, LFO steps, the output
-// stage) was measured against the reference emulator with our own test program and waveforms (tools/scsp, report in
-// Work/sf3pc/scsp_report.md, scsp2_report.md). Names are ours.
+// stage, the noise generator, FM's read points) was measured against the reference emulator with our own test
+// program and waveforms (tools/scsp, reports in Work/sf3pc/scsp_report.md, scsp2_report.md, scsp3_report.md). Names
+// are ours.
 //
 // Memory: sound RAM is the platform's (Saturn byte order, 0x25A00000) and is read and written only through the
 // platform's accessors (p0/src/sat.h: rd8/rd16/wr16 on Saturn addresses), never through a host pointer.
@@ -116,7 +118,7 @@ public:
 
     // a slot's state, for tools: the envelope phase (0 attack, 1 decay 1, 2 decay 2, 3 release), its attenuation
     // (0x000-0x3FF), whether it is playing, its key-on count
-    struct SlotView { int phase; int level; bool active; u32 keyons; u32 pos; u32 frac14; };
+    struct SlotView { int phase; int level; bool active; u32 keyons; u32 pos; u32 frac14; u8 lfo_pos; };
     SlotView slot_view(int s) const;
     // a slot's running state put in place (tools: a case starting from the reference's state): playing or not, the
     // envelope's phase and attenuation, the read point (whole samples from SA and a 14-bit fraction), backwards,
@@ -135,20 +137,24 @@ public:
     // DSP's input mixer, 4096 = unity (the chip's own arithmetic, bit for bit); the slot's output in the sound stack
     // (FM) is not touched
     void set_slot_gain(int s, u16 q12) { gain_[s & 31] = q12; }
+    // the noise generator's 17-bit state at the next sample's start (tools: a case starting from the reference's)
+    void set_noise(u32 x) { lfsr_ = (x & 0x1FFFF) ? (x & 0x1FFFF) : 1; }
+    u32 noise() const { return lfsr_; }
 
 private:
     struct Slot {
         // the running state (the registers are in reg_)
         bool active;        // reading samples (from key-on until the loop ends without a loop or the release ends)
         bool keyed;         // the last key event was a key-on
-        bool fresh;         // keyed on or off in this sample (the envelope does not step)
+        bool fresh;         // keyed on in this sample (the envelope does not step)
+        bool releasing;     // keyed off in this sample (the release starts after this sample's step)
         int phase;          // envelope: 0 attack, 1 decay 1, 2 decay 2, 3 release
         s32 eg;             // attenuation 0 (loudest) .. 0x3FF (silent)
         u32 pos;            // sample offset from SA (integer part)
         u32 frac;           // its fraction (FRAC_BITS)
         int dir;            // +1 forward, -1 backward (reverse and alternating loops)
         bool looped;        // the read point has passed LSA once (LPSLNK) / reached LEA once (reverse loop)
-        u8 ending;          // the release reached its end in this sample (the read point moves twice)
+        bool ended;         // a sample without a loop ran out: the slot reads nothing, its envelope goes on
         u32 lfo_count;      // samples to the LFO's next step
         u8 lfo_pos;         // the LFO's step (0-255)
         u32 keyons;
@@ -160,6 +166,11 @@ private:
     void key_on(int s);
     void key_off(int s);
     void slot_sample(int s, s32 &l, s32 &r);
+    void stopped_sample(int s, s32 &l, s32 &r);
+    s32 empty_word(int s) const;
+    // SSCTL 1's sample: the noise generator's low 8 bits as the top of a 16-bit word, as the generator stands at the
+    // slot's own time (measured)
+    s32 noise_word() const { return (s16)(u16)((lfsr_ & 0xFF) << 8); }
     void sends(int s, s32 out, s32 &l, s32 &r);
     s32 fetch(int s, u32 pos);
     void eg_tick(int s);
@@ -185,7 +196,7 @@ private:
     u8 scilv_[3];
     u8 timer_ctl_[3], timer_cnt_[3];
     u32 timer_pre_[3];
-    u32 lfsr_;
+    u32 lfsr_;                // the noise generator (17 bits), stepped once a slot time
     u64 sample_;
     double frame_acc_;
     int last_irq_;

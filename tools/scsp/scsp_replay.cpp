@@ -4,7 +4,8 @@
 //
 // Sound RAM and the registers start as the case's ram.bin and regs.bin (through the platform's memory layer, as the
 // runtime has it); record k of timeline.bin is applied before sample t_k is made. Writes CASE_DIR/model.wav (44.1 kHz
-// stereo 16-bit) and CASE_DIR/model_keys.csv (every key-on and key-off: sample, slot, on). --solo also writes
+// stereo 16-bit) and CASE_DIR/model_keys.csv (every key-on and key-off: sample, slot, on). SCSP_STATE_AT, SCSP_TRACE,
+// SCSP_DSP_AT: debugging outputs (below). --solo also writes
 // CASE_DIR/model_slots.bin: per sample, the 32 slots' outputs (s16), for per-note measures.
 #include "scsp.h"
 #include "sat.h"
@@ -69,17 +70,22 @@ int main(int argc, char **argv)
     uint64_t length = strtoull(m.c_str() + m.find(':', k) + 1, nullptr, 10) + 2048;
 
     Scsp chip(cfg);
-    // the envelope's slow steps follow the sample count: the reference's at the case's start is its state's
-    // GlobalCounter (meta "counter", 32 a sample) / 32, plus 1 (measured: one rule for every state, the unit and the
-    // song cases; it replaces stage 1's per-case fitted "counter_delta"); SCSP_COUNTER_K overrides the 1
+    // The model's sample 0 is the reference's sample 1 (compare.py's shift): the model starts from the reference's
+    // state (its sample count, noise generator and slots) and makes one sample of its own before the case's timeline
+    // (below), so it stands where the reference stands after its first sample. The envelope's slow steps follow the
+    // sample count: the reference's at the state is its GlobalCounter (meta "counter", 32 a sample) / 32 (measured:
+    // one rule for every state, the unit and the song cases; SCSP_COUNTER_K adds to it)
     size_t kc = m.find("\"counter\"");
-    long long kk0 = getenv("SCSP_COUNTER_K") ? atoll(getenv("SCSP_COUNTER_K")) : 1;
+    long long kk0 = getenv("SCSP_COUNTER_K") ? atoll(getenv("SCSP_COUNTER_K")) : 0;
     if (kc != std::string::npos) chip.set_samples(strtoull(m.c_str() + m.find(':', kc) + 1, nullptr, 10) / 32 + kk0);
     // the registers as the case starts: stored as they are (no key events, no side effects)
     u16 *rf = chip.regs();
     for (int i = 0; i < 0x400; i += 2) rf[i >> 1] = (u16)(regs[i] << 8 | regs[i + 1]) & (((i & 0x1F) == 0) ? 0xEFFF : 0xFFFF);
     rf[0x200] = (u16)(regs[0x400] << 8 | regs[0x401]);
     rf[0x201] = (u16)(regs[0x402] << 8 | regs[0x403]);
+    // the noise generator as the reference's state has it (meta "lfsr")
+    size_t kn = m.find("\"lfsr\"");
+    if (kn != std::string::npos) chip.set_noise((u32)strtoul(m.c_str() + m.find(':', kn) + 1, nullptr, 10));
     // the slots' running state as the reference's state has it (meta "slots", scsp_case.state_slots), so the state's
     // own notes play on as in the reference until the set-up ends them, and every slot's read point (FM's second read
     // point takes the next slot's fraction) starts as the reference's; SCSP_NO_SLOTS leaves them stopped
@@ -94,6 +100,10 @@ int main(int argc, char **argv)
                                (u32)v[8]};
             chip.set_slot_state(sl, st);
         }
+    }
+    {
+        s16 l0, r0;
+        chip.step(l0, r0);                     // the reference's first sample (see above)
     }
     // an effect case (meta "dsp"): MDEC_CT as given, and with "keep_program" the state's DSP program and constants
     // (0x700-0xBFF of regs.bin); the DSP's own storage starts cleared (as the reference's state is patched)
@@ -127,6 +137,18 @@ int main(int argc, char **argv)
         dsp_out = fopen((dir + "/model_dsp.txt").c_str(), "w");
     }
     size_t dsp_i = 0;
+    // SCSP_STATE_AT=FILE (sample counts, one a line): after that many samples, the sound stack (as the CPU reads it)
+    // and every slot's running state to model_state.txt, to compare with beetle_ref.py --state-trace (ref_state.jsonl)
+    std::vector<uint64_t> st_at;
+    FILE *st_out = nullptr;
+    if (getenv("SCSP_STATE_AT")) {
+        FILE *fa = fopen(getenv("SCSP_STATE_AT"), "r");
+        unsigned long long x;
+        while (fa && fscanf(fa, "%llu", &x) == 1) st_at.push_back(x);
+        if (fa) fclose(fa);
+        st_out = fopen((dir + "/model_state.txt").c_str(), "w");
+    }
+    size_t st_i = 0;
     std::vector<int16_t> pcm;
     pcm.reserve((size_t)length * 2);
     size_t ri = 0, nrec = tl.size() / 8;
@@ -144,10 +166,22 @@ int main(int argc, char **argv)
         chip.step(l, r);
         pcm.push_back(l);
         pcm.push_back(r);
+        while (st_out && st_i < st_at.size() && st_at[st_i] <= t + 1) {
+            if (st_at[st_i] == t + 1) {
+                fprintf(st_out, "%llu", (unsigned long long)(t + 1));
+                for (int i = 0; i < 64; i++) fprintf(st_out, " %d", (s16)chip.read16(0x600 + 2 * i));
+                for (int sl = 0; sl < 32; sl++) {
+                    Scsp::SlotView sv = chip.slot_view(sl);
+                    fprintf(st_out, " | %d %X %u %X %d", sv.phase, sv.level, sv.pos, sv.frac14, sv.active ? 1 : 0);
+                }
+                fprintf(st_out, "\n");
+            }
+            st_i++;
+        }
         if (tr_at >= 0 && (long long)t >= tr_at && (long long)t < tr_at + tr_n) {
             Scsp::SlotView sv = chip.slot_view(tr_slot);
-            printf("t %llu slot %d pos %u frac %X eg %X phase %d active %d out %d -> %d %d\n", (unsigned long long)t,
-                   tr_slot, sv.pos, sv.frac14, sv.level, sv.phase, sv.active, chip.slot_out(tr_slot), l, r);
+            printf("t %llu slot %d pos %u frac %X eg %X phase %d active %d lfo %d out %d -> %d %d\n", (unsigned long long)t,
+                   tr_slot, sv.pos, sv.frac14, sv.level, sv.phase, sv.active, sv.lfo_pos, chip.slot_out(tr_slot), l, r);
         }
         while (dsp_out && dsp_i < dsp_at.size() && dsp_at[dsp_i] <= t + 1) {
             if (dsp_at[dsp_i] == t + 1) {
@@ -172,6 +206,7 @@ int main(int argc, char **argv)
     }
     fclose(kl.f);
     if (sf) fclose(sf);
+    if (st_out) fclose(st_out);
     write_wav(dir + "/model.wav", pcm);
     printf("%llu samples, %zu writes\n", (unsigned long long)length, ri);
     return 0;

@@ -10,6 +10,9 @@ own disc) with:
   meta.json "dsp" (effect cases, stage 2): {"mdec": MDEC_CT at the start, "keep_program": the state's DSP program
                  runs from the start (else COEF, MADRS and MPRO start cleared)}; both sides start with TEMP, MEMS,
                  MIXS, EFREG and the DSP's pipeline cleared (beetle_ref.py patches the state, scsp_replay starts so)
+  meta.json "slots", "lfsr", "counter": the reference's slots' running state, its noise generator and its sample
+                 count at the state (scsp_replay starts the model from them and makes one sample of its own first: the
+                 model's sample 0 is the reference's sample 1)
   timeline.bin   the register writes, one per record: <u32 sample> <u16 address | 0x1000 for a byte write> <u16 value>
                  (little-endian), samples strictly increasing; both the reference (tools/scsp/beetle_ref.py) and the
                  model (scsp_replay) apply record k during sample tick t_k
@@ -23,7 +26,8 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 ROOT = os.path.normpath(os.environ.get('SF3SYNC_ROOT', os.path.join(REPO, '..', 'SF3Sync', 'sf3sync')))
 PROJECT = os.path.normpath(os.path.join(ROOT, '..', '..'))
 WORK = os.environ.get('SF3_WORK', os.path.join(PROJECT, 'Work'))
-CASES = os.path.join(WORK, 'sf3pc', 'scsp', 'cases')
+CASES = os.environ.get('SCSP_CASES', os.path.join(WORK, 'sf3pc', 'scsp', 'cases'))     # SCSP_CASES: another folder
+BUILD = os.environ.get('SCSP_BUILD', os.path.join(WORK, 'sf3pc', 'scsp', 'build'))      # build.py's output
 CUE = os.path.join(PROJECT, 'SF3Sync', 'GS-9203_V1.001.cue')            # Scenario 3, the states' disc
 sys.path.insert(0, os.path.join(ROOT, 'emu'))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
@@ -98,6 +102,13 @@ def state_counter(blob):
     """the reference's own sample counter at the state (its envelope steps follow it)"""
     import state_patch
     o, n = state_patch.offsets(blob)[('SCSP', 'GlobalCounter')]
+    return struct.unpack('<I', blob[o:o + 4])[0]
+
+
+def state_lfsr(blob):
+    """the reference's noise generator at the state (scsp_replay starts the model's there: meta "lfsr")"""
+    import state_patch
+    o, n = state_patch.offsets(blob)[('SCSP', 'LFSR')]
     return struct.unpack('<I', blob[o:o + 4])[0]
 
 
@@ -198,6 +209,7 @@ def write_case(name, state, ram, regs, recs, length, meta=None):
     m = {'state': state, 'length': length, 'records': len(recs)}
     m.update(meta or {})
     if 'slots' not in m: m['slots'] = state_slots(state_blob(state))
+    if 'lfsr' not in m: m['lfsr'] = state_lfsr(state_blob(state))
     json.dump(m, open(os.path.join(d, 'meta.json'), 'w'), indent=1)
     return d
 

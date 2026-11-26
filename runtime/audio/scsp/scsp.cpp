@@ -1,4 +1,4 @@
-// SF3PC: the SCSP model, stages 1 and 2 (scsp.h says what is modelled and where each constant comes from).
+// SF3PC: the SCSP model, stages 1 to 3 (scsp.h says what is modelled and where each constant comes from).
 #include "scsp.h"
 #include "sat.h"            // the platform's accessors for Saturn memory (p0/src)
 #include <cstring>
@@ -24,6 +24,10 @@ const u32 LFO_PERIOD[32] = {1020, 892, 764, 636, 508, 444, 380, 316, 252, 220, 1
                             60, 52, 44, 36, 28, 24, 20, 16, 12, 10, 8, 6, 4, 3, 2, 1};
 
 inline int sext(int v, int bits) { int m = 1 << (bits - 1); return (v ^ m) - m; }
+
+// the noise generator (measured on the reference's state, scsp3_report): a 17-bit shift register stepped once a slot
+// time (32 times a sample), the new bit 16 being bit 0 xor bit 5 (maximal length: 131,071 steps)
+inline u32 noise_step(u32 x) { return (x >> 1) | (((x ^ (x >> 5)) & 1) << 16); }
 
 // level arithmetic (measured): an attenuation a in 1/64 octave (the envelope's unit; TL is 4 of them) multiplies by
 // a 7-bit mantissa ((~a & 63) | 64) / 128 and shifts right by a / 64
@@ -187,7 +191,7 @@ int Scsp::sound_irq_level() const
 Scsp::SlotView Scsp::slot_view(int s) const
 {
     const Slot &sl = slot_[s & 31];
-    return SlotView{sl.phase, sl.eg, sl.active, sl.keyons, sl.pos, sl.frac >> (FRAC_BITS - 14)};
+    return SlotView{sl.phase, sl.eg, sl.active, sl.keyons, sl.pos, sl.frac >> (FRAC_BITS - 14), sl.lfo_pos};
 }
 
 void Scsp::set_slot_state(int s, const SlotState &st)
@@ -197,11 +201,13 @@ void Scsp::set_slot_state(int s, const SlotState &st)
     sl.phase = st.phase & 3;
     sl.keyed = sl.phase != 3;
     sl.fresh = false;
+    sl.releasing = false;
     sl.eg = st.eg & 0x3FF;
     sl.pos = st.pos & 0xFFFF;
     sl.frac = (st.frac14 & 0x3FFF) << (FRAC_BITS - 14);
     sl.dir = st.backward ? -1 : 1;
     sl.looped = st.looped;
+    sl.ended = false;
     sl.lfo_pos = st.lfo_pos;
     sl.lfo_count = st.lfo_count;
 }
@@ -223,14 +229,17 @@ void Scsp::key_on(int s)
     sl.active = true;
     sl.keyed = true;
     sl.phase = 0;
-    // the attack starts at EG_KEYON_LEVEL; when key scaling takes its rate past 62 there is none: decay 1 at the top
-    if (eg_rate(s, reg(s, W_EG1) & 31) >= 63) { sl.eg = 0; sl.phase = 1; }
-    else sl.eg = EG_KEYON_LEVEL;
+    // the attack starts at EG_KEYON_LEVEL; when key scaling takes its rate past 62 it starts at the top, and the first
+    // envelope clock at or after the key-on ends it without a step (measured: u_ar63, u_keyclock; decay 1 then steps
+    // from the next clock on)
+    sl.eg = eg_rate(s, reg(s, W_EG1) & 31) >= 63 ? 0 : EG_KEYON_LEVEL;
     sl.fresh = true;
+    sl.releasing = false;
     sl.pos = 0;
     sl.frac = 0;
     sl.dir = 1;
     sl.looped = false;
+    sl.ended = false;
     sl.keyons++;
     if (on_key) on_key(on_key_ctx, s, true, sample_);
 }
@@ -239,8 +248,8 @@ void Scsp::key_off(int s)
 {
     Slot &sl = slot_[s];
     sl.keyed = false;
-    sl.phase = 3;
-    sl.fresh = true;                                                 // as a key-on: no step in this sample
+    if (sl.active) sl.releasing = true;   // the release starts after this sample's envelope clock (eg_tick)
+    else sl.phase = 3;
     if (on_key) on_key(on_key_ctx, s, false, sample_);
 }
 
@@ -270,11 +279,20 @@ int Scsp::eg_rate(int s, int r) const
 void Scsp::eg_tick(int s)
 {
     Slot &sl = slot_[s];
-    bool fresh = sl.fresh;                                           // a key event in this sample
+    bool fresh = sl.fresh;                                           // a key-on in this sample
     sl.fresh = false;
+    struct Release {             // a key-off in this sample: the release takes over after this sample's step
+        Slot &sl;
+        bool on;
+        ~Release() { if (on) { sl.phase = 3; sl.releasing = false; } }
+    } release{sl, sl.releasing};
     if (((u32)sample_ & 1) != EG_PHASE) return;
-    if (fresh) return;                                               // a key event's own clock does not step
     u16 e1 = reg(s, W_EG1), e2 = reg(s, W_EG2);
+    if (fresh) {                                                     // a key-on's own clock does not step
+        // (an attack that starts at the top ends on this clock: rate 63)
+        if (sl.phase == 0 && sl.eg == 0 && (!(e2 & 0x4000) || sl.looped)) sl.phase = 1;
+        return;
+    }
     u32 clock = (u32)(sample_ >> 1);
     // whether a rate steps on this clock, and by how much more from 48: quarters of a doubling, plus one on
     // doubled clocks
@@ -293,7 +311,13 @@ void Scsp::eg_tick(int s)
         return false;
     };
     int up;
-    if (sl.phase == 0) {
+    bool step = true;
+    if (sl.phase == 0 && sl.eg == 0 && (!(e2 & 0x4000) || sl.looped)) {
+        // an attack at the top when the clock comes (rate 63's) is over: decay 1 takes over on this clock without a
+        // step, its decay level checked (measured: u_keyclock, a key-on between two clocks)
+        sl.phase = 1;
+        step = false;
+    } else if (sl.phase == 0) {
         // (EGHOLD: the attack runs as usual, the output is held at full level meanwhile: slot_sample)
         if (steps(eg_rate(s, e1 & 31), up)) {
             int sh = 4 - up;
@@ -311,13 +335,13 @@ void Scsp::eg_tick(int s)
     case 2: rr = (e1 >> 11) & 31; break;
     default: rr = e2 & 31; break;
     }
-    if (steps(eg_rate(s, rr), up)) {
+    if (step && steps(eg_rate(s, rr), up)) {
         int inc = 1 << (up > 3 ? 3 : up);
         sl.eg += inc;
         if (sl.eg >= 0x3FF) sl.eg = 0x3FF;
-        // the release ends a little before silence (the read point still moves one more step: measured, the
-        // reference's stopped slot is one step further on, which FM's second read point of the slot before sees)
-        if (sl.phase == 3 && sl.eg >= EG_END) { sl.active = false; sl.ending = 1; }
+        // the release ends a little before silence; the read point has made this sample's step (measured: u_stop,
+        // the stopped read points in the reference's state)
+        if (sl.phase == 3 && sl.eg >= EG_END) sl.active = false;
     }
     // decay 1 ends at the decay level, checked on every clock, a step or not (measured: with DL 0 a slow D1R ends
     // on the clock after the attack with no step of its own, a fast one after its first step)
@@ -355,31 +379,45 @@ s32 Scsp::fetch(int s, u32 pos)
     return v;
 }
 
+// what a slot reads with no sample under its read point (stopped, or its loop-less sample over): 0, which SBCTL still
+// turns over; with SSCTL 1 the noise instead
+s32 Scsp::empty_word(int s) const
+{
+    u16 ctl = reg(s, W_CTL);
+    if (((ctl >> 7) & 3) == 1) return noise_word();
+    s32 v = 0;
+    if (ctl & 0x200) v ^= 0x7FFF;
+    if (ctl & 0x400) v ^= 0x8000;
+    return (s16)v;
+}
+
+// a stopped slot (its release over) puts out what it reads (empty_word) at the lowest level: a slot with SBCTL's sign
+// bit set puts out -1 (measured: the reference's silence is -2 with two such slots; it adds to the mix like any slot's
+// output); with SDIR the word itself, for as long as the slot stays stopped (measured: u_noise, u_loopend: SBCTL's
+// 0x7FFF, the noise)
+void Scsp::stopped_sample(int s, s32 &l, s32 &r)
+{
+    Slot &sl = slot_[s];
+    s32 v = empty_word(s);
+    s32 out = (reg(s, W_TL) & 0x100) ? v : attenuate(v, 0x3FF);
+    sl.out = (s16)out;
+    sends(s, out, l, r);
+}
+
 void Scsp::slot_sample(int s, s32 &l, s32 &r)
 {
     Slot &sl = slot_[s];
     u8 p_before = sl.lfo_pos;                      // the pitch side takes the LFO before this sample's step (measured)
     lfo_tick(s);
-    if (!sl.active) {
-        // a stopped slot (its release or its loop-less sample over) reads 0, which SBCTL still turns over, at the
-        // lowest level: a slot with SBCTL's sign bit set puts out -1 (measured: the reference's silence is -2 with
-        // two such slots; it adds to the mix like any slot's output)
-        s32 v = 0;
-        if (reg(s, W_CTL) & 0x200) v ^= 0x7FFF;
-        if (reg(s, W_CTL) & 0x400) v ^= 0x8000;
-        s32 out = attenuate((s16)v, 0x3FF);
-        sl.out = (s16)out;
-        sends(s, out, l, r);
-        return;
-    }
+    if (!sl.active) { stopped_sample(s, l, r); return; }
     u16 ctl = reg(s, W_CTL), lf = reg(s, W_LFO);
     int lp = (ctl >> 5) & 3;
     u32 lsa = reg(s, W_LSA), lea = reg(s, W_LEA);
 
     // the loop, before the read, with LSA, LEA and LPCTL as they are now (measured: a new LEA counts from the sample
     // it is written in). The end counts once the read point was past the loop start at an earlier sample; then one
-    // loop length at most comes off a sample (a step longer than the loop runs past it). Modes: 0 off, the slot
-    // stops at LEA; 1 normal, LSA..LEA again and again; 2 reverse, from the loop start the loop backwards from LEA,
+    // loop length at most comes off a sample (a step longer than the loop runs past it). Modes: 0 off, the read stops
+    // at LEA (below); 1 normal, LSA..LEA again and again; 2 reverse, from the loop start the loop backwards from LEA,
     // again and again; 3 alternating, forwards to LEA, backwards to LSA, and so on
     if (sl.dir > 0) {
         bool was = sl.looped;
@@ -389,7 +427,7 @@ void Scsp::slot_sample(int s, s32 &l, s32 &r)
         }
         if (was && sl.dir > 0 && sl.pos >= lea) {
             switch (lp) {
-            case 0: sl.active = false; sl.eg = 0x3FF; sl.pos = lea; break;
+            case 0: sl.ended = true; sl.pos = lea; break;
             case 1: case 2: sl.pos -= lea - lsa; break;
             case 3: sl.pos = lea - (sl.pos - lea); sl.dir = -1; break;
             }
@@ -398,50 +436,45 @@ void Scsp::slot_sample(int s, s32 &l, s32 &r)
         if (lp == 3) { sl.pos = 2 * lsa - sl.pos; sl.dir = 1; }
         else sl.pos += lea - lsa;
     }
-    if (!sl.active) {                              // its sample ran out: as a stopped slot from this sample on
-        s32 z = 0;
-        if (ctl & 0x200) z ^= 0x7FFF;
-        if (ctl & 0x400) z ^= 0x8000;
-        s32 out = attenuate((s16)z, 0x3FF);
-        sl.out = (s16)out;
-        sends(s, out, l, r);
-        return;
-    }
 
     // the LFO's two outputs: amplitude 0..254 (attenuation), pitch -128..126
     int alfo = 0, plfo = 0;
     {
         u8 p = sl.lfo_pos, q = p_before;
         int aw = (lf >> 3) & 3, pw = (lf >> 8) & 3;
-        int noise = (int)(lfsr_ & 0xFF);
+        // the noise waveform, 7 bits as the other waveforms and new every sample whatever the LFO's frequency
+        // (measured): the amplitude side takes the generator one step after the slot's own time, the pitch side at it
+        // (as the pitch side takes the LFO's position before this sample's step)
+        int anoise = (int)(noise_step(lfsr_) & 0xFE), pnoise = (int)(lfsr_ & 0xFE);
         switch (aw) {
         case 0: alfo = p & 0xFE; break;                                // (measured: 7 bits)
         case 1: alfo = p < 128 ? 0 : 0xFE; break;
         case 2: alfo = p < 128 ? 2 * p : 510 - 2 * p; break;
-        default: alfo = noise; break;
+        default: alfo = anoise; break;
         }
         switch (pw) {
         case 0: plfo = (s8)(q & 0xFE); break;                          // (measured: 7 bits, as the AM side)
         case 1: plfo = q < 128 ? 126 : -128; break;
         case 2: plfo = q < 64 ? 2 * q : q < 192 ? 254 - 2 * q : 2 * q - 512; break;
-        default: plfo = (s8)noise; break;
+        default: plfo = (s8)pnoise; break;
         }
     }
 
-    // the read point: the pitch (OCT, FNS) and the pitch LFO (measured: the LFO moves the 11-bit 1024 + FNS by its
-    // top 7 bits times the LFO, >> (13 - PLFOS), floored, before the octave's shift: +-1/8 at PLFOS 7, half as much
-    // a step down; the manual's table has larger depths)
+    // the read point: the pitch (OCT, FNS) and the pitch LFO (measured: the LFO's value is first shifted down by
+    // 7 - PLFOS, floored, then moves the 11-bit 1024 + FNS by its top 7 bits times that, >> 6, floored, before the
+    // octave's shift: +-1/8 at PLFOS 7, half as much a step down; the manual's table has larger depths; u_plfo3)
     u16 pt = reg(s, W_PITCH);
     int oct = sext((pt >> 11) & 15, 4);
     s32 fn = 0x400 + (pt & 0x3FF);
     int plfos = (lf >> 5) & 7;
-    if (plfos) fn += ((fn >> 4) * plfo) >> (13 - plfos);
+    if (plfos) fn += ((fn >> 4) * (plfo >> (7 - plfos))) >> 6;
     // (measured: the step keeps 14 bits of fraction, the lower ones are lost at the low octaves)
     u32 inc = ((u32)fn << (8 + oct)) & ~((1u << (FRAC_BITS - 14)) - 1);
 
-    // FM (measured): the sound stack's two inputs, averaged, times 2^MDL in 2^-15 samples (2^MDL samples at full scale,
-    // from MDL 5), of which 5 bits of fraction count (rounded down); the whole samples wrap as an 11-bit signed number
-    // (the manual: 10 bits of shift and a sign)
+    // FM (measured): the sound stack's two inputs, added, times 2^(MDL - 1) in 2^-15 samples (their average times
+    // 2^MDL, its half kept: from MDL 11 an odd sum moves the offset by 1/32; u_song2), 2^MDL samples at full scale, of
+    // which 5 bits of fraction count (rounded down); the whole samples wrap as an 11-bit signed number (the manual: 10
+    // bits of shift and a sign)
     s32 mod = 0;
     u32 modf = 0;                                  // the offset's fraction, FRAC_BITS
     u16 md = reg(s, W_MOD);
@@ -449,7 +482,7 @@ void Scsp::slot_sample(int s, s32 &l, s32 &r)
     if (fm) {
         s32 x = stack_[(stack_base_ + s + ((md >> 6) & 63)) & 63];
         s32 y = stack_[(stack_base_ + s + (md & 63)) & 63];
-        s32 m15 = (((x + y) >> 1) * (1 << (md >> 12))) & ~0x3FF;
+        s32 m15 = ((x + y) * (1 << ((md >> 12) - 1))) & ~0x3FF;
         mod = sext((m15 >> 15) & 2047, 11);
         modf = (u32)(m15 & 0x7FFF) << (FRAC_BITS - 15);
     }
@@ -457,25 +490,32 @@ void Scsp::slot_sample(int s, s32 &l, s32 &r)
     // the sample, interpolated (6 bits of the fraction) between the read point and the next. Backward the read point
     // is pos - frac, read as sample pos - 1 with the fraction's ones' complement (measured: 1/64 short of pos itself
     // when the fraction is 0). With FM forward (measured on the reference): the first point is the position plus the
-    // offset, fraction carried; the second is the slot's whole position + 1 + the offset's whole samples + the carry of
-    // the offset's fraction with the NEXT slot's fraction (so it is the first + 1 only when the two carries agree; the
-    // reference takes the next slot's read point there, unit case fm7)
+    // offset, its fraction's carry included; the second is the slot's whole position + 1 + the offset with the carry of
+    // the offset's fraction and the NEXT slot's fraction (so it is the first + 1 only when the two carries agree; the
+    // reference takes the next slot's read point there, unit case fm7). Each offset, carry included, is an 11-bit
+    // signed number: one that a carry takes to 1,024 reads 1,024 samples back (u_fm8)
+    // A sample without a loop that has run out (LPCTL 0 at LEA) reads nothing (empty_word) while its envelope goes on
+    // as usual: the slot sounds SBCTL's word (or the noise) at its level, LFO included, until its release ends
+    // (measured: u_loopend)
     s32 v;
-    {
+    if (sl.ended) v = empty_word(s);
+    else {
         s32 p0;
         u32 fr = sl.frac + modf;
         s32 carry = (s32)(fr >> FRAC_BITS);
         u32 f6 = (fr & ((1u << FRAC_BITS) - 1)) >> (FRAC_BITS - 6);
-        if (sl.dir < 0) { p0 = (s32)sl.pos - 1 + mod + carry; f6 = 63 - f6; }
-        else p0 = (s32)sl.pos + mod + carry;
+        s32 o0 = fm ? sext((mod + carry) & 2047, 11) : carry;
+        if (sl.dir < 0) { p0 = (s32)sl.pos - 1 + o0; f6 = 63 - f6; }
+        else p0 = (s32)sl.pos + o0;
         s32 p1 = p0 + 1;
-        if (fm && sl.dir > 0) p1 = (s32)sl.pos + 1 + mod + (s32)((slot_[(s + 1) & 31].frac + modf) >> FRAC_BITS);
+        if (fm && sl.dir > 0)
+            p1 = (s32)sl.pos + 1 + sext((mod + (s32)((slot_[(s + 1) & 31].frac + modf) >> FRAC_BITS)) & 2047, 11);
         s32 a = fetch(s, (u32)p0), b = fetch(s, (u32)p1);
         v = a + (((b - a) * (s32)f6) >> 6);
     }
     int ssctl = (ctl >> 7) & 3;
-    if (ssctl == 1) v = (s16)(lfsr_ & 0xFFFF);
-    else if (ssctl >= 2) v = 0;
+    if (ssctl == 1) v = noise_word();
+    else if (ssctl >= 2 && !sl.ended) v = 0;
 
     // the envelope and the level
     bool audible = sl.eg < EG_END;                 // before this sample's step
@@ -493,15 +533,14 @@ void Scsp::slot_sample(int s, s32 &l, s32 &r)
     }
     sl.out = (s16)out;
 
-    // move the read point (the loop's ends are dealt with at the next sample's start, above)
-    for (int n = sl.ending ? 2 : 1; n; n--) {
+    // move the read point (the loop's ends are dealt with at the next sample's start, above; an ended sample's stays)
+    if (!sl.ended) {
         u32 f = sl.frac + (inc & ((1u << FRAC_BITS) - 1));
         u32 step = (inc >> FRAC_BITS) + (f >> FRAC_BITS);
         sl.frac = f & ((1u << FRAC_BITS) - 1);
         if (sl.dir > 0) sl.pos = (sl.pos + step) & 0xFFFF;   // a 16-bit count from SA (measured: a runaway read wraps)
         else sl.pos = (sl.pos - step) & 0xFFFF;
     }
-    sl.ending = 0;
 
     sends(s, out, l, r);
 }
@@ -560,6 +599,7 @@ void Scsp::step(s16 &lo, s16 &ro)
         // so slot c sees slot s's output of this sample when s <= c - STACK_LAG, else the one of the sample before
         stack_commit((u64)sample_ * 32 + s);
         slot_sample(s, l, r);
+        lfsr_ = noise_step(lfsr_);                    // the noise generator: one step a slot time
         if (!(reg(s, W_TL) & 0x200)) stack_pend((u64)sample_ * 32 + s + STACK_LAG, (stack_base_ + s) & 63, slot_[s].out);
     }
     stack_base_ ^= 32;
@@ -588,8 +628,7 @@ void Scsp::step(s16 &lo, s16 &ro)
     }
     lo = (s16)o[0];
     ro = (s16)o[1];
-    // the noise generator, the timers
-    lfsr_ = (lfsr_ >> 1) ^ (-(s32)(lfsr_ & 1) & 0x20400);
+    // the timers
     timers_tick();
     sample_++;
 }

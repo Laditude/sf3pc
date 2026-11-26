@@ -20,7 +20,7 @@ TOOLS = {'scsp_replay.exe': 'tools/scsp/scsp_replay.cpp', 'scsp_selftest.exe': '
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--out', default=os.path.join(K.WORK, 'sf3pc', 'scsp', 'build'))
+    ap.add_argument('--out', default=K.BUILD)
     ap.add_argument('--no-test', action='store_true')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)

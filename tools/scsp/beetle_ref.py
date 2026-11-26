@@ -84,6 +84,10 @@ def main():
     ap.add_argument('--dsp-trace', action='store_true',
                     help='write CASE_DIR/ref_dsp.jsonl: the effect DSP at every frame end (samples recorded, MDEC_CT, '
                          "TEMP, MEMS, EFREG, the ring buffer's SHA-1) for scsp_replay's SCSP_DSP_AT")
+    ap.add_argument('--state-trace', action='store_true',
+                    help='write CASE_DIR/ref_state.jsonl: at every frame end the samples recorded, the sound stack and '
+                         "every slot's envelope level and phase, read point and its fraction, for scsp_replay's "
+                         'SCSP_STATE_AT')
     a = ap.parse_args()
     import numpy as np
     import state_patch
@@ -122,6 +126,7 @@ def main():
     rd, underrun = 0, 0
     dumps = sorted(a.dump)
     trace = open(os.path.join(a.case, 'ref_dsp.jsonl'), 'w') if a.dsp_trace else None
+    strace = open(os.path.join(a.case, 'ref_state.jsonl'), 'w') if a.state_trace else None
     for f in range(frames):
         h.run(1)
         if trace:
@@ -135,6 +140,15 @@ def main():
                                     'mems': [x & 0xFFFFFF for x in struct.unpack('<32I', gv('DSP.MEMS'))],
                                     'efreg': list(struct.unpack('<16H', gv('DSP.EFREG'))),
                                     'ring': hashlib.sha1(ring_b).hexdigest()}) + '\n')
+        if strace:
+            sb = h.state_bytes(); so = state_patch.offsets(sb)
+            gv = lambda v: sb[so[('SCSP', v)][0]:so[('SCSP', v)][0] + so[('SCSP', v)][1]]
+            strace.write(json.dumps({'samples': len(b''.join(h.pcm)) // 4, 'stack': list(struct.unpack('<64h', gv('SoundStack'))),
+                                     'delayer': gv('SoundStackDelayer').hex(), 'gc': struct.unpack('<I', gv('GlobalCounter'))[0],
+                                     'eg': list(struct.unpack('<32I', gv('Slots->EnvLevel'))), 'phase': list(gv('Slots->EnvPhase')),
+                                     'pos': list(struct.unpack('<32H', gv('Slots->CurrentAddr'))),
+                                     'frac': list(struct.unpack('<32I', gv('Slots->PhaseWhacker'))),
+                                     'on': list(gv('Slots->WFAllowAccess'))}) + '\n')
         while dumps and len(b''.join(h.pcm)) // 4 >= dumps[0]:
             sb = h.state_bytes(); so = state_patch.offsets(sb)
             gv = lambda v: sb[so[('SCSP', v)][0]:so[('SCSP', v)][0] + so[('SCSP', v)][1]]

@@ -262,6 +262,16 @@ def lfo(b):
 
 
 @case
+def plfo3(b):
+    """the pitch LFO at the depths and pitches the game's effects use (PLFOS 1-3 on FNS 0x1A6 and 0x1AF at octave 2,
+    and octave -2 and 0 with odd FNS): the ramp with SDIR, long notes"""
+    for o, fns in ((2, 0x1AF), (2, 0x1A6), (0, 0x1AF), (-2, 0x155), (0, 0x3FF)):
+        for sv in (1, 2, 3):
+            b.note({1: slot_regs(RAMP, 0, 256, lfof=17, plfows=0, plfos=sv, oct_=o & 15, fns=fns, sdir=1)}, 6000, 300,
+                   f'PLFO saw s={sv} OCT={o} FNS={fns:X}')
+
+
+@case
 def plfo2(b):
     """the pitch LFO measured on the ramp (its read point can be read back from the output): every wave and depth"""
     for ws in (0, 1, 2):
@@ -384,6 +394,142 @@ def fm7(b):
 
 
 @case
+def fm9(b):
+    """FM's second read point when the next slot (3) is itself modulated: the carrier (2) as fm7 (a 512 constant, MDL 5:
+    half a sample), the next slot reading a ramp at 1/64 or 3/64 of a sample a sample with its own constant
+    modulator (slot 4) worth 0, 1/4, 1/2, 3/4 or 1/8 of a sample (MDL 5); and the next slot fed back on itself"""
+    k = DC3_VALUES.index(512)
+    mod = slot_regs(DCT3 + 32 * k, 0, 16, disdl=0, sdir=1)
+    car = slot_regs(RAMP, 0, 256, mdl=5, mdxsl=0x1F, mdysl=0x1F, fns=0, oct_=10, sdir=1)
+    for pitch, nxt in (('1/64', dict(fns=0, oct_=10)), ('3/64', dict(fns=512, oct_=11))):
+        for v in (0, 256, 512, 768, 128):
+            m4 = slot_regs(DCT3 + 32 * DC3_VALUES.index(v), 0, 16, disdl=0, sdir=1) if v in DC3_VALUES else None
+            if m4 is None: continue
+            n3 = slot_regs(RAMP, 0, 256, disdl=0, mdl=5, mdxsl=0x01, mdysl=0x01, **nxt)
+            b.note({1: mod, 4: m4, 3: n3, 2: car}, 600, 200, f'FM9 next {pitch} mod {v}', dc=512, mdl=5)
+    for mdl in (6, 8):
+        n3 = slot_regs(SIN1K, 1024, 2048, disdl=0, oct_=1, mdl=mdl, mdxsl=0x20, mdysl=0x00)
+        b.note({1: mod, 3: n3, 2: car}, 1500, 200, f'FM9 next fed back MDL {mdl}', dc=512, mdl=5)
+
+
+@case
+def fm10(b):
+    """FM's second read point when the next slot starts or stops during the carrier's note: the carrier as fm7, the
+    next slot (3, a ramp at 3/64 of a sample a sample) keyed on 0-20 samples after the carrier, and keyed off (fastest
+    release) halfway"""
+    k = DC3_VALUES.index(512)
+    regs = {1: slot_regs(DCT3 + 32 * k, 0, 16, disdl=0, sdir=1),
+            2: slot_regs(RAMP, 0, 256, mdl=5, mdxsl=0x1F, mdysl=0x1F, fns=0, oct_=10, sdir=1),
+            3: slot_regs(RAMP, 0, 256, disdl=0, fns=512, oct_=11)}
+    for lag in (0, 2, 4, 6, 8, 20):
+        t = b.t
+        for sl, r in regs.items():
+            for off in sorted(r):
+                if off: b.timed.append((t, sl * 0x20 + off, 2, r[off])); t += K.GAP
+        b.timed.append((t, 0x20, 2, regs[1][0] | 0x0800)); t += K.GAP
+        if lag == 0: b.timed.append((t, 0x60, 2, regs[3][0] | 0x0800)); t += K.GAP
+        on = t
+        b.timed.append((t, 0x40, 2, regs[2][0] | 0x1800))
+        if lag: b.timed.append((on + lag, 0x60, 2, regs[3][0] | 0x1800))
+        b.timed.append((on + 450, 0x60, 2, regs[3][0] | 0x1000))
+        b.timed.append((on + 900, 0x20, 2, regs[1][0])); b.timed.append((on + 902, 0x40, 2, regs[2][0] | 0x1000))
+        b.notes.append(dict(label=f'FM10 next keyed {lag} after', on=on, off=on + 900, end=on + 1200, slot=2, lag=lag))
+        b.t = on + 1200
+
+
+@case
+def lfore(b):
+    """the LFO reset (LFORE) as the driver uses it: the LFO register written with LFORE set, then its high byte without
+    it just before the key-on, at different phases of the LFO's step countdown; the pitch LFO (saw, PLFOS 7) on the
+    ramp with SDIR shows the LFO's steps; LFO frequencies 17 (52 samples a step) and 25 (10)"""
+    for lfof, hold in ((17, 40), (25, 40), (17, 10), (17, 2)):
+        for extra in ((0, 7, 13, 26, 39, 45, 51, 100) if hold == 40 else range(0, 54, 3)):
+            r = slot_regs(RAMP, 0, 256, lfof=lfof, plfows=0, plfos=7, sdir=1)
+            lfo = r[0x12]
+            b.t += extra
+            b.write(0x20 + 0x12, lfo | 0x8000)
+            b.t += hold
+            r2 = dict(r); r2[0x12] = lfo | 0x8000
+            t0 = len(b.timed)
+            b.note({1: r2}, 2000, 300, f'LFORE f={lfof} hold {hold} +{extra}')
+            on = b.notes[-1]['on']
+            b.timed.append((on - 1, 0x20 + 0x12, 1, lfo >> 8))
+            b.timed.sort(key=lambda x: x[0])
+
+
+@case
+def fm11(b):
+    """FM inputs from a modulator keyed on after its carrier (the driver keys a voice's layers one after another): the
+    ramp carrier (2, SDIR, MDL 5) reads slot 3 (X: 2 samples ago, Y: 1 sample ago), a constant keyed on 1-10 samples
+    later, with SDIR (the constant at once) and with its attack; and the modulator keyed off while the carrier plays"""
+    k = DC3_VALUES.index(992)
+    car = slot_regs(RAMP, 0, 256, mdl=5, mdxsl=0x01, mdysl=0x21, fns=0, oct_=10, sdir=1)
+    for sdir in (1, 0):
+        mod = slot_regs(DCT3 + 32 * k, 0, 16, disdl=0, sdir=sdir)
+        for lag in (1, 2, 3, 4, 5, 6, 8, 10):
+            t = b.t
+            for sl, r in ((2, car), (3, mod)):
+                for off in sorted(r):
+                    if off: b.timed.append((t, sl * 0x20 + off, 2, r[off])); t += K.GAP
+            on = t
+            b.timed.append((t, 0x40, 2, car[0] | 0x1800))
+            b.timed.append((on + lag, 0x60, 2, mod[0] | 0x1800))
+            b.timed.append((on + 400, 0x60, 2, mod[0] | 0x1000))        # the modulator off (fastest release)
+            b.timed.append((on + 800, 0x40, 2, car[0] | 0x1000))
+            b.notes.append(dict(label=f'FM11 modulator {lag} later, SDIR {sdir}', on=on, off=on + 800, end=on + 1000,
+                                slot=2))
+            b.t = on + 1000
+
+
+@case
+def ar63(b):
+    """key-ons whose attack rate key scaling takes to 63 (no attack: decay 1 from the top), as the effects' FM voices
+    have it, with fast decays (the DC wave shows the level), keyed 0-3 samples off the envelope clock; and re-keyed
+    while releasing"""
+    for d1r in (24, 20, 31, 12, 0):
+        for extra in (0, 1):
+            b.t += extra
+            b.note({1: slot_regs(DC, 0, 256, ar=31, krs=0, oct_=4, d1r=d1r, dl=1, d2r=12, rr=31)}, 1500, 300,
+                   f'AR 63 D1R={d1r} +{extra}')
+    for extra in (0, 1, 2, 3):
+        r = slot_regs(DC, 0, 256, ar=31, krs=0, oct_=4, d1r=24, dl=1, d2r=12, rr=14)
+        b.note({1: r}, 1000, 0, f'AR 63 release +{extra}')
+        b.t += 60 + extra
+        b.note({1: r}, 1000, 300, f'AR 63 re-keyed while releasing +{extra}')
+
+
+@case
+def keyclock(b):
+    """key-ons and key-offs on both sides of the envelope clock (it moves every second sample): the attack (AR 31,
+    rate 62), no attack (rate 63 by key scaling), decays and releases that step on every clock, the key-on and the
+    key-off each one sample later in turn"""
+    sets = [('AR 31 D1R 24', dict(ar=31, d1r=24, dl=1, d2r=12, rr=26)),
+            ('AR 63 D1R 24', dict(ar=31, krs=0, oct_=4, d1r=24, dl=1, d2r=12, rr=26)),
+            ('AR 28 D1R 28 RR 31', dict(ar=28, d1r=28, dl=4, d2r=20, rr=31)),
+            ('AR 63 D2R 24 RR 14', dict(ar=31, krs=0, oct_=4, d1r=31, dl=0, d2r=24, rr=14))]
+    for label, kw in sets:
+        for on_extra in (0, 1):
+            for hold in (300, 301):
+                b.t += on_extra
+                b.note({1: slot_regs(DC, 0, 256, **kw)}, hold, 600, f'{label} on +{on_extra} hold {hold}')
+
+
+@case
+def fm8(b):
+    """FM read points far from the sample (stage 2 saw the reference stop the slot there): constant modulators that put
+    the ramp carrier's read point up to 1,024 samples before SA or past LEA (MDL 15: the offset is the constant
+    itself, wrapping at 11 bits; MDL 12 and 13 a fraction of it), on a carrier with the normal loop and without one"""
+    for mdl, vals in ((15, (-1000, -1023, -1024, -1025, -512, 512, 1000, 1023, 1024, -2048, 2047, -3000, 3000)),
+                      (13, (-4096, -3000, 4095, 3000)), (12, (-8191, 8191, -12345, 12345))):
+        for v in vals:
+            for loop in (1, 0):
+                mod = slot_regs(DCT2 + 32 * DC2_VALUES.index(v), 0, 16, disdl=0, sdir=1) if v in DC2_VALUES else None
+                if mod is None: continue
+                car = slot_regs(RAMP, 0, 256, loop=loop, mdl=mdl, mdxsl=0x1F, mdysl=0x1F, fns=0, oct_=10, sdir=1)
+                b.note({1: mod, 2: car}, 600, 200, f'FM8 dc={v} MDL={mdl} loop {loop}', dc=v, mdl=mdl)
+
+
+@case
 def latch(b):
     """registers written while a note plays: which take effect at once and which wait for the next key-on (the ramp
     shows the read point)"""
@@ -420,6 +566,95 @@ def fm(b):
 
 
 @case
+def noise(b):
+    """the noise generator: SSCTL 1 with SDIR (the output is the noise word itself) on slots 1, 2, 17 and 31, with the
+    level path (TL 0, TL 40) and 8-bit; the amplitude LFO's noise (DC wave, ALFOS 7) at LFO frequencies 31, 28, 16, 0;
+    the pitch LFO's noise on the ramp (SDIR: the read point shows), PLFOS 7 and 3. A stopped slot with SSCTL 1 keeps
+    putting out noise at the lowest level (with SDIR: the noise itself): after each such note SSCTL goes back to 0, the
+    first one after a wait of 1,500 samples (what a stopped slot does)"""
+    def off(s, r, wait=0):
+        b.t += wait
+        b.write(s * 0x20, r[0] & ~0x0180 & 0xFFFF)
+    for s in (1, 2, 17, 31):
+        r = slot_regs(DC, 0, 256, ssctl=1, sdir=1)
+        b.note({s: r}, 2048, 441, f'SSCTL=1 SDIR slot {s}')
+        off(s, r, 1500 if s == 1 else 0)
+    for tl in (0, 40):
+        r = slot_regs(DC, 0, 256, ssctl=1, tl=tl)
+        b.note({1: r}, 2048, 441, f'SSCTL=1 TL {tl}')
+        off(1, r, 1500 if tl == 0 else 0)
+    r = slot_regs(SIN8, 0, 64, pcm8=1, ssctl=1, sdir=1)
+    b.note({1: r}, 2048, 441, 'SSCTL=1 8-bit SDIR')
+    off(1, r)
+    b.t += 441
+    for f in (31, 28, 16, 0):
+        b.note({1: slot_regs(DC, 0, 256, lfof=f, alfows=3, alfos=7)}, 4410, 441, f'ALFO noise f={f}')
+    b.note({1: slot_regs(DC, 0, 256, lfof=28, alfows=3, alfos=4)}, 4410, 441, 'ALFO noise f=28 s=4')
+    for f, sv in ((31, 7), (28, 7), (16, 7), (28, 3)):
+        b.note({1: slot_regs(RAMP, 0, 256, lfof=f, plfows=3, plfos=sv, sdir=1)}, 4410, 441, f'PLFO noise f={f} s={sv}')
+
+
+@case
+def loopend(b):
+    """a sample without a loop (LPCTL 0) running out while the slot is keyed on: what the slot puts out after its end,
+    through SBCTL (0-3), with the amplitude LFO's noise, with SDIR, and on through the release; and an end long before
+    the key-off with a decay running"""
+    for sb in (0, 1, 2, 3):
+        b.note({1: slot_regs(DC, 0, 256, loop=0, sbctl=sb)}, 2000, 1500, f'loop off SBCTL={sb}')
+    b.note({1: slot_regs(DC, 0, 256, loop=0, sbctl=1, tl=40)}, 2000, 1500, 'loop off SBCTL=1 TL 40')
+    b.note({1: slot_regs(DC, 0, 256, loop=0, sbctl=1, lfof=0, alfows=3, alfos=7)}, 2000, 1500, 'loop off SBCTL=1 ALFO noise')
+    b.note({1: slot_regs(DC, 0, 256, loop=0, sbctl=1, d1r=14, dl=31, rr=14)}, 4000, 4000, 'loop off SBCTL=1 decay, slow release')
+    b.note({1: slot_regs(DC, 0, 256, loop=0, sbctl=1, sdir=1)}, 2000, 1500, 'loop off SBCTL=1 SDIR')
+    b.note({1: slot_regs(RAMP, 0, 256, loop=0, sbctl=0, oct_=3)}, 2000, 1500, 'loop off ramp OCT 3')
+
+
+FRAMES = os.environ.get('SCSP_FRAMES')      # a JSON list of the reference's frame ends (samples) for the state: fb
+
+
+@case
+def fb(b):
+    """FM's inputs as the chip holds them, seen through the reference's state at its frame ends (beetle_ref.py
+    --state-trace: the sound stack, the slots' envelopes and read points; SCSP_FRAMES lists where the frames end for
+    the state, from an earlier run): each set-up keyed on 48 times, each time k samples (k = -1..46) before a frame
+    end, so the state shows the note's first samples one by one. A sine modulating a ramp carrier (SDIR: its read point
+    shows); a slot fed back on itself (sine, MDL 6 and 10; ramp with SDIR, MDL 5)"""
+    ends = json.load(open(FRAMES))
+    mod = slot_regs(SIN1K, 1024, 2048, oct_=2, disdl=0)
+    sets = [('sine mod MDL 6 on ramp', {1: mod, 2: slot_regs(RAMP, 0, 256, fns=0, oct_=10, mdl=6, mdxsl=0x1F, mdysl=0x1F,
+                                                                sdir=1)}),
+            ('feedback MDL 6 sine', {3: slot_regs(SIN1K, 1024, 2048, oct_=1, mdl=6, mdxsl=0x20, mdysl=0x00)}),
+            ('feedback MDL 10 sine', {3: slot_regs(SIN1K, 1024, 2048, oct_=1, mdl=10, mdxsl=0x20, mdysl=0x00)}),
+            ('feedback MDL 5 ramp SDIR', {3: slot_regs(RAMP, 0, 256, fns=0, oct_=10, mdl=5, mdxsl=0x20, mdysl=0x00,
+                                                       sdir=1)})]
+    e = 0
+    for label, slots in sets:
+        for k in range(-1, 47):
+            # the key-on at model time T affects model sample T; the reference's state after S samples is the
+            # model's after S - 1: k samples into the note when T = S - 1 - k
+            while True:
+                S = ends[e]; e += 2
+                T = S - 1 - k
+                if T - 24 * len(slots) >= b.t + 4: break
+            b.t = T - 24 * len(slots)
+            b.note(slots, 400, 0, f'{label} k={k}', k=k, frame_end=S)
+            assert b.notes[-1]['on'] == T, (b.notes[-1]['on'], T)
+
+
+@case
+def stop(b):
+    """where a slot's read point stops when its release ends: a ramp moving 1/64 of a sample a sample on slots 4-31,
+    held 100-106 samples, released at rates 31, 30, 28 and 24; the stopped read points are compared in the frame-end
+    states (beetle_ref.py --state-trace), after the last note"""
+    sl = 4
+    for rr in (31, 30, 28, 24):
+        for h in range(100, 107):
+            b.note({sl: slot_regs(RAMP, 0, 256, fns=0, oct_=10, rr=rr)}, h, 2100, f'stop RR={rr} hold {h} slot {sl}',
+                   rr=rr, held=h)
+            sl += 1
+    b.t += 2000
+
+
+@case
 def polyphony(b):
     """several slots together: 8 sines at different pitches, pans and levels, staggered"""
     slots = {}
@@ -437,14 +672,15 @@ def main():
     ram, regs = K.state_sound(blob)
     ram = bytearray(ram)
     ram[WAVE_AT:WAVE_AT + 0x10000] = waves()
-    names = a.only.split(',') if a.only else list(CASES)
+    names = a.only.split(',') if a.only else [n for n in CASES if n != 'fb' or FRAMES]   # fb needs SCSP_FRAMES
     for name in names:
         b = Builder()
         CASES[name](b)
         timed = [(i + 1, ad, n, v) for i, (ad, n, v) in enumerate(K.init_writes(regs))] + b.timed
         recs = K.spread(timed, 1)
         d = K.write_case('u_' + name, os.path.abspath(a.state), bytes(ram), regs, recs, b.t,
-                         {'kind': 'unit', 'doc': CASES[name].__doc__, 'counter': K.state_counter(blob)})
+                         {'kind': 'unit', 'doc': CASES[name].__doc__, 'counter': K.state_counter(blob),
+                          'lfsr': K.state_lfsr(blob)})
         json.dump(b.notes, open(os.path.join(d, 'notes.json'), 'w'), indent=1)
         print(f'u_{name}: {len(b.notes)} notes, {b.t / K.RATE:.1f} s, {len(recs)} writes -> {d}')
 

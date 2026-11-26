@@ -47,14 +47,56 @@ scsp::Scsp *g_scsp;
 
 u64 g_timer_a, g_timer_b;                                 // the driver's timer reloads: timer A's work, timer B's ticks
 
+// the chip-write log (--sound-chiplog DIR@FROM-TO, samples; a test of the SCSP model, tools/scsp/chiplog_case.py): at
+// sample FROM sound RAM and the chip's registers are written to DIR (ram.bin, regs.bin), then every register write of
+// the driver and the SH-2 until sample TO, with the sample it came before (writes.txt: sample, offset, size, value)
+const char *g_clog_dir;
+u64 g_clog_from, g_clog_to;
+FILE *g_clog;
+u64 g_clog_n;
+
+void clog_write(u32 o, u32 v, int size)
+{
+    if (g_clog && g_scsp->samples() < g_clog_to) {
+        fprintf(g_clog, "%llu %X %d %X\n", (unsigned long long)g_scsp->samples(), o & 0xFFF, size, v);
+        g_clog_n++;
+    }
+}
+
+void clog_start()
+{
+    std::string d = g_clog_dir;
+    FILE *f = fopen((d + "/ram.bin").c_str(), "wb");
+    if (!f) fatal("cannot write %s/ram.bin", g_clog_dir);
+    fwrite(sat_ptr(RAM), 1, 0x80000, f);
+    fclose(f);
+    // the registers as the chip holds them (big-endian words): the slots' as written, MVOL and the ring's place, the
+    // effect DSP's program and constants
+    u8 r[0x1000] = {};
+    const u16 *rf = g_scsp->regs();
+    for (u32 a = 0; a < 0x1000; a += 2) {
+        bool keep = a < 0x400 || a == 0x400 || a == 0x402 || (a >= 0x700 && a < 0xC00);
+        u16 v = keep ? rf[a >> 1] : 0;
+        r[a] = (u8)(v >> 8); r[a + 1] = (u8)v;
+    }
+    f = fopen((d + "/regs.bin").c_str(), "wb");
+    if (!f) fatal("cannot write %s/regs.bin", g_clog_dir);
+    fwrite(r, 1, sizeof r, f);
+    fclose(f);
+    g_clog = fopen((d + "/writes.txt").c_str(), "w");
+    if (!g_clog) fatal("cannot write %s/writes.txt", g_clog_dir);
+    fprintf(g_clog, "# from %llu\n", (unsigned long long)g_scsp->samples());
+}
+
 struct ModelChip : drv::Chip {
     u8 rd8(u32 o) override { return g_scsp->read8(o); }
     u16 rd16(u32 o) override { return g_scsp->read16(o); }
-    void wr8(u32 o, u8 v) override { g_scsp->write8(o, v); }
+    void wr8(u32 o, u8 v) override { clog_write(o, v, 1); g_scsp->write8(o, v); }
     void wr16(u32 o, u16 v) override
     {
         if (o == 0x418) g_timer_a++;
         if (o == 0x41A) g_timer_b++;
+        clog_write(o, v, 2);
         g_scsp->write16(o, v);
     }
 };
@@ -181,6 +223,18 @@ bool sound_option(int argc, char **argv, int *i)
     else if (!strcmp(o, "--wav") && more) g_wav_path = argv[++*i];
     else if (!strcmp(o, "--wav-seconds") && more) g_wav_seconds = atof(argv[++*i]);
     else if (!strcmp(o, "--sound-record") && more) g_record_dir = argv[++*i];
+    else if (!strcmp(o, "--sound-chiplog") && more) {       // DIR@FROM-TO (samples)
+        static std::string d;
+        d = argv[++*i];
+        size_t at = d.rfind('@');
+        unsigned long long f = 0, t = 0;
+        if (at == std::string::npos || sscanf(d.c_str() + at + 1, "%llu-%llu", &f, &t) != 2 || t <= f)
+            fatal("--sound-chiplog DIR@FROM-TO (samples)");
+        d.resize(at);
+        g_clog_dir = d.c_str();
+        g_clog_from = f;
+        g_clog_to = t;
+    }
     else if (!strcmp(o, "--vol") && more) {                 // master=N,music=N,sfx=N,voice=N (percent)
         std::string s = argv[++*i];
         size_t p = 0;
@@ -270,7 +324,12 @@ void sound_line(u32 cycles)
     s16 *out = g_buf.data() + at;
     while (n) {
         if (drv_on) irq_take();
-        u32 k = g_scsp->render(out, n, drv_on);
+        u32 lim = n;
+        if (g_clog_dir && !g_clog) {                      // the chip-write log starts at FROM
+            if (g_scsp->samples() >= g_clog_from) clog_start();
+            else if (g_scsp->samples() + n > g_clog_from) lim = (u32)(g_clog_from - g_scsp->samples());
+        }
+        u32 k = g_scsp->render(out, lim, drv_on);
         out += 2 * k;
         n -= k;
         g_samples += k;
@@ -345,6 +404,8 @@ u32 sound_reg_read(u32 off, int size)
 void sound_reg_write(u32 off, u32 v, int size)
 {
     if (!g_scsp) return;
+    if (size == 4) { clog_write(off, v >> 16, 2); clog_write(off + 2, v & 0xFFFF, 2); }
+    else clog_write(off, v, size);
     if (size == 1) g_scsp->write8(off, (u8)v);
     else if (size == 2) g_scsp->write16(off, (u16)v);
     else g_scsp->write32(off, v);
@@ -378,6 +439,12 @@ void sound_report(void)
         printf("sf3pc: sound driver timers: timer B %llu ticks, timer A's work %llu times (%.1f a second; nominal "
                "44100 / 178 = 247.8)\n", (unsigned long long)g_timer_b, (unsigned long long)g_timer_a,
                g_timer_a * 44100.0 / (g_samples ? g_samples : 1));
+    if (g_clog) {
+        fclose(g_clog);
+        g_clog = nullptr;
+        printf("sf3pc: chip-write log: %llu writes from sample %llu (%s)\n", (unsigned long long)g_clog_n,
+               (unsigned long long)g_clog_from, g_clog_dir);
+    }
     if (g_rec) {
         run_flush();
         fclose(g_rec);

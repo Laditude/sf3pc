@@ -13,7 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import scsp_case as K
 
-EXE = os.path.join(K.WORK, 'sf3pc', 'scsp', 'build', 'scsp_replay.exe')
+EXE = os.path.join(K.BUILD, 'scsp_replay.exe')
 
 
 _ref = {}
