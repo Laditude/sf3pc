@@ -10,8 +10,8 @@ and CD loads take other frame counts than the PC's). The logs are p0/tools/locks
         Beetle from power-on, the presses of OUTDIR/anchors.json: OUTDIR/emu.logic
     python -I p0/tools/lockstep_pc.py compare OUTDIR/emu.logic OUTDIR/pc.logic
 
-A press's anchor: the state at the end of the frame before it (lockstep's logic ranges plus the first words of the
-modules' load addresses, so a screen change shows, and the current message id) and which entry of that state it is, and the frames (V-blanks)
+A press's anchor: the state at the end of the frame before it (lockstep's logic ranges, a few module words and the
+current message id) and which entry of that state it is, and the frames (V-blanks)
 from that entry to the press (1ST's game-frame counter does not run on the title and menus). Beetle presses when it
 reaches the same state entry and as many frames into it (plus --margin), for as many frames. pc.logic is the PC's
 log cut to lockstep's ranges.
@@ -28,10 +28,12 @@ import lockstep_pc as LP                                      # its log format, 
 from lockstep import LOGIC
 
 GFC = (0x06029A18, 4)
-# module load addresses (S3): a screen change loads another module or scene there
-MODULES = [(a, 16) for a in (0x0602A000, 0x06036800, 0x0603C900, 0x06054500, 0x0605E000, 0x06068000, 0x06070000,
-                             0x06078000, 0x06080000, 0x06088000, 0x0609D800, 0x060F6000)]
-MODULES += [(0x06023B04, 4)]                                  # the message shown (sf3sync emu/story_run.py's MSG)
+JOBS = 0x06029A00                                             # 1ST's DSP jobs: 32 of 28 bytes (+4 kind, +8 state, +24 calls)
+# besides lockstep's ranges, the first words of the modules' load areas that only ever hold module code (X002, X003,
+# X005, the 0x06088000 overlays, X001), so the end of a screen's loading shows, and the message shown (sf3sync
+# emu/story_run.py's MSG). The other load areas also serve as stream buffers (the movie, 0x0609D800 in Gabriel's
+# room) whose bytes differ between the two sides; without any module words the title's Start came during the movie
+MODULES = [(a, 16) for a in (0x0602A000, 0x06036800, 0x0603C900, 0x06088000, 0x060F6000)] + [(0x06023B04, 4)]
 RANGES = list(LOGIC) + MODULES + [GFC]
 NL = sum(n for _, n in LOGIC)
 NA = NL + sum(n for _, n in MODULES)
@@ -60,6 +62,7 @@ def cmd_pc(a):
     cmd = [os.path.abspath(a.exe), a.disc, '--headless', '--frames', str(a.frames), '--logic-log', full, '--logic',
            ranges, '--input', a.script]
     if a.seed: cmd += ['--rng-seed', a.seed]
+    if a.poke: cmd += ['--poke', a.poke]
     if a.dump_at: cmd += ['--dump-at', a.dump_at, '--dump', os.path.join(a.outdir, 'pc')]
     env = dict(os.environ)
     if a.dsp_log: env['SF3PC_DSP_LOG'] = a.dsp_log
@@ -97,7 +100,15 @@ def cmd_pc(a):
         k = max((i for i, e in enumerate(entries) if e[0] <= f), default=0)
         rec = max((r for r in recs if r[0] <= f), key=lambda r: r[0], default=recs[0])
         e = entries[k]
-        dumps.append(dict(frame=f, state=e[2].hex(), occurrence=e[3], delta=f - e[0], game_frame=rec[1]))
+        d = dict(frame=f, state=e[2].hex(), occurrence=e[3], delta=f - e[0], game_frame=rec[1], jobs=[])
+        hb = os.path.join(a.outdir, f'pc_f{f:05d}.h.bin')
+        if os.path.exists(hb):                                # the DSP jobs then: Beetle dumps at the same call count
+            hm = open(hb, 'rb').read()
+            for i in range(32):
+                j = JOBS + 28 * i - 0x06000000
+                st, kind, calls = (struct.unpack_from('>I', hm, j + k)[0] for k in (8, 4, 24))
+                if st: d['jobs'].append(dict(slot=i, kind=kind, calls=calls))
+        dumps.append(d)
     json.dump(dict(frames=a.frames, seed=a.seed, anchors=anchors, dumps=dumps),
               open(os.path.join(a.outdir, 'anchors.json'), 'w'), indent=0)
     print(json.dumps(dict(exit=r.returncode, records=len(recs), entries=len(entries), anchors=len(anchors))))
@@ -140,7 +151,9 @@ def cmd_beetle(a):
     h, C = host()
     L = h.lib
     h.load_game(a.disc)
-    L.retro_sf3trace_watch(0x06004000, 1); L.retro_sf3trace_set(4)
+    L.retro_sf3trace_watch(0x06004000, 1); L.retro_sf3trace_watch(LP.SEED_FN, 1); L.retro_sf3trace_set(4)
+    seeds = []                                                # SGL's random state at the end of each frame that
+                                                              # enters X002's new-game data (the boot's rolls, a new game's)
     out = open(os.path.join(a.outdir, 'emu.logic'), 'wb')
     LP.write_header(out, LOGIC)
     entry, last, n = None, None, 0
@@ -155,14 +168,16 @@ def cmd_beetle(a):
             hold -= 1
             if hold == 0: h.buttons = set()
         h.run(1)
+        k = L.retro_sf3trace_captures(None, 0, 0)
+        hit = set()
+        if k:
+            buf = (C.c_uint32 * (6 * k))(); L.retro_sf3trace_captures(buf, k, 1)
+            hit = {buf[6 * i] & 0x1FFFFFFF for i in range(k)}
         if entry is None:
-            k = L.retro_sf3trace_captures(None, 0, 0)
-            if k:
-                buf = (C.c_uint32 * (6 * k))(); L.retro_sf3trace_captures(buf, k, 1)
-                if any(buf[6 * i] & 0x1FFFFFFF == 0x06004000 for i in range(k)):
-                    entry = f; L.retro_sf3trace_set(0)
-            if entry is None: continue
+            if 0x06004000 in hit: entry = f
+            else: continue
         rel = f - entry
+        if LP.SEED_FN in hit: seeds.append(dict(frame=rel, seed=f'{h.r32(LP.SGL_RANDOM):08X}'))
         if rel > frames: break
         b = b''.join(h.read(x, m) for x, m in RANGES)
         gf = h.r32(GFC[0])
@@ -171,8 +186,16 @@ def cmd_beetle(a):
         s = b[:NA]
         if s != cur_state:
             cur_state = s; entry_rel = rel; count[s] = count.get(s, 0) + 1
+        jt = h.read(JOBS, 32 * 28) if any(d.get('jobs') for d in dumps) else None
         for i, d in enumerate(dumps):
-            if i not in dump_left and s.hex() == d['state'] and count[s] == d['occurrence'] and rel - entry_rel >= d['delta']:
+            if i in dump_left: pass
+            elif d.get('jobs'):                               # the first job's call count, as in the PC's dump
+                j0 = d['jobs'][0]
+                o = 28 * j0['slot']
+                st, kind, calls = (struct.unpack_from('>I', jt, o + k)[0] for k in (8, 4, 24))
+                if st and kind == j0['kind'] and calls == j0['calls']:
+                    dump_left[i] = 4
+            elif s.hex() == d['state'] and count[s] == d['occurrence'] and rel - entry_rel >= d['delta']:
                 dump_left[i] = 4
             if dump_left.get(i, 0) > 0:
                 sb = h.state_bytes(); ss = BD.sections(sb)
@@ -201,9 +224,20 @@ def cmd_beetle(a):
                 pressed.append(dict(n=nxt - 1, retry=True, emu_frame=rel + 1, buttons=['A']))
                 last_press = (['A'], s, rel)
     out.close()
-    json.dump(pressed, open(os.path.join(a.outdir, 'emu_presses.json'), 'w'), indent=0)
+    why = None
+    if nxt < len(anchors) and cur_state is not None:          # what keeps the next press from coming: the ranges
+        want = bytes.fromhex(anchors[nxt]['state'])          # where Beetle's state differs from the awaited one
+        why, o = [], 0
+        for x, m in LOGIC + MODULES:
+            if cur_state[o:o + m] != want[o:o + m]:
+                k = next(i for i in range(m) if cur_state[o + i] != want[o + i])
+                why.append(f'{x:08X}+{k:X}: emu {cur_state[o + k]:02X} pc {want[o + k]:02X} ({sum(1 for i in range(m) if cur_state[o + i] != want[o + i])} bytes)')
+            o += m
+        why.append(f'occurrence emu {count.get(want, 0)} pc {anchors[nxt]["occurrence"]}')
+    json.dump(dict(pressed=pressed, stuck=why, seeds=seeds), open(os.path.join(a.outdir, 'emu_presses.json'), 'w'),
+              indent=0)
     print(json.dumps(dict(entry_frame=entry, states=n, presses=len(pressed), of=len(anchors),
-                          retries=sum(1 for x in pressed if x.get('retry')),
+                          retries=sum(1 for x in pressed if x.get('retry')), stuck=why, seeds=seeds,
                           waiting_for={k: v for k, v in anchors[nxt].items() if k != 'state'} if nxt < len(anchors)
                           else None), default=str))
 
@@ -214,6 +248,8 @@ def main():
     s = sub.add_parser('seed'); s.add_argument('disc'); s.add_argument('out')
     p = sub.add_parser('pc'); p.add_argument('exe'); p.add_argument('disc'); p.add_argument('script'); p.add_argument('outdir')
     p.add_argument('--frames', type=int, default=12000); p.add_argument('--seed'); p.add_argument('--dsp-log')
+    p.add_argument('--poke', help="FRAME:ADDR:VALUE[,...] (sf3pc --poke): e.g. a later entry's seed from Beetle's "
+                   "emu_presses.json, written at the end of the PC's frame of that entry")
     p.add_argument('--reuse', action='store_true', help="the anchors again from OUTDIR's last PC run")
     p.add_argument('--margin', type=int, default=0, help='frames Beetle waits past each anchor beyond the PC')
     p.add_argument('--dump-at', help='PC frames to dump (work RAM, the VDP snapshot); Beetle dumps the same moments')
