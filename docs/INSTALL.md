@@ -41,6 +41,36 @@ out afresh (other sectors than the originals). The
 translation's patch folder (`--translation`, the Patches folder) is identified by SF3Sync's `discs.patch_folder` and
 recorded by item (each item's files hashed).
 
+## An original with the translation linked, no pipeline (27 Nov 2026, branch `s3text`)
+
+`--disc S3=ORIGINAL --linked S3=TRANSLATION` without `--pipeline` installs the English game: for a scenario with a linked
+translation image and no pipeline step for it (a pipeline run puts the text into the banks itself), the `files` step
+(`step_files_linked`, `rec["take_linked"]`) takes the scenario's text and art from the linked image. The owner's rule:
+the translation is a linked input (its text, and the engine changes the text needs, which come through the `trv` step),
+never the patcher's code.
+
+- **Which files, by content.** Each file is read from both images and compared. A differing file is classified:
+  *code* (a file a unit of `units_table.json` stands for: X003, X011, X017, X032 in S3; for S1 and S2, whose folders the
+  program never runs, the engine modules X0nn.BIN) stays the original's, so the program's own C runs it with no UNIT row;
+  *text* (X5*.BIN, 75 in S3) and *art* (*.CHR, 110 in S3) are taken from the linked image; **any other differing file stops
+  the install** with its name (not guessed). A file name in one image and not the other stops it too.
+- **Layout.** The translation image lays its files out afresh (803 sectors fewer, other places and sizes), so the disc
+  layout is the linked image's: the volume descriptor and directory (system sectors 16 on), the files' places, the data
+  track's length (layout version 2: `FILE` rows, no `UNIT` rows). **Kept from the original:** the boot code (IP.BIN, system
+  sectors 0-15: the translation's has its own region patch, code) and the audio track (the original's track 2 is audio, the
+  translation's is a 300-sector filler), placed after the linked image's data track (`AUDIO`, `LEADOUT` lines).
+- **Result.** Against an install from the translated image alone (S3, 1,187 files): the 185 text and art files, `trv_S3.json` and
+  every other file have the same SHA-1; they differ in the four code files (the original's), `_disc/system.bin` (the original's
+  16 boot sectors), `_disc/track02.bin` and the layout's four `UNIT` rows and LEADOUT. 9,000 frames of a new game: the logic log is
+  byte-identical (sha1 062946bf...).
+- **Record.** `take_linked`; `scenarios.S3.linked_text` (the linked image's path and content SHA-1, the original's, `files`: each taken
+  file's kind, SHA-1 and size, `original_code`, `audio_from_original`, the unit table's hash); in `scenarios.S3.build.files` each taken
+  file has `source: linked`, `source_image`, `source_image_sha1`, `kind`; each code file `source: original`.
+- **verify / upgrade.** `verify` checks every file by hash as for any install; `verify --deep` reads the folder back against the
+  linked image except the boot sectors and code files' sectors and the audio, which it reads against the original at the places the
+  record names. The `files:S3` step's inputs are the original's and the linked image's content hashes and the unit table's: `upgrade`
+  with another linked image (`--linked`) redoes `files:S3` (only the files that differ are written) and `trv`.
+
 ## Translated discs as install sources (27 Nov 2026, branch `translated-src`; DECISIONS.md "Translated discs as install sources", option b)
 
 A player with only the translated discs can install. `--disc SLOT=IMAGE` takes a translation image (the header says

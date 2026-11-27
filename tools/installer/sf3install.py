@@ -18,6 +18,10 @@ when run again with the same arguments, and a damaged file is written again:
               a layout row (UNIT) with the translated file's own CRC and is recorded "C, translated release" (the unit
               table: units_table.json, or --build's, tools/installer/units.py); the translation's patch folder
               (--translation) by its items
+              An original with its translation linked and no pipeline run for its scenario: the files step takes the
+              translation's text (X5*.BIN) and art (*.CHR) from the linked image (with its disc layout), keeping the
+              original's boot code (IP.BIN), audio track and code files; any other differing file stops the install
+              (rec["take_linked"], scenarios.S3.linked_text; docs/INSTALL.md "An original with the translation linked")
 2. files:<S>  the disc's files into FOLDER/<S> in their original layout (each file's bytes as the disc holds them,
               written to a .part file and renamed when whole; a file already there with the disc's SHA-1 is kept), the
               system sectors and the audio tracks into FOLDER/<S>/_disc, layout.txt (tools/installer/folderdisc.py)
@@ -256,7 +260,137 @@ def cue_tracks(path):
     return out
 
 
+def classify_diff(slot, name, unit_files):
+    """what a file that differs between an original and its linked translation image is: 'code' (a file a unit of the
+    program's C stands for, units_table.json; for S1 and S2, whose folders the program never runs, the engine modules
+    X0nn.BIN), 'text' (X5*.BIN), 'art' (*.CHR); None for anything else (the install stops and says so)"""
+    n = name.upper()
+    if name in unit_files: return 'code'
+    if n.endswith('.CHR'): return 'art'
+    if n.startswith('X5') and n.endswith('.BIN'): return 'text'
+    if slot != 'S3' and len(n) == 8 and n.startswith('X0') and n.endswith('.BIN') and n[1:4].isdigit(): return 'code'
+    return None
+
+
+def step_files_linked(folder, rec, slot, stop_after):
+    """an original disc with the translation's image linked and no pipeline: the scenario's files are the original's with
+    the translation's text (X5*.BIN) and art (*.CHR) in place of the original's: the layout (the disc's directory, the
+    files' places, the volume descriptor), the text and the art come from the linked image; the boot code (IP.BIN) and every
+    file that is code (those a unit of the program's C stands for) stay the original's. Any other file that differs stops
+    the install: it is neither text nor art nor code the program's C replaces."""
+    o, lk = rec['sources'][slot], rec['sources']['linked:' + slot]
+    (iso,) = discid.sf3sync_import('iso')
+    to, tl = cue_tracks(o['path']), cue_tracks(lk['path'])
+    for who, t in (('the original', to[0]), ('the linked image', tl[0])):
+        if t['n'] != 1 or t['mode'] not in ('MODE1/2352', 'MODE1/2048') or t['start'] != 0:
+            raise SystemExit(f'{slot}: track 1 of {who} is not a mode-1 data track from the image\'s start')
+    io, il = iso.Iso(to[0]['file']), iso.Iso(tl[0]['file'])
+    nsect_o, nsect = to[0]['end'], tl[0]['end']
+    eo = {e['name']: e for e in io.walk() if e['lba'] + (e['size'] + 2047) // 2048 <= nsect_o}
+    entries = list(il.walk())
+    data_ent = [e for e in entries if e['lba'] + (e['size'] + 2047) // 2048 <= nsect]
+    first = min(e['lba'] for e in data_ent)
+    first_o = min(e['lba'] for e in eo.values())
+    names_l = {e['name'] for e in data_ent}
+    if first != first_o or names_l != set(eo):
+        raise SystemExit(f'{slot}: the linked image is not this original\'s translation: its files and system sectors are not the same set '
+                         f'(only in the original: {sorted(set(eo) - names_l)[:5]}; only in the translation: {sorted(names_l - set(eo))[:5]})')
+    cover = bytearray(nsect)
+    for e in data_ent:
+        cover[e['lba']:e['lba'] + (e['size'] + 2047) // 2048] = b'\x01' * ((e['size'] + 2047) // 2048)
+    for k in range(first, nsect):
+        if not cover[k] and any(il.sector(k)):
+            raise SystemExit(f'{slot}: sector {k} of the linked image holds data no file names; this layout writer keeps only files')
+    unit_files = {u['file'] for u in UNITS['rows'] if u['disc'] == slot}
+    if slot == 'S3' and not unit_files:
+        raise SystemExit(f'{slot}: no unit table (units_table.json): which files are code cannot be told')
+    dest = os.path.join(folder, slot)
+    files, taken, kept_code, written, kept = {}, {}, {}, 0, 0
+    for e in sorted(data_ent, key=lambda e: e['lba']):
+        if '/' in e['name']: raise SystemExit(f'{slot}: {e["name"]}: a subdirectory (the PC reads the root directory only)')
+        bl = il.read(e['lba'], e['size'])
+        oe = eo[e['name']]
+        bo = io.read(oe['lba'], oe['size'])
+        b = bl
+        if bo != bl:
+            kind = classify_diff(slot, e['name'], unit_files)
+            if kind is None:
+                raise SystemExit(f'{slot}: {e["name"]} differs between the original and the linked translation image and is neither text '
+                                 f'(X5*.BIN), art (*.CHR) nor a file whose code the program\'s C stands for: not guessed; this is for the owner')
+            if kind == 'code':
+                if len(bo) != len(bl): raise SystemExit(f'{slot}: {e["name"]}: code whose size differs in the translation: not handled')
+                b = bo
+                kept_code[e['name']] = dict(sha1=sha1_bytes(bo), image_sha1=sha1_bytes(bl), orig_lba=oe['lba'])
+            else:
+                taken[e['name']] = dict(kind=kind, size=len(bl), sha1=sha1_bytes(bl), orig_size=len(bo))
+        s = sha1_bytes(b)
+        p = os.path.join(dest, e['name'])
+        if os.path.isfile(p) and os.path.getsize(p) == len(b) and sha1_file(p) == s:
+            kept += 1
+        else:
+            write_file(p, b)
+            written += 1
+            if stop_after and written >= stop_after:
+                raise Stop(f'{slot}: stopped after writing {written} files (--stop-after-files)')
+        files[e['name']] = dict(size=e['size'], sha1=s, crc32=zlib.crc32(b), lba=e['lba'], id=e['dirindex'])
+        if PROGRESS and len(files) % 20 == 0: say(f'@progress files:{slot} {len(files)} {len(data_ent)}')
+    if PROGRESS: say(f'@progress files:{slot} {len(files)} {len(data_ent)}')
+    ip_sectors = 16
+    # (the boot code is the original's; the volume descriptor and the directory describe the files as the linked image places them)
+    sysb = io.sector(0, ip_sectors) + il.sector(ip_sectors, first - ip_sectors)
+    write_file(os.path.join(dest, '_disc', 'system.bin'), sysb)
+    audio = []
+    if len(tl) != len(to): raise SystemExit(f'{slot}: the original has {len(to) - 1} audio tracks, the linked image {len(tl) - 1}: not guessed; this is for the owner')
+
+    def trk(tt):
+        with open(tt['file'], 'rb') as f:
+            f.seek((tt['start'] - tt['base']) * 2352)
+            return f.read((tt['end'] - tt['start']) * 2352)
+    # the audio tracks are the original's (the translation's holds a 300-sector filler where the original's track 2 is audio),
+    # placed after the data track the linked image's layout ends
+    at, pos = [], nsect
+    for t0 in to[1:]:
+        if t0['mode'] != 'AUDIO': raise SystemExit(f'{slot}: track {t0["n"]} is {t0["mode"]} (only audio tracks after the first)')
+        b = trk(t0)
+        name = f'_disc/track{t0["n"]:02d}.bin'
+        p = os.path.join(dest, name)
+        if not (os.path.isfile(p) and os.path.getsize(p) == len(b) and sha1_file(p) == sha1_bytes(b)): write_file(p, b)
+        audio.append((t0['n'], pos, pos + t0['index1'] - t0['start'], name))
+        at.append(dict(track=t0['n'], file_lba=pos, index1=pos + t0['index1'] - t0['start'], sha1=sha1_bytes(b)))
+        pos += t0['end'] - t0['start']
+    leadout = pos if audio else nsect
+    folderdisc.write_layout(dest, 1, nsect, first, audio, leadout, extra=unit_table.layout_lines(files, []))
+    outside = [e['name'] for e in entries if e not in data_ent]
+    io.f.close(); il.f.close()
+    n_text = sum(1 for v in taken.values() if v['kind'] == 'text')
+    n_art = sum(1 for v in taken.values() if v['kind'] == 'art')
+    say(f'  {slot}: {len(files)} files ({written} written, {kept} kept), {first} system sectors, {len(audio)} audio track(s)')
+    say(f"  {slot}: the linked translation image's text ({n_text} X5*.BIN files) and art ({n_art} *.CHR files) and its disc layout; "
+        f"the original's boot code (IP.BIN, {ip_sectors} sectors) and {len(kept_code)} code files ({', '.join(sorted(kept_code)) or 'none'}: "
+        f"the program's own C runs them; the translation patcher's code never runs); {len(files) - len(taken) - len(kept_code)} other files "
+        f"are the same bytes in both")
+    pipe = rec['pipeline']
+    fl = {}
+    for n, f in files.items():
+        fe = dict(f, stage='orig', layout='orig', build=n)
+        if n in taken: fe.update(source='linked', kind=taken[n]['kind'], source_image=lk['path'], source_image_sha1=lk['content_sha1'])
+        elif n in kept_code: fe.update(source='original', kind='code', units=sorted(u['name'] for u in UNITS['rows'] if u['file'] == n))
+        fl[n] = fe
+    rec.setdefault('scenarios', {})[slot] = dict(
+        folder=slot, disc=slot, layout=f'{slot}/layout.txt', source=o.get('known') or o['tracks'][0]['sha1'],
+        state='runs' if slot == 'S3' else "input: waits for the banks' layout",
+        build=dict(commit=pipe.get('commit'), export=pipe.get('export'), decomp_sha1=pipe['decomp_sha1'], scenario=slot,
+                   stages={'orig': {'flags': []}}, files=fl),
+        switches=[], outside=outside,
+        linked_text=dict(image=lk['path'], image_sha1=lk['content_sha1'], original=o['path'], original_sha1=o['content_sha1'],
+                         files={n: dict(kind=v['kind'], sha1=v['sha1'], size=v['size']) for n, v in sorted(taken.items())},
+                         original_code={n: dict(sha1=v['sha1'], image_sha1=v['image_sha1'], orig_lba=v['orig_lba']) for n, v in sorted(kept_code.items())},
+                         ip_sectors=ip_sectors, audio_from_original=at, unit_table=UNITS['sha1']))
+
+
 def step_files(folder, rec, slot, stop_after):
+    if slot in rec.get('take_linked', []) and ('linked:' + slot) in rec['sources']:
+        return step_files_linked(folder, rec, slot, stop_after)
     src = rec['sources'][slot]
     (iso,) = discid.sf3sync_import('iso')
     tracks = cue_tracks(src['path'])
@@ -584,6 +718,9 @@ def step_sig(rec, name):
     tools = dict(tools_sha1=pipe.get('tools_sha1'), decomp_sha1=pipe.get('decomp_sha1'))
     if name == 'identify': return dict(disc(*[s for s in SLOTS if s in src]), **{'linked:' + s: (src['linked:' + s] or {}).get('content_sha1') for s in SLOTS if 'linked:' + s in src}, translation=(src.get('translation') or {}).get('items'))
     if name.startswith('files:'):
+        if name[6:] in rec.get('take_linked', []):       # (the original's boot code and code; the linked image's text, art and layout)
+            return {name[6:]: (src.get(name[6:]) or {}).get('content_sha1'), 'linked ' + name[6:]: (src.get('linked:' + name[6:]) or {}).get('content_sha1'),
+                    'units_table': unit_table_sha()}
         d = disc(name[6:])
         if (src.get(name[6:]) or {}).get('translated_release'): d['units_table'] = unit_table_sha()
         return d
@@ -693,6 +830,15 @@ def install(a):
     for s in translated: linked.setdefault(s, discs[s])
     rec['translated_release'] = sorted(translated)
     pdiscs = {**discs, **linked}                # (the pipeline's input: the linked translation image for its text, else the original)
+
+    def piped(s_):                              # (the pipeline's steps run for this scenario)
+        return bool(a.pipeline) and ((s_ in ('S3', 'S1', 'S2') and all(x in pdiscs for x in ('S3', 'S1', 'S2')))
+                                     or (s_ in ('S3', 'PD') and all(x in pdiscs for x in ('S3', 'PD'))))
+    # an original with the translation linked and no pipeline run for its scenario: the files step takes the translation's
+    # text and art from the linked image (a pipeline run is what puts them into a banks install)
+    take = sorted(s_ for s_ in discs if s_ in linked and s_ not in translated and not piped(s_))
+    for s_ in set(rec.get('take_linked', [])) ^ set(take): (rec.get('steps') or {}).pop(f'files:{s_}', None)    # (installed the other way before)
+    rec['take_linked'] = take
     UNITS['rows'], UNITS['sha1'], UNITS['src'] = unit_table.load(getattr(a, 'units', None), getattr(a, 'build', None))
     if rec.get('discs') and (rec['discs'] != discs or (rec.get('linked') or {}) != linked):
         say(f'note: other discs than the record\'s ({rec["discs"]}): the steps run again for them')
@@ -1010,37 +1156,53 @@ def verify(a):
         for slot, sc in rec.get('scenarios', {}).items():
             src = rec['sources'].get(slot, {})
             img = src.get('path')
+            lt = sc.get('linked_text')                 # (text and art from the linked image: the image to read back against is that one, with the original's boot code and code)
+            if lt: img = lt['image']
             if not img or not all(os.path.isfile(f) for _, _, f in discid.tracks_of(img)):
                 say(f'  {slot}: the source image is not there: no deep check'); continue
-            bad |= not deep_check(os.path.join(folder, sc['folder']), img, slot)
+            if lt and not all(os.path.isfile(f) for _, _, f in discid.tracks_of(lt['original'])):
+                say(f'  {slot}: the original image is not there: no deep check'); continue
+            bad |= not deep_check(os.path.join(folder, sc['folder']), img, slot, lt)
     say('verify: ' + ('FAILED' if bad else 'OK'))
     return 1 if bad else 0
 
 
-def deep_check(dfolder, cue, slot):
+def deep_check(dfolder, cue, slot, lt=None):
     """the disc folder read back as the program reads it, against the image: every sector's user data, and every 64th
     sector raw (sync, header, data, EDC/ECC made up as the program makes them); each audio track's bytes"""
     disc = folderdisc.FolderDisc(dfolder)
     (iso,) = discid.sf3sync_import('iso')
     tracks = cue_tracks(cue)
     i = iso.Iso(tracks[0]['file'])
+    # (text and art from the linked image: a sector of the boot code or of a file the original's code stands in for is read
+    # from the original image, at the file's place there)
+    alt = {}
+    if lt:
+        io = iso.Iso(cue_tracks(lt['original'])[0]['file'])
+        oent = {e['name']: e for e in io.walk()}
+        lent = {e['name']: e for e in i.walk()}
+        for k in range(lt['ip_sectors']): alt[k] = (io, k)
+        for nm in lt['original_code']:
+            for k in range((lent[nm]['size'] + 2047) // 2048): alt[lent[nm]['lba'] + k] = (io, oent[nm]['lba'] + k)
     n, diff, raw_n, raw_diff = 0, [], 0, []
     for lba, data in disc.track():
         for k in range(len(data) // 2048):
             s = lba + k
             mine = data[k * 2048:(k + 1) * 2048]
-            if mine != i.sector(s): diff.append(s)
-            if i.ss == 2352 and s % 64 == 0:
-                i.f.seek(s * 2352)
+            im, sn = alt.get(s, (i, s))
+            if mine != im.sector(sn): diff.append(s)
+            if im.ss == 2352 and s % 64 == 0:
+                im.f.seek(sn * 2352)
                 raw_n += 1
-                if folderdisc.raw_sector(s, mine) != i.f.read(2352): raw_diff.append(s)
+                if folderdisc.raw_sector(s, mine) != im.f.read(2352): raw_diff.append(s)
             n += 1
     audio_bad = []
-    for (tn, l0, l1, rel), t in zip(disc.lay['audio'], tracks[1:]):
+    atracks = cue_tracks(lt['original'])[1:] if lt else tracks[1:]       # (text and art linked: the audio is the original's, after the linked layout's data)
+    for k, ((tn, l0, l1, rel), t) in enumerate(zip(disc.lay['audio'], atracks)):
+        want = (t['n'], lt['audio_from_original'][k]['file_lba'], lt['audio_from_original'][k]['index1']) if lt else (t['n'], t['start'], t['index1'])
         with open(t['file'], 'rb') as f:
             f.seek((t['start'] - t['base']) * 2352)
-            if (tn, l0, l1) != (t['n'], t['start'], t['index1']) or f.read((t['end'] - t['start']) * 2352) != \
-                    open(os.path.join(dfolder, rel), 'rb').read():
+            if (tn, l0, l1) != want or f.read((t['end'] - t['start']) * 2352) != open(os.path.join(dfolder, rel), 'rb').read():
                 audio_bad.append(tn)
     ok = not diff and not raw_diff and n == tracks[0]['end'] and not audio_bad and len(disc.lay['audio']) == len(tracks) - 1
     say(f'  {slot}: {n} sectors read back from the folder against {tracks[0]["end"]} in the image\'s data track: '
