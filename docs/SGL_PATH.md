@@ -401,8 +401,9 @@ against the latched one (the VDP1 path's input, kept as the check) and writes it
 | battle_s13_4_ch3_02 (40,000: the map, combat scenes with EFFECT blocks 48 and 32) | 15,277 | 15,276 | 0 | 1 |
 | S2 image, battle save SFORCE32_05 (8.1 AI vs AI, 16,000) | 7,183 | 7,182 | 0 | 1 |
 | S1 image, save SFORCE31_04, battle 2 (scene 7) AI vs AI (22,000) | 10,323 | 10,322 | 0 | 1 |
+| the nightly's quick runs after the round 3 options (opening to battle 1 AI vs AI, town, the CD stall self-test, battle 13.4) | 21,303 + 2,653 + 16,285 + 15,353 | all but the boot's first | 0 | 1 each |
 
-The nightly's quick runs (all four) carry it from now on. Live window frames (`--scene-check`; the window at 2x, no
+The nightly's quick runs carry it from now on (m2_runs.py `--sgl-check`). Live window frames (`--scene-check`; the window at 2x, no
 pacing; every frame the window drew, checked at 1x): town 1,605 frames, battle 5,074 (the map at 16,709-16,729, the
 combat with EFFECT block 48 at 20,203-20,253 and block 32 at 38,576-38,598 among them): lists equal in all; the GPU
 from the scene list equal to the GPU from VDP1's memory and to the CPU reference from the scene list, frame buffer and
