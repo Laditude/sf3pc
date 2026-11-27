@@ -58,7 +58,7 @@ const char *FILTER_NAMES[] = {"sharp", "sharp-bilinear", "smooth"};
 
 struct CmdLine {
     std::string config, input_map, driver, shots, frame_log, vpad, mode, scene_check;
-    int scale = 0, vsync = -1, pacing = -1, w = 0, h = 0, scene_list = -1;
+    int scale = 0, vsync = -1, pacing = -1, w = 0, h = 0, scene_list = -1, film_scaler = -1;
     bool no_save = false;
     std::vector<u32> shot_at;
 } g_cl;
@@ -67,6 +67,7 @@ struct Settings {
     int scale = 2, scaling = SCALE_FIT, filter = FILTER_SHARP_BILINEAR, mode = MODE_WINDOWED, w = 1280, h = 960;
     float crt = 0, crt_level = 0.6f;
     bool mesh = false, tex = false, vsync = true, pacing = true, save = true;
+    bool film_scaler = false;       // a bicubic over the film's picture while a film plays (default off: the faithful look)
     bool scene_list = false;        // the 3D from the SGL-level scene list (the exact back end); off: VDP1's memory
     std::string driver, shots;
 } g_set;
@@ -342,6 +343,10 @@ void load_settings(const std::string &path)
     s.vsync = ini.geti("video.vsync", 1) != 0;
     s.driver = ini.get("video.driver", "");
     s.scene_list = ini.geti("video.scene_list", 0) != 0;
+    {   // film_scaler = off | on (0 | 1 too)
+        std::string v = ini.get("video.film_scaler", "off");
+        s.film_scaler = v == "on" || v == "1" || v == "true" || v == "yes";
+    }
     s.mode = index_of(MODE_NAMES, 3, ini.get("window.mode", "windowed"), MODE_WINDOWED);
     s.w = std::max(320, ini.geti("window.width", 1280));
     s.h = std::max(224, ini.geti("window.height", 960));
@@ -362,6 +367,7 @@ void load_settings(const std::string &path)
     if (!g_cl.shots.empty()) s.shots = g_cl.shots;
     if (g_cl.no_save) s.save = false;
     if (g_cl.scene_list >= 0) s.scene_list = g_cl.scene_list != 0;
+    if (g_cl.film_scaler >= 0) s.film_scaler = g_cl.film_scaler != 0;
 }
 
 void save_settings(const std::string &path, SDL_Window *win)
@@ -375,6 +381,7 @@ void save_settings(const std::string &path, SDL_Window *win)
     v["video.crt_level"] = fmt("%.1f", s.crt_level);
     v["video.mesh"] = s.mesh ? "transparency" : "dots";
     v["video.texture_filter"] = s.tex ? "1" : "0";
+    v["video.film_scaler"] = s.film_scaler ? "on" : "off";
     v["video.vsync"] = s.vsync ? "1" : "0";
     v["window.mode"] = MODE_NAMES[s.mode];
     if (s.mode == MODE_WINDOWED && win) {
@@ -410,7 +417,8 @@ void apply_vsync(SDL_GPUDevice *dev, SDL_Window *win, bool vsync)
 }
 
 const char *HOTKEYS =
-    "sf3pc hotkeys: F2 / Shift+F2 internal resolution up / down, Ctrl+1..8 that resolution; F3 scaling; F4 filter;\n"
+    "sf3pc hotkeys: F2 / Shift+F2 internal resolution up / down, Ctrl+1..8 that resolution; F3 scaling; F4 filter,\n"
+    "  Shift+F4 the film scaler (a bicubic over the films' picture while one plays);\n"
     "  F5 CRT on/off, F6 / F7 CRT weaker / stronger; F8 mesh as transparency; F9 texture filtering; F10 vsync;\n"
     "  F11 or Alt+Enter window / borderless / fullscreen; Esc back to a window; F12 screenshot; Tab (held) fast\n"
     "  forward; Pause or Ctrl+P pause. The pad: input.ini (keyboard: arrows, Z X C = A B C, A S D = X Y Z, Q W = L R,\n"
@@ -611,6 +619,7 @@ int frontend_arg(int argc, char **argv, int i)
     if (a == "--virtual-pad" && v) { g_cl.vpad = n; return 2; }
     if (a == "--no-save") { g_cl.no_save = true; return 1; }
     if (a == "--scene-list" && v) { g_cl.scene_list = atoi(n); return 2; }
+    if (a == "--film-scaler" && v) { g_cl.film_scaler = atoi(n); return 2; }
     if (a == "--scene-check" && v) { g_cl.scene_check = n; return 2; }
     return 0;
 }
@@ -738,6 +747,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
                 else if (k == SDLK_F2) g_set.scale = std::clamp(g_set.scale + (shift ? -1 : 1), 1, 8);
                 else if (ctrl && k >= SDLK_1 && k <= SDLK_8) g_set.scale = (int)(k - SDLK_1) + 1;
                 else if (k == SDLK_F3) g_set.scaling = (g_set.scaling + 1) % 3;
+                else if (k == SDLK_F4 && shift) g_set.film_scaler = !g_set.film_scaler;
                 else if (k == SDLK_F4) g_set.filter = (g_set.filter + 1) % 3;
                 else if (k == SDLK_F5) g_set.crt = g_set.crt > 0 ? 0 : g_set.crt_level;
                 else if (k == SDLK_F6 || k == SDLK_F7) {
@@ -752,10 +762,10 @@ int frontend_run(const char *disc, void *(*start_game)(void))
                 else if (k == SDLK_PAUSE || (ctrl && k == SDLK_P)) { g_ctl.paused = !g_ctl.paused; latch_wake(); }
                 else changed = false;
                 if (changed) redraw = rerender = true;
-                if (changed) printf("sf3pc: key %s: %dx %s %s CRT %.1f%s%s%s %s\n", SDL_GetKeyName(k), g_set.scale,
+                if (changed) printf("sf3pc: key %s: %dx %s %s CRT %.1f%s%s%s%s %s\n", SDL_GetKeyName(k), g_set.scale,
                                     SCALING_NAMES[g_set.scaling], FILTER_NAMES[g_set.filter], g_set.crt,
                                     g_set.mesh ? " mesh=transparency" : "", g_set.tex ? " texture-filter" : "",
-                                    g_set.vsync ? "" : " no-vsync", MODE_NAMES[g_set.mode]);
+                                    g_set.vsync ? "" : " no-vsync", g_set.film_scaler ? " film-scaler" : "", MODE_NAMES[g_set.mode]);
                 break;
             }
             default: break;
@@ -804,6 +814,10 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         o.scale = g_set.scale; o.mesh_transparency = g_set.mesh; o.texture_filter = g_set.tex;
         PresentOptions po;
         po.scale_mode = g_set.scaling; po.filter = g_set.filter; po.crt = g_set.crt;
+        if (g_set.film_scaler && cur->film) {       // the film scaler: only while a film plays, only over its picture
+            po.film = true;
+            for (int k = 0; k < 4; k++) po.film_rect[k] = cur->film_rect[k];
+        }
         if (f && g_scene.chk) scene_check(g, cur);              // TEST: the scene list against the VDP1 path
         if (rerender && g_set.scene_list) scene_apply(cur);     // the exact back end: the scene list's VDP1 list
         if (rerender) g.render(cmd, cur->snap, o, &fi);         // a repeat only presents the last frame again
@@ -846,10 +860,10 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         if (want_shot || auto_shot) {
             want_shot = false;
             SDL_CreateDirectory(shots.c_str());
-            std::string path = shots + "/" + fmt("sf3pc_f%05u_%dx_%s_%s_crt%02d%s%s.png", cur->frame, g_set.scale,
+            std::string path = shots + "/" + fmt("sf3pc_f%05u_%dx_%s_%s_crt%02d%s%s%s.png", cur->frame, g_set.scale,
                                                  SCALING_NAMES[g_set.scaling], FILTER_NAMES[g_set.filter],
                                                  (int)(g_set.crt * 10 + 0.5f), g_set.mesh ? "_meshT" : "",
-                                                 g_set.tex ? "_texf" : "");
+                                                 g_set.tex ? "_texf" : "", po.film ? "_film" : "");
             if (!save_target(dev, target, tw, th, path)) printf("sf3pc: screenshot failed: %s\n", path.c_str());
         }
         Uint64 nowt = SDL_GetTicks();

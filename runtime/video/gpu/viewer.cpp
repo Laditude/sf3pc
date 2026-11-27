@@ -27,6 +27,7 @@ struct State {
     PresentOptions p;
     float crt_level = 0.6f;
     bool mesh = false, tex = false;
+    int bench = 0;                  // --shot: also the output pass's time over this many repeats
 };
 
 const char *mode_name(int m) { return m == SCALE_INTEGER ? "integer" : m == SCALE_FIT ? "fit" : "stretch"; }
@@ -79,9 +80,9 @@ bool save_target(SDL_GPUDevice *dev, SDL_GPUTexture *t, uint32_t w, uint32_t h, 
 std::string shot_name(const std::string &snap, const State &st)
 {
     char b[256];
-    snprintf(b, sizeof b, "%s_%dx_%s_%s_crt%02d%s%s", std::filesystem::path(snap).stem().string().c_str(), st.scale,
+    snprintf(b, sizeof b, "%s_%dx_%s_%s_crt%02d%s%s%s", std::filesystem::path(snap).stem().string().c_str(), st.scale,
              mode_name(st.p.scale_mode), filter_name(st.p.filter), (int)(st.p.crt * 10 + 0.5f), st.mesh ? "_meshT" : "",
-             st.tex ? "_texf" : "");
+             st.tex ? "_texf" : "", st.p.film ? "_film" : "");
     return b;
 }
 
@@ -101,6 +102,12 @@ void parse_spec(const std::string &spec, State &st)
             else if (k == "crt") st.p.crt = std::clamp(v, 0.0f, 1.0f);
             else if (k == "mesh") st.mesh = v != 0;
             else if (k == "tex") st.tex = v != 0;
+            else if (k == "film") st.p.film = v != 0;                      // the film scaler over the rectangle below
+            else if (k == "fx0") st.p.film_rect[0] = v;                    // (dots of the 1x frame; default the frame)
+            else if (k == "fy0") st.p.film_rect[1] = v;
+            else if (k == "fx1") st.p.film_rect[2] = v;
+            else if (k == "fy1") st.p.film_rect[3] = v;
+            else if (k == "bench") st.bench = (int)v;
         }
         if (c == std::string::npos) break;
         p = c + 1;
@@ -160,6 +167,21 @@ int main(int argc, char **argv)
         SDL_GPUFence *f = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
         SDL_WaitForGPUFences(dev, true, &f, 1);
         SDL_ReleaseGPUFence(dev, f);
+        if (st.bench > 0) {     // the output pass alone, one fence wait per run (what the window's frame pays for it)
+            std::vector<double> ms;
+            for (int r = 0; r < st.bench + 5; r++) {
+                Uint64 a = SDL_GetPerformanceCounter();
+                SDL_GPUCommandBuffer *c2 = SDL_AcquireGPUCommandBuffer(dev);
+                g.present(c2, t, win_w, win_h, st.p);
+                SDL_GPUFence *f2 = SDL_SubmitGPUCommandBufferAndAcquireFence(c2);
+                SDL_WaitForGPUFences(dev, true, &f2, 1);
+                SDL_ReleaseGPUFence(dev, f2);
+                if (r >= 5) ms.push_back((double)(SDL_GetPerformanceCounter() - a) * 1000.0 / (double)SDL_GetPerformanceFrequency());
+            }
+            std::sort(ms.begin(), ms.end());
+            printf("output pass %ux%u film=%d: median %.3f ms, min %.3f, 95%% %.3f (%d runs)\n", win_w, win_h, st.p.film ? 1 : 0,
+                   ms[ms.size() / 2], ms[0], ms[ms.size() * 95 / 100], st.bench);
+        }
         std::string path = shots + "/" + shot_name(snaps[cur], st) + ".png";
         bool ok = save_target(dev, t, win_w, win_h, path);
         printf("%s %s\n", ok ? "saved" : "failed", path.c_str());

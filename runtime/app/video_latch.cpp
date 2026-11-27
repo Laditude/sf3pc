@@ -57,6 +57,23 @@ struct V1Copy {
     std::shared_ptr<const scene::SceneFrame> scene;     // the scene list the list in vram came from (the SGL tap)
 };
 
+// Is a film playing, and where is its picture? 1ST's byte 0x06024600 (the "CD is streaming" flag: 1 a voice file, 2 a
+// film) is set to 2 by both players for as long as they play (X009's mvp_play: the title's films, which also set
+// 0x060FFC1B; X049's: the ending's clips). X009 copies each picture into a 320 x 224 bitmap on the whole screen
+// (picture and the film's own black bars): the area is the frame. X049 draws each picture as VDP1 textures in a
+// 240 x 110 area at (40, 20) of the 1x frame, with the credits' text on VDP2 below it (measured on the clips' frames:
+// the output's differences with the scaler on cover exactly that rectangle). Nothing outside the area is touched.
+void film_state(FrameOut *o)
+{
+    o->film = rd8(0x06024600) == 2;
+    if (!o->film) return;
+    if (rd8(0x060FFC1B) == 1) {
+        o->film_rect[0] = 0; o->film_rect[1] = 0; o->film_rect[2] = 320; o->film_rect[3] = 240;
+    } else {
+        o->film_rect[0] = 40; o->film_rect[1] = 20; o->film_rect[2] = 280; o->film_rect[3] = 130;
+    }
+}
+
 V1Copy g_drawing, g_shown;          // the list VDP1 draws now; the one the buffer on screen was drawn from
 bool g_drawing_valid;
 FILE *g_log;
@@ -132,6 +149,7 @@ void on_vblank_in(u32 frame)
     o->game_frame = rd32(0x06029A18);
     o->pad = pad_get(0);
     o->vdp1_change = change;
+    film_state(o);
     o->emu_ms = emu_ms;
     o->sleep_ms = g_sleep_ms;
     o->wake_ms = g_wake_ms;

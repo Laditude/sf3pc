@@ -42,6 +42,10 @@ struct PresentOptions {
     int scale_mode = SCALE_INTEGER;
     int filter = FILTER_SHARP;
     float crt = 0;                  // CRT strength 0..1
+    // the film scaler: a bicubic over the film's picture (rectangle in dots of the 1x frame) instead of the filter;
+    // nothing outside the rectangle changes. Off: the pass is exactly as without it
+    bool film = false;
+    float film_rect[4] = {0, 0, 0, 0};   // x0, y0, x1, y1 (x1, y1 exclusive)
 };
 
 class GpuRenderer {

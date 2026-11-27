@@ -13,7 +13,7 @@ The Saturn's video hardware on the GPU through SDL3's GPU API (D3D12 or Vulkan; 
 | `shaders/vdp1_rules.hlsli` | **every VDP1 drawing rule taken from the reference**, in one place |
 | `shaders/vdp1_common.hlsli`, `vdp1_lines.hlsl`, `vdp1_ec.hlsl`, `vdp1_fill.hlsl`, `vdp1_raster.hlsl` | VDP1 compute passes |
 | `shaders/vdp2_common.hlsli`, `vdp2_prep.hlsl`, `vdp2_compose.hlsl` | VDP2: the shared per-dot functions, the 1x pre-pass above 1x, the composition per output dot |
-| `shaders/present.hlsl` | output pass: scaling viewport, filters, CRT, mesh blend |
+| `shaders/present.hlsl` | output pass: scaling viewport, filters, CRT, mesh blend, the film scaler (a bicubic over one rectangle of the 1x frame: `PresentOptions::film`, `film_rect`; `vdpview --shot film=1,fx0=..,fy0=..,fx1=..,fy1=..,bench=N`) |
 | `gpucmp.cpp` | `vdpgpu`: GPU against CPU on snapshots (the gate), synthetic lists, timings, pictures |
 | `viewer.cpp` | `vdpview`: an SDL3 window over snapshots with the options switched live; screenshots |
 | `build.py` | DXC (HLSL to DXIL and SPIR-V, embedded) and clang++ |

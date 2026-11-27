@@ -20,7 +20,8 @@ struct Vdp2Params {
 };
 struct PresentParams {
     float src_w, src_h, base_w, base_h, dst_w, dst_h, crt, blend;
-    uint32_t filter, pad0, pad1, pad2;
+    uint32_t filter, film, pad1, pad2;
+    float film_x0, film_y0, film_x1, film_y1;
 };
 const SDL_GPUBufferUsageFlags RO = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ;
 const SDL_GPUBufferUsageFlags RW = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
@@ -530,6 +531,11 @@ void GpuRenderer::present(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *target, uin
     pp.src_w = (float)out_w; pp.src_h = (float)out_h; pp.base_w = (float)base_w; pp.base_h = (float)base_h;
     pp.dst_w = vp[2]; pp.dst_h = vp[3]; pp.crt = p.crt; pp.blend = last_mesh_blend ? 1.0f : 0.0f;
     pp.filter = (uint32_t)p.filter;
+    if (p.film) {      // the rectangle, clipped to the frame; an empty one is no film scaler
+        pp.film_x0 = std::clamp(p.film_rect[0], 0.0f, (float)base_w); pp.film_x1 = std::clamp(p.film_rect[2], 0.0f, (float)base_w);
+        pp.film_y0 = std::clamp(p.film_rect[1], 0.0f, (float)base_h); pp.film_y1 = std::clamp(p.film_rect[3], 0.0f, (float)base_h);
+        pp.film = pp.film_x1 > pp.film_x0 && pp.film_y1 > pp.film_y0 ? 1 : 0;
+    }
     SDL_PushGPUFragmentUniformData(cmd, 0, &pp, sizeof pp);
     SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0);
     SDL_EndGPURenderPass(rp);

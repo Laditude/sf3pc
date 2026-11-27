@@ -209,6 +209,9 @@ The games' own players (X009, X049) run as C over the CD-block and slave models,
 (decided: recommended, Q13). A PC decoder only for replacement videos, later. Since 26 Nov (P5 media, `PC_NATIVE.md`
 §15): S3's title films decode the same pictures as Beetle, in the same order, with the same sound sample for sample
 and the pictures shown at the same moments of the sound within a frame; the skip rules are the Saturn's.
+Display option (27 Nov 2026, decided: "a better scaler is good for now"): `film_scaler = on` scales the film's picture
+with a bicubic in the output pass while a film plays (the player's flag read with each frame), nothing else on screen;
+default off. AI-upscaled films are for v3 (`runtime/app/README.md`).
 
 ## Switches as runtime flags
 

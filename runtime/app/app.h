@@ -33,6 +33,10 @@ struct FrameOut {
     u32 game_frame = 0;             // the game's own frame counter (0x06029A18)
     u16 pad = 0;                    // the pad the next frame reads (frontend.h PAD_* bits)
     bool vdp1_change = false;       // VDP1 changed frame buffers at this V-blank-in
+    // a film is playing (X009's or X049's player: 1ST's byte 0x06024600 is 2) and where its picture is, in dots of the
+    // 1x frame (x0, y0, x1, y1; x1, y1 exclusive; the renderer clips it to the frame): the film scaler's area
+    bool film = false;
+    float film_rect[4] = {0, 0, 0, 0};
     double emu_ms = 0;              // the game's thread since the last V-blank-in, its sleep left out
     double sleep_ms = 0;            // the pacing's sleep before this frame
     double wake_ms = 0;             // display lock: from the window's tick to the game's thread running again

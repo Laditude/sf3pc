@@ -52,6 +52,22 @@ renderer's passes at the set resolution, the output pass, SDL's blit into the sw
 first use) and only then does it show, so the driver's pipeline work (6.6 s once under load in M1) happens while no
 window waits for its events. The log prints the warm-up's time.
 
+**The film scaler** (`[video] film_scaler = off|on`, `--film-scaler 0|1`, Shift+F4; default off, the faithful look; the
+owner's choice, `docs/DECISIONS.md` "The films' look"). While one of S3's films plays, the film's picture is scaled
+with a bicubic instead of the output filter, and nothing else on the screen changes. *When:* 1ST's byte 0x06024600 (its
+"CD is streaming" flag: 1 for a voice file) is 2 for as long as X009's or X049's player runs; `film_state`
+(`video_latch.cpp`) reads it at each V-blank-in with the frame. *Where:* X009 (SEGALOGO, F33OP) copies each decoded
+picture into a 320 x 224 bitmap on the whole screen (the film's own bars included; it also sets 0x060FFC1B), so its area is
+the frame; X049 (F33ED, the ending) draws each picture as VDP1 textures in a 240 x 110 area at (40, 20) of the 1x frame,
+with the credits on VDP2 below it (measured on nine frames of three clips: the picture's edges). The
+rectangle goes to the output pass (`PresentOptions::film`, `film_rect`, in 1x dots). *How* (`present.hlsl`,
+`film_sample`): the picture is a low-resolution bitmap, so each of the 4 x 4 nearest dots of the 1x frame (taken at the
+dots' centres whatever the internal resolution, and kept inside the rectangle) is weighted with Keys' cubic
+convolution kernel (a = -0.75: edges a little crisper than Catmull-Rom), and the result is held to the range of the
+four dots around the sample (80 %, so the overshoot a bicubic puts beside a hard edge is cut and flat areas are
+untouched). 16 reads a dot; the CRT look, when on, goes over it as over any dot. With the option off the output pass
+takes the same path as before. The compose passes (the renderer's gate: GPU = CPU at 1x) never see the option.
+
 **Screenshots** are read back on the main thread (a fence wait) and compressed and written by a thread of their own
 with SDL's PNG writer (deflate: 74 KB for a 1280 x 960 frame of the opening, against 3.7 MB uncompressed before).
 

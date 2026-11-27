@@ -31,7 +31,9 @@ VSOut vs_main(uint vid : SV_VertexID)
     float crt;              // CRT strength 0..1
     float blend;            // 1: average with tex_b (mesh as transparency)
     uint filter;            // 0 sharp pixels, 1 sharp bilinear, 2 smooth
-    uint pad0, pad1, pad2;
+    uint film;              // 1: the film scaler over the rectangle below (1x dots), else the filter above everywhere
+    uint pad1, pad2;
+    float film_x0, film_y0, film_x1, film_y1;   // the film's picture, in dots of the 1x frame (x1, y1 exclusive)
 };
 
 float4 fetch(float2 uv)
@@ -41,8 +43,76 @@ float4 fetch(float2 uv)
     return c;
 }
 
+float3 crt_look(VSOut i, float3 c)
+{
+    float lines_px = dst_h / base_h;            // output pixels per 1x line
+    float s = crt * saturate(lines_px - 1.5);   // no scanlines when a line is under two pixels
+    float3 lin = pow(c, 2.2);
+    float lum = dot(lin, float3(0.3, 0.6, 0.1));
+    float ly = i.uv.y * base_h;
+    float d = abs(frac(ly) - 0.5) * 2.0;        // 0 at a line's centre, 1 between lines
+    float beam = exp2(-pow(d / lerp(0.62, 1.05, sqrt(lum)), 2.0) * 2.6);
+    float3 scan = lin * beam * 1.45;
+    // aperture grille: a soft RGB triad per output pixel column
+    float col = fmod(floor(i.pos.x), 3.0);
+    float3 mask = col < 1.0 ? float3(1.0, 0.78, 0.78) : col < 2.0 ? float3(0.78, 1.0, 0.78) : float3(0.78, 0.78, 1.0);
+    scan *= lerp(float3(1, 1, 1), mask * 1.12, saturate(crt * saturate(dst_w / base_w - 2.0)));
+    lin = lerp(lin, scan, s);
+    c = pow(saturate(lin), 1.0 / 2.2);
+    return c;
+}
+
+// The film scaler (film_scaler = on while a film plays, over the film's picture only): the picture is a low-resolution
+// bitmap (320 x 224 dots, Cinepak), so it is taken from the 1x frame's own dots (each 1x dot's centre, whatever the
+// internal resolution) and rebuilt with a cubic convolution (Keys, a = -0.75; 4 x 4 dots, the kernel's negative lobes keep
+// edges crisp), then the result is held within the range of the four dots around the sample (the ringing a bicubic puts
+// beside a hard edge is cut; flat areas and soft gradients are not touched by it). The taps stay inside the rectangle,
+// so the picture's edge does not blend with what lies outside it.
+// Keys' cubic convolution kernel, a = -0.75 (Catmull-Rom is -0.5): a little more edge contrast than Catmull-Rom; the
+// weights of the four taps sum to 1 for any a
+float2 film_kernel(float2 d)
+{
+    const float a = -0.75;
+    float2 near = (a + 2.0) * d * d * d - (a + 3.0) * d * d + 1.0;                  // |d| <= 1
+    float2 far = a * d * d * d - 5.0 * a * d * d + 8.0 * a * d - 4.0 * a;           // 1 < |d| < 2
+    return lerp(far, near, step(d, 1.0));
+}
+
+float3 film_sample(float2 p1)
+{
+    float2 q = p1 - 0.5;
+    float2 i0 = floor(q);
+    float2 f = q - i0;
+    float2 w0 = film_kernel(1.0 + f), w1 = film_kernel(f), w2 = film_kernel(1.0 - f), w3 = film_kernel(2.0 - f);
+    float wx[4] = {w0.x, w1.x, w2.x, w3.x};
+    float wy[4] = {w0.y, w1.y, w2.y, w3.y};
+    float2 lo = float2(film_x0, film_y0), hi = float2(film_x1, film_y1) - 1.0;
+    float2 inv = 1.0 / float2(base_w, base_h);
+    float3 acc = 0, mn = 1e3, mx = -1e3;
+    [unroll] for (int y = 0; y < 4; y++) {
+        float ty = clamp(i0.y + (float)(y - 1), lo.y, hi.y);
+        float3 row = 0;
+        [unroll] for (int x = 0; x < 4; x++) {
+            float tx = clamp(i0.x + (float)(x - 1), lo.x, hi.x);
+            float3 c = fetch((float2(tx, ty) + 0.5) * inv).rgb;
+            row += c * wx[x];
+            if (x >= 1 && x <= 2 && y >= 1 && y <= 2) { mn = min(mn, c); mx = max(mx, c); }
+        }
+        acc += row * wy[y];
+    }
+    return lerp(acc, clamp(acc, mn, mx), 0.8);
+}
+
 float4 ps_main(VSOut i) : SV_Target0
 {
+    if (film != 0) {
+        float2 p1 = i.uv * float2(base_w, base_h);
+        if (p1.x >= film_x0 && p1.x < film_x1 && p1.y >= film_y0 && p1.y < film_y1) {
+            float3 c = saturate(film_sample(p1));
+            if (crt > 0) c = crt_look(i, c);
+            return float4(c, 1);
+        }
+    }
     float2 size = float2(src_w, src_h);
     float2 p = i.uv * size;
     float2 uv;
@@ -58,21 +128,6 @@ float4 ps_main(VSOut i) : SV_Target0
         uv = i.uv;
     }
     float3 c = fetch(uv).rgb;
-    if (crt > 0) {
-        float lines_px = dst_h / base_h;            // output pixels per 1x line
-        float s = crt * saturate(lines_px - 1.5);   // no scanlines when a line is under two pixels
-        float3 lin = pow(c, 2.2);
-        float lum = dot(lin, float3(0.3, 0.6, 0.1));
-        float ly = i.uv.y * base_h;
-        float d = abs(frac(ly) - 0.5) * 2.0;        // 0 at a line's centre, 1 between lines
-        float beam = exp2(-pow(d / lerp(0.62, 1.05, sqrt(lum)), 2.0) * 2.6);
-        float3 scan = lin * beam * 1.45;
-        // aperture grille: a soft RGB triad per output pixel column
-        float col = fmod(floor(i.pos.x), 3.0);
-        float3 mask = col < 1.0 ? float3(1.0, 0.78, 0.78) : col < 2.0 ? float3(0.78, 1.0, 0.78) : float3(0.78, 0.78, 1.0);
-        scan *= lerp(float3(1, 1, 1), mask * 1.12, saturate(crt * saturate(dst_w / base_w - 2.0)));
-        lin = lerp(lin, scan, s);
-        c = pow(saturate(lin), 1.0 / 2.2);
-    }
+    if (crt > 0) c = crt_look(i, c);
     return float4(c, 1);
 }
