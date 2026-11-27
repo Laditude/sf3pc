@@ -222,9 +222,12 @@ class FileT:
 
     def constant(self, g):
         """a switch conditional whose conditions, the builder's names folded, have one value whatever its switches'
-        values (`0 && OPT_X`): today's arm is every build's"""
+        values (`0 && OPT_X`): today's arm is every build's. The arms are read in order: once one holds whatever the
+        switches are (`#ifdef PLATFORM_PC` first, then `#elif OPT_X`: SF3Sync's PC arms, its request 36), the arms after
+        it are never reached, so they don't make the group runtime (bdata, 28 Nov 2026: with BANK_BATTLES runtime,
+        bank_enter was otherwise written per combination, its dead variants calling the Saturn arm's story_switch)"""
         for a in g.arms:
-            if a[0] == 'else': continue
+            if a[0] == 'else': return True
             c = DEFINED.sub(lambda m: '1' if self.is_switch(m.group(1) or m.group(2)) or (m.group(1) or m.group(2)) == 'PLATFORM_PC'
                             else '0' if self.known_undefined(m.group(1) or m.group(2)) else m.group(0), self.norm(a[0], a[1]))
             if DEFINED.search(c): return False
@@ -242,6 +245,7 @@ class FileT:
             for vals in itertools.product(cand, repeat=len(sws)):
                 seen.add(bool(self.m.eval_default(c, values=dict(self.m.defaults, **dict(zip(sws, vals))))))
                 if len(seen) > 1: return False
+            if seen == {True}: return True          # (always taken: the arms after it are never reached)
         return True
 
     def fold(self, c):
@@ -941,8 +945,9 @@ class FileT:
         pure, sws, consts = [], set(), collections.defaultdict(set)
         for c in conds:
             try:
-                e = self.expand(DEFINED.sub(lambda m: '1' if self.is_switch(m.group(1) or m.group(2)) else
-                                            '0' if self.known_undefined(m.group(1) or m.group(2)) else 'RTX', c))
+                e = self.expand(re.sub(r'\bPLATFORM_PC\b', '1', DEFINED.sub(
+                    lambda m: '1' if self.is_switch(m.group(1) or m.group(2)) or (m.group(1) or m.group(2)) == 'PLATFORM_PC' else
+                    '0' if self.known_undefined(m.group(1) or m.group(2)) else 'RTX', c)))
                 ok = all(self.is_switch(t) for t in cs.idents(e))
             except NotRuntime:
                 ok, e = False, ''
