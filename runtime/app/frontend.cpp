@@ -694,10 +694,12 @@ int frontend_run(const char *disc, void *(*start_game)(void))
     latch_install();
     g_fe_finish = on_finish;
     // crash logs (a fatal stop): SDL's per-user folder (%APPDATA%\SF3Sync\SF3PC on Windows, the default save folder's
-    // parent; SDL creates it), else next to the program
+    // parent; SDL creates it), else next to the program; a portable install: its logs folder
     {
-        char *pp = SDL_GetPrefPath("SF3Sync", "SF3PC");
-        std::string cd = pp ? pp : dir;
+        std::string pd = portable_dir();
+        char *pp = pd.empty() ? SDL_GetPrefPath("SF3Sync", "SF3PC") : nullptr;
+        std::string cd = !pd.empty() ? pd + "logs\\" : pp ? pp : dir;
+        if (!pd.empty()) SDL_CreateDirectory(cd.c_str());
         if (pp) SDL_free(pp);
         snprintf(g_fe_crash_dir, sizeof g_fe_crash_dir, "%s", cd.c_str());
     }

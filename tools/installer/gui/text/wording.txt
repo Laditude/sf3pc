@@ -59,6 +59,8 @@ ui.play.default_not_set	This is not your default install. Start it from the butt
 ui.play.default_set	This is now the install the game starts from.
 ui.play.installed	{slots} installed: {files} files, {size}.
 ui.play.play	Play Shining Force III
+ui.play.portable	This install is portable: everything is in the install folder, and nothing was written to your user data. Start the game from sf3pc64.exe in that folder.
+ui.play.program_missing	The game program (sf3pc64.exe) was not found next to setup, so it was not copied into the install folder. Copy it there with SDL3.dll, and the install runs by itself.
 ui.play.ready	Shining Force III is ready
 ui.play.saves_imported	Saves imported: {n}.
 ui.play.show_folder	Show the install folder
@@ -103,7 +105,7 @@ ui.saves.col_what	What it holds
 ui.saves.dev_cartridge	memory cartridge
 ui.saves.dev_internal	internal memory
 ui.saves.folder	Save folder
-ui.saves.folder_help	Where the game keeps its saves. The usual folder is already filled in.
+ui.saves.folder_help	Where the game keeps its saves. The suggested folder is already filled in: the install folder's own saves folder for a portable install, your user data's for a per-user one.
 ui.saves.folder_label	Save folder
 ui.saves.folder_pick_title	Choose the save folder
 ui.saves.keep	Keep the one I have
@@ -140,8 +142,15 @@ ui.steps.where	Location
 ui.where.default	Default install
 ui.where.default_help	Normally this install becomes the one the game starts from. Setup leaves a small note (install.json in the SF3PC folder of your user data) naming it.
 ui.where.folder	Install folder
-ui.where.folder_help	Setup copies {slots} from your disc into this folder, so the game can run without the disc. It is the only place setup writes to, apart from your saves and the default-install note below.
+ui.where.folder_help	Setup copies {slots} from your disc into this folder, so the game can run without the disc.
 ui.where.folder_label	Install folder
+ui.where.folder_note_peruser	Apart from this folder, setup writes your saves and, below, a small note naming this install to your user data.
+ui.where.folder_note_portable	Setup writes only to this folder. It is suggested next to this setup; any folder on any drive will do.
+ui.where.kind	Kind of install
+ui.where.kind_peruser	Per user
+ui.where.kind_peruser_help	The game is in the install folder, but its settings, saves and crash logs are kept in your user data (AppData), as most programs do. Setup can make this the install the game starts from.
+ui.where.kind_portable	Portable (everything in this folder)
+ui.where.kind_portable_help	The game, its settings, your saves, crash logs and screenshots all stay in the install folder, and nothing is written to your user data. You can move or copy the folder to another drive. You start the game from sf3pc64.exe inside it.
 ui.where.needs	The install needs
 ui.where.not_default	Don't make this my default install
 ui.where.not_enough	There is not enough free space on that drive. Choose another folder.

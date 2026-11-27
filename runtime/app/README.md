@@ -74,7 +74,7 @@ with SDL's PNG writer (deflate: 74 KB for a 1280 x 960 frame of the opening, aga
 **A fatal stop** (`fatal()` in `p0/src/dispatch.cpp`: a call with no host function, a bad disc, ...) used to end a
 window run with nothing on screen. With a window (the hook `g_fe_fatal`, `p0/src/frontend.h`) the report a headless run
 prints (the message, the last 24 calls with the frame and line, what the run's parts did) is written to a crash log,
-`crash_YYYYMMDD-HHMMSS.log` in SDL's per-user folder (`%APPDATA%\SF3Sync\SF3PC\` on Windows, the default save folder's
+`crash_YYYYMMDD-HHMMSS.log` in (a portable install, `portable.txt` beside the program: its `logs\` folder) SDL's per-user folder (`%APPDATA%\SF3Sync\SF3PC\` on Windows, the default save folder's
 parent; next to the program if SDL has none), and copied to the console; the window then shows a message box with
 the message and the log's path, and the process ends with exit code 2 once it is closed. The box belongs to the
 window's thread: the game's thread hands it over and parks (if the window's thread does not take it within 3 s, the
@@ -106,10 +106,16 @@ from the exact back end by the CPU reference, and the frame buffers and pictures
 
     sf3pc64 DISC.cue                                   the window; settings sf3pc.ini, pad input.ini (next to the program)
     sf3pc64 DISC.cue --headless --frames N ...         no window, counted time (the harness: p0/src/harness.cpp)
-    sf3pc64                                            no disc: the install the installer recorded (below)
+    sf3pc64                                            no disc: the install the installer recorded (below); a portable
+                                                       install's program (portable.txt beside it): its own folder
     sf3pc64 FOLDER                                     an install folder (its S3) or a disc folder
 
-**With no disc argument** the program runs the install the installer recorded (`tools/installer/sf3install.py`,
+**A portable install** (`portable.txt` beside the program, `docs/INSTALL.md` "Portable installs"): the program's own folder is
+the install (no pointer is read unless `--install-pointer` or `SF3PC_INSTALL_POINTER` names one), and the save folder
+(`saves\`), the crash logs (`logs\`), the screenshots, sf3pc.ini and input.ini are in that folder: nothing is read from or
+written to `%APPDATA%`. The command line's and sf3pc.ini's folders still win.
+
+**With no disc argument (and no marker)** the program runs the install the installer recorded (`tools/installer/sf3install.py`,
 `docs/INSTALL.md`): `install.json` in `%APPDATA%\SF3Sync\SF3PC\` (`{"install": "FOLDER", ...}`; its S3 for now), or the
 file `--install-pointer FILE` or the environment variable `SF3PC_INSTALL_POINTER` names (what tests use, so the player's
 own is never read). The line `sf3pc: no disc given: the install ... (pointer ...)` says which. A disc or folder argument is

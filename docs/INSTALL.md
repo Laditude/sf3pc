@@ -161,7 +161,7 @@ DATA_AT patches over its load as on the disc (an image's files hold their patche
 ## The installer
 
 ```
-python -I tools/installer/sf3install.py install FOLDER --disc S3=IMAGE [--disc S1=IMAGE ...] [--translation PATCHES]
+python -I tools/installer/sf3install.py install FOLDER [--per-user] [--program EXE] [--import-saves PATH ...] --disc S3=IMAGE [--disc S1=IMAGE ...] [--translation PATCHES]
                                         [--linked SLOT=IMAGE ...] [--pipeline] [--no-banks] [--build BUILD_DIR]
 python -I tools/installer/sf3install.py verify FOLDER [--deep]
 python -I tools/installer/sf3install.py upgrade FOLDER [--disc SLOT=IMAGE ...] [--translation PATCHES]
@@ -220,7 +220,7 @@ problem. `--saves DIR` names another save folder; without it the program's own i
 `%APPDATA%\SF3Sync\SF3PC\saves`). The program is `--program`, else `SF3PC_PROGRAM`, else `sf3pc64.exe` beside the
 installer, else on PATH. The sources are only read.
 
-**The install pointer.** An install of an S3 disc writes `install.json` (`{"format": 1, "install": "FOLDER", "record": ...,
+**The install pointer** (per-user installs; a portable install has none: "Portable installs" below). A per-user install of an S3 disc writes `install.json` (`{"format": 1, "install": "FOLDER", "record": ...,
 "scenarios": [...]}`) to `%APPDATA%\SF3Sync\SF3PC\` (the folder the program's saves and crash logs are beside), so
 `sf3pc64` with no disc argument runs that install (its S3 for now; the campaign select will choose among the scenarios).
 Tests and trial installs never touch the player's own: `install ... --pointer FILE|none` and, for the program,
@@ -229,6 +229,64 @@ Tests and trial installs never touch the player's own: `install ... --pointer FI
 argument and no pointer (or one with no usable `"install"`) the program says so and stops. `upgrade` leaves the pointer
 alone (the install stays where it was). Question for the owner: the pointer is written without asking at the end of an
 S3 install; recommended, with `--pointer none` for the GUI's "don't make this the default" box.
+
+## Portable installs (27 Nov 2026, branch `portable`; DECISIONS.md round 6)
+
+The owner's decision: an install is **portable by default**, any folder can be chosen (also on another drive than C:), and a
+per-user install under `%LOCALAPPDATA%\SF3PC` stays available as a choice.
+
+**The layout.** A portable install is its folder and nothing else:
+
+```
+INSTALL/
+  sf3pc64.exe  SDL3.dll     the program (copied in by the installer from beside it, as the bundle ships it)
+  portable.txt              the marker (a short explanation; its existence is the switch)
+  sf3pc.ini  input.ini      the program's settings and pad mapping (written beside the program at its first start, as always)
+  saves/                    internal/ and cartridge/ (docs/SAVES.md): the imported saves and the game's own
+  logs/                     crash logs (crash_YYYYMMDD-HHMMSS.log; also the pipeline's output of the install)
+  screenshots/              F12 and --shot-at (the program's default, beside it)
+  sf3pc_install.json  S3/  banks/  pipeline/ ...      the install folder as above
+```
+
+The program is **in the install's root**, so it finds its install from itself and needs no pointer: `portable_dir()`
+(`p0/src/main.cpp`) asks Windows for the program's own path (`GetModuleFileNameW`) and looks for `portable.txt` in that
+folder. With it: the save folder defaults to `INSTALL\saves\` (`saves_default`), the crash logs go to `INSTALL\logs\`
+(`runtime/app/frontend.cpp`; the folder is made), sf3pc.ini and input.ini were always beside the program, the screenshots
+default to `INSTALL\screenshots\` (always beside the program), and **with no disc argument the install is the program's own
+folder** (`install_from_pointer`: no `install.json` is read). Nothing is read from or written to `%APPDATA%`.
+
+Without `portable.txt` nothing changes (the per-user layout of "Upgrade, saves, and the pointer"). The overrides still win,
+in a portable install too: `--saves DIR`, sf3pc.ini's `[saves] folder`, `--config`, `--input-map`, `--shots`; a named pointer
+(`--install-pointer FILE`, `SF3PC_INSTALL_POINTER`) is read before the program's own folder; a disc or folder argument is
+used as before (the marker beside the program still decides where the saves, settings and logs go).
+
+**How a portable install is started:** run `sf3pc64.exe` in the folder (double click, or a shortcut the player makes: its
+"Start in" folder does not matter). The window's last page has a Play button that starts that program, and "Show the install
+folder". The folder can be moved or copied whole to another place or drive and runs there. (Not in the program's hands: the
+graphics driver may keep its own shader cache in the user's data; the program does not write one.)
+
+**The installer.** `sf3install.py install FOLDER ...` writes a portable install unless `--per-user` is given: the marker,
+the program copied into the folder (`--program EXE`, else `SF3PC_PROGRAM`, else `sf3pc64.exe` beside the installer, with the
+`SDL3.dll` beside it; when none is found it says so and the folder holds the marker only, the program can be copied in
+later), and the saves given with `--import-saves PATH` (files or folders; repeatable) imported by the program's own import
+into `FOLDER\saves` (`--saves DIR` for another folder). The kind is in the record (`"kind": "portable"` or `"per-user"`).
+`--per-user` is today's layout: no marker, no program copied, the pointer in `%APPDATA%` as before (`--pointer FILE|none`)
+and the saves in the program's own folder (or `--saves DIR`). The **"make this my default" pointer applies to per-user
+installs only**: a portable install prints `pointer: none` and writes none. `upgrade` keeps the kind (the record's; a
+record from before this change is per-user), copies the program again when it differs from the one beside the installer,
+and leaves the pointer alone. `verify` leaves out the player's own and the program's files (the marker, the program, the
+ini files, `saves/`, `logs/`, `screenshots/`), so playing does not make an install "changed". Choosing `--per-user` on a
+portable folder removes the marker (and `--portable` on a per-user one writes it).
+
+**The window.** The Location page starts with the kind: "Portable (everything in this folder)", on by default, and "Per
+user", each with a line of help. The suggested folder for a portable install is `SF3PC-install` next to the folder the setup
+is unpacked in (a sibling of the bundle's root); for a per-user one `%LOCALAPPDATA%\SF3PC`; a folder the player typed or
+picked stays when the kind changes. Any folder can be chosen (Browse), and the free-space bar and sizes are as before. The
+"Don't make this my default install" box is shown for per-user installs only. The Saves page's folder is the install's own
+`saves` for a portable install (it follows the install folder until the player chooses another) and the user's folder for a
+per-user one. The Done page says a portable install keeps everything in its folder, and Play starts the install's own
+program (a per-user install: the program beside the setup, as before). Wording keys `ui.where.kind*`,
+`ui.where.folder_note_*`, `ui.play.portable`, `ui.play.program_missing` in `wording.xlsx` and its mirror.
 
 ## The program on an installed folder
 
@@ -371,6 +429,7 @@ step; "The banks" above); the PD is listed as recognised, not installable yet (i
 `tools/installer/gui/` (`server.py`, `static/`, `text/`); first report `Work/sf3pc/gui_report.md`.
 
     python -I tools/installer/gui/server.py [--no-open] [--port N] [--program EXE] [--discs DIR] [--install DIR] [--saves DIR] [--pointer FILE|none]
+    (the window installs portable by default: "Portable installs" below)
     sf3pc-setup.cmd      (the bundle's launcher: the same, with SF3SYNC_ROOT set)
     python -I tools/installer/gui/server.py check        (the wording file against the code)
 

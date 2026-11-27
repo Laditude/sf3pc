@@ -194,7 +194,15 @@ def default_saves():
 
 
 def default_install():
+    """a per-user install's suggested folder"""
     return os.path.join(os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'), 'SF3PC')
+
+
+def default_portable():
+    """a portable install's suggested folder: SF3PC-install next to the setup (a sibling of the folder the setup is unpacked
+    in: the bundle's root, or tools/ in a checkout)"""
+    root = os.path.dirname(INSTALLER)
+    return os.path.join(os.path.dirname(root), 'SF3PC-install')
 
 
 def program():
@@ -206,9 +214,10 @@ def program():
 
 def state():
     return dict(ready_slots=READY_SLOTS, banks_slots=list(BANKS_SLOTS), program=program(),
-                defaults=dict(discs=CFG.get('discs') or '', install=CFG.get('install') or default_install(),
+                defaults=dict(discs=CFG.get('discs') or '', install=CFG.get('install') or default_portable(),
+                              install_peruser=CFG.get('install') or default_install(), kind='portable',
                               saves=CFG.get('saves') or default_saves(), pointer=CFG.get('pointer')),
-                default_saves=default_saves())
+                default_saves=default_saves(), saves_fixed=bool(CFG.get('saves')))
 
 
 def find_cues(folder, depth=2):
@@ -249,11 +258,15 @@ def api(path, body, query):
     if path == '/api/install':
         if any(s in body['discs'] for s in BANKS_SLOTS) and not all(s in body['discs'] for s in ('S1', 'S2', 'S3')):
             raise RuntimeError(t('msg.banks_need_all'))
-        args = ['install', body['folder'], '--progress'] + [x for s, p in body['discs'].items() for x in ('--disc', f'{s}={p}')]
+        portable = body.get('kind', 'portable') != 'per-user'
+        args = ['install', body['folder'], '--progress'] + (['--portable'] if portable else ['--per-user'])
+        if program(): args += ['--program', program()]
+        args += [x for s, p in body['discs'].items() for x in ('--disc', f'{s}={p}')]
         args += [x for s, p in (body.get('linked') or {}).items() for x in ('--linked', f'{s}={p}')]   # (translation images: the pipeline's text input, never installed)
         if any(s in body['discs'] for s in BANKS_SLOTS): args += ['--pipeline']     # (the pipeline's steps and the banks step)
         ptr = body.get('pointer') or CFG.get('pointer')
-        if body.get('no_default'): args += ['--pointer', 'none']
+        if portable: pass                                             # (a portable install has no pointer)
+        elif body.get('no_default'): args += ['--pointer', 'none']
         elif ptr: args += ['--pointer', ptr]
         return dict(job=start_job('install', args).id)
     if path == '/api/saves':
@@ -275,13 +288,18 @@ def api(path, body, query):
         return {}
     if path == '/api/play':
         exe = program()
-        if not exe: raise RuntimeError(t('msg.no_program'))
-        args = [exe]
-        if body.get('pointer'): args += ['--install-pointer', body['pointer']]
-        elif body.get('use_default_pointer'): pass
-        else: args += [body['folder']]
-        if body.get('saves') and os.path.normcase(body['saves']) != os.path.normcase(default_saves()): args += ['--saves', body['saves']]
-        subprocess.Popen(args, cwd=os.path.dirname(exe))
+        own = os.path.join(body['folder'], 'sf3pc64.exe')
+        if body.get('kind', 'portable') != 'per-user' and os.path.isfile(own):
+            # a portable install: its own program, started with nothing else (it finds the folder, its saves and its settings)
+            args, usual, cwd = [own], os.path.join(body['folder'], 'saves'), body['folder']
+        else:
+            if not exe: raise RuntimeError(t('msg.no_program'))
+            args, usual, cwd = [exe], default_saves(), os.path.dirname(exe)
+            if body.get('pointer'): args += ['--install-pointer', body['pointer']]
+            elif body.get('use_default_pointer'): pass
+            else: args += [body['folder']]
+        if body.get('saves') and os.path.normcase(os.path.abspath(body['saves'])) != os.path.normcase(os.path.abspath(usual)): args += ['--saves', body['saves']]
+        subprocess.Popen(args, cwd=cwd)
         return dict(started=args)
     if path == '/api/quit':
         threading.Timer(0.3, CFG['server'].shutdown).start()      # (a normal exit: the bundle's trace records the modules at exit)
@@ -379,6 +397,7 @@ def check():
     # keys the page builds from a name (t('ui.slot.' + slot)): listed here so the check knows them
     names = ('discs', 'where', 'saves', 'install', 'play')
     used |= {f'ui.slot.{x}' for x in ('S1', 'S2', 'S3', 'PD')} | {f'ui.steps.{x}' for x in names} | {f'ui.steps.title_{x}' for x in names}
+    used |= {f'ui.where.{x}' for x in ('kind_portable', 'kind_peruser', 'kind_portable_help', 'kind_peruser_help', 'folder_note_portable', 'folder_note_peruser')}
     used |= {'ui.saves.keep', 'ui.saves.replace', 'ui.saves.dev_internal', 'ui.saves.dev_cartridge'}
     used -= {'ui.saves.', 'ui.slot.', 'ui.steps.', 'ui.steps.title_', 'ui.saves.dev_'}
     print('missing from the file:', sorted(used - have) or 'none')

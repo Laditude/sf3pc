@@ -30,6 +30,7 @@ const S = {
   st: null, step: 0, maxStep: 0, started: false,
   discsFolder: '', found: [], scanning: false, scanNote: '', tick: {},
   install: '', noDefault: false, free: null,
+  kind: 'portable', installTouched: false, saveTouched: false,      // (portable by default: the folder next to the setup; the saves follow the install)
   savePaths: [], saveFolder: '', plan: null, planning: false, planNote: '', choice: {},
   run: null, result: null,
 };
@@ -228,19 +229,33 @@ function pageWhere(page) {
       over ? h('div', { class: 'mnote bad-text' }, t('ui.where.not_enough')) : null);
     S.space_ok = !over; nav();
   }
-  const input = pathField(S.install, v => { S.install = v; clearTimeout(S.sp); S.sp = setTimeout(space, 300); nav(); }, { label: t('ui.where.folder_label') });
+  const input = pathField(S.install, v => { S.install = v; S.installTouched = true; clearTimeout(S.sp); S.sp = setTimeout(space, 300); nav(); }, { label: t('ui.where.folder_label') });
+  const portable = S.kind === 'portable';
+  // the kind: portable (the default) or per user; the suggested folder follows the kind until the player has chosen one
+  const kindBox = v => h('label', { class: 'check kind' },
+    h('input', { type: 'radio', name: 'kind', checked: S.kind === v, onchange: () => {
+      S.kind = v;
+      if (!S.installTouched) S.install = v === 'portable' ? S.st.defaults.install : S.st.defaults.install_peruser;
+      renderPage(); nav();
+    } }),
+    h('span', null, h('b', null, t(v === 'portable' ? 'ui.where.kind_portable' : 'ui.where.kind_peruser')),
+      h('span', { class: 'small muted block' }, t(v === 'portable' ? 'ui.where.kind_portable_help' : 'ui.where.kind_peruser_help'))));
   page.append(h('div', { class: 'wiz-cols one-col' }, h('section', { class: 'panel wiz-one', 'aria-labelledby': 'wiz-title' },
+    h('h3', { class: 'gold' }, t('ui.where.kind')),
+    h('fieldset', { class: 'ask' }, h('legend', { class: 'sr' }, t('ui.where.kind')), kindBox('portable'), kindBox('per-user')),
+    h('hr', { class: 'wiz-rule' }),
     h('h3', { class: 'gold' }, t('ui.where.folder')),
     h('p', { class: 'muted' }, t('ui.where.folder_help', { slots: ticked().map(d => t('ui.slot.' + d.slot)).join(', ') })),
+    h('p', { class: 'small muted' }, t(portable ? 'ui.where.folder_note_portable' : 'ui.where.folder_note_peruser')),
     h('div', { class: 'row' }, input,
-      h('button', { class: 'btn', type: 'button', onclick: async () => { const p = await browse('folder', S.install, t('ui.where.pick_title')); if (p[0]) { S.install = p[0]; input.value = p[0]; space(); } } }, t('ui.common.browse'))),
+      h('button', { class: 'btn', type: 'button', onclick: async () => { const p = await browse('folder', S.install, t('ui.where.pick_title')); if (p[0]) { S.install = p[0]; S.installTouched = true; input.value = p[0]; space(); } } }, t('ui.common.browse'))),
     meter,
     h('p', { class: 'small muted' }, banksMode() ? t('ui.where.size_help_all', { final: size(est().final), peak: size(est().peak) }) : t('ui.where.size_help_s3', { final: size(est().final) })),
     banksMode() ? h('p', { class: 'small muted' }, t('ui.plan.time_note', { time: t('ui.plan.time_all') })) : null,
-    h('hr', { class: 'wiz-rule' }),
-    h('h3', { class: 'gold' }, t('ui.where.default')),
-    h('p', { class: 'muted' }, t('ui.where.default_help')),
-    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: S.noDefault, onchange: e => { S.noDefault = e.target.checked; } }), t('ui.where.not_default')),
+    ...(portable ? [] : [h('hr', { class: 'wiz-rule' }),
+      h('h3', { class: 'gold' }, t('ui.where.default')),
+      h('p', { class: 'muted' }, t('ui.where.default_help')),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: S.noDefault, onchange: e => { S.noDefault = e.target.checked; } }), t('ui.where.not_default'))]),
     note)));
   space();
 }
@@ -260,7 +275,13 @@ async function planSaves() {
   S.planning = false; renderPage(); nav();
 }
 
+// the save folder suggested for the kind: a portable install's own saves folder, else the user's
+function usualSaves() {
+  if (S.st.saves_fixed) return S.st.defaults.saves;
+  return S.kind === 'portable' ? S.install.trim().replace(/[\\/]+$/, '') + '\\saves' : S.st.default_saves;
+}
 function pageSaves(page) {
+  if (!S.saveTouched) S.saveFolder = usualSaves();
   const stateBadge = it => ({
     new: h('span', { class: 'badge ok' }, t('ui.saves.new')),
     same: h('span', { class: 'badge' }, t('ui.saves.same')),
@@ -273,7 +294,7 @@ function pageSaves(page) {
       t('ui.saves.' + v))));
   const items = S.plan ? S.plan.items : [];
   const counts = k => items.filter(i => i.state === k).length;
-  const folder = pathField(S.saveFolder, v => { S.saveFolder = v; }, { label: t('ui.saves.folder_label') });
+  const folder = pathField(S.saveFolder, v => { S.saveFolder = v; S.saveTouched = true; }, { label: t('ui.saves.folder_label') });
   const addTyped = () => { const v = addBox.value.trim().replace(/^"|"$/g, ''); if (v) { S.savePaths = [...new Set([...S.savePaths, v])]; planSaves(); } };
   const addBox = pathField('', () => {}, { label: t('ui.saves.typed_label'), placeholder: t('ui.saves.typed_placeholder'), onEnter: addTyped });
   page.append(h('div', { class: 'wiz-cols one-col' }, h('section', { class: 'panel wiz-one', 'aria-labelledby': 'wiz-title' },
@@ -301,7 +322,7 @@ function pageSaves(page) {
     h('h3', { class: 'gold' }, t('ui.saves.folder')),
     h('p', { class: 'small muted' }, t('ui.saves.folder_help')),
     h('div', { class: 'row' }, folder,
-      h('button', { class: 'btn', type: 'button', onclick: async () => { const p = await browse('folder', S.saveFolder, t('ui.saves.folder_pick_title')); if (p[0]) { S.saveFolder = p[0]; folder.value = p[0]; if (S.savePaths.length) planSaves(); } } }, t('ui.common.browse'))))));
+      h('button', { class: 'btn', type: 'button', onclick: async () => { const p = await browse('folder', S.saveFolder, t('ui.saves.folder_pick_title')); if (p[0]) { S.saveFolder = p[0]; S.saveTouched = true; folder.value = p[0]; if (S.savePaths.length) planSaves(); } } }, t('ui.common.browse'))))));
 }
 
 // ---------------------------------------------------------------- installing
@@ -316,13 +337,13 @@ async function runAll() {
   try {
     const discs = {};
     for (const d of ticked()) discs[d.slot] = d.path;
-    await call('/api/install', { folder: S.install, discs, linked: linkMap(), no_default: S.noDefault, pointer: S.st.defaults.pointer });
+    await call('/api/install', { folder: S.install, kind: S.kind, discs, linked: linkMap(), no_default: S.noDefault, pointer: S.st.defaults.pointer });
     const j = await watch(ls => { R.lines.push(...ls); renderRun(); }, j => { R.step = j.step; R.progress = j.progress; R.elapsed = j.elapsed; renderRun(); });
     R.rc = j.rc;
     if (j.status !== 'done') { R.phase = 'failed'; R.error = j.status === 'cancelled' ? t('ui.run.cancelled') : lastWords(R.lines); renderRun(); nav(); return; }
     const ptr = R.lines.map(l => /^pointer: (.+?) -> /.exec(l)).find(Boolean);
     const sum = R.lines.map(l => /^\s+(\d+) files, (\d+) MB/.exec(l)).find(Boolean);
-    S.result = { folder: S.install, pointer: ptr ? ptr[1] : null, files: sum ? +sum[1] : 0, mb: sum ? +sum[2] : 0, saves: null };
+    S.result = { folder: S.install, kind: S.kind, noProgram: R.lines.some(l => /^program: sf3pc64\.exe is not beside/.test(l)), pointer: ptr ? ptr[1] : null, files: sum ? +sum[1] : 0, mb: sum ? +sum[2] : 0, saves: null };
     if (S.savePaths.length) {
       R.phase = 'saves'; R.step = 'saves'; renderRun();
       const replace = Object.keys(S.choice).filter(k => S.choice[k] === 'replace');
@@ -406,12 +427,14 @@ function pageDone(page) {
     h('h3', { class: 'gold' }, t('ui.play.ready')),
     h('div', { class: 'sum-block' },
       h('div', { class: 'disc-row ok' }, icon('checkCircle'), h('div', null, t('ui.play.installed', { slots: ticked().map(d => t('ui.slot.' + d.slot)).join(', '), files: r.files, size: size((r.mb || 0) * MB) }), h('div', { class: 'what mono' }, r.folder))),
+      r.kind === 'portable' ? h('div', { class: 'disc-row ok' }, icon('checkCircle'), h('div', null, t('ui.play.portable'))) :
       r.pointer ? h('div', { class: 'disc-row ok' }, icon('checkCircle'), h('div', null, t('ui.play.default_set'), h('div', { class: 'what mono' }, r.pointer))) :
         h('div', { class: 'disc-row' }, icon('info'), h('div', null, t('ui.play.default_not_set'))),
+      r.noProgram ? h('div', { class: 'callout warn' }, icon('alert'), h('div', null, t('ui.play.program_missing'))) : null,
       r.saves !== null && r.saves !== undefined ? h('div', { class: 'disc-row ok' }, icon('checkCircle'), h('div', null, t('ui.play.saves_imported', { n: r.saves }), h('div', { class: 'what mono' }, S.saveFolder))) : null),
     h('button', { class: 'btn btn-primary btn-big play-big', type: 'button', autofocus: true, onclick: async () => {
       try {
-        await call('/api/play', { folder: r.folder, pointer: r.pointer, saves: S.saveFolder });
+        await call('/api/play', { folder: r.folder, kind: r.kind, pointer: r.pointer, saves: S.saveFolder });
         played.hidden = false; played.textContent = t('ui.play.started');
       } catch (e) { toast(e.message, 6000); }
     } }, icon('play'), t('ui.play.play')),
@@ -491,7 +514,7 @@ async function boot() {
   $('theme-btn').addEventListener('click', () => setTheme(THEMES[(THEMES.indexOf(getTheme()) + 1) % THEMES.length]));
   try { S.st = await call('/api/state'); }
   catch (e) { clear($('view-setup'), h('div', { class: 'page' }, h('div', { class: 'callout bad' }, icon('alert'), h('div', null, t('msg.server_gone'))))); return; }
-  S.discsFolder = S.st.defaults.discs; S.install = S.st.defaults.install; S.saveFolder = S.st.defaults.saves;
+  S.discsFolder = S.st.defaults.discs; S.install = S.st.defaults.install; S.saveFolder = S.st.defaults.saves; S.kind = S.st.defaults.kind;
   setInterval(() => { call('/api/ping').catch(() => {}); }, 5000);
   frame();
   goStep(0);

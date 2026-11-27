@@ -1,7 +1,8 @@
 """The installer's prototype (P7, docs/INSTALL.md): the player's discs into an install folder the PC runs from.
 
     python -I tools/installer/sf3install.py install FOLDER --disc S3=IMAGE [--disc S1=IMAGE ...] [--translation PATCHES] [--linked SLOT=IMAGE ...]
-                                            [--pipeline] [--no-banks] [--build BUILD_DIR]
+                                            [--pipeline] [--no-banks] [--build BUILD_DIR] [--per-user] [--program EXE]
+                                            [--import-saves PATH ...] [--saves DIR]
     python -I tools/installer/sf3install.py verify FOLDER [--deep]
 
 SF3SYNC_ROOT names the shared pipeline (SF3Sync's tree, a checkout or a read-only export; nothing is written there).
@@ -36,6 +37,11 @@ when run again with the same arguments, and a damaged file is written again:
               stage, layout and build (the builder record's seam) and, with --build, the program's units each file
               holds and whether its bytes are the ones the unit stands for (the check the program makes at its start)
 
+Portable by default (docs/INSTALL.md "Portable installs"): the install writes FOLDER/portable.txt, copies the program (sf3pc64.exe
+and SDL3.dll, from --program, SF3PC_PROGRAM or beside the installer) into FOLDER and imports --import-saves into FOLDER/saves;
+the program then keeps its settings, saves, logs and screenshots in FOLDER and needs no pointer in %APPDATA%. --per-user gives the
+other layout (a program of its own, the pointer in %APPDATA%, the saves in the user's folder). `upgrade` keeps the kind.
+
 verify: every file of the record by size and SHA-1, files the record doesn't name; --deep also reads each disc folder
 back as the program does (folderdisc.FolderDisc) and compares every sector with the source image (user data; a sample of
 raw sectors with their EDC/ECC), when the image is still where the record says.
@@ -58,6 +64,15 @@ import discid, folderdisc, units as unit_table
 RECORD = 'sf3pc_install.json'
 FORMAT = 'sf3pc-install 1'
 SLOTS = ('S3', 'S1', 'S2', 'PD')
+PORTABLE = 'portable.txt'                      # the marker beside the program (p0/src/main.cpp portable_dir)
+PROGRAM_FILES = ('sf3pc64.exe', 'SDL3.dll')    # what a portable install holds of the program
+PLAYER_FILES = ('sf3pc.ini', 'input.ini', 'input.default.ini', PORTABLE) + PROGRAM_FILES    # (the player's or the program's, not the record's)
+PLAYER_DIRS = ('saves/', 'screenshots/', 'logs/')
+PORTABLE_TEXT = (
+    "This file makes this folder a portable SF3PC install: the program (sf3pc64.exe) beside it keeps everything in this\n"
+    "folder: the game's files, its settings (sf3pc.ini, input.ini), the saves (saves\\), crash logs (logs\\) and\n"
+    "screenshots (screenshots\\), and writes nothing to the user's %APPDATA%. Move or copy the whole folder anywhere; delete\n"
+    "this file to make the program use the per-user folders again.\n")
 UNITS = dict(rows=[], sha1=None, src=None)     # the program's units that stand for a disc's own files (units.py)
 PROGRESS = False                  # --progress: '@progress STEP DONE TOTAL' lines, for a window that shows a bar (tools/installer/gui)
 
@@ -455,7 +470,7 @@ def hash_tree(folder):
         for n in sorted(names):
             p = os.path.join(root, n)
             rel = os.path.relpath(p, folder).replace('\\', '/')
-            if rel == RECORD or rel.endswith('.part') or rel.startswith(('logs/', 'pipeline/tmp/')): continue
+            if rel == RECORD or rel.endswith('.part') or rel.startswith(PLAYER_DIRS + ('pipeline/tmp/',)) or rel in PLAYER_FILES: continue
             if rel.startswith('pipeline/from_disc/') and '.tmp' in rel.split('/')[2]: continue    # (a running prepare's)
             files[rel] = dict(size=os.path.getsize(p), sha1=sha1_file(p))
     return files
@@ -535,6 +550,49 @@ def write_pointer(folder, rec, arg=None):
     say(f'pointer: {p} -> {folder}')
 
 
+def install_kind(a, rec):
+    """'portable' (the default) or 'per-user': --per-user / --portable, else the record's kind, else (a record from before
+    portable installs) per-user; a new install is portable"""
+    if getattr(a, 'per_user', False): return 'per-user'
+    if getattr(a, 'portable', False): return 'portable'
+    if rec: return rec.get('kind') or 'per-user'
+    return 'portable'
+
+
+def copy_atomic(src, dst):
+    if os.path.isfile(dst) and sha1_file(src) == sha1_file(dst): return False
+    shutil.copy2(src, dst + '.part')
+    os.replace(dst + '.part', dst)
+    return True
+
+
+def place_program(folder, kind, exe_arg):
+    """a portable install: the marker and, when the program is found (--program, SF3PC_PROGRAM, beside the installer), the
+    program with its DLLs beside it; a per-user install: no marker (one left by an earlier portable install is removed).
+    Returns the program's path in the folder, or None"""
+    mark = os.path.join(folder, PORTABLE)
+    if kind != 'portable':
+        if os.path.isfile(mark):
+            os.remove(mark)
+            say(f'portable.txt removed: the program keeps its data in the per-user folders')
+        return None
+    with open(mark + '.part', 'w', encoding='utf-8', newline='\r\n') as f:
+        f.write(PORTABLE_TEXT)
+    os.replace(mark + '.part', mark)
+    exe = find_program(exe_arg)
+    if not exe:
+        say(f'program: sf3pc64.exe is not beside the installer: copy it and SDL3.dll into {folder} (it then runs this install by itself)')
+        return None
+    n = 0
+    for name in PROGRAM_FILES:
+        src = os.path.join(os.path.dirname(exe), name)
+        if name == PROGRAM_FILES[0]: src = exe
+        if os.path.isfile(src): n += copy_atomic(src, os.path.join(folder, name))
+        elif name != PROGRAM_FILES[0]: say(f'program: {name} is not beside {exe}')
+    say(f'program: {exe} -> {folder} ({n} file(s) written; portable.txt beside it)')
+    return os.path.join(folder, PROGRAM_FILES[0])
+
+
 def install(a):
     global PROGRESS
     PROGRESS = bool(getattr(a, 'progress', False))
@@ -550,6 +608,10 @@ def install(a):
     linked = {s: os.path.abspath(p) for s, p in linked.items()}
     pipeline_env(folder)
     rec = load_record(folder) or dict(format=FORMAT, created=now(), steps={}, files={})
+    kind = install_kind(a, load_record(folder))
+    rec['kind'] = kind
+    say(f'install kind: {kind}' + (' (everything stays in the folder; no pointer in the user data)' if kind == 'portable' else ''))
+    own_exe = place_program(folder, kind, getattr(a, 'program', None))
     # a translation image given as the disc (no original for the slot) is the pipeline's text input as well: --linked implied
     # (an explicit --linked for that slot, another translation image, stays the pipeline's)
     cache = {s['path']: s for s in rec.get('sources', {}).values() if isinstance(s, dict) and s.get('path')}
@@ -624,8 +686,19 @@ def install(a):
         if failed:
             say(f'failed: {", ".join(failed)} (run again to retry)')
             return 2
-        if 'S3' in discs and steps.get('files:S3', {}).get('state') == 'done' and getattr(a, 'pointer', None) != 'none':
+        if kind == 'portable':
+            say('pointer: none (a portable install is found beside its program)')
+        elif 'S3' in discs and steps.get('files:S3', {}).get('state') == 'done' and getattr(a, 'pointer', None) != 'none':
             write_pointer(folder, rec, getattr(a, 'pointer', None))
+        imp = getattr(a, 'import_saves', None) or []
+        if imp:
+            exe = own_exe if own_exe and os.path.isfile(own_exe) else find_program(getattr(a, 'program', None))
+            if not exe:
+                say('saves import: the program is not found: the saves were not imported')
+            else:
+                dest = getattr(a, 'saves', None) or (os.path.join(folder, 'saves') if kind == 'portable' else None)
+                ns = argparse.Namespace(paths=imp, saves=dest, program=exe, to=None, replace=False, plan=False, replace_names=[])
+                if saves_import(ns): say('saves import: some saves were not imported (see above)')
     except Stop as ex:
         save_record(folder, rec)
         say(f'stopped: {ex}')
@@ -691,7 +764,8 @@ def upgrade(a):
     save_record(folder, rec)
     build = ((rec.get('scenarios', {}).get('S3') or {}).get('units') or {}).get('build')
     import argparse as ap
-    ns = ap.Namespace(folder=folder, disc=[f'{s}={p}' for s, p in here.items()], translation=tpath,
+    ns = ap.Namespace(kind=None, per_user=rec.get('kind') == 'per-user' or not rec.get('kind'), portable=rec.get('kind') == 'portable',
+                      program=getattr(a, 'program', None), folder=folder, disc=[f'{s}={p}' for s, p in here.items()], translation=tpath,
                       pipeline=any(k.startswith('pipeline:') for k in steps), build=build if build and os.path.isdir(build) else None,
                       stop_after_files=0, pointer='none', linked=[f'{s}={p}' for s, p in linked.items()],
                       no_banks='banks' not in redo and (steps.get('banks') or {}).get('state') != 'done')
@@ -718,13 +792,18 @@ def identify_cmd(a):
     return 0
 
 
-def saves_program(arg):
-    """the PC program the saves go through: --program, SF3PC_PROGRAM, sf3pc64.exe beside the installer (a bundle's folder or
-    the one above it), else on PATH"""
+def find_program(arg=None):
+    """the PC program: --program, SF3PC_PROGRAM, sf3pc64.exe beside the installer (a bundle's folder or the one above it),
+    else on PATH; None when not found"""
     cands = [arg, os.environ.get('SF3PC_PROGRAM')] + [os.path.join(d, 'sf3pc64.exe') for d in (HERE, os.path.dirname(HERE), REPO)]
     for c in cands:
         if c and os.path.isfile(c): return os.path.abspath(c)
-    w = shutil.which('sf3pc64')
+    return shutil.which('sf3pc64')
+
+
+def saves_program(arg):
+    """the PC program the saves go through (find_program); a portable install's own program first (saves import --program)"""
+    w = find_program(arg)
     if w: return w
     raise SystemExit('saves import: the program (sf3pc64.exe) is not found: name it with --program or SF3PC_PROGRAM')
 
@@ -906,10 +985,16 @@ def main():
     p.add_argument('--units', help="the unit table (units.py export; default tools/installer/units_table.json): the units a translated release's files change")
     p.add_argument('--stop-after-files', type=int, default=0, help=argparse.SUPPRESS)
     p.add_argument('--progress', action='store_true', help="'@progress STEP DONE TOTAL' lines (for the window's bar)")
-    p.add_argument('--pointer', help="where the install pointer goes (S3 installs): a file, or none; else SF3PC_INSTALL_POINTER, else the user's APPDATA SF3Sync/SF3PC/install.json")
+    p.add_argument('--pointer', help="where the install pointer goes (per-user S3 installs only; a portable install has none): a file, or none; else SF3PC_INSTALL_POINTER, else the user's APPDATA SF3Sync/SF3PC/install.json")
+    p.add_argument('--per-user', action='store_true', help="the per-user layout (the program's own folder, the pointer and the saves in the user's APPDATA) instead of the default portable one")
+    p.add_argument('--portable', action='store_true', help="a portable install (the default for a new install; also turns a per-user folder into one)")
+    p.add_argument('--program', help='sf3pc64.exe, copied with its SDL3.dll into a portable install (else SF3PC_PROGRAM, else beside the installer)')
+    p.add_argument('--import-saves', action='append', default=[], metavar='PATH', help="emulator or Saturn saves (files or folders) imported at the end into --saves, else a portable install's own saves folder")
+    p.add_argument('--saves', help="the save folder --import-saves goes to (default: a portable install's FOLDER/saves; per-user: the program's own)")
     p.set_defaults(fn=install)
-    p = sub.add_parser('upgrade', help='re-run only the steps whose inputs changed')
+    p = sub.add_parser('upgrade', help='re-run only the steps whose inputs changed (the install keeps its kind: portable or per-user)')
     p.add_argument('folder')
+    p.add_argument('--program', help='sf3pc64.exe: the portable install\'s program is replaced by it (else SF3PC_PROGRAM, else beside the installer)')
     p.add_argument('--disc', action='append', default=[], help="SLOT=IMAGE: another image than the record's")
     p.add_argument('--translation')
     p.add_argument('--linked', action='append', default=[], help="SLOT=IMAGE: another linked translation image than the record's")

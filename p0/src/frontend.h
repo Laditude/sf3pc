@@ -14,6 +14,9 @@ extern void (*g_fe_fatal)(const char *msg, const char *log_path);   // a fatal s
                                                // the report is in the crash log (log_path, "" when it could not be
                                                // written); the front end shows the player the message and the path
                                                // and ends the process; it does not return
+#include <string>
+std::string portable_dir(void);                // main.cpp: the program's own folder (with its trailing backslash) when
+                                               // portable.txt is beside the program (a portable install), else ""
 extern char g_fe_crash_dir[600];               // where the crash logs go (with its trailing separator), set by the front end
 double sched_frame_seconds(void);              // one V-blank period of the counted clock, in seconds (sched.cpp)
 

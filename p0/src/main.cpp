@@ -25,7 +25,8 @@
 // --window: then it runs headless on the counted clock, as fast as it goes. M2 (32-bit) is always headless.
 //
 // Saves (saves.h, docs/SAVES.md): --saves DIR (default sf3pc.ini's [saves] folder, else the per-user folder:
-// SDL_GetPrefPath("SF3Sync", "SF3PC") + "saves", %APPDATA%\SF3Sync\SF3PC\saves on Windows), --cartridge 0|1 (the backup
+// SDL_GetPrefPath("SF3Sync", "SF3PC") + "saves", %APPDATA%\SF3Sync\SF3PC\saves on Windows; a portable program (portable.txt
+// beside it): its own saves folder), --cartridge 0|1 (the backup
 // cartridge beside the internal memory; default on), --rtc now|YYYY-MM-DD[THH:MM[:SS]] (the SMPC clock's start: play
 // the local time, headless 2026-11-22 12:00). Without a disc:
 //   sf3pc64 --import-saves FILE [--import-saves FILE ...] [--to internal|cartridge] [--replace] [--saves DIR]
@@ -86,10 +87,34 @@ static const int CPU_BUDGET_PLAY = 4;
 #define SF3SYNC_COMMIT "unknown"
 #endif
 
+// A portable install (docs/INSTALL.md "Portable installs"): the file portable.txt beside the program. Then the install
+// folder (the program's own) holds everything the player's data is: the game's files, sf3pc.ini and input.ini, saves/,
+// logs/ (crash logs) and screenshots/, and nothing is read from or written to the user's APPDATA. "" when the program
+// is not portable; else the folder with its trailing backslash. The command line (--saves, --install-pointer,
+// --config, --input-map, --shots) and the environment (SF3PC_INSTALL_POINTER) still win.
+std::string portable_dir(void)
+{
+    static std::string dir;
+    static bool done = false;
+    if (done) return dir;
+    done = true;
+    wchar_t w[MAX_PATH * 2];
+    DWORD n = GetModuleFileNameW(NULL, w, (DWORD)(sizeof w / sizeof w[0]));
+    if (!n || n >= sizeof w / sizeof w[0]) return dir;
+    while (n && w[n - 1] != L'\\' && w[n - 1] != L'/') n--;
+    std::wstring d(w, n);
+    if (GetFileAttributesW((d + L"portable.txt").c_str()) == INVALID_FILE_ATTRIBUTES) return dir;
+    char u[MAX_PATH * 6];
+    if (!WideCharToMultiByte(CP_UTF8, 0, d.c_str(), -1, u, sizeof u, NULL, NULL)) return dir;
+    dir = u;
+    return dir;
+}
+
 // the save folder when neither --saves nor the ini names one, asked for when the game first uses its saves (the
 // 32-bit build has no SDL: the same place by hand)
 static std::string saves_default(void)
 {
+    if (!portable_dir().empty()) return portable_dir() + "saves\\";
 #ifdef SF3PC_FRONTEND
     return frontend_saves_default();
 #else
@@ -103,7 +128,8 @@ static std::string saves_default(void)
 
 // The install the program runs from when it is started with no disc or folder: the installer's pointer file
 // (tools/installer/sf3install.py, docs/INSTALL.md), JSON {"format": 1, "install": "FOLDER", ...}. Named by
-// --install-pointer FILE, else the environment's SF3PC_INSTALL_POINTER, else %APPDATA%\SF3Sync\SF3PC\install.json
+// --install-pointer FILE, else the environment's SF3PC_INSTALL_POINTER, else (a portable program: its own folder, no pointer)
+// %APPDATA%\SF3Sync\SF3PC\install.json
 // (beside the default save folder). Only the "install" string is read (JSON's escapes: \\ \" \/ \n \t \uXXXX).
 static std::string install_pointer_path(const std::string &arg)
 {
@@ -119,6 +145,14 @@ static std::string install_pointer_path(const std::string &arg)
 
 static bool install_from_pointer(const std::string &arg, std::string &folder, std::string &why)
 {
+    // a portable program's install is its own folder, unless a pointer is named (--install-pointer, the environment)
+    const char *pe = getenv("SF3PC_INSTALL_POINTER");
+    if (arg.empty() && !(pe && *pe) && !portable_dir().empty()) {
+        folder = portable_dir();
+        while (folder.size() > 3 && (folder.back() == '\\' || folder.back() == '/')) folder.pop_back();
+        fprintf(stderr, "sf3pc: no disc given: the portable install %s (portable.txt beside the program)\n", folder.c_str());
+        return true;
+    }
     std::string path = install_pointer_path(arg);
     FILE *f = fopen(path.c_str(), "rb");
     if (!f) { why = "no disc or folder given and no install pointer at " + path + " (the installer writes it; or name a disc or an install folder)"; return false; }

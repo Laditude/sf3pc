@@ -255,6 +255,7 @@ it being portable? I don't to install it to my C drive for example, so having an
 preferred." So: portable by default (the window suggests a folder next to the installer; any folder can be chosen),
 and a portable install keeps everything in its folder (game data, settings, saves, crash logs, no pointer in
 %APPDATA%); a per-user install under %LOCALAPPDATA% stays available as a choice.
+*Done 27 Nov (branch `portable`): docs/INSTALL.md "Portable installs".*
 
 **The folder picker.** The older Windows folder dialog is good enough for v1: "A)"
 
