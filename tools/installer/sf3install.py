@@ -759,6 +759,7 @@ def upgrade(a):
     for n, why in redo.items(): say(f'{n}: again: ' + '; '.join(why))
     for n in same: say(f'{n}: inputs unchanged: kept (its files checked by hash)')
     if not redo and rec['pipeline'] == old_pipe: say('nothing changed: only the record is checked again')
+    had_pipeline = any(k.startswith('pipeline:') for k in steps)       # (before the redone steps go: an install with the pipeline keeps it)
     for n in redo: del steps[n]
     steps['identify'] = dict(state='done', ended=now(), inputs=step_sig(rec, 'identify'))
     save_record(folder, rec)
@@ -766,7 +767,7 @@ def upgrade(a):
     import argparse as ap
     ns = ap.Namespace(kind=None, per_user=rec.get('kind') == 'per-user' or not rec.get('kind'), portable=rec.get('kind') == 'portable',
                       program=getattr(a, 'program', None), folder=folder, disc=[f'{s}={p}' for s, p in here.items()], translation=tpath,
-                      pipeline=any(k.startswith('pipeline:') for k in steps), build=build if build and os.path.isdir(build) else None,
+                      pipeline=had_pipeline, build=build if build and os.path.isdir(build) else None,
                       stop_after_files=0, pointer='none', linked=[f'{s}={p}' for s, p in linked.items()],
                       no_banks='banks' not in redo and (steps.get('banks') or {}).get('state') != 'done')
     rc = install(ns)

@@ -406,6 +406,38 @@ class FileT:
         self.tr_ct.add(id(g))
         self.site(g, 'compile-time', reason)
 
+    def hand_sites(self, groups):
+        """the hand list's compile-time entries for this file, matched to their #if blocks by condition (m3/tools/
+        rt_hand.json: `if` the first arm's condition, `next` the start of the first line after it, `n` which of the
+        remaining matches, `line` a hint only): {id(group): why}. An entry matching nothing or more than one block
+        stops the build"""
+        out = {}
+        for e in self.tr.force_ct.get(self.display, []):
+            cond = ' '.join(e['if'].split())
+            cand = []
+            for g in self.s.groups:
+                if g.arms[0][0] != 'if' or ' '.join(g.arms[0][1].split()) != cond: continue
+                if e.get('next') is not None:
+                    j = g.line + 1
+                    while j < len(self.L) and not self.L[j].strip(): j += 1
+                    if not (j < len(self.L) and self.L[j].strip().startswith(e['next'].strip())): continue
+                cand.append(g)
+            n = e.get('n')
+            where = f'{self.display} `#if {cond}`' + (f' (next line `{e["next"]}`)' if e.get('next') is not None else '') +                     f' (hint: line {e.get("line")})'
+            if n is None and len(cand) > 1:
+                raise SystemExit(f'rt_hand.json compile_time entry matches {len(cand)} blocks, not one (add "next" or "n"): '
+                                 f'{where}; at lines {[g.line + 1 for g in cand]}')
+            if n is not None: cand = cand[n - 1:n]
+            if not cand:
+                raise SystemExit(f'rt_hand.json compile_time entry matches no #if block: {where}')
+            g = cand[0]
+            if g not in groups:
+                raise SystemExit(f'rt_hand.json compile_time entry names a block that is not a switch conditional: {where}')
+            why = e['why']
+            out[id(g)] = (why, e['values']) if e.get('values') else why
+            self.tr.hand_used.add(id(e))
+        return out
+
     def leave(self, g, why):
         """a conditional the preprocessor keeps (no switch once the builder's own names are folded)"""
         self.done.add(id(g))
@@ -415,13 +447,14 @@ class FileT:
     def run(self):
         self.tr_ct = set()
         groups = [g for g in self.s.groups if g.switch]
+        forced = self.hand_sites(groups)
         by_fn = collections.defaultdict(list)
         for g in groups:
             if self.default_guard(g):
                 self.done.add(id(g)); continue
             own = g.arms[0][0] == 'ifndef' and self.is_switch(g.arms[0][1].split()[0])
-            if (self.display, g.line + 1) in self.tr.force_ct:            # (the hand list's, before any other rule)
-                why = self.tr.force_ct[(self.display, g.line + 1)]       # (a reason, or (reason, {switch: value}))
+            if id(g) in forced:                                          # (the hand list's, before any other rule)
+                why = forced[id(g)]                                      # (a reason, or (reason, {switch: value}))
                 self.compile_time(g, *(why if isinstance(why, tuple) else (why,))); continue
             if not own and not self.depends(g):
                 self.leave(g, 'depends on the builder\'s own defines only (no switch once they are folded)')
@@ -948,8 +981,16 @@ class Transform:
         self.gates = Gates()
         self.defined_cond = {}            # macro -> (its definedness as a runtime condition, the file defining it)
         self.force_variants = set(force_variants)
-        self.force_ct = dict(force_ct or {})          # (file, line) -> the reason a site stays compile-time
+        self.force_ct = {}                            # file -> [hand entries]: the sites that stay compile-time
+        for e in force_ct or []: self.force_ct.setdefault(e['file'], []).append(e)
+        self.hand_used = set()
         self.cmdline = set(cmdline)                   # names some unit's -D defines
+
+    def check_hand(self):
+        """every hand entry found its block (a file the build no longer has would leave its entry unused)"""
+        bad = [e for es in self.force_ct.values() for e in es if id(e) not in self.hand_used]
+        if bad: raise SystemExit('rt_hand.json compile_time entries whose file the build does not have: ' +
+                                 ', '.join(f"{e['file']} `#if {e['if']}`" for e in bad))
 
     def file(self, f, display=None):
         t = FileT(self, f, display)

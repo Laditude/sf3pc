@@ -1286,6 +1286,8 @@ on PC), x014's PD battle-tint rows (a data initialiser), x014's `x014_model_scal
 WIDE_MONSTER_IDS (an arm ends in a function's head, its body after the `#endif`). The units' generated sources (scene
 files' and effect blocks' library copies) add 65 (41 runtime, 24 decided by compile-time switches). 26 gates.
 
+**Hand entries** (`compile_time` in the same file) name their `#if` block by its condition (`if`), with `next` (the start of the line after it) or `n` (which match) where the condition repeats in the file; `line` is only a hint, so lines added above a block do not break it. An entry matching no block, or several, stops the build with the entry named.
+
 **Compile-time switches** (`m3/tools/rt_hand.json` "fixed", with the reasons): SCENARIO_BANKS (the layer's callers
 name it by the image's link: banks_map.h's BANKSYM_*, SF3X's cartridge thunks with it off), BANK_BATTLES (the saved
 campaign block's layout), SPLIT_BATTLE (its routines at addresses the builder passes), CONFIG_PAGE (the Saturn options

@@ -169,6 +169,7 @@ def transform_build(root, units, out, force_variants=(), force_ct=None, fixed=()
         open(dst, 'w', encoding='utf-8', newline='\n').write(text)
         paths[f] = dst
         sites += ss
+    tr.check_hand()
     log(f'rt_switch: {len(sites)} switch sites, {len(tr.gates.exprs)} gates ({time.time() - t0:.0f} s)')
     return paths, tr.gates.exprs, sites
 
@@ -202,7 +203,7 @@ def main():
         man = json.load(open(a.units, encoding='utf-8'))
         hand = json.load(open(a.hand, encoding='utf-8')) if os.path.exists(a.hand) else {}
         paths, gates, sites = transform_build(a.root, man['units'], a.out, [tuple(x) for x in hand.get('variants', [])],
-                                              {(f, ln): why for f, ln, why in hand.get('compile_time', [])},
+                                              hand.get('compile_time', []),
                                               sorted(hand.get('fixed', {})))
         json.dump(dict(gates=gates, sites=sites), open(os.path.join(a.out, 'rt_sites.json'), 'w', encoding='utf-8'), indent=0)
         c = collections.Counter((x['disposition'], x.get('kind')) for x in sites)

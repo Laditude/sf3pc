@@ -125,8 +125,7 @@ def runtime_transform(man, units_dir, rt_dir, force):
     if os.path.isdir(rt_dir): shutil.rmtree(rt_dir)
     paths, gates, sites = rts.transform_build(p0.ROOT, man['units'], rt_dir,
                                               force_variants=[tuple(x) for x in hand.get('variants', [])],
-                                              force_ct={(e[0], e[1]): (e[2], e[3]) if len(e) > 3 else e[2]
-                                                        for e in hand.get('compile_time', [])},
+                                              force_ct=hand.get('compile_time', []),
                                               fixed=sorted(hand.get('fixed', {})))
     paths = {os.path.normpath(k): v for k, v in paths.items()}
     json.dump(paths, open(os.path.join(rt_dir, 'paths.json'), 'w', encoding='utf-8'), indent=0)

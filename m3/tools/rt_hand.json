@@ -1,58 +1,68 @@
 {
- "about": "m3/tools/rt_switch.py's hand list (P8, docs/PC_NATIVE.md section 19). fixed: switches the PC build keeps compile-time everywhere (name: why); compile_time: [file, line, why(, {switch: value})] sites kept compile-time (at today's values, or those given); variants: [file, function] written per combination even where an if would do.",
+ "about": "m3/tools/rt_switch.py's hand list (P8, docs/PC_NATIVE.md section 19). fixed: switches the PC build keeps compile-time everywhere (name: why); compile_time: {file, if (the #if line's condition), next (optional: the start of the first line after it), n (optional: which match), line (a hint only; blocks are found by condition), why, values (optional {switch: value})} sites kept compile-time (at today's values, or those given); an entry matching no block or several stops the build; variants: [file, function] written per combination even where an if would do.",
  "fixed": {
   "BANK_BATTLES": "the layer's campaign block (banks.h BankCampaign, the save's block) has the switch inside its structure: two layouts, which one compile can't hold; runtime would need the layer built once per value (the units picked at the start) or the block laid out the same both ways (a request to the Saturn session); only with SCENARIO_BANKS",
   "CONFIG_PAGE": "the Saturn's own options page (X018): its table (x018_cfg's rows, CFG_ITEMS, the page's text) is built from the switches it lists at compile time; on PC the options are the program's own (the owner's redesigned config menu), so the page stays as options.h has it"
  },
  "compile_time": [
-  [
-   "include/banks.h",
-   216,
-   "the scenario layer's addresses as with SCENARIO_BANKS on (P6, docs/PC_NATIVE.md section 21): in the generic program the layer is always a unit (its entry points and campaign block at the build's banks_map.h, PC addresses), and its callers test the runtime flag themselves (X002, 1ST, the modules: `if (OPT_SCENARIO_BANKS && BANK_LAYER_READY)`); S1's, S2's and the PD's scene C only runs from a bank. The transform's macro merge can't take these blocks (a macro of the #else arm defined again after the #if arm's nested #else)",
-   {
+  {
+   "file": "include/banks.h",
+   "if": "OPT_SCENARIO_BANKS",
+   "next": "#ifdef BANKS_SELF",
+   "line": 216,
+   "why": "the scenario layer's addresses as with SCENARIO_BANKS on (P6, docs/PC_NATIVE.md section 21): in the generic program the layer is always a unit (its entry points and campaign block at the build's banks_map.h, PC addresses), and its callers test the runtime flag themselves (X002, 1ST, the modules: `if (OPT_SCENARIO_BANKS && BANK_LAYER_READY)`); S1's, S2's and the PD's scene C only runs from a bank. The transform's macro merge can't take these blocks (a macro of the #else arm defined again after the #if arm's nested #else)",
+   "values": {
     "SCENARIO_BANKS": 1
    }
-  ],
-  [
-   "include/banks.h",
-   382,
-   "the scenario layer's addresses as with SCENARIO_BANKS on (P6, docs/PC_NATIVE.md section 21): in the generic program the layer is always a unit (its entry points and campaign block at the build's banks_map.h, PC addresses), and its callers test the runtime flag themselves (X002, 1ST, the modules: `if (OPT_SCENARIO_BANKS && BANK_LAYER_READY)`); S1's, S2's and the PD's scene C only runs from a bank. The transform's macro merge can't take these blocks (a macro of the #else arm defined again after the #if arm's nested #else)",
-   {
+  },
+  {
+   "file": "include/banks.h",
+   "if": "OPT_SCENARIO_BANKS && !defined(BANKS_SELF)",
+   "next": "#define bank_s1_x008_stat_pair",
+   "line": 382,
+   "why": "the scenario layer's addresses as with SCENARIO_BANKS on (P6, docs/PC_NATIVE.md section 21): in the generic program the layer is always a unit (its entry points and campaign block at the build's banks_map.h, PC addresses), and its callers test the runtime flag themselves (X002, 1ST, the modules: `if (OPT_SCENARIO_BANKS && BANK_LAYER_READY)`); S1's, S2's and the PD's scene C only runs from a bank. The transform's macro merge can't take these blocks (a macro of the #else arm defined again after the #if arm's nested #else)",
+   "values": {
     "SCENARIO_BANKS": 1
    }
-  ],
-  [
-   "include/banks.h",
-   399,
-   "the scenario layer's addresses as with SCENARIO_BANKS on (P6, docs/PC_NATIVE.md section 21): in the generic program the layer is always a unit (its entry points and campaign block at the build's banks_map.h, PC addresses), and its callers test the runtime flag themselves (X002, 1ST, the modules: `if (OPT_SCENARIO_BANKS && BANK_LAYER_READY)`); S1's, S2's and the PD's scene C only runs from a bank. The transform's macro merge can't take these blocks (a macro of the #else arm defined again after the #if arm's nested #else)",
-   {
+  },
+  {
+   "file": "include/banks.h",
+   "if": "!OPT_SCENARIO_BANKS",
+   "next": "#define bank_s1_x008_stat_pair",
+   "line": 399,
+   "why": "the scenario layer's addresses as with SCENARIO_BANKS on (P6, docs/PC_NATIVE.md section 21): in the generic program the layer is always a unit (its entry points and campaign block at the build's banks_map.h, PC addresses), and its callers test the runtime flag themselves (X002, 1ST, the modules: `if (OPT_SCENARIO_BANKS && BANK_LAYER_READY)`); S1's, S2's and the PD's scene C only runs from a bank. The transform's macro merge can't take these blocks (a macro of the #else arm defined again after the #if arm's nested #else)",
+   "values": {
     "SCENARIO_BANKS": 1
    }
-  ],
-  [
-   "include/banks.h",
-   670,
-   "the scenario layer's addresses as with SCENARIO_BANKS on (P6, docs/PC_NATIVE.md section 21): in the generic program the layer is always a unit (its entry points and campaign block at the build's banks_map.h, PC addresses), and its callers test the runtime flag themselves (X002, 1ST, the modules: `if (OPT_SCENARIO_BANKS && BANK_LAYER_READY)`); S1's, S2's and the PD's scene C only runs from a bank. The transform's macro merge can't take these blocks (a macro of the #else arm defined again after the #if arm's nested #else)",
-   {
+  },
+  {
+   "file": "include/banks.h",
+   "if": "!OPT_SCENARIO_BANKS",
+   "next": "/* off: the names",
+   "line": 670,
+   "why": "the scenario layer's addresses as with SCENARIO_BANKS on (P6, docs/PC_NATIVE.md section 21): in the generic program the layer is always a unit (its entry points and campaign block at the build's banks_map.h, PC addresses), and its callers test the runtime flag themselves (X002, 1ST, the modules: `if (OPT_SCENARIO_BANKS && BANK_LAYER_READY)`); S1's, S2's and the PD's scene C only runs from a bank. The transform's macro merge can't take these blocks (a macro of the #else arm defined again after the #if arm's nested #else)",
+   "values": {
     "SCENARIO_BANKS": 1
    }
-  ],
-  [
-   "include/banks.h",
-   712,
-   "the scenario layer's addresses as with SCENARIO_BANKS on (P6, docs/PC_NATIVE.md section 21): in the generic program the layer is always a unit (its entry points and campaign block at the build's banks_map.h, PC addresses), and its callers test the runtime flag themselves (X002, 1ST, the modules: `if (OPT_SCENARIO_BANKS && BANK_LAYER_READY)`); S1's, S2's and the PD's scene C only runs from a bank. The transform's macro merge can't take these blocks (a macro of the #else arm defined again after the #if arm's nested #else)",
-   {
+  },
+  {
+   "file": "include/banks.h",
+   "if": "OPT_SCENARIO_BANKS && defined(BANKS_SELF)",
+   "line": 712,
+   "why": "the scenario layer's addresses as with SCENARIO_BANKS on (P6, docs/PC_NATIVE.md section 21): in the generic program the layer is always a unit (its entry points and campaign block at the build's banks_map.h, PC addresses), and its callers test the runtime flag themselves (X002, 1ST, the modules: `if (OPT_SCENARIO_BANKS && BANK_LAYER_READY)`); S1's, S2's and the PD's scene C only runs from a bank. The transform's macro merge can't take these blocks (a macro of the #else arm defined again after the #if arm's nested #else)",
+   "values": {
     "SCENARIO_BANKS": 1
    }
-  ],
-  [
-   "s3/x039.c",
-   349,
-   "the split battles' code in X039 (split.h version 2, the Synchronology's phase 3: su_cont and x039_split_begin / _resume / _cut, HELPER and ORIG pins of the relinked layout): compiled in whatever the flag says (a function head's attributes can't follow a runtime flag); its callers test the flag themselves (x007.c, x002.c, save_unified.h's SU_CONT_BLOCK), and the record and its second place are PC ranges (m3/tools/pc_layer.py SPLIT_REC_ADDR, SPLIT_TMP_ADDR)",
-   {
+  },
+  {
+   "file": "s3/x039.c",
+   "if": "OPT_SPLIT_BATTLE",
+   "line": 349,
+   "why": "the split battles' code in X039 (split.h version 2, the Synchronology's phase 3: su_cont and x039_split_begin / _resume / _cut, HELPER and ORIG pins of the relinked layout): compiled in whatever the flag says (a function head's attributes can't follow a runtime flag); its callers test the flag themselves (x007.c, x002.c, save_unified.h's SU_CONT_BLOCK), and the record and its second place are PC ranges (m3/tools/pc_layer.py SPLIT_REC_ADDR, SPLIT_TMP_ADDR)",
+   "values": {
     "SPLIT_BATTLE": 1
    }
-  ]
+  }
  ],
  "variants": [
   [
