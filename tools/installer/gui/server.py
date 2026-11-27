@@ -25,7 +25,8 @@ STATIC = os.path.join(HERE, 'static')
 TEXT = os.path.join(HERE, 'text')
 # the builder's files the page reuses (nothing else of its tree is served)
 SHARED = ('css/builder.css', 'img/icon.svg', 'js/dom.js', 'js/wording.js')
-READY_SLOTS = ['S3']          # the scenarios the installer can install now; S1, S2 and PD join when the banks' layout is settled
+READY_SLOTS = ['S1', 'S2', 'S3']   # the scenarios the installer can install: S3 alone, or S1, S2 and S3 together (the scenario banks); the PD joins when it is in the banks
+BANKS_SLOTS = ('S1', 'S2')         # ticking these runs the pipeline and the banks step (needs S3 too)
 CFG = {}
 TOKEN = secrets.token_hex(16)
 LOCK = threading.RLock()
@@ -151,8 +152,8 @@ class Job:
                     elif line.startswith('@save '): self.saves.append(json.loads(line[6:]))
                     elif line.startswith('@saveproblem '): self.problems.append(json.loads(line[13:]))
                     elif line.startswith('@progress '):
-                        _, step, d, n = line.split()
-                        self.progress = dict(step=step, done=int(d), total=int(n))
+                        _, step, d, n, *text = line.split(None, 4)
+                        self.progress = dict(step=step, done=int(d), total=int(n), text=text[0] if text else '')
                     else:
                         self.lines.append(line)
                         m = re.match(r'^(identify|files:\w+|pipeline:\w+|banks|record):$', line)
@@ -204,7 +205,7 @@ def program():
 
 
 def state():
-    return dict(ready_slots=READY_SLOTS, program=program(),
+    return dict(ready_slots=READY_SLOTS, banks_slots=list(BANKS_SLOTS), program=program(),
                 defaults=dict(discs=CFG.get('discs') or '', install=CFG.get('install') or default_install(),
                               saves=CFG.get('saves') or default_saves(), pointer=CFG.get('pointer')),
                 default_saves=default_saves())
@@ -246,8 +247,11 @@ def api(path, body, query):
         free, on = free_space(body['path'])
         return dict(free=free, on=on)
     if path == '/api/install':
+        if any(s in body['discs'] for s in BANKS_SLOTS) and not all(s in body['discs'] for s in ('S1', 'S2', 'S3')):
+            raise RuntimeError(t('msg.banks_need_all'))
         args = ['install', body['folder'], '--progress'] + [x for s, p in body['discs'].items() for x in ('--disc', f'{s}={p}')]
         args += [x for s, p in (body.get('linked') or {}).items() for x in ('--linked', f'{s}={p}')]   # (translation images: the pipeline's text input, never installed)
+        if any(s in body['discs'] for s in BANKS_SLOTS): args += ['--pipeline']     # (the pipeline's steps and the banks step)
         ptr = body.get('pointer') or CFG.get('pointer')
         if body.get('no_default'): args += ['--pointer', 'none']
         elif ptr: args += ['--pointer', ptr]

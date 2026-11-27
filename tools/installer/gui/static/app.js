@@ -42,17 +42,41 @@ function kindOf(d) {
   if (d.known) return d.use === 'install' ? 'original' : 'unused';
   return d.slot && d.state === 'ok' ? 'unknown' : 'other';
 }
+// Scenario 3 installs alone (quick); Scenarios 1 and 2 come with it, all three together, because their scenario banks are
+// made from the three discs at once (the banks step). So S1 and S2 tick together, and need S3.
 const ready = d => S.st.ready_slots.includes(d.slot);
-const tickable = d => ['original', 'unknown'].includes(kindOf(d)) && ready(d);
-const isLinked = d => !!(S.linked || {})[d.path];
+const inBanks = d => (S.st.banks_slots || []).includes(d.slot);
+const origOf = slot => S.found.find(x => x.slot === slot && kindOf(x) === 'original' && ready(x));
+const setComplete = () => ['S3', ...(S.st.banks_slots || [])].every(origOf);      // all of S3, S1 and S2 found: the banks can be made
+const tickable = d => ['original', 'unknown'].includes(kindOf(d)) && ready(d) && (!inBanks(d) || setComplete());
 const ticked = () => S.found.filter(d => S.tick[d.path] && tickable(d));
-const need = () => ticked().reduce((n, d) => n + d.bytes, 0);
+const hasSlot = slot => ticked().some(d => d.slot === slot);
+const banksMode = () => (S.st.banks_slots || []).some(hasSlot);
+// the translation image linked for each ticked slot (its English text for the pipeline): the first found for the slot
+const linkFor = slot => hasSlot(slot) ? S.found.filter(d => kindOf(d) === 'translation' && d.slot === slot).sort((a, b) => a.path.localeCompare(b.path))[0] : null;
+const linkMap = () => Object.fromEntries(ticked().map(d => [d.slot, linkFor(d.slot)]).filter(([, l]) => l).map(([s, l]) => [s, l.path]));
+const isLinked = d => linkFor(d.slot) === d;
+// what the install takes: the figures measured on the owner's discs (docs/INSTALL.md "The banks")
+const EST = { s3: { final: 0.45 * GB, peak: 0.5 * GB }, all: { final: 3.3 * GB, peak: 4.5 * GB } };
+const est = () => banksMode() ? EST.all : EST.s3;
+const need = () => est().peak;
+
+function setTick(d, on) {
+  const pick = slot => { const o = origOf(slot); if (o) S.tick[o.path] = true; };
+  const clearSlots = slots => { for (const o of S.found) if (slots.includes(o.slot)) S.tick[o.path] = false; };
+  if (on) {
+    for (const o of S.found) if (o.slot === d.slot) S.tick[o.path] = false;
+    S.tick[d.path] = true;
+    if (inBanks(d)) { S.st.banks_slots.forEach(pick); if (!hasSlot('S3')) pick('S3'); }      // (S1 and S2 together, with S3)
+  } else if (inBanks(d)) { clearSlots(S.st.banks_slots); S.tick[d.path] = false; }
+  else { S.tick[d.path] = false; if (d.slot === 'S3') clearSlots(S.st.banks_slots); }       // (S1 and S2 need S3)
+}
 
 function autoTick() {
   S.tick = {};
-  for (const slot of S.st.ready_slots) {
-    const d = S.found.find(x => x.slot === slot && kindOf(x) === 'original' && tickable(x));
-    if (d) S.tick[d.path] = true;
+  for (const slot of ['S3', ...(S.st.banks_slots || [])]) {
+    const d = origOf(slot);
+    if (d && tickable(d)) S.tick[d.path] = true;
   }
 }
 
@@ -103,16 +127,15 @@ function pathField(value, onInput, { placeholder = '', onEnter, label }) {
 function discRow(d) {
   const k = kindOf(d), can = tickable(d);
   const waiting = ['original', 'unknown'].includes(k) && !ready(d);
+  const needsSet = ['original', 'unknown'].includes(k) && ready(d) && !can;
   const badge = waiting ? h('span', { class: 'badge planned' }, t('ui.discs.waits'))
+    : needsSet ? h('span', { class: 'badge planned' }, t('ui.discs.needs_set'))
     : k === 'original' ? h('span', { class: 'badge ok' }, t('ui.discs.recognised'))
     : k === 'unknown' ? h('span', { class: 'badge warn' }, t('ui.discs.unknown_dump'))
     : h('span', { class: 'badge' }, t('ui.discs.other_version'));
   const box = h('input', { type: 'checkbox', checked: !!S.tick[d.path] && can, disabled: !can,
     'aria-label': t('ui.discs.use_this_disc', { name: d.name || base(d.path) }),
-    onchange: e => {
-      if (e.target.checked) for (const o of S.found) if (o.slot === d.slot) S.tick[o.path] = false;
-      S.tick[d.path] = e.target.checked; renderDiscList(); nav();
-    } });
+    onchange: e => { setTick(d, e.target.checked); renderDiscList(); nav(); } });
   return h('label', { class: 'disc-pick' + (can ? '' : ' off') + (S.tick[d.path] && can ? ' on' : '') },
     box,
     h('span', { class: 'disc-main' },
@@ -148,7 +171,21 @@ function renderDiscList() {
       linkedImgs.map(linkedRow)) : null,
     other.length ? h('details', { class: 'other-discs' }, h('summary', null, t('ui.discs.other_files', { n: other.length })),
       h('ul', null, other.map(d => h('li', { class: 'small muted' }, base(d.path), ' — ', d.error || d.message || t('ui.discs.not_a_game_disc'))))) : null,
-    shown.some(d => !ready(d)) ? h('p', { class: 'small muted' }, icon('info'), ' ', t('ui.discs.waits_help')) : null);
+    shown.some(d => !ready(d)) ? h('p', { class: 'small muted' }, icon('info'), ' ', t('ui.discs.waits_help')) : null,
+    shown.some(d => ready(d) && inBanks(d) && !tickable(d)) ? h('p', { class: 'small muted' }, icon('info'), ' ', t('ui.discs.needs_set_help')) : null,
+    !S.scanning && ticked().length ? planPanel() : null);
+}
+
+// what the ticks will do: the size and the time, before anything starts
+function planPanel() {
+  const e = est();
+  return h('div', { class: 'callout plan' }, icon('info'), h('div', null,
+    h('b', null, banksMode() ? t('ui.plan.all_head') : t('ui.plan.s3_head')),
+    h('p', { class: 'small' }, banksMode()
+      ? t('ui.plan.all', { final: size(e.final), peak: size(e.peak), time: t('ui.plan.time_all') })
+      : t('ui.plan.s3', { final: size(e.final), time: t('ui.plan.time_s3') })),
+    banksMode() ? h('p', { class: 'small muted' }, t('ui.plan.all_untick')) : (setComplete() ? h('p', { class: 'small muted' }, t('ui.plan.s3_tick')) : null),
+    Object.keys(linkMap()).length ? h('p', { class: 'small muted' }, t('ui.plan.linked', { slots: Object.keys(linkMap()).map(s => t('ui.slot.' + s)).join(', ') })) : null));
 }
 
 function pageDiscs(page) {
@@ -188,7 +225,8 @@ function pageWhere(page) {
     h('div', { class: 'row' }, input,
       h('button', { class: 'btn', type: 'button', onclick: async () => { const p = await browse('folder', S.install, t('ui.where.pick_title')); if (p[0]) { S.install = p[0]; input.value = p[0]; space(); } } }, t('ui.common.browse'))),
     meter,
-    h('p', { class: 'small muted' }, t('ui.where.size_help')),
+    h('p', { class: 'small muted' }, banksMode() ? t('ui.where.size_help_all', { final: size(est().final), peak: size(est().peak) }) : t('ui.where.size_help_s3', { final: size(est().final) })),
+    banksMode() ? h('p', { class: 'small muted' }, t('ui.plan.time_note', { time: t('ui.plan.time_all') })) : null,
     h('hr', { class: 'wiz-rule' }),
     h('h3', { class: 'gold' }, t('ui.where.default')),
     h('p', { class: 'muted' }, t('ui.where.default_help')),
@@ -258,7 +296,7 @@ function pageSaves(page) {
 
 // ---------------------------------------------------------------- installing
 
-const STAGE_ORDER = ['identify', 'files', 'record', 'saves'];
+const clock = sec => sec >= 3600 ? t('ui.run.hm', { h: Math.floor(sec / 3600), m: Math.floor(sec % 3600 / 60) }) : sec >= 60 ? t('ui.run.m', { m: Math.floor(sec / 60) }) : t('ui.run.s', { s: sec });
 async function runAll() {
   S.started = true;
   S.run = { phase: 'install', lines: [], progress: null, step: null, error: null, rc: null, savesNote: '' };
@@ -268,8 +306,8 @@ async function runAll() {
   try {
     const discs = {};
     for (const d of ticked()) discs[d.slot] = d.path;
-    await call('/api/install', { folder: S.install, discs, no_default: S.noDefault, pointer: S.st.defaults.pointer });
-    const j = await watch(ls => { R.lines.push(...ls); renderRun(); }, j => { R.step = j.step; R.progress = j.progress; renderRun(); });
+    await call('/api/install', { folder: S.install, discs, linked: linkMap(), no_default: S.noDefault, pointer: S.st.defaults.pointer });
+    const j = await watch(ls => { R.lines.push(...ls); renderRun(); }, j => { R.step = j.step; R.progress = j.progress; R.elapsed = j.elapsed; renderRun(); });
     R.rc = j.rc;
     if (j.status !== 'done') { R.phase = 'failed'; R.error = j.status === 'cancelled' ? t('ui.run.cancelled') : lastWords(R.lines); renderRun(); nav(); return; }
     const ptr = R.lines.map(l => /^pointer: (.+?) -> /.exec(l)).find(Boolean);
@@ -299,24 +337,40 @@ function stageRow(label, state, extra) {
 function renderRun() {
   if (!runBox || !S.run) return;
   const R = S.run;
-  const at = STAGE_ORDER.indexOf(R.step === null ? 'identify' : R.step.startsWith('files') ? 'files' : R.step);
-  const failed = R.phase === 'failed';
-  const st = i => R.phase === 'done' ? 'done' : failed && i === Math.max(at, 0) ? 'bad' : i < at ? 'done' : i === at ? 'active' : 'wait';
+  const banks = banksMode();
+  const order = ['identify', 'files', ...(banks ? ['ports', 'build', 'compose'] : []), 'record'];
   const p = R.progress;
-  const bar = p && p.total ? h('div', { class: 'meter' }, h('div', { class: 'mtop' }, h('span', null, ''), h('span', { class: 'mval' }, t('ui.run.files_of', { done: p.done, total: p.total }))),
-    h('div', { class: 'bar' }, h('span', { style: { width: Math.round(p.done * 100 / p.total) + '%' } }))) : null;
+  const cur = R.step === null || R.step === undefined ? 'identify' : R.step.startsWith('files') ? 'files' : R.step === 'pipeline:ports' ? 'ports'
+    : R.step === 'banks' ? (p && p.step === 'banks:files' ? 'compose' : 'build') : R.step;
+  const at = order.indexOf(cur);
+  const failed = R.phase === 'failed';
+  const st = id => { const i = order.indexOf(id); return R.phase === 'done' ? 'done' : failed && i === Math.max(at, 0) ? 'bad' : i < at ? 'done' : i === at ? 'active' : 'wait'; };
+  // the bar of the stage that is running, from the engine's latest @progress line (its step names the stage)
+  const barFor = (id, label) => {
+    const mine = p && p.total && ({ files: p.step.startsWith('files:'), ports: p.step === 'pipeline:ports', build: p.step === 'banks:build', compose: p.step === 'banks:files' })[id];
+    return mine ? h('div', { class: 'meter' }, h('div', { class: 'mtop' }, h('span', { class: 'small muted run-note' }, id === 'files' || id === 'compose' ? '' : p.text), h('span', { class: 'mval' }, label(p))),
+      h('div', { class: 'bar' }, h('span', { style: { width: Math.round(p.done * 100 / p.total) + '%' } }))) : null;
+  };
+  const filesLabel = q => t('ui.run.files_of', { done: q.done, total: q.total });
+  const stagesLabel = q => t('ui.run.stages_of', { done: q.done, total: q.total });
   const slots = ticked().map(d => t('ui.slot.' + d.slot)).join(', ');
-  const stages = [
-    stageRow(t('ui.run.identify'), st(0)),
-    stageRow(t('ui.run.files', { slots }), st(1), st(1) === 'active' ? bar : null),
-    stageRow(t('ui.run.record'), st(2)),
-  ];
+  const rows = {
+    identify: () => stageRow(t('ui.run.identify'), st('identify')),
+    files: () => stageRow(t('ui.run.files', { slots }), st('files'), st('files') === 'active' ? barFor('files', filesLabel) : null),
+    ports: () => stageRow(t('ui.run.ports'), st('ports'), st('ports') === 'active' ? barFor('ports', stagesLabel) : null),
+    build: () => stageRow(t('ui.run.build'), st('build'), st('build') === 'active' ? [h('div', { class: 'small muted' }, t('ui.run.build_help')), barFor('build', stagesLabel)] : null),
+    compose: () => stageRow(t('ui.run.compose'), st('compose'), st('compose') === 'active' ? barFor('compose', filesLabel) : null),
+    record: () => stageRow(t('ui.run.record'), st('record')),
+  };
+  const stages = order.map(id => rows[id]());
   if (S.savePaths.length) stages.push(stageRow(t('ui.run.saves'), R.phase === 'saves' ? 'active' : R.phase === 'done' ? 'done' : 'wait'));
   const logBody = h('div', { class: 'log-body run-log', role: 'log' }, R.lines.map(l => h('div', { class: 'log-line k-out' }, l)));
   const keep = runBox.querySelector('details');
   const was = keep ? keep.open : false;
   clear(runBox,
     h('h3', { class: 'gold' }, R.phase === 'done' ? t('ui.run.done') : failed ? t('ui.run.stopped') : t('ui.run.working')),
+    R.phase === 'install' && banks ? h('p', { class: 'small muted' }, t('ui.run.long_help', { time: t('ui.plan.time_all') })) : null,
+    R.elapsed ? h('p', { class: 'small muted' }, t('ui.run.elapsed', { time: clock(R.elapsed) })) : null,
     h('ol', { class: 'stages' }, stages),
     failed ? h('div', { class: 'callout bad' }, icon('alert'), h('div', null, h('b', null, t('ui.run.failed_head')), h('pre', { class: 'errtext' }, R.error), h('p', { class: 'small' }, t('ui.run.retry_help')))) : null,
     R.savesNote ? h('div', { class: 'callout warn' }, icon('alert'), h('div', null, t('ui.run.saves_problem'), h('pre', { class: 'errtext' }, R.savesNote))) : null,

@@ -330,9 +330,10 @@ need `-B` on those steps (SF3Sync's `jobs`/launch code) or a cache folder: an op
 
 ## The window (27 Nov 2026, branch `installer-gui`)
 
-The owner's decision (DECISIONS.md, round 5): a short wizard in the SF3Sync builder's style, for S3 now, the other scenarios
-added when their banks are settled. Code: `tools/installer/gui/` (`server.py`, `static/`, `text/`); report
-`Work/sf3pc/gui_report.md`.
+The owner's decision (DECISIONS.md, round 5): a short wizard in the SF3Sync builder's style. Since 27 Nov (branch `gui3`,
+report `Work/sf3pc/gui3_report.md`) it installs S3 alone (quick) or S1, S2 and S3 together (the pipeline and the banks
+step; "The banks" above); the PD is listed as recognised, not installable yet (it is not in the banks). Code:
+`tools/installer/gui/` (`server.py`, `static/`, `text/`); first report `Work/sf3pc/gui_report.md`.
 
     python -I tools/installer/gui/server.py [--no-open] [--port N] [--program EXE] [--discs DIR] [--install DIR] [--saves DIR] [--pointer FILE|none]
     sf3pc-setup.cmd      (the bundle's launcher: the same, with SF3SYNC_ROOT set)
@@ -356,13 +357,29 @@ from the builder: no `wording.py` import, so the window does not depend on the b
 window's own.)
 
 **Pages:** 1 *Your discs* (a folder, or one image; `sf3install.py identify` per image: header and hash recognition, ticks
-for what installs; S3 only for now: `READY_SLOTS` in `server.py` is the one place that grows). 2 *Where to install* (the
-folder, the size of the ticked discs against the drive's free space, and the "Don't make this my default install" tick, which
+for what installs: `READY_SLOTS` in `server.py`: S1, S2, S3; `BANKS_SLOTS` the two that need the banks). The three originals
+are ticked by themselves when all three are found; S1 and S2 tick together and need S3 (the banks are made from the three
+discs at once), and unticking S1 or S2 leaves S3 alone, the quick install. A panel under the list says what the ticks
+do before anything starts: all three, about 3.3 GB when finished, up to 4.5 GB of free space while the builder works, the
+first install about 45 minutes to an hour (measured: 46 minutes with 4 workers); S3 alone about 0.45 GB, under a minute.
+The translation images are never ticked and never installed: under "Linked for the English text" each shows **Linked**
+when its scenario is ticked (the first image found for the slot), and the page sends them as `linked` (`--linked SLOT=IMAGE`).
+2 *Where to install* (the
+folder, the size the plan needs (those estimates, not the discs' sizes) against the drive's free space, and the "Don't make this my default install" tick, which
 passes `--pointer none`). 3 *Your saves* (optional: files or folders of emulator or Saturn saves, `saves import --plan` shows
 each save as new, the same, or a clash; a clash asks, default keep, replace keeps the old as `.bak`). 4 *Installing* (`install
---progress`, then `saves import --replace-names ...`; stages and a bar from `@progress` lines, the engine's own lines under
+--progress` (with `--pipeline` when S1 and S2 are ticked), then `saves import --replace-names ...`; stages and a bar from
+`@progress` lines, the time the run has taken, the engine's own lines under
 "Show the details", its last lines and a Try again button on a failure: the install resumes). 5 *Ready to play* (what was
 done, Play: the program started with `--install-pointer FILE` when the pointer was written, else with the install folder).
+
+**Progress of the long steps** (`gui3`). `install --progress` prints `@progress STEP DONE TOTAL [TEXT]` lines; without
+`--progress` the output is the engine's plain lines, as before. The steps: `files:S3` (every 20 files); `pipeline:ports`
+(each plain-English step of the builder's from-disc preparation, of 4: checking, S1's port, S2's port, the data tables;
+`sf3install.EchoJob`); `banks:build` (each stage line the builder's Definitive run says, `STE` lines, TEXT its own words; the run
+says 16, so "stage N of about 16", the total growing if it ever says more; `banks.run_builder`); `banks:files` (the
+composition's files, every 100; `banks.compose`). The window shows one row per stage, the running row's bar with its text
+under it, and the elapsed time (the server's job `elapsed`); the engine's own lines stay under "Show the details".
 
 **Engine additions** (`sf3install.py`; nothing else of the engine changed): `identify IMAGE...` (one `@disc {json}` line
 each); `install --progress` (`@progress STEP DONE TOTAL` every 20 files); `saves import --plan` (each save the files hold,

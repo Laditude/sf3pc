@@ -41,7 +41,9 @@ ID_FLAGS = ('BANK_FILE_S3', 'BANK_FILE_S1', 'BANK_FILE_S2', 'BANK_FILE_PD', 'CAM
 def sha1(b): return hashlib.sha1(b).hexdigest()
 
 
-# ---- the builder's run ---------------------------------------------------------------------------------------------
+# ---- the builder's run ----
+BUILD_STAGES = 16                  # the stages the builder's Definitive run says (measured 27 Nov: 16 lines); about, for the window's bar
+NOT_STAGES = ('Disk space', 'Building SF3Sync', 'This compiles')      # (its opening lines: what it does, not a stage)-----------------------------------------------------------------------------------------
 STAMP = 'sf3pc_banks_stamp.json'
 
 
@@ -51,17 +53,21 @@ def built_image(out):
     return (cue, recp) if cue and os.path.isfile(recp) else (None, None)
 
 
-def run_builder(folder, discs, root, say, log, stamp=None):
+def run_builder(folder, discs, root, say, log, stamp=None, progress=None):
     """SF3Sync's builder, template `definitive` (the all-in-one: S3, S1, S2 and the layer), from the pipeline's discs (the
     linked translation images where given), its data folder FOLDER/pipeline (the from-disc preparation pipeline:ports
     made), into FOLDER/pipeline/banks. An image there built from the same inputs (STAMP: the discs' content hashes, the
-    pipeline's tools and decomp) is kept. -> (the image's .cue, its record)"""
+    pipeline's tools and decomp) is kept. PROGRESS(step, done, total, text) (the window's stages) is told each of the builder's
+    stages as it starts: its own plain-English line, counted against BUILD_STAGES (about; it grows past it, never shows more
+    done than total). -> (the image's .cue, its record)"""
+    progress = progress or (lambda *a: None)
     out = os.path.join(folder, 'pipeline', 'banks')
     os.makedirs(out, exist_ok=True)
     cue, recp = built_image(out)
     sp = os.path.join(out, STAMP)
     if stamp and cue and os.path.isfile(sp) and json.load(open(sp, encoding='utf-8')) == stamp:
         say(f'  the builder: {os.path.basename(cue)} from the same discs and pipeline: kept')
+        progress('banks:build', BUILD_STAGES, BUILD_STAGES, 'kept from the same discs')
         return cue, recp
     if os.path.isfile(sp): os.remove(sp)
     tmp = os.path.join(folder, 'pipeline', 'tmp')
@@ -72,11 +78,17 @@ def run_builder(folder, discs, root, say, log, stamp=None):
            '--replace', '--force'] + [f'--disc={s}={discs[s]}' for s in ('S3', 'S1', 'S2', 'PD') if s in discs]
     say('  the builder: ' + ' '.join(os.path.basename(c) if k < 3 else c for k, c in enumerate(cmd)))
     t = time.time()
+    stages = 0
+    progress('banks:build', 0, BUILD_STAGES, 'starting')
     with subprocess.Popen(cmd, cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                           encoding='utf-8', errors='replace') as p:
         for ln in p.stdout:
             log.write(ln); log.flush()
             if ' STE ' in ln or ' ERR ' in ln or ln.startswith(('done', 'failed', 'template')): say('   ', ln.rstrip())
+            m = re.match(r'\s*\[\s*[\d.]+\]\s+STE (.*)', ln)
+            if m and not m.group(1).startswith(NOT_STAGES):
+                stages += 1
+                progress('banks:build', stages, max(BUILD_STAGES, stages + 1), m.group(1))
     if p.returncode: raise RuntimeError(f'the builder stopped (exit {p.returncode}; logs/banks.log)')
     cue, recp = built_image(out)
     if not cue: raise RuntimeError('the builder ended without an image and its record')
@@ -226,8 +238,9 @@ def stage_ids(r):
 
 
 # ---- the install's banks -------------------------------------------------------------------------------------------
-def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say):
+def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=None):
     """FOLDER/banks: layout.txt (SF3PC-DISC 2), _disc/system.bin, files/<dir>/... -> the record's `banks` entry"""
+    progress = progress or (lambda *a: None)
     r = json.load(open(recp, encoding='utf-8'))
     b = r['build']
     work = os.path.join(os.path.dirname(recp), b['banks_rel']) if b.get('banks_rel') else b['banks']   # (beside the image)
@@ -274,7 +287,8 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say):
         return rel
 
     def count(k): stats[k] = stats.get(k, 0) + 1
-    for lba in sorted(ext, key=lambda k: (ext[k][1]['lba'], k)):
+    for n_, lba in enumerate(sorted(ext, key=lambda k: (ext[k][1]['lba'], k))):
+        if n_ % 100 == 0: progress('banks:files', n_, len(ext), 'laying the installed files out')
         dpath, rr, key = ext[lba]
         name = rr['name']
         e = files_rec.get(key)
@@ -436,6 +450,7 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say):
     aliases = {int(k, 16): int(v) for k, v in json.load(open(sf, encoding='utf-8')).items()} if os.path.isfile(sf) else {}
     lines += [f'ALIAS {k:08X} {v:08X}' for k, v in sorted(aliases.items())]
     write_file(os.path.join(bdir, 'layout.txt'), ('\n'.join(lines) + '\n').encode())
+    progress('banks:files', len(ext), len(ext), 'done')
     say(f'  banks: {len(dirs)} directories ({", ".join(p or "root" for p in names)}), {len(out)} files; '
         + ', '.join(f'{v} {k}' for k, v in sorted(stats.items())))
     say(f'  ids: {", ".join(f"{k} {v}" for k, v in sorted(ids.items()))}; {len(sw)} switches ({", ".join(left) or "none"} '

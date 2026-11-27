@@ -1,3 +1,4 @@
+msg.banks_need_all	Scenarios 1 and 2 are installed together with Scenario 3: setup needs all three discs ticked.
 msg.busy	Setup is busy with something else.
 msg.dialog.all_files	All files
 msg.dialog.disc_images	Disc images
@@ -14,11 +15,13 @@ ui.discs.folder_label	Folder with your disc images
 ui.discs.folder_placeholder	For example D:\\Games\\Saturn
 ui.discs.found	What setup recognised
 ui.discs.linked_heading	Linked for the English text
-ui.discs.linked_help	These are the translation project's images. They are not discs to install from: setup installs your original disc, and the translation's English text is taken from these through the shared pipeline, never their game files. Whether an image is linked shows beside it.
+ui.discs.linked_help	These are the translation project's images. They are not discs to install from: setup installs your original discs, and links the translation's image for each scenario you installed, as the source of the English text. Nothing is copied from them.
 ui.discs.linked_no	Not linked
 ui.discs.linked_yes	Linked
 ui.discs.look	Look for discs
 ui.discs.looking	Reading your disc images… {n} looked at so far.
+ui.discs.needs_set	Needs Scenarios 1, 2 and 3 together
+ui.discs.needs_set_help	Scenarios 1 and 2 are installed together with Scenario 3, so setup needs all three of your original discs. Point it at a folder that holds them.
 ui.discs.none_yet	Nothing yet. Choose the folder above.
 ui.discs.not_a_game_disc	not a Shining Force III disc
 ui.discs.other_files	{n} other disc images were looked at and are not Shining Force III discs
@@ -30,13 +33,23 @@ ui.discs.translation_image	Translation image {version}
 ui.discs.unknown_dump	Not a dump setup has seen
 ui.discs.use_this_disc	Install from {name}
 ui.discs.waits	Recognised, not installable yet
-ui.discs.waits_help	Only Scenario 3 can be installed so far. The other discs are listed so you can see they were recognised; they join the install when their support is finished.
+ui.discs.waits_help	The Premium Disc is listed so you can see it was recognised; it cannot be installed yet. Scenarios 1, 2 and 3 install together, or Scenario 3 alone.
 ui.discs.where	Where are your discs?
 ui.discs.where_help	Point setup at the folder that holds your Shining Force III disc images (the .cue files). It looks in that folder and the folders inside it, and your discs are only read, never changed.
 ui.nav.brand	SF3PC
 ui.nav.brand_sub	 Setup
 ui.nav.theme	Colours: as your system, light or dark
 ui.nav.title	SF3PC Setup
+ui.plan.all	One program plays all three, chosen from the game's Campaign select. The install takes about {final} when it is finished, and up to {peak} of free space while it is being made. The first install {time} Setup keeps what it has made, so installing again on the same discs is quick.
+ui.plan.all_head	Scenarios 1, 2 and 3 together
+ui.plan.all_untick	Want only Scenario 3, and quickly? Untick Scenario 1 or Scenario 2 above.
+ui.plan.linked	The English text for {slots} comes from the translation images linked above.
+ui.plan.s3	Quick: about {final}, {time}
+ui.plan.s3_head	Scenario 3 only
+ui.plan.s3_tick	To install all three scenarios, tick Scenario 1 or Scenario 2 above.
+ui.plan.time_all	takes about 45 minutes to an hour on a fast computer, and longer on a slow one.
+ui.plan.time_note	The first install {time} You can leave it running.
+ui.plan.time_s3	usually under a minute. Scenarios 1 and 2 can be added later by installing again with all three discs.
 ui.play.close	Close setup
 ui.play.closed	Setup has closed. You can close this window.
 ui.play.default_not_set	This is not your default install. Start it from the button below.
@@ -47,18 +60,28 @@ ui.play.ready	Shining Force III is ready
 ui.play.saves_imported	Saves imported: {n}.
 ui.play.show_folder	Show the install folder
 ui.play.started	The game is starting in its own window.
+ui.run.build	Building the scenario banks: the game's code with Scenarios 1, 2 and 3 together
+ui.run.build_help	The longest step: it compiles the game's code and its scene files. The line below is what it is doing now.
 ui.run.cancelled	The install was stopped.
+ui.run.compose	Laying the banks out as the install's files
 ui.run.details	Show the details
 ui.run.done	The install is finished
+ui.run.elapsed	Running for {time}.
 ui.run.failed_head	Setup could not finish.
 ui.run.files	Copying {slots} into the install folder
 ui.run.files_of	{done} of {total} files
+ui.run.hm	{h} h {m} min
 ui.run.identify	Checking your discs
+ui.run.long_help	This first install {time} Keep this window open; you can use the computer meanwhile.
+ui.run.m	{m} min
+ui.run.ports	Reading Scenarios 1 and 2 from your discs and converting them
 ui.run.record	Checking every file and writing the install record
 ui.run.retry	Try again
 ui.run.retry_help	Trying again carries on where it stopped: files already copied are kept.
+ui.run.s	{s} s
 ui.run.saves	Importing your saves
 ui.run.saves_problem	The game is installed, but the saves were not all imported:
+ui.run.stages_of	stage {done} of about {total}
 ui.run.stopped	The install stopped
 ui.run.working	Installing…
 ui.saves.add_files	Add save files…
@@ -121,4 +144,5 @@ ui.where.not_default	Don't make this my default install
 ui.where.not_enough	There is not enough free space on that drive. Choose another folder.
 ui.where.of_free	of {free} free on this drive
 ui.where.pick_title	Choose where to install
-ui.where.size_help	The size is the size of the discs you ticked. Other scenarios will add theirs when they can be installed.
+ui.where.size_help_all	About {final} when the install is finished, and up to {peak} of free space while it is being made. The install needs the Scenarios 1, 2 and 3 discs together.
+ui.where.size_help_s3	About {final}. Scenarios 1 and 2 add about 2.9 GB more when you install them with it.

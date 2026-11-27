@@ -72,6 +72,11 @@ def say(*a):
     print(*a, flush=True)
 
 
+def progress(step, done, total, text=''):
+    """'@progress STEP DONE TOTAL [text]' for the window's stages (only with --progress; the plain output is unchanged)"""
+    if PROGRESS: say(f'@progress {step} {done} {total}' + (' ' + ' '.join(text.split())[:240] if text else ''))
+
+
 def sha1_bytes(b):
     return hashlib.sha1(b).hexdigest()
 
@@ -338,7 +343,7 @@ def step_ports(folder, rec, discs):
     t = time.time()
     with pipeline_log(folder) as log:
         try:
-            d, k = workdisc.prepare(EchoJob(jobs, 'install', log), 'ALL', given, tmp)
+            d, k = workdisc.prepare(EchoJob(jobs, 'install', log, 'pipeline:ports', 4), 'ALL', given, tmp)
         except jobs.Failed as ex:
             raise StepFailed(f'{ex} (logs/pipeline.log)')
     rec.setdefault('pipeline_outputs', {})['from_disc'] = dict(
@@ -376,8 +381,8 @@ def step_banks(folder, rec, discs):
     root = discid.sf3sync_root()
     with open(os.path.join(folder, 'logs', 'banks.log'), 'a', encoding='utf-8') as log:
         try:
-            cue, recp = banks.run_builder(folder, discs, root, say, log, step_sig(rec, 'banks'))
-            rec['banks'] = banks.compose(folder, rec, cue, recp, root, cue_tracks, write_file, say)
+            cue, recp = banks.run_builder(folder, discs, root, say, log, step_sig(rec, 'banks'), progress)
+            rec['banks'] = banks.compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress)
         except (RuntimeError, OSError, KeyError) as ex:
             raise StepFailed(f'{type(ex).__name__}: {ex} (logs/banks.log)')
     for s in ('S1', 'S2'):
