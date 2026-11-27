@@ -1,5 +1,7 @@
 // The SH-2's on-chip units, one set per CPU (onchip.h).
 #include "onchip.h"
+extern bool g_sglcap_on;                         // TEST HOOK (sglcap.cpp, --sgl-capture)
+void sglcap_copy(u32 src, u32 dst);
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -119,6 +121,7 @@ void OnChip::dmac(int ch)
             u32 k = left < 4 ? left : 4;
             for (u32 j = 0; j < k; j++) {
                 bus_wr32(dar, bus_rd32(sar + j * 4));
+                if (g_sglcap_on) sglcap_copy(sar + j * 4, dar);       // TEST HOOK: the copy's provenance
                 if (dm == 1) dar += 4; else if (dm == 2) dar -= 4;
             }
             sar += 16; left -= k;
@@ -128,6 +131,7 @@ void OnChip::dmac(int ch)
             if (u == 1) bus_wr8(dar, bus_rd8(sar));
             else if (u == 2) bus_wr16(dar, bus_rd16(sar));
             else bus_wr32(dar, bus_rd32(sar));
+            if (g_sglcap_on) sglcap_copy(sar, dar);                   // TEST HOOK: the copy's provenance
             if (sm == 1) sar += ts; else if (sm == 2) sar -= ts;
             if (dm == 1) dar += ts; else if (dm == 2) dar -= ts;
         }

@@ -22,6 +22,9 @@
 #include <cstring>
 
 bool g_in_slave;                                 // the slave is running (io.cpp: its accesses don't move the master's clock)
+extern bool g_sglcap_on, g_sglcap_trace;         // TEST HOOK (sglcap.cpp, --sgl-capture)
+void sglcap_signal(void);
+sh2::TraceFn sglcap_trace_fn(void);
 extern bool g_slave_on;                          // io.cpp: SSHON / SSHOFF
 
 namespace {
@@ -92,7 +95,7 @@ void run(void)
     g_in_slave = true;
     g_bus.idle = false;
     u64 before = g_cpu->steps;
-    sh2::Stop s = g_cpu->run(BUDGET);
+    sh2::Stop s = g_sglcap_trace ? g_cpu->run_traced(BUDGET, sglcap_trace_fn(), nullptr) : g_cpu->run(BUDGET);   // TEST HOOK
     g_in_slave = false;
     u64 n = g_cpu->steps - before;
     g_steps = n;
@@ -150,6 +153,7 @@ void slave_signal(void)
     if (!g_slave_on) return;
     if (!g_started && !start()) return;
     g_onchip[1].capture();
+    if (g_sglcap_on) sglcap_signal();               // TEST HOOK (--sgl-capture): the stream before the slave runs
     run();
 }
 

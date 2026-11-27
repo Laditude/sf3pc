@@ -1,0 +1,355 @@
+# The SGL-level 3D path
+
+The design for taking the game's 3D before it becomes VDP1 commands, so the PC's 3D is not bound by VDP1's memory,
+SGL's caps or the Saturn's 320-dot, 30-frame picture. The capture spike that proves the hand-over is section 6
+(27 Nov 2026, branch `sgl-path`; `p0/src/sglcap.cpp`, `tools/sgl_capture.py`, `Work/sf3pc/sgl/`). The owner's
+priority (DECISIONS.md, round 3): "the quicker we can get to non-saturn restricted architecture, the better. Taking
+incremental steps might be wasting time when that's the end goal, unless they're necessary for learning." So every
+phase below builds the end architecture; the one step that is not an enhancement (the exact back end, section 4) is
+the proof harness and stays as the Base renderer.
+
+## 1. What binds today
+
+The renderer draws from copies of VDP1 and VDP2 memory (ARCHITECTURE.md "Renderer"). Resolution, filters and the CRT
+look go past the Saturn; the 3D's content does not (`Work/sf3pc/limits_review.md`):
+
+| Limit | Where it sits (measured in 1ST's set-up, S3) |
+|---|---|
+| 1,500 polygons and sprites a frame | the polygon limit in GBR+136 (from 1ST's 0x06010152 = 1,500), counted by every builder (SGL_RESERVE, sgl_cmd_queue_obj); the slave's record buffer (0x060D0E98-0x060EB627, two frames of 1,506 records of 36 bytes) and the SCU DMA table (0x060CC000, 1,506 entries) |
+| 512 points an object | the vertex limit in GBR+136 (0x06010150 = 512), tested per object by sgl_cmd_queue_obj; the slave's vertex buffer (0x060EB628-0x060ED627, 16 bytes a point) |
+| VDP1's 512 KB | commands (32 bytes each from 0x25C00060) and textures (1ST's heap 0x25C0C300-0x25C7CFFF, about 460 KB) and the Gouraud tables (0x25C7F800, 0x25C7FF00) share it; CMDSRCA addresses it in 8-byte units |
+| Depth order | a 16-bit key per record (z less the near distance, the focal >> n with n from type 52; its top 16 bits, at most 0x3FFF), sorted through 128 x 256 buckets: painter's order, no depth buffer |
+| The picture | 320 (or 352) dots, the 3D projected to integer dots, affine texture mapping (VDP1's quads), Gouraud in 5 bits a channel, 30 pictures a second (SGL's frame period 2) |
+
+A combat defender over 512 polygons crashes (measured 13 Nov); which of the buffers above (or X014's own tables) it
+overruns is not re-measured here.
+
+## 2. The 3D pipeline today
+
+```
+game C   X006 map (blocks, quads, scenery), X005 field objects and characters, X014 combat models, X022 actors,
+         X003 windows and text, EFFECT.BIN blocks, scenes; X014/X044/EFFECT's Gouraud lighting (sgl_gour_*, 1ST)
+   |     matrix stack (GBR+28, 48 bytes a matrix, depth GBR+32 <= 40; push/pop kept SH-2 0x06015620/0x06015650),
+   |     camera (sgl_look_at), light through the camera (sgl_cmd_origin)
+   v
+1ST's builders (C)  -->  the command stream (GBR+72, buffer from *0x0602149C), MINIT per command   <== THE HAND-OVER
+   v
+slave dispatcher (kept SH-2, 0x060157E4): type & 124 picks a handler (table 0x06015854)
+   v     36-byte records: a VDP1 command with its depth key in the unused last halfword, a link
+   v     slave's records from GBR+52 upward, master's (type 40) from GBR+48 downward; pushed on 128 buckets (GBR+56)
+type 4 at the frame's end: 128 x 256 radix sort, the SCU DMA table (+8 = each record), SGL's user clip and local
+   v     coordinates (0x25C00020, 0x25C00040), 1ST's backdrop record (0x06015BAC) first when GBR+0xB0 bit 7
+V-blank-out: SCU DMA level 1, indirect: 32 bytes per record to VDP1 0x25C00060 + 32 k
+   v
+VDP1 (CPU reference / GPU) --> frame buffer (16-bit dots: colour code or RGB, priority and colour-calculation bits)
+   v
+VDP2: NBG0-3, RBG0 and the sprite layer by priority, colour calculation, windows (incl. the sprite window), colour offset
+```
+
+### 2.1 The stream's commands
+
+The lengths are the dispatcher's own (the spike's trace, section 6). "Complete" means the command and the data it
+names are enough to draw it again.
+
+| Type | Builder (1ST C) | Words | The slave | Complete? |
+|---|---|---|---|---|
+| 20 | sgl_cmd_queue_obj | 18: point count, points, polygon count, polygons, attributes, the 3x4 matrix | transforms the points (MAC.L 16.16), projects them (the divider: focal / z), tests the window, the plane rule (single / dual), the attribute's sort mode, lighting (the sort byte's light flag: the normal against the type 36 light into the Gouraud ramp), the texture (attribute's texno into SGL's texture table, GBR+60), one record per visible polygon | Yes: SGL's object data (16.16 points; polygons = normal + 4 point numbers; attributes = plane flag, sort byte, texture number, draw mode (CMDPMOD), colour (CMDCOLR), Gouraud table, direction) and the matrix copied into the command; the state below |
+| 24, 28 | sgl_cmd_polygon, sgl_cmd_sprite | 9 / 7: texture halfwords, depth, screen x, y, scale (projected by the master), turn (24) | a scaled sprite record | Yes in screen space; the view position follows from x, y, depth and the focal |
+| 40 | sgl_cmd_dma, sgl_cmd_quad | 4: record pointer, count | links the master's ready records (a VDP1 command at a depth) | Yes: screen-space 2D (windows, text, field characters, shadows, distorted sprites) |
+| 12 | sgl_queue_cmd12(_div) | 2 | the projection's focal (GBR+108) | state |
+| 36 | sgl_cmd_origin | 4 | the light (GBR+88..96), made through the camera | state |
+| 52 | sgl_slave_mode_set | 2 | the depth key's shift (GBR+173) | state |
+| 8, 16 | sgl_screen_init; the PD's X1ILLUST writes 16 itself | 2 / 7 | the screen mode: window, centre, the Gouraud ramp at 0x25C7FF00, the DMA table's slots | state |
+| 44, 56, 60, 64, 68 | sgl_frame_synch, sgl_cmd_word* | 1-2 | buffer and bucket selection, words | state |
+| 48 | sgl_slave_call | 3 | runs a function on the slave (the cache purge 0x06016F42, X006's mark 0x06044E38, 1ST's 0x06011188) | no drawing seen (section 6) |
+| 4 | sgl_frame_synch | 1 | the frame's end (above) | the order rule |
+| 0, 32 | | 1 / ? | nothing / not seen | |
+
+The stream is written only by 1ST's builders, plus one direct writer: the PD's X1ILLUST (type 16). The player's
+1ST.BIN supplies the dispatcher; the PC runs it in the SH-2 interpreter at each MINIT (`p0/src/slave.cpp`), about 62,000
+instructions per V-blank in a battle (2.48 G over 40,000 V-blanks).
+
+### 2.2 Completeness per object
+
+| Needed to draw again | Where it is |
+|---|---|
+| Mesh | the object data in work RAM (model files, X006's built blocks, effect objects with animated points): points, polygons with normals, attributes |
+| Transform | the command's 3x4 model-view matrix (16.16), taken when the object was submitted |
+| Projection | type 12's focal; the screen window and centre (type 8 / 16, the table at 0x060FFEFC); the depth key's offset and shift (GBR+104, type 52) |
+| Lights | type 36 (one directional light per object, through the camera); real-time Gouraud models (X014, X044, EFFECT block 2's copy) write per-vertex colours into VDP1's Gouraud tables themselves (sgl_gour_*, 1ST C) |
+| Material, texture source | the attribute: CMDPMOD, CMDCOLR, gstb, dir; texno -> SGL's texture table (GBR+60: size, CG address in VDP1 VRAM); the texels and colour tables in VDP1 VRAM, uploaded by 1ST's allocator and DMAs from model data |
+| Colour calculation | CMDPMOD (half transparency, shadow, mesh, MSB, Gouraud), the dot's colour code (priority and ratio bits for VDP2's sprite types) |
+| Sort | the depth key per record and the submission order (section 3.4) |
+
+### 2.3 What does not go through the stream
+
+- **VDP2's layers**: backgrounds, the cells X003 puts in VDP2 VRAM and its windows' shading spans (VDP2 windows), the
+  sky, scroll and rotation planes. They stay as today (VDP2 snapshot, composed per dot). X003's window parts and text
+  themselves are VDP1 sprites and come through the stream (type 40).
+- **Two VDP1 commands per frame** (section 6): SGL's system clip (written once by sgl_screen_init) and 1ST's backdrop
+  (a screen-sized scaled sprite in the dispatcher's own bytes at 0x06015BAC, its colour from 1ST's s1st_10724 in VDP1
+  0x25C0BCF0), which type 4 puts first. Both are frame state for the scene list.
+- **VDP1 VRAM data**: textures, colour tables, Gouraud tables (data the commands name, not commands).
+- **The frame buffer's CPU use**: X007's park of work RAM in the buffers (the 1x shadow, ARCHITECTURE.md).
+
+## 3. The hand-over
+
+### 3.1 Where: the command stream
+
+| Option | For | Against |
+|---|---|---|
+| **A. The stream at MINIT (chosen)** | Every builder and the one direct writer; typed, ordered, self-contained (the matrix is in the command); no game C changes; read by the platform where the slave is signalled today; the original slave keeps running beside it | Identity of the submitting object not in it; types 24/28 already projected |
+| B. Hooks in 1ST's builders (PLATFORM_PC) | The same data plus the caller | Game C changes for no more than A gives; misses X1ILLUST's direct writer |
+| C. The records / VDP1 list (today) | Exact by definition | Already screen space, integer, capped, sorted: Saturn-shaped |
+| D. Each module's own object lists | Richest identity | Dozens of sites in X005, X006, X014, X022, the effects and scenes; no common form |
+
+A, with two small B-style additions later from the game side where only the game knows (section 7): object ids for
+interpolation and a PC view width for culling. The platform tells the submitting function from its own call ring
+(the spike records it).
+
+### 3.2 What the renderer receives per frame: the scene list
+
+Built by the platform from the stream at each MINIT and closed at type 4; taken where the window's latch takes its
+copy of VDP1 today (where VDP1 starts drawing) and shown when that copy would be (the next frame-buffer change), beside
+that V-blank's VDP2 snapshot, so 3D and 2D keep their Saturn timing:
+
+```c++
+struct SceneFrame {
+    u32 vblank, logic_frame;
+    ScreenState screen;        // mode, window and centre (types 8/16, 0x060FFEFC), focal (12), depth offset/shift (52)
+    LightState light;          // type 36; the Gouraud ramp (type 8's table)
+    Backdrop backdrop;         // 1ST's backdrop sprite on/off and colour; SGL's clip and local-coordinate commands
+    std::vector<Entry> entries;            // in submission order
+    std::vector<StateChange> mid_list;     // clip / local changes type 4 inserts (GBR+169), at their keys
+    VdpSnapshot vdp2;                      // VDP2 as today; VDP1 VRAM as today (texture source for exact mode)
+};
+struct Entry {
+    u32 seq;                   // submission order: the sort's tie-break
+    u8 kind;                   // OBJECT (20), SPRITE (24/28), PRIM2D (40)
+    u32 submitter;             // the game function that submitted it (identity, interpolation)
+    MeshRef mesh;              // OBJECT: the object data's address + content key -> the host mesh cache (points, normals, polygons, attributes)
+    Mat34 modelview;           // OBJECT: as captured (16.16); float when used
+    SpriteData sprite;         // SPRITE: screen x, y, depth, scale, turn, texture halfwords
+    Vdp1Cmd prim[n];           // PRIM2D: the master's ready commands (screen space) and depth keys
+    LightRef light;            // OBJECT: the light in force; real-time Gouraud: the Gouraud table range it uses
+    Records exact;             // the original slave's records for this entry (exact mode, section 4)
+};
+struct Material {              // per polygon, from its attribute
+    PlaneRule plane; SortMode sort; bool use_light;
+    TexRef tex;                // section 3.3
+    u16 pmod, colour, gouraud_table, dir;
+};
+struct TexRef { u32 vram; u16 w, h; u8 colour_mode; u16 clut_or_bank; u64 key; u32 host_id; };
+```
+
+Meshes are cached by address and content key; the key is re-checked when the platform sees a write over the model's
+range (file loads and DMAs are already reported for residency) and, for models the game rewrites each frame (effect
+objects, X006's blocks), hashed per frame (cost in section 6).
+
+### 3.3 Textures past 512 KB
+
+- **Exact mode** reads texels where VDP1 does: the record's CMDSRCA / CMDSIZE / CMDPMOD / CMDCOLR in the latched VRAM.
+- **Enhanced mode** keys every texture by its content: the texel block (size and colour mode from the texture table
+  and CMDPMOD) plus, for palette modes, the colour table's bytes, hashed when first seen and kept in a decoded GPU
+  cache. The same key finds an HD replacement (a pack is keyed by content, so it survives the allocator moving
+  textures between frames or scenes).
+- **An upload registry**: every write into VDP1's texture heap (SCU and SH-2 DMA, 1ST's CPU copies) is recorded with
+  its source (work RAM address, the resident file and offset where residency knows it), so a texture's identity can
+  also be its source, and tools can name it.
+- **Beyond the 512 KB**: new content refers to host textures by id. The texture table SGL indexes (GBR+60) gets PC
+  entries that point at host ids (a marker in the CG address or a parallel PC table); the scene list resolves them; the
+  original slave never sees them (such content is enhanced-only, as the extension region is for data). Large assets
+  stay host-side, never inside the game's 32-bit space (limits_review.md's rule).
+
+### 3.4 Draw order and priority, exactly
+
+- **Inside VDP1.** Type 4's sort is: depth key (+30 of the record, 16 bits) descending, equal keys in submission
+  order; SGL's clip and local-coordinate commands and 1ST's backdrop first; the clip changes type 4 inserts at their
+  place. The spike checked this rule on every drawn command of 17 frames: no exception (section 6). The scene list
+  keeps each primitive's key and its entry's seq, so any back end sorts the same way. In enhanced mode the key comes
+  from the same rule on float depths (the attribute's sort mode: min, max, centre or "before"), so the layering the game
+  relies on (2D at fixed depths over 3D, shadows, effect billboards) is kept; a depth buffer is an option for
+  intersecting polygons, not the default.
+- **Against VDP2.** VDP2 decides per dot from the sprite dot's own bits (priority and colour-calculation ratio by the
+  sprite type, the MSB for shadow and the sprite window). So the 3D back ends write the same dot code VDP1 would (the
+  palette code or RGB with its MSB, from CMDCOLR and the texel) into the sprite-layer target, plus extra channels the
+  enhanced modes use (24-bit colour, coverage). VDP2's composition reads the target as it reads VDP1's frame buffer now.
+
+### 3.5 VDP2 with the new 3D
+
+The sprite layer is one input of VDP2's per-dot composition. The 3D path replaces what fills it (VDP1's frame buffer
+at the internal resolution today) and nothing else: priorities, colour calculation, windows, the sprite window, colour
+offset and line effects stay in the existing VDP2 code (CPU reference and GPU). Half transparency, shadow and MSB-on
+are VDP1-side operations on the dots below; in the enhanced back end they are blends in the sort's order (a graphics
+pipeline keeps primitive order for blending), within the sprite layer.
+
+### 3.6 Widescreen: what the game side must do
+
+- **3D**: the PC projects with the same focal over a wider window (Hor+). What the game culls never reaches the stream,
+  so every cull against the 320/352 window must take a PC width: SGL's window (sgl_window_set, sgl_window_b: GBR+132,
+  +140, +152; used by sgl_cmd_quad's test and the slave's clip), X006's view window and block radius tests, X005's
+  on-screen tests for objects and characters, X014's and the effects' tests, the scenes' windows. The Saturn session's
+  widescreen work already routes these through WIDE_W (OPT_WIDESCREEN_352) and the anamorphic camera (WIDE_X, off on
+  PC: widescreen.h); the PC needs WIDE_W as a run-time value under PLATFORM_PC.
+- **2D**: VDP1's 2D (type 40: windows, text, characters drawn in screen space by X003 and X005) and VDP2's layers stay
+  centred at 4:3 unless placed otherwise; X003's elements can be anchored left / right by the game (its corners are
+  made through one place, x003_wide_corners); VDP2 scroll planes show more of their maps where the map has content, a
+  per-scene rule otherwise (extend, pillarbox).
+- **Exact mode stays 4:3** (VDP1's frame buffer is 512 dots); widescreen is an enhanced-mode feature.
+
+### 3.7 60 and 120 frames a second
+
+The game's logic, stream and VDP1 picture stay at 30 a second. The renderer keeps the last two scene lists and draws
+the refreshes between them (t = 0, 0.5 at 60 Hz; 0.25 steps at 120 Hz), one game frame behind (33 ms):
+
+- entries are matched across the two frames by identity: submitter, mesh and the nearest view-space centre among the
+  candidates (the stream alone); game-side object ids where that is ambiguous (section 7);
+- matrices are interpolated (rotation as a quaternion, translation and scale linearly); a model whose points the game
+  rewrites (the same object data and counts) interpolates its points too;
+- a jump larger than a threshold, or most entries jumping (a camera cut), draws the newer frame as it is;
+- entries with no match, 2D primitives and VDP2 are drawn as in the newer frame (VDP2 scroll can be interpolated later).
+
+Logic at 60 a second is not proposed (it changes the game's timing: the parity rule).
+
+### 3.8 The original slave alongside
+
+The slave's work is also state the master reads (GBR+68's read pointer that 1ST's loader waits on, the list-done flag
+GBR+168 the V-blank-out tests before its DMA, GBR+164/166/169, the idle count 0x0601583C the load screen shows). So the
+original slave keeps running at every signal in every mode (the interpreter now, item 6's C later), and the game's
+logic sees exactly what it sees today; the scene list is built beside it, read-only. When PC-raised limits let the game
+submit more than the Saturn's buffers hold (phase SG6), the platform passes the original slave only what fits (or item
+6's C runs with PC-sized buffers), and the scene list gets everything.
+
+## 4. Exact at 1x
+
+Three gates, each kept in the nightly once it exists:
+
+1. **E0, attribution (no item 6).** Every drawn VDP1 command belongs to one scene-list entry or to the frame state
+   (system clip, backdrop, clip and local commands), and the entries' records in the sort's order are the drawn list,
+   word for word. The spike shows it on 17 frames (section 6); production does it every frame cheaply: an observer at
+   the dispatcher's loop (0x060157FC / 0x0601580C) notes the slave's record cursor (GBR+52) before and after each
+   command, type 40's records are named by the command, and no store is traced. The exact back end then builds the VDP1
+   list from the scene list (the attributed records in order, the state commands) and draws it with the existing
+   rasterisers: the same pixels as today by construction, checked by comparing that list with the latched VRAM list
+   and by the existing GPU = CPU gate. From here the renderer's input is the scene list, not VDP1 memory.
+2. **E1, the exact consumer (item 6).** Item 6's C, compiled natively, makes the records from the scene list's inputs
+   alone; they must equal the interpreter's records word for word every frame of the nightly's runs. Then the
+   interpreter leaves the 3D path (the C also gives the slave's master-visible state).
+3. **E2, enhanced at Saturn settings.** The enhanced front end with every enhancement off but float arithmetic: the
+   same visible set and order as E1, vertices within one dot at 1x (the spike's re-projection: 8,937 of 8,968 polygons
+   exact, 31 within one dot, from the capture alone), pixels differing only along edges and in texture sampling,
+   reported, not gated. Each enhancement is then a switch over this.
+
+## 5. Enhancements
+
+In the order they unlock, each a switch, exact the default until the owner says otherwise:
+
+1. **Precision**: float transforms and projection, sub-dot vertices at the internal resolution (no integer snapping),
+   perspective-correct texture mapping (each vertex's w from the transform; a quad's texture map split along the
+   diagonal for planar polygons, VDP1-style bilinear mapping kept for 2D distorted sprites), higher-precision Gouraud
+   (float shading from the polygon normals and the light for lit polygons; sgl_gour's inputs for the real-time
+   models), 24-bit colour into the sprite layer.
+2. **Limits**: textures past 512 KB (section 3.3); PC-raised polygon and point limits in 1ST's builders (game C,
+   PLATFORM_PC), the scene list taking all and the original slave what fits (section 3.8); float depth keys.
+3. **Widescreen** (section 3.6).
+4. **60 / 120 frames a second** (section 3.7).
+5. **HD texture packs** (content keys), texture filtering and mesh as transparency (v1's, carried over).
+6. Later options the path makes possible: level-of-detail at the nearest model always (X006's scenery picks by depth:
+   game C), draw distance (the window tests), a depth buffer for intersecting polygons.
+
+## 6. The capture spike (27 Nov 2026)
+
+`sf3pc64 --sgl-capture PREFIX [--sgl-mode trace|stream] [--sgl-frames A-B,...]` (test hooks only; `p0/src/sglcap.cpp`,
+the hooks in slave.cpp, io.cpp, onchip.cpp, sched.cpp; nothing changes the game). Runs: m2_runs.py's town walk
+(`town_destonia`) and battle 13.4 AI vs AI (`battle_s13_4_ch3_02`, the player's Ch3 save), with `pc_args` added
+(`Work/sf3pc/sgl/runs_trace.json`, `runs_stream.json`).
+
+**Trace mode** traces the slave (runtime/sh2 `run_traced`) inside the chosen frames: each command from the
+dispatcher's read to its return (so its length is the dispatcher's own), every slave store tagging its word with the
+command's number, type 40's records tagged by the command, the tags carried through the SCU and SH-2 DMAs into a VRAM
+shadow (with the written value, so a later CPU write shows); where VDP1 starts drawing (the window latch's moment) the
+list is walked as VDP1 walks it and each drawn command traced. `tools/sgl_capture.py trace` then re-projects every
+type 20 polygon from the capture alone (the model's points through the command's matrix and the slave's focal) and
+finds the model's polygon with the record's four points, draw mode, colour and Gouraud table; and checks the drawn
+order against type 4's rule.
+
+| Frames | Scene | VDP1 commands drawn per frame | From the stream | Not from the stream |
+|---|---|---|---|---|
+| 9001, 9003, 9005 | Destonia, walking (field) | 576-585 | 558-567 polygons of objects (X006's map), 14 type 40 (X005's characters), clip and local commands (type 4) | system clip, backdrop |
+| 16720-16724 | battle 13.4's map | 529-530 | 412 of objects (X006's terrain, the scene's props), 113-114 type 40 (X003's windows and text, X005's units) | system clip, backdrop |
+| 20226-20232, 20330-20334 | a combat scene with EFFECT block 48 | 533-581 | 464-510 of objects (X014's models: about 295 Gouraud polygons, the rest textured; block 48's objects), 65-67 type 40 | system clip, backdrop |
+| 38583-38589 | a combat scene with EFFECT block 32 | 718-722 | 658-662 of objects (block 32's and X014's), 56 type 40 | system clip, backdrop |
+
+- **Every VDP1 polygon and sprite in those 17 frames (10,103 commands) traces to a stream entry**, the clip and local
+  commands to the frame's end; only two commands a frame do not: SGL's system clip (the CPU, once at set-up) and 1ST's
+  backdrop record. No 2D sprite, text or effect is drawn around the stream: X003's windows and text, X005's characters
+  and X014's 2D pieces are type 40 records; the effects' 3D is type 20 objects from their blocks (fx_e48: 100 objects,
+  fx_e32: 70 in these frames). Type 48's slave calls drew nothing. Types 24/28 appear only before play (3,132 type 28
+  sprites at the title and the save menus, frames 6,455-8,541 of both runs); 0 and 32 never.
+- **Complete enough to draw again**: all 8,968 type 20 polygons of the 17 frames (town 1,689, battle 7,279),
+  re-projected from the capture alone (the model's points, the command's matrix, the slave's focal), land on the
+  record's four points: 8,937 exactly, 31 within one dot (480 start at another corner or are mirrored: the slave's
+  corner choice). Every one has a model polygon with the record's colour and draw mode: 8,220 with its Gouraud table
+  as the attribute names it; the 748 lit ones (the sort byte's bit 3, the light flag) get Gouraud added and a ramp entry the
+  light picks, 715 of them exactly 16 + (normal . light in the object's frame) >> 12 (0-31; 0 of 102 off on X014's
+  models), 33 by a rule not fitted here (likely back faces of dual-plane polygons and X006's own ramps; item 6's C
+  will state it).
+  Coincident polygons (the same four points, other attributes) are common: 2,072.
+- **Order**: every frame's drawn list follows the rule (depth key descending, equal keys in submission order): 0
+  exceptions.
+- **Cost of a production capture** (stream mode: at each signal the new stream words copied and parsed, each type 20
+  model's tables hashed, steady clock, on a machine shared with other jobs). Battle 13.4's whole run (40,000 V-blanks,
+  26,369 with commands: 70 commands, 3.1 KB and 37 models each on average, at most 227 commands): 22.4 us a frame on
+  average (median 22, 99th percentile 62, at most 295), of which copying and parsing the stream 5.6 us (p99 16) and
+  hashing the models 16.8 us (p99 48). The town run (2,988 frames with commands: 93 commands, 5.4 KB, 73 models): 22.0
+  us (p99 87, at most 177). Against a 33 ms game frame that is under 0.1 % on average and 0.3 % at the 99th
+  percentile; the hashing, the larger part, becomes per-change with the mesh cache (section 3.2). Trace mode is a
+  test tool only (the slave traced instruction by instruction).
+
+## 7. Item 6: what it must provide, and what goes ahead without it
+
+Item 6 (request 30) is the C for SGL's slave dispatcher and its handlers (0x060157E4-0x06016DFB) and the polygon-command
+handlers (0x0600E984, 0x0600EAC4, 0x0600EB22, 0x0600EB88), decided to be the SF3Sync project's (Q3).
+
+**It must provide** (for the PC; the Saturn build unchanged):
+1. The dispatcher and all its handlers as C proven equal to the original (funcdiff on captured slave runs): types 0-68
+   above, with type 20's transform, window test, plane rule, sort modes, lighting through the Gouraud ramp, texture
+   lookup and record emission, type 4's sort, DMA table and header, and the shared record start.
+2. Its buffers and limits from variables under PLATFORM_PC (records, points per object, buckets, the DMA table), so the
+   PC can size them past the Saturn's without changing the C's arithmetic.
+3. One place where each record is emitted, with the command it came from (a PLATFORM_PC call or a documented record
+   layout), so the scene list gets the exact primitives without observing the slave.
+4. The slave's master-visible state (section 3.8) from the C.
+5. Optionally the master's kept matrix routines in the same block (push / pop 0x06015620 / 0x06015650, 0x060153D8,
+   0x060153F0, 0x060155F0): the path does not need them (the stream holds the matrices), the interpreter runs them now.
+
+**Without it**: the stream tap and scene list (SG1), the exact back end on attributed records (SG2, gate E0), the
+texture registry and HD keys (SG3), the enhanced front and back ends (SG4) with E2's comparison against the
+interpreter's records, interpolation (SG8) and the platform side of widescreen (SG7). **With it**: gate E1 (the exact
+consumer, the interpreter off the 3D path), and lifting the slave-side limits inside the original pipeline (SG6's
+second half); the slave's work also becomes native (0.3-0.6 ms a game frame in the interpreter now, a minor gain).
+
+**Other game C** (the Saturn session's, PLATFORM_PC): a PC view width for the window set-up and the game's own
+on-screen tests (WIDE_W at run time; SG7); PC-raised limits in 1ST's builders (sgl_cmd_queue_obj's point and polygon
+window, SGL_RESERVE's count; SG6, into the limits register); optional object ids at submission for interpolation
+(X005's objects, X006's blocks, X014's parts, the effects' objects; SG8).
+
+## 8. Phases
+
+Sized in sessions as PLAN.md; every phase lands in the end architecture.
+
+| Phase | Work | Ends with | Sessions | Needs |
+|---|---|---|---|---|
+| SG0 | This design, the capture spike | done | done | |
+| SG1 Stream tap, scene list | The platform's consumer of every stream type, the scene list per frame, mesh cache, the dispatcher-loop observer for attribution (no tracing), the frame state; handed over with the VDP2 snapshot | Gate E0's check passing on every frame of the nightly's quick runs | 2-3 | |
+| SG2 Exact back end | The renderer takes the scene list; the VDP1 list built from it into the existing rasterisers (CPU and GPU); the VRAM latch kept as the check | Pixels and lists equal to today on the quick runs and the snapshot sets; GPU = CPU | 1-2 | SG1 |
+| SG3 Textures | Upload registry, content keys, the decoded texture cache, HD lookup; host texture ids for new content | Every texture of the quick runs keyed stably across scenes; a replacement test | 2-3 | SG1 |
+| SG4 Enhanced 3D | Float front end from the scene list; a graphics-pipeline back end (VDP1's colour modes, end codes, transparent dots, half transparency, shadow, mesh, MSB, Gouraud) into the sprite-layer target at Nx; perspective-correct, sub-dot, 24-bit Gouraud as switches | Gate E2's report on the quick runs; the owner's review | 5-8 | SG2, SG3 |
+| SG5 Exact consumer | Item 6's C natively as the scene list's exact consumer | Gate E1 on the nightly's runs; the interpreter off the 3D path | 2 | item 6 |
+| SG6 Limits | PC-raised builder limits; the original slave fed what fits; models past 512 points; textures past 512 KB in play | A scene with more than 1,500 polygons and a model past 512 points drawn; logic unchanged | 2-3 | SG4; game C; item 6 for the in-pipeline half |
+| SG7 Widescreen | Wide frustum, VDP2 widening rules, 2D placement, the PC width in the game's culls | S3's field, battle and combat scenes at 16:9 reviewed | 4-6 | SG4; game C; owner's rules |
+| SG8 60 / 120 fps | Two-frame scene lists, matching, interpolation, cut detection | Field walks and combat at 60 and 120 Hz reviewed; no logic change (lockstep equal) | 3-4 | SG4; optional game ids |
+
+About 21-31 sessions besides item 6 and the game C. SG1-SG4 need nothing from the Saturn side and nothing from v1's
+remaining phases (P6 and P7 wait on the banks' layout), so they can start now (PLAN.md "After v1" and the question in
+the report). SG7 and SG8 wait for the game-side work and the owner's rules on 2D placement.

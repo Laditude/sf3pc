@@ -34,6 +34,8 @@ bool cd_is_port(u32 a);
 u32 cd_port_pos(void);
 void cd_dma_landed(u32 to, u32 n, u32 port_pos_before);
 static int g_unknown_logged[4096];
+extern bool g_sglcap_on;                                // TEST HOOK (sglcap.cpp, --sgl-capture)
+void sglcap_copy(u32 src, u32 dst);
 
 u32 scu_ims(void) { return rd32(0x25FE00A0); }
 u32 scu_ist(void) { return g_ist; }
@@ -78,8 +80,9 @@ static void scu_dma(int lv)
         u32 step = bbus ? (wadd ? wadd * 2 : 0) : (wadd ? wadd : 0);
         for (u32 i = 0; i < n; i += 4) {
             u32 v = bus_rd32(src);
-            if (bbus && wadd == 2) bus_wr32(dst, v), dst += 4;
-            else bus_wr32(dst, v), dst += step ? step : 0;
+            bus_wr32(dst, v);
+            if (g_sglcap_on) sglcap_copy(src, dst);    // TEST HOOK: the copy's provenance
+            dst += bbus && wadd == 2 ? 4 : step ? step : 0;
             src += radd ? 4 : 0;
         }
         if (port) cd_dma_landed(dst0, n, port_pos);         // which file's bytes went where (residency)

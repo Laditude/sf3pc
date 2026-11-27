@@ -216,6 +216,8 @@ void sched_finish(const char *why) { finish(why); }           // --macro's "end"
 void io_scu_dma_event(int factor);                            // io.cpp: DMA started by a display event
 void io_frame_end(void);                                      // io.cpp: VDP1's end of drawing at the frame change
 void code_written_all(void);                                  // slave.cpp
+extern bool g_sglcap_on;                                      // TEST HOOK (sglcap.cpp, --sgl-capture)
+void sglcap_vblank_in(u32 frame);
 
 static void line_start(void)
 {
@@ -239,6 +241,7 @@ static void line_start(void)
         code_written_all();                                   // the slave's decoded code: anything the game's C wrote
         io_scu_dma_event(0);
         io_frame_end();
+        if (g_sglcap_on) sglcap_vblank_in(g_frames);         // TEST HOOK: where VDP1 starts drawing, the list traced
         cd_frame();                                           // the CD block's periodic status report
         harness_frame(g_frames);
         if (g_vdp2_dir) vdp2_dump(g_vdp2_dir, g_frames);

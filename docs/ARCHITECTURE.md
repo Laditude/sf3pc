@@ -79,6 +79,18 @@ later, Q2, Q4).
 - **v1 enhancements (decided: the first four):** internal resolution 1x-8x; output scaling and filters with a CRT
   shader; mesh drawn as transparency; optional texture filtering. Later: higher-precision Gouraud, widescreen, 60 fps
   and perspective-correct 3D (needs the SGL-level path), HD texture packs.
+- **The SGL-level 3D path** ([SGL_PATH.md](SGL_PATH.md); designed and its hand-over proven 27 Nov 2026): the game's
+  3D is taken from the command stream 1ST's builders write for SGL's slave (GBR+72, read by the platform at each
+  MINIT), before it becomes VDP1 commands, and handed to the renderer per frame as a scene list (objects with SGL's
+  object data and their model-view matrix, sprites, the master's ready 2D commands, depth keys and submission order, the
+  projection, light and backdrop), beside the VDP2 snapshot. The original slave keeps running (the game's logic sees
+  what it sees today). Back ends: exact (the original slave's records for each entry, in type 4's order, into the
+  existing VDP1 rasterisers: today's pixels) and enhanced (float transforms, perspective-correct, past 1,500
+  polygons, 512 points an object and 512 KB of textures, widescreen, 60/120 fps by interpolation), both writing the
+  sprite layer VDP2 composes as now. The spike: every VDP1 command of 17 field, battle and combat-with-effect frames
+  traces to the stream but SGL's system clip and 1ST's backdrop; every polygon re-projects from the capture within one
+  dot; the capture costs about 22 us a frame. Item 6 (the slave's C) gives the exact back end its own arithmetic
+  (gate E1); the rest proceeds without it.
 - **Framebuffer access by the CPU** is served from a 1x shadow at any internal resolution: the game always sees
   Saturn-sized data. The game's only reads (1ST's frame-buffer copy, which X007 uses to park 96 KB of work RAM across
   a combat scene, and the two buffers' tag words) are of dots VDP1 never draws or erases, so the shadow is VDP1's two

@@ -29,7 +29,8 @@ Effort in "sessions" (one focused working session); the ranges are rough, about 
 | P7 Installer | Disc identification by hash, translation link, port tools through an embedded Python, data folder with recorded hashes, resume | A clean Windows machine goes from discs to title | 4-6 |
 | P8 Mod manager | Runtime switches and the class table; profiles; catalog export; format 3 reader; plan view; data mods through the VFS; save mod record; SH-2 code mods | A profile with Definitive's switches plays; a data mod and a code mod load; a save refuses to load under a profile missing its save-affecting mod (see MOD_SYSTEM.md for the owner's softer rule) | 6-10 |
 | P9 Linux, Steam Deck, release | Native x86-64 Linux build (M3) or Proton, Steam Deck test, controller-first launcher, packaging, NOTICE files | v1 candidate on Windows and Steam Deck | 3-5 |
-| After v1 | macOS (the same M3 code); SGL-level 3D path (widescreen, 60 fps, perspective-correct); HD texture packs; replacement films and music; Definitive and Synchronology; 60/120 fps; the sound driver's timing, option (c) (DECISIONS.md, round 2); Godot presentation or rework | | |
+| SGL path | The SGL-level 3D path ([SGL_PATH.md](SGL_PATH.md) section 8): SG1 stream tap and scene list, SG2 exact back end, SG3 textures and HD keys, SG4 enhanced 3D (perspective-correct, float, past VDP1's limits), SG5 exact consumer (item 6), SG6 limits lifted, SG7 widescreen, SG8 60/120 fps | SG1-SG4 need nothing from the Saturn side or from P6-P9 and can run beside them (recommended now, the owner's call); SG5 waits for item 6, SG6-SG8 for game C (PLATFORM_PC) and the owner's rules | 21-31 |
+| After v1 | macOS (the same M3 code); the SGL path's remaining phases if not done by then; replacement films and music; Definitive and Synchronology; the sound driver's timing, option (c) (DECISIONS.md, round 2); Godot presentation or rework | | |
 
 P1's status (26 Nov 2026, `PC_NATIVE.md` §11): the logic boot to the title's attract loop runs headless (the slave
 SH-2, the CD block under GFS, residency by file id, the hardware the boot uses); lockstep from power-on parts only at
@@ -155,6 +156,13 @@ original US disc (SF3Sync's `charmap.possessive`; the translation's image ports)
 Waiting on the banks' layout: the bank files and ids, the scenario layer as a unit of the generic program, the
 campaign select. The embedded Python (python.org's embeddable package) is the owner's download to approve.
 
+The SGL path, designed (27 Nov 2026, [SGL_PATH.md](SGL_PATH.md), `Work/sf3pc/sgl_report.md`): the hand-over is the
+command stream 1ST's builders write for SGL's slave, read by the platform at each MINIT; a test capture
+(`--sgl-capture`) traced every VDP1 command of 17 frames (a town, a battle map, two combat scenes with EFFECT blocks 48
+and 32: 10,103 commands) to a stream entry except SGL's system clip and 1ST's backdrop, re-projected every polygon from
+the capture within one dot (8,937 of 8,968 exactly), found type 4's order rule without exception, and costs about 22 us
+a frame. Item 6 (request 30) gives the exact back end its own arithmetic; SG1-SG4 go ahead without it.
+
 ## Order
 
 P1 first; P2, P3 and P1b alongside once the build and scheduler exist. P4 needs P2 and P3. P5 after P4, P6 after P5
@@ -177,7 +185,8 @@ the installed folder keeps the original layout and the scenario layer is a unit 
 ## Risks and answers
 
 - **SGL's slave dispatcher** (hand-written SH-2): runs from the player's 1ST.BIN in the interpreter; C for it stays
-  with the Saturn project.
+  with the Saturn project. The SGL path does not wait for it (SGL_PATH.md section 7): its scene list is built from
+  the master's command stream, and the exact back end uses the interpreter's records until item 6's C replaces them.
 - **VDP fidelity:** CPU reference first, snapshot replay on 1,700+ states, GPU equals CPU at 1x as a gate; if the
   exact GPU rasteriser runs long, CPU VDP1 with GPU composition ships first.
 - **SCSP fidelity:** staged, checked per note and per song.
