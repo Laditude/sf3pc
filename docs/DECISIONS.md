@@ -240,3 +240,10 @@ upscaling to v3". So: a film scaler as a display option now; AI upscaling of the
 with its size, optional save import, progress, play; for S3 now, extended when the banks are settled; installing makes
 the install the default, with a "don't make this my default" tick; a save whose name clashes asks each time, default
 keep; one install holds all scenarios). "Agreed with A, use the builder as a style/design guide."
+
+**Translated discs as install sources** (27 Nov, in chat). Asked why the installer refused translated images ("this
+seems unnecessary, what's the reasoning?"); offered (a) originals required with the translation linked, (b) translated
+discs accepted on their own with every code unit running the program's own C (the patcher's code never runs; the text
+from the translated files), (c) translated images as they are (the patcher's code running). "b)". So a player with only
+the translated discs can install; the rule "nothing from the translation patcher beyond text and the required engine
+changes" holds because no patched code runs.
