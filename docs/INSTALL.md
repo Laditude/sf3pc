@@ -399,5 +399,21 @@ trace is a run of the window's server under the tracer's python (`bundle.py trac
 modules `http.server` needs are in the bundle because they were imported. The game program (`sf3pc64.exe`, SDL3.dll) is not in
 the bundle: `--program`, `SF3PC_PROGRAM`, or beside the installer folder, as for `saves import`.
 
+**The banks step in the bundle (`gui3`).** A trace does not list what the builder needs: it takes a copy of the project's code
+with `shutil.copy2` (no audit `open` event) and starts native tools (the compiler reads the C sources), so a bundle made from
+a trace of a full banks run stopped in the builder at "Taking a copy of the project's code" (a `tools/decomp` file missing).
+`bundle.py build --whole-export` takes every file of the export (1,766 files, 47 MB with the Python) instead of the traced
+ones; the Python's extension modules still come from the trace, which was a full window install with the banks step
+(`bundle.py tracer`, then the window's server under it driven through its API: 25,143 files). `--no-decomp` leaves the C
+sources out, so it can't run the banks step; it stays for the S3-only install. Not in the bundle and not in the export: the
+SH-2 compiler (`Toolchain/sh-gcc-14.2.0`, a fixed path in SF3Sync's `tools/decomp/hybrid.py`), so the banks step runs only
+where that folder is. How it is to reach a player's machine is a question for the owner (`Work/sf3pc/gui3_report.md`).
+
+**Measured (27 Nov, `Work/sf3pc/gui3/`):** the window from the bundle on the owner's discs, S1+S2+S3 with the translation linked,
+4 builder workers: 41 minutes (ports 8 min, the builder about 30, the composition 10 s, the record about 1 min), 25,127 files,
+3.3 GB; Play starts the game: logos, title, then the Campaign select (Synchronology, Scenario 1, 2, 3 ...). The builder
+converts S1 and S2 from the discs again inside its own run (its from-disc key differs from the `pipeline:ports` step's), so
+the ports work is done twice on a fresh install (about 7 minutes).
+
 **Later:** the pages are plain forms with big targets, a tick, a path, a button, so a controller-first launcher (P9, Steam
 Deck) can follow: the same server and API, another front.

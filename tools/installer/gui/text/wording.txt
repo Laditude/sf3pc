@@ -43,7 +43,7 @@ ui.nav.title	SF3PC Setup
 ui.plan.all	One program plays all three, chosen from the game's Campaign select. The install takes about {final} when it is finished, and up to {peak} of free space while it is being made. The first install {time} Setup keeps what it has made, so installing again on the same discs is quick.
 ui.plan.all_head	Scenarios 1, 2 and 3 together
 ui.plan.all_untick	Want only Scenario 3, and quickly? Untick Scenario 1 or Scenario 2 above.
-ui.plan.linked	The English text for {slots} comes from the translation images linked above.
+ui.plan.linked	The English text for {slots} comes from the translation images linked below.
 ui.plan.s3	Quick: about {final}, {time}
 ui.plan.s3_head	Scenario 3 only
 ui.plan.s3_tick	To install all three scenarios, tick Scenario 1 or Scenario 2 above.

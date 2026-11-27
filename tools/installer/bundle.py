@@ -1,7 +1,7 @@
 """The installer's bundle (P7, docs/INSTALL.md "The bundle"): the installer, the shared pipeline's files and an embedded Python in one folder.
 
     python -I tools/installer/bundle.py tracer  OUT_DIR  --embed UNPACKED
-    python -I tools/installer/bundle.py build   OUT_DIR  --embed UNPACKED --export SF3SYNC_ROOT --trace LOG_DIR [--zip FILE]
+    python -I tools/installer/bundle.py build   OUT_DIR  --embed UNPACKED --export SF3SYNC_ROOT --trace LOG_DIR [--zip FILE] [--no-decomp | --whole-export]
 
 UNPACKED is python.org's embeddable package (python-3.x.y-embed-amd64.zip) unpacked; it is only read. SF3SYNC_ROOT is the
 shared pipeline (SF3Sync's tree, a checkout or a read-only export); it is only read.
@@ -113,6 +113,13 @@ def build(a):
     if os.path.exists(out) and os.listdir(out): raise SystemExit(f'{out} is not empty')
     opened, listed, modules = read_logs(a.trace)
     export, inst_dir = os.path.abspath(a.export), HERE
+    if a.whole_export and a.no_decomp: raise SystemExit('--whole-export and --no-decomp exclude each other')
+    if a.whole_export:
+        # the banks step runs the builder, which copies the project's code (shutil.copy2: no audit `open` event) and starts
+        # native tools (the compiler reads the C sources: untraced), so a trace does not list what it needs: the whole export
+        for dp, dn, fn in os.walk(export):
+            dn[:] = [d for d in dn if d != '__pycache__']
+            opened |= {norm(os.path.join(dp, f)) for f in fn}
     PIPE = 'sf3sync_src/' + os.path.basename(export) + '/'     # the installer's pipeline_identity names an export by this folder
     files = {}                                   # bundle path -> source
     dsha = None
@@ -199,6 +206,7 @@ def main():
     t = sub.add_parser('tracer'); t.add_argument('out'); t.add_argument('--embed', required=True); t.set_defaults(fn=tracer)
     b = sub.add_parser('build'); b.add_argument('out'); b.add_argument('--embed', required=True)
     b.add_argument('--export', required=True); b.add_argument('--trace', required=True); b.add_argument('--zip'); b.add_argument('--no-decomp', action='store_true')
+    b.add_argument('--whole-export', action='store_true', help='every file of the export (the banks step needs more than a trace lists), not the traced ones')
     b.add_argument('--expat', help='Expat\'s COPYING (CPython Modules/expat/COPYING), appended to NOTICE.txt')
     b.set_defaults(fn=build)
     a = ap.parse_args()

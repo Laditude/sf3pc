@@ -49,7 +49,7 @@ const inBanks = d => (S.st.banks_slots || []).includes(d.slot);
 const origOf = slot => S.found.find(x => x.slot === slot && kindOf(x) === 'original' && ready(x));
 const setComplete = () => ['S3', ...(S.st.banks_slots || [])].every(origOf);      // all of S3, S1 and S2 found: the banks can be made
 const tickable = d => ['original', 'unknown'].includes(kindOf(d)) && ready(d) && (!inBanks(d) || setComplete());
-const ticked = () => S.found.filter(d => S.tick[d.path] && tickable(d));
+const ticked = () => S.found.filter(d => S.tick[d.path] && tickable(d)).sort((a, b) => a.slot.localeCompare(b.slot));      // (S1, S2, S3)
 const hasSlot = slot => ticked().some(d => d.slot === slot);
 const banksMode = () => (S.st.banks_slots || []).some(hasSlot);
 // the translation image linked for each ticked slot (its English text for the pipeline): the first found for the slot
@@ -163,6 +163,7 @@ function renderDiscList() {
   const other = S.found.filter(d => kindOf(d) === 'other');
   clear(discList,
     S.scanning ? h('p', { class: 'muted' }, h('span', { class: 'spinner' }), ' ', t('ui.discs.looking', { n: S.found.length })) : null,
+    !S.scanning && ticked().length ? planPanel() : null,
     !S.scanning && !shown.length ? h('p', { class: 'muted' }, S.scanNote || t('ui.discs.none_yet')) : null,
     shown.map(discRow),
     linkedImgs.length ? h('div', { class: 'linked-discs' },
@@ -172,8 +173,7 @@ function renderDiscList() {
     other.length ? h('details', { class: 'other-discs' }, h('summary', null, t('ui.discs.other_files', { n: other.length })),
       h('ul', null, other.map(d => h('li', { class: 'small muted' }, base(d.path), ' — ', d.error || d.message || t('ui.discs.not_a_game_disc'))))) : null,
     shown.some(d => !ready(d)) ? h('p', { class: 'small muted' }, icon('info'), ' ', t('ui.discs.waits_help')) : null,
-    shown.some(d => ready(d) && inBanks(d) && !tickable(d)) ? h('p', { class: 'small muted' }, icon('info'), ' ', t('ui.discs.needs_set_help')) : null,
-    !S.scanning && ticked().length ? planPanel() : null);
+    shown.some(d => ready(d) && inBanks(d) && !tickable(d)) ? h('p', { class: 'small muted' }, icon('info'), ' ', t('ui.discs.needs_set_help')) : null);
 }
 
 // what the ticks will do: the size and the time, before anything starts
@@ -340,16 +340,19 @@ function renderRun() {
   const banks = banksMode();
   const order = ['identify', 'files', ...(banks ? ['ports', 'build', 'compose'] : []), 'record'];
   const p = R.progress;
-  const cur = R.step === null || R.step === undefined ? 'identify' : R.step.startsWith('files') ? 'files' : R.step === 'pipeline:ports' ? 'ports'
-    : R.step === 'banks' ? (p && p.step === 'banks:files' ? 'compose' : 'build') : R.step;
-  const at = order.indexOf(cur);
+  const stageOf = step => step === null || step === undefined ? 'identify' : step.startsWith('files') ? 'files' : step === 'pipeline:ports' ? 'ports'
+    : step === 'banks' ? (p && p.step === 'banks:files' ? 'compose' : 'build') : step;
   const failed = R.phase === 'failed';
+  // the engine goes on to the record after a step failed ("failed: banks (run again to retry)"): the failed stage is that one
+  const failedStep = failed ? R.lines.map(l => /^failed: ([^,(]+)/.exec(l)).filter(Boolean).map(m => m[1].trim())[0] : null;
+  const at = order.indexOf(stageOf(failedStep || R.step));
   const st = id => { const i = order.indexOf(id); return R.phase === 'done' ? 'done' : failed && i === Math.max(at, 0) ? 'bad' : i < at ? 'done' : i === at ? 'active' : 'wait'; };
   // the bar of the stage that is running, from the engine's latest @progress line (its step names the stage)
   const barFor = (id, label) => {
     const mine = p && p.total && ({ files: p.step.startsWith('files:'), ports: p.step === 'pipeline:ports', build: p.step === 'banks:build', compose: p.step === 'banks:files' })[id];
-    return mine ? h('div', { class: 'meter' }, h('div', { class: 'mtop' }, h('span', { class: 'small muted run-note' }, id === 'files' || id === 'compose' ? '' : p.text), h('span', { class: 'mval' }, label(p))),
-      h('div', { class: 'bar' }, h('span', { style: { width: Math.round(p.done * 100 / p.total) + '%' } }))) : null;
+    return mine ? h('div', { class: 'meter' }, h('div', { class: 'mtop' }, h('span', null, ''), h('span', { class: 'mval' }, label(p))),
+      h('div', { class: 'bar' }, h('span', { style: { width: Math.round(p.done * 100 / p.total) + '%' } })),
+      id === 'files' || id === 'compose' || !p.text ? null : h('div', { class: 'small muted run-note' }, p.text)) : null;
   };
   const filesLabel = q => t('ui.run.files_of', { done: q.done, total: q.total });
   const stagesLabel = q => t('ui.run.stages_of', { done: q.done, total: q.total });

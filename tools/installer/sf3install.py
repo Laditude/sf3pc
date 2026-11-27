@@ -299,16 +299,20 @@ def step_files(folder, rec, slot, stop_after):
 # ---- step 3: the shared pipeline ----------------------------------------------------------------------------------
 class EchoJob:
     """SF3Sync's builder job (tools/builder/jobs.py), its lines printed as they come"""
-    def __init__(self, jobs, title, log):
+    def __init__(self, jobs, title, log, step=None, total=0):
         self.j = jobs.Job(title)
         self.log = log
         orig = self.j._add
+        n = [0]
 
         def add(kind, text):
             orig(kind, text)
             line = f'[{kind}] {text}'
             log.write(line + '\n'); log.flush()
             if kind != 'out': say('   ', text)
+            if kind == 'step' and step:                  # (each plain-English step the builder's job says is one stage)
+                n[0] += 1
+                progress(step, min(n[0], total), total, text)
         self.j._add = add
 
     def say(self, *a, **k): return self.j.say(*a, **k)
