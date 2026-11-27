@@ -17,7 +17,45 @@ PC-only Extension switch in the shared C, 16-bit ids where the layout allows) is
 - A full `scan` takes a few minutes (two configurations, up to four rounds each): run it in the background.
 
 Kinds: items, spells, classes, characters (with the battle-unit numbering, 0x80 up the enemies), battles, faces,
-shops, monsters, specials (`kinds` prints them).
+shops, monsters, specials (`kinds` prints them), and the three **derived keys** (below): combat_models, sprite_sheets,
+portrait_slots (`--kinds derived` stands for the three).
+
+## Derived keys
+
+A derived key is not an id: it is computed from an id, or indexes a table keyed by one, so it has to widen or be
+remapped when its source id widens. Each is a kind of its own: its sites, storage map and summary are written like any
+other kind's, and its summary opens with a "Derived key" section naming the id kinds it derives from (links to their
+summaries), how it is made, what limits it, and how many of its lines are also sites of the source kind.
+`derived_summary.md` lists the keys with their source kind and counts.
+
+| Key | Derives from | Where it comes from in the code |
+|---|---|---|
+| `combat_models` | characters (unit), classes (tier), monsters (type) | `x014_model_of_unit` (0x06098AC8; X044 0x0607CB18): a character's `unit x 16 + tier x 4 + slot`, a monster's `0x2000 \| x014_monster_model(type)` (pairs 0x0609CED0, else the type); then `x014_pack_of` / `x014_pack` (model / 16: the 12 B pack records at 0x0609AA00), `x014_pack_entry`, `x014_model_file` (a model from 0x2000 is file model - 0x1CAD), `x014_weapon_pose`, `x014_preload`; tables 0x0609AEAC, 0x0609AEFC, 0x0609AF64 are keyed by the model or the unit |
+| `sprite_sheets` | characters, monsters | a character's sprite id is its own id: X007 0x0605C650, X022 0x06075EE0 and X008 0x0605B0F4 rows are found by it and X007 0x0605D840 is indexed by it; a monster's is `x005_monster_alias(type)` (0x06041824) and its sprite id 200 + sheet (tables 0x0605CCE0 / 0x0605CFE0); X005's directory (`x005_dir_entry`, 0x06042AF0: sprite ids 0-1023) takes the id |
+| `portrait_slots` | characters | `x002_portrait` (0x0602B918): the face id `c + 60 x tier` (X022's face table 0x060765B0); `x017_face_file` / `x008_face_file` / `x025_face_file`: the FACE64 file `c / 20`; the offset `FACE_OFF[c x 4 + file x 256 + tier]` (X017 0x0608D8C8, copies X008 0x0605B374, X025 0x06079894); the FACE32 entry `4 c + tier` (X026 0x0607EDC0, X032 0x06097844); `x008_portrait_of` |
+
+Each is seeded in `kinds.py` (`DERIVED` names its source kinds, how it is made, what it limits and the docs it comes from;
+`FUNCS` seeds the functions that make it (`derived_ret`) or take it (`params`); `DERIVED_TABLES` the tables keyed by
+or holding it) with its source in SF3Sync's docs (ENGINE_NOTES, REGISTRY_SITES, WIDE_MONSTER_IDS, DATA_TABLES,
+EXTENSION_LIMITS). The scan follows the value like an id's: a call of a function that makes it, a use of the result
+(`pass`, `compare`, `range`, `arith`, `index`, `mask`, `store`), a parameter that takes it; the `return` that makes it is a
+site of its own ("returns the derived key, computed here"); and every access to a table in `DERIVED_TABLES`, or a
+pointer set to its address, is an `index` or `read` site. The derived keys ride along the values without changing what
+the id kinds report: their outputs are identical with and without them (checked by diffing a run on the same export).
+
+Not resolved (listed, not guessed):
+
+- The combat unit's `+70` (the model, s16) and `+68` (its unit): X014's model records are reached through unknown
+  pointers, so the stores and reads of those fields are found only where the value flows through a seeded function.
+- The HQ library's sprite rows (`sc_hq_sprites` 0x0606255C, 60 x 28, in the scene files) and X1KANSHO's: scene library
+  data inside the overlay window, not seeded; the map objects' sprite key (`*(s16 *)(+88 -> +34)`) holding a sprite id
+  is followed only where it reaches X005's directory or `x002_portrait`.
+- Whether a monster model past 0xD2 or a model value in the X045 tables (`0x2000 + monster id or combat model`) is a
+  model or a unit: the tables are listed in `data_formats.csv`, not read by the scan.
+- The sprite portrait numbers 0x4000 + sprite id (`OPT_SPRITE_PORTRAITS`) are a further key derived from a sprite id:
+  seen as `0x4000` constants in `portrait_slots`, not a kind of their own.
+- The face id `c + 60 x tier` is also reported by the `faces` kind (the same value: the dialogue face table index);
+  `portrait_slots` adds the FACE64 / FACE32 slot numbers made from the character.
 
 ## Outputs (per kind)
 
@@ -31,6 +69,7 @@ shops, monsters, specials (`kinds` prints them).
 - `<kind>_summary.md`: counts by module and site kind, the storage map, the text bases and codes, the disc data
   formats, the risky spots (masks, narrowing casts, wide accesses covering an id, byte stores, shared and packed
   meanings) and the open questions.
+- `derived_summary.md` (when a derived key is scanned): each derived key with the id kind it derives from and its counts.
 - `data_formats.csv`: the disc files and offsets that hold each kind (from the docs, plus C tables and module
   addresses the checker found).
 

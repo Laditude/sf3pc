@@ -25,12 +25,33 @@ def hx(v):
     return ('-0x%X' % -v) if v < 0 else ('0x%X' % v if v > 9 else str(v))
 
 
+DKINDS = frozenset(K.DERIVED_KINDS)
+
+
+class Ids(dict):
+    """An abstract value's kinds. The derived keys (kinds.DERIVED) ride along as entries of their own, but the checks that
+    ask whether a value carries an id at all (`if v.ids`, `not v.ids`) see only the id kinds: a derived key must not change
+    what the other kinds report."""
+    __slots__ = ()
+
+    def __bool__(self):
+        return any(k not in DKINDS for k in self)
+
+
 class AV:
     """An abstract value. ids: kind -> (where from, confidence); ptr: (region, offset) for a pointer into a known
     structure ('REC', 'ITEM', ... or ('HOLD', n), ('TBL', n), ('IDARR', kind, width), ('CTAB', file, name)); const: a
     known integer; loc: where it was loaded from (a location key, used to learn storage); param: the index of the
     parameter it still is; fn: a function address (a callee value)."""
-    __slots__ = ('ids', 'ptr', 'const', 'loc', 'param', 'fn', 'var', 'unit')
+    __slots__ = ('_ids', 'ptr', 'const', 'loc', 'param', 'fn', 'var', 'unit')
+
+    @property
+    def ids(self):
+        return self._ids
+
+    @ids.setter
+    def ids(self, d):
+        self._ids = d if isinstance(d, Ids) else Ids(d)
 
     def __init__(self, ids=None, ptr=None, const=None, loc=None, param=None, fn=None, var=None, unit=None):
         self.ids = ids if ids is not None else {}
@@ -411,6 +432,11 @@ class Walker:
                     if ': gets ' not in src:
                         self.F.learn_ret(self.ref.key, kind, 'returned by %s' % self.fn.name, weaker(conf, 'medium'))
                     self.site(kind, s.line, 'return', 'returns %s' % src, conf)
+                # a function seeded as computing a derived key from an id: this return is where it is made
+                for dk in K.seed_derived_rets(K.FUNCS.get(self.fn.addr) if self.fn.addr else None):
+                    if dk not in v.ids:
+                        self.site(dk, s.line, 'return', 'returns the derived key (%s), computed here: %s' % (
+                            dk, expr_text(s.e)), 'high')
                 if v.ptr and isinstance(v.ptr[0], str) and v.ptr[1] == 0:
                     if self.F.ret_region.get(self.ref.key) != v.ptr[0]:
                         self.F.ret_region[self.ref.key] = v.ptr[0]
@@ -578,6 +604,7 @@ class Walker:
             reg, off = base.ptr
             return ('ptr', reg, (off or 0) + const), idx_terms
         if base is None and const:
+            self.derived_table_sites(const, idx_terms, line, width)
             # absolute: an array of known structures, an indexed table, a holding table
             for ent in K.ARRAYS:
                 b, stride, count, reg, ikind, src = ent[:6]
@@ -607,6 +634,18 @@ class Walker:
         if base is not None and base.ptr is None:
             return ('unknown', base, const), idx_terms
         return ('none', None, const), idx_terms
+
+    def derived_table_sites(self, const, idx_terms, line, width):
+        """An access to a table keyed by or holding a derived key (kinds.DERIVED_TABLES): a site of that key. Only adds
+        sites of the derived kinds: the resolution below, and so every other kind's sites, are not touched."""
+        for (b, ent, count, kind, what, mod, src) in K.DERIVED_TABLES:
+            if b <= const < b + ent * max(count, 1) and self.owns(b, mod):
+                if idx_terms:
+                    self.site(kind, line, 'index', 'index into %s %s 0x%08X (%d B entries)' % (mod, what, b, ent),
+                              'high', width, ('abs', b))
+                else:
+                    self.site(kind, line, 'read', 'access to %s %s 0x%08X' % (mod, what, b), 'high', width, ('abs', b))
+                return
 
     def abs_entries(self, loc):
         """The kinds an absolute address holds, as seen from this file: an address in an overlay window holds the
@@ -827,7 +866,7 @@ class Walker:
         where, idx_terms = self.resolve(base, const, idx_terms, line, width)
         kind0 = where[0]
         vdesc = ('the constant %s' % hx(val.const)) if val.const is not None else (
-            ', '.join(sorted(set(s for s, c in val.ids.values()))) if val.ids else 'a value')
+            ', '.join(sorted(set(s for k, (s, c) in val.ids.items() if k not in DKINDS))) if val.ids else 'a value')
         matched = set()
         loc = None
         if kind0 == 'ptr':
@@ -907,6 +946,8 @@ class Walker:
             return NONE
         op = e.op
         if op == 'num':
+            if e.v is not None and e.v >= 0x06000000:
+                self.derived_table_sites(e.v, None, e.line, None)       # a table's address (a pointer set to it)
             return AV(const=e.v)
         if op == 'id':
             return self.ev_id(e)
@@ -1009,7 +1050,7 @@ class Walker:
             if x.op == 'id' and x.v in self.env:
                 v = self.env[x.v]
                 if v.ids:
-                    return AV(ptr=(('IDARR', next(iter(v.ids)), 4), 0))
+                    return AV(ptr=(('IDARR', next(k for k in v.ids if k not in DKINDS), 4), 0))
             self.ev(x)
             return AV()
         v = self.ev(x)
@@ -1425,6 +1466,8 @@ class Walker:
         if seed:
             if 'ret' in seed:
                 out.ids[seed['ret']] = ('the result of %s' % cname, 'high')
+            for dk in K.seed_derived_rets(seed):
+                out.ids.setdefault(dk, ('the result of %s (derived key)' % cname, 'high'))
             if 'ret_region' in seed:
                 out.ptr = (seed['ret_region'], 0)
                 if seed['ret_region'] == 'REC' and avs:

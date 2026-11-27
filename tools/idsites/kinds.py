@@ -5,7 +5,11 @@ reports those as "found in code". Addresses are S3 V1.001's (the engine the four
 is game data: offsets, addresses, counts and names only.
 """
 
-KINDS = ('items', 'spells', 'classes', 'characters', 'battles', 'faces', 'shops', 'monsters', 'specials')
+KINDS = ('items', 'spells', 'classes', 'characters', 'battles', 'faces', 'shops', 'monsters', 'specials',
+         'combat_models', 'sprite_sheets', 'portrait_slots')
+
+# the derived keys: the last kinds, values computed from or indexed by an id (see DERIVED below); `--kinds derived` is these three
+DERIVED_KINDS = KINDS[9:]
 
 KIND_TEXT = {
     'items': 'item ids (9-bit item word: id 0-0x1FF, 0x4000 cracked; S3 300 used)',
@@ -19,6 +23,12 @@ KIND_TEXT = {
     'shops': 'shop ids (X023: list = shop % 100, +20 from 100)',
     'monsters': 'monster type ids (record +0x78 of a unit 0x80 and up; placement slot +0 s16)',
     'specials': 'special ids (one byte: record +0x38-+0x43, +0xAE)',
+    'combat_models': 'derived key: the combat model (battle polygon model) value: a character: unit x 16 + tier x 4 + slot, '
+                     'a monster: 0x2000 | model; its pack = value / 16',
+    'sprite_sheets': 'derived key: the map sprite id / sheet number: a character: its own id (60 rows searched by it), '
+                     'a monster: 200 + alias(monster id)',
+    'portrait_slots': 'derived key: the portrait slot of a character: the face id c + 60 x tier, the FACE64 file c / 20 '
+                      'and offset index c x 4 + file x 256 + tier, the FACE32 entry 4 c + tier',
 }
 
 # ------------------------------------------------------------------------------------------------- regions (structures)
@@ -192,7 +202,7 @@ FUNCS = {
     0x0602B14C: dict(name='x002_friend_set', params={0: 'characters', 1: 'characters'}),
     0x0602B788: dict(name='x002_leader', ret='characters'),
     0x0602B79C: dict(name='x002_weapon_slot', params={0: 'characters'}),
-    0x0602B918: dict(name='x002_portrait', params={0: 'characters'}, ret='faces'),
+    0x0602B918: dict(name='x002_portrait', params={0: 'characters'}, ret='faces', derived_ret='portrait_slots'),
     0x0602BC48: dict(name='x002_item_row', params={0: 'items'}, ret_region='ITEM'),
     0x0602BC60: dict(name='x002_item_listed', params={0: 'characters'}),
     0x0602BC84: dict(name='x002_can_equip', params={0: 'characters', 1: 'items'}),
@@ -225,8 +235,8 @@ FUNCS = {
     0x0602C614: dict(name='x002_agility_add', params={0: 'characters'}),
     0x0602C65C: dict(name='x002_move_add', params={0: 'characters'}),
     0x0602C6A4: dict(name='x002_stat18_add', params={0: 'characters'}),
-    0x060413FC: dict(name='x005_monster_alias', params={0: 'monsters'}),
-    0x0605AEF8: dict(name='x008_portrait_of', params={0: 'characters'}),
+    0x060413FC: dict(name='x005_monster_alias', params={0: 'monsters'}, derived_ret='sprite_sheets'),
+    0x0605AEF8: dict(name='x008_portrait_of', params={0: 'characters'}, derived_ret='portrait_slots'),
     0x0607534C: dict(name='x012_monster_init', params={0: 'characters', 1: 'monsters'}),
     0x06070D08: dict(name='x022_portrait_open', params={0: 'characters'}),
     0x06070E24: dict(name='x022_portrait_set', params={0: 'characters'}),
@@ -251,9 +261,39 @@ FUNCS = {
     0x06098D50: dict(name='x014_attack_anim', params={1: 'specials'}),
     0x0607CDA0: dict(name='x044_attack_anim', params={1: 'specials'}),
     0x060869CC: dict(name='x013_special_fx', params={0: 'specials'}),
-    0x0608D60C: dict(name='x017_face_file', params={0: 'faces'}),
-    0x06099DE0: dict(name='x014_monster_model', params={0: 'monsters'}),
+    0x0608D60C: dict(name='x017_face_file', params={0: 'faces'}, derived_ret='portrait_slots'),
+    0x06099DE0: dict(name='x014_monster_model', params={0: 'monsters'}, derived_ret='combat_models'),
+    # ---- derived keys (DERIVED below): functions that compute one from an id (derived_ret) or take one (params)
+    # combat models: X014's, and X044's copies of the same code (ENGINE_NOTES.md 'Combat models'; REGISTRY_SITES.md 2.4)
+    0x06098AC8: dict(name='x014_model_of_unit', derived_ret='combat_models'),
+    0x0607CB18: dict(name='x044_model_of_unit', derived_ret='combat_models'),
+    0x06098B90: dict(name='x014_pack_of', params={0: 'combat_models'}, derived_ret='combat_models'),
+    0x0607CBE0: dict(name='x044_pack_of', params={0: 'combat_models'}, derived_ret='combat_models'),
+    0x06098BB4: dict(name='x014_weapon_pose', params={0: 'combat_models'}),
+    0x0607CC04: dict(name='x044_weapon_pose', params={0: 'combat_models'}),
+    0x06098C24: dict(name='x014_pack', params={0: 'combat_models'}),
+    0x0607CC74: dict(name='x044_pack', params={0: 'combat_models'}),
+    0x06098C58: dict(name='x014_pack_entry', params={0: 'combat_models'}),
+    0x0607CCA8: dict(name='x044_pack_entry', params={0: 'combat_models'}),
+    0x06098CC4: dict(name='x014_model_file', params={0: 'combat_models'}),
+    0x0607CD14: dict(name='x044_model_file', params={0: 'combat_models'}),
+    0x06094854: dict(name='x014_preload', params={0: 'combat_models'}),
+    # sprite sheets: X005's registry is keyed by the sprite id (a character's own id; a monster's 200 + its sheet)
+    0x0603D158: dict(name='x005_dir_entry', params={0: 'sprite_sheets'}),
+    0x0603CB08: dict(name='x005_instance_new', params={0: 'sprite_sheets'}),
+    # portrait slots: the portrait number a draw takes is the character's id (0x80 | n a FACE64M slot)
+    0x0605AEC4: dict(name='x008_face_file', params={0: 'portrait_slots'}, derived_ret='portrait_slots'),
+    0x06078A7C: dict(name='x025_face_file', params={0: 'portrait_slots'}, derived_ret='portrait_slots'),
+    0x0608D690: dict(name='x017_face_draw', params={2: 'portrait_slots'}),
+    0x0605AF48: dict(name='x008_portrait', params={2: 'portrait_slots'}),
+    0x06078AA0: dict(name='x025_portrait', params={2: 'portrait_slots'}),
 }
+
+def seed_derived_rets(seed):
+    """The derived keys a seeded function returns (a kind or a tuple of kinds)."""
+    k = (seed or {}).get('derived_ret')
+    return () if k is None else ((k,) if isinstance(k, str) else tuple(k))
+
 
 def seed_kinds(seed, i):
     """The kinds a seeded function's parameter i takes (a kind or a tuple of kinds)."""
@@ -312,6 +352,19 @@ NOTABLE = {
     'battles': {0x7F: 'battle id mask', 0x380: 'won flags'},
     'faces': {0x80: 'FACE64M slot flag', 999: 'portrait group end', 120: 'NPC faces from', 180: 'NPC faces from'},
     'shops': {100: 'shop % 100', 20: '+20 from 100'},
+    'combat_models': {0x1FFF: "last pack model (a character's); above it a model has its own file",
+                      0x2000: 'monster models from 0x2000', 0x1CAD: 'file = model - 0x1CAD (0x353 + m)',
+                      0xD2: 'S3 monster models (0x353-0x424)', 0x203F: 'miss kind 2 model', 0x2041: 'miss kind 2 model',
+                      0x203B: 'miss kind 2 model', 0x2070: 'redirected to a character model (0x2F4)',
+                      0x2080: 'redirected (0x2A4)', 0x209C: 'redirected (0x384)', 0x20A7: 'redirected (0x324)',
+                      16: 'model / 16 = pack'},
+    'sprite_sheets': {59: 'last character sprite id', 60: 'room NPC sprites from', 0xC7: 'last room NPC sprite',
+                      200: 'monster sprites from 200 + sheet', 0xC8: 'monster sprites from 0xC8', 192: 'sheet table rows',
+                      455: 'sprite id ceiling (200 + 255)', 28: 'sprite row size'},
+    'portrait_slots': {59: 'last character', 60: 'face id stride (c + 60 x tier)', 20: 'FACE64 file = c / 20',
+                       3: 'FACE64D cap', 0x80: 'FACE64M slot flag', 0x800: 'portrait id: 0x800 | n is n',
+                       0x1000: 'KAO file 0xD1 portrait', 0x4000: 'sprite portrait (OPT_SPRITE_PORTRAITS)',
+                       256: 'FACE64 file stride (64 x 4)'},
 }
 
 # masks that cut an id: kind -> {mask: meaning}
@@ -324,7 +377,85 @@ MASKS = {
     'specials': {0xFF: 'byte', 0x8000: 'X014 special flag'},
     'monsters': {0xFF: 'byte'},
     'classes': {0xFF: 'byte', 0x1F: 'class within a tier'},
+    'combat_models': {0x1FFF: 'model without the 0x2000 flag', 0xF: 'sub-model within a pack (model & 15)'},
+    'sprite_sheets': {0xFFF: 'monster id / sprite key without the 0x1000 bit', 0xFF: 'byte'},
+    'portrait_slots': {0x7F: 'FACE64M slot (7 bits)', 0xFFF: 'KAO portrait number', 0x7FF: '0x800 | n portrait id'},
 }
+
+# ------------------------------------------------------------------------------------------------- derived keys
+# A derived key is not an id: it is computed from an id (arithmetic, a table lookup, or the id reused as it is) or is
+# the index of a table keyed by one, so it has to be widened or remapped when its source id widens. Each is a kind of
+# its own (sites, storage map, summary as for any kind) with `frm` = the id kinds it derives from. The checker follows
+# the value from the seeded functions (FUNCS: `derived_ret` = it returns the key, `params` = it takes the key) and
+# reports the accesses to the tables in DERIVED_TABLES.
+DERIVED = {
+    'combat_models': dict(
+        frm=('characters', 'monsters', 'classes'),
+        how=("a character's unit number x 16 + class tier x 4 + weapon slot (X014 x014_model_of_unit 0x06098AC8, "
+             "X044 0x0607CB18: unit 0-59, tier from the class, slot 0-3); a monster's 0x2000 | x014_monster_model "
+             "(its type through the pairs at 0x0609CED0, else the type itself); the pack of a model below 0x2000 is "
+             "value / 16 (0x06098C24: 12 B records at 0x0609AA00), a model from 0x2000 is the file value - 0x1CAD"),
+        source='ENGINE_NOTES.md "Combat models" (X014 0x06099DE0, 0x06098CC4, 0x06098AC8); REGISTRY_SITES.md 2.4 '
+               '(combat models 12 x 59); WIDE_MONSTER_IDS.md 2 #5; DATA_TABLES.md combat_model_row',
+        limits="the character range ends at 0x1FFF: 1,024 characters x 16 = 0x4000 runs into the 0x2000 | monster "
+               "models and the 16-bit model fields (the combat unit's +70: s16)"),
+    'sprite_sheets': dict(
+        frm=('characters', 'monsters'),
+        how=("a character's sprite id is its own id (0-59; the sheet rows of X007 0x0605C650, X022 0x06075EE0 and X008 "
+             "0x0605B0F4 are 28 B rows found by it, the loaded sets SHEETS_CHAR at 0x0605D840 are indexed by it); a "
+             "monster's sheet = X005 x005_monster_alias(type) (pairs at 0x06041824) and its sprite id 200 + sheet "
+             "(tables 0x0605CCE0 / 0x0605CFE0 by the sheet)"),
+        source='REGISTRY_SITES.md 2.4 (battle, cutscene, field-walk sprites, loaded sprite sets) and 3 (sprite ids: 59 '
+               'and below a character, room NPCs from 60, monsters from 0xC8); WIDE_MONSTER_IDS.md 2 #3, #4; '
+               'ENGINE_NOTES.md "Character sprite sets", "Monster map sprite id = 0xC8 + X005 alias"',
+        limits="sprite ids 60-0xC7 are the room NPCs' and 0xC8 up the monsters': characters past 59 collide with them"),
+    'portrait_slots': dict(
+        frm=('characters',),
+        how=("the dialogue face id = character id + 60 x class tier (X002 x002_portrait 0x0602B918; X022's face table "
+             "0x060765B0 by it); the status portrait's FACE64 file = c / 20 (at most 3; X017 0x0608D60C, X008 "
+             "0x0605AEC4, X025 0x06078A7C) and its offset FACE_OFF[c x 4 + file x 256 + tier] (X017 0x0608D8C8, copies "
+             "X008 0x0605B374, X025 0x06079894); the FACE32 entry 4 c + tier (X026 0x0607EDC0, X032 0x06097844)"),
+        source='ENGINE_NOTES.md "Portrait files", "Characters and portraits" (portraits), "Portrait id (export 67)"; '
+               'DATA_TABLES.md dialogue_faces, portrait_slots; REGISTRY_SITES.md 2.4; EXTENSION_LIMITS.md portraits',
+        limits="60 x tier is a stride of 60: past 59 characters a face id collides with the next tier's; the FACE64 "
+               "tables are 64 rows per file"),
+}
+
+# tables keyed by, or holding, a derived key: every access to one is a site of the key (a code access through the
+# address). (base, entry size, entries, kind, what, module, source). Reported by Walker.derived_table_sites; the storage map.
+DERIVED_TABLES = [
+    (0x0609AA00, 12, 60, 'combat_models', 'pack records {file, entry size, entries mask} by model / 16', 'X014',
+     'REGISTRY_SITES.md 2.4; x014.c x014_pack'),
+    (0x0607E304, 12, 60, 'combat_models', 'pack records (X044 copy)', 'X044', 'REGISTRY_SITES.md 2.4; x044.c x044_pack'),
+    (0x0609A9E0, 6, 6, 'combat_models', 'weapon poses {pack, item, pose}', 'X014', 'x014.c x014_weapon_pose'),
+    (0x0609CED0, 2, 15, 'combat_models', 'monster type -> model byte pairs (0xFF ends): the model at +1', 'X014',
+     'WIDE_MONSTER_IDS.md 2 #5'),
+    (0x0609AEAC, 6, 5, 'combat_models', 'model parameter rows {key = model or unit, a, b, value}', 'X014',
+     'x014.c x014_model_param'),
+    (0x0609AEFC, 2, 52, 'combat_models', 'monster models listed (miss kind 1; -1 ends)', 'X014', 'x014.c x014_miss_kind'),
+    (0x0609AF64, 8, 45, 'combat_models', 'model scales {key = model or unit, scale} (-1 ends)', 'X014',
+     'x014.c x014_model_scale_of'),
+    (0x0605C650, 28, 60, 'sprite_sheets', 'battle sprite rows {character, file, per tier {sector, size / 16} x 2}', 'X007',
+     'REGISTRY_SITES.md 2.4 (battle sprites)'),
+    (0x06075EE0, 28, 60, 'sprite_sheets', 'cutscene / field sprite rows (CBF)', 'X022', 'REGISTRY_SITES.md 2.4'),
+    (0x0605B0F4, 28, 3, 'sprite_sheets', 'field-walk sprite rows (the leaders)', 'X008', 'REGISTRY_SITES.md 2.4'),
+    (0x0605D840, 4, 60, 'sprite_sheets', 'loaded sprite sets by character id', 'X007', 'REGISTRY_SITES.md 2.4'),
+    (0x0605D930, 4, 16, 'sprite_sheets', 'loaded sprite sets of the monsters', 'X007', 'REGISTRY_SITES.md 2.4'),
+    (0x0605CCE0, 4, 192, 'sprite_sheets', 'monster HUD figure rows by sheet', 'X007', 'WIDE_MONSTER_IDS.md 2 #4'),
+    (0x0605CFE0, 4, 192, 'sprite_sheets', 'monster map sprite rows by sheet', 'X007', 'WIDE_MONSTER_IDS.md 2 #4'),
+    (0x06042AF0, 2, 1024, 'sprite_sheets', 'sprite directory: sprite id (0-1023) -> slot', 'X005', 'x005.c DIR_IDS'),
+    (0x06041824, 2, 15, 'sprite_sheets', 'monster type -> sprite sheet byte pairs (0xFF ends): the sheet at +1', 'X005',
+     'WIDE_MONSTER_IDS.md 2 #3'),
+    (0x0608D8C8, 4, 256, 'portrait_slots', 'FACE64 offsets [file][64][4 tiers]', 'X017', 'REGISTRY_SITES.md 2.4'),
+    (0x0605B374, 4, 256, 'portrait_slots', 'FACE64 offsets (copy)', 'X008', 'REGISTRY_SITES.md 2.4'),
+    (0x06079894, 4, 211, 'portrait_slots', 'FACE64 offsets (copy)', 'X025', 'REGISTRY_SITES.md 2.4'),
+    (0x0607EDC0, 4, 256, 'portrait_slots', 'FACE32 offsets [64][4 tiers]', 'X026', 'REGISTRY_SITES.md 2.4'),
+    (0x06097844, 4, 256, 'portrait_slots', 'FACE32 offsets [64][4] (copy)', 'X032', 'REGISTRY_SITES.md 2.4'),
+    (0x060765B0, 12, 300, 'portrait_slots', 'dialogue face table by face id (c + 60 x tier)', 'X022',
+     'EXTENSION_LIMITS.md portraits; REGISTRY_SITES.md 2.4'),
+    (0x0602D3B0, 6, 66, 'portrait_slots', 'NPC face list {sprite key, portrait, portrait} (-1 ends; up to the hero list)',
+     'X002', 'ENGINE_NOTES.md "Actor -> portrait"; DATA_TABLES.md'),
+]
 
 # ------------------------------------------------------------------------------------------------- disc data formats
 # (kind, file or area, offset or place, width, what, source)
@@ -384,6 +515,20 @@ DATA_FORMATS = [
     ('specials', 'X014.BIN / X044.BIN', 'attack animations 0x0609ACC4 (X044 0x0607E5C8) +2', 'u8', '', 'EXTENDED_SPECIALS.md 2'),
     ('specials', 'X045.BIN', 'action voices 0x060A0660 (codes 0x3DD-0x3E5)', 's16', '', 'EXTENDED_SPECIALS.md 2'),
     ('specials', 'X5*.BIN text banks', 'messages 0x71B + id (0x81B the weapon types follow)', '-', 'names', 'EXTENDED_SPECIALS.md 2'),
+    ('combat_models', 'X014.BIN / X044.BIN', 'pack records 0x0609AA00 / 0x0607E304 (12 x 59); weapon poses 0x0609A9E0; model parameters 0x0609AEAC; scales 0x0609AF64', 's16 / s32', 'keyed by model / 16, the model, or the unit', 'REGISTRY_SITES.md 2.4; ENGINE_NOTES.md'),
+    ('combat_models', 'X014.BIN', 'monster -> model pairs 0x0609CED0; models listed 0x0609AEFC', 'u8 pairs / s16', 'the model value (0x2000 | m)', 'WIDE_MONSTER_IDS.md 2 #5'),
+    ('combat_models', 'X8PC*.BIN, battle unit', 'model packs by character; the battle unit +70', 's16', 'the model of a unit in a battle', 'ENGINE_NOTES.md'),
+    ('combat_models', 'X045.BIN', 'action and special tables: unit = 0x2000 + a monster id or combat model', 's16', '', 'DATA_TABLES.md'),
+    ('sprite_sheets', 'X007.BIN / X022.BIN / X008.BIN', 'sprite rows 0x0605C650 / 0x06075EE0 (28 x 60), 0x0605B0F4 (28 x 3)', 's16 + 2 x 4 x u16', 'searched by the character id', 'REGISTRY_SITES.md 2.4'),
+    ('sprite_sheets', 'X1ASPI_H, X1KANSHO scene files', 'HQ sprite rows (60 x 28)', '-', 'searched', 'REGISTRY_SITES.md 2.4'),
+    ('sprite_sheets', 'X007.BIN', 'monster sheet tables 0x0605CCE0 / 0x0605CFE0 (192 x 4); loaded sets 0x0605D840 (4 x 60)', 'u16 x 2 / u32', 'by sheet / by character', 'WIDE_MONSTER_IDS.md 2 #4; REGISTRY_SITES.md 2.4'),
+    ('sprite_sheets', 'X005.BIN', 'monster -> sprite alias pairs 0x06041824 (0xFF ends)', 'u8 pairs', 'the sheet', 'WIDE_MONSTER_IDS.md 2 #3'),
+    ('sprite_sheets', '*.CHR (CBP/CBF/CBW, ENEMY*)', 'a set registers under its sprite id (first u16 of each entry)', 'u16', 'the id the set is looked up by', 'ENGINE_NOTES.md "Character sprite sets"'),
+    ('portrait_slots', 'X017/X008/X025.BIN', 'FACE64 offsets 0x0608D8C8 / 0x0605B374 / 0x06079894 (file x 64 x 4)', 'u32', 'c x 4 + file x 256 + tier', 'REGISTRY_SITES.md 2.4'),
+    ('portrait_slots', 'X026/X032.BIN', 'FACE32 offsets 0x0607EDC0 / 0x06097844 (64 x 4)', 's32', '4 c + tier', 'REGISTRY_SITES.md 2.4'),
+    ('portrait_slots', 'X022.BIN', 'dialogue face table 0x060765B0 (300 x 12)', '-', 'c + 60 x tier', 'EXTENSION_LIMITS.md portraits'),
+    ('portrait_slots', 'X002.BIN', 'NPC face list 0x0602D3B0 {sprite key, portrait, portrait}', 's16', 'sprite id -> portrait', 'ENGINE_NOTES.md'),
+    ('portrait_slots', 'FACE64A-D.DAT, FACE32A-D.DAT, KAO*.DAT', 'files by c / 20 (FACE64), entries by 4 c + tier (FACE32)', '-', '', 'DATA_FORMATS.md 4.8'),
 ]
 
 # ------------------------------------------------------------------------------------------------- shared meanings
