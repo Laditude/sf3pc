@@ -101,6 +101,54 @@ static std::string saves_default(void)
 #endif
 }
 
+// The install the program runs from when it is started with no disc or folder: the installer's pointer file
+// (tools/installer/sf3install.py, docs/INSTALL.md), JSON {"format": 1, "install": "FOLDER", ...}. Named by
+// --install-pointer FILE, else the environment's SF3PC_INSTALL_POINTER, else %APPDATA%\SF3Sync\SF3PC\install.json
+// (beside the default save folder). Only the "install" string is read (JSON's escapes: \\ \" \/ \n \t \uXXXX).
+static std::string install_pointer_path(const std::string &arg)
+{
+    if (!arg.empty()) return arg;
+    const char *e = getenv("SF3PC_INSTALL_POINTER");
+    if (e && *e) return e;
+    const wchar_t *a = _wgetenv(L"APPDATA");
+    if (!a) return "install.json";
+    char u[MAX_PATH * 3];
+    if (!WideCharToMultiByte(CP_UTF8, 0, a, -1, u, sizeof u, NULL, NULL)) return "install.json";
+    return std::string(u) + "\\SF3Sync\\SF3PC\\install.json";
+}
+
+static bool install_from_pointer(const std::string &arg, std::string &folder, std::string &why)
+{
+    std::string path = install_pointer_path(arg);
+    FILE *f = fopen(path.c_str(), "rb");
+    if (!f) { why = "no disc or folder given and no install pointer at " + path + " (the installer writes it; or name a disc or an install folder)"; return false; }
+    std::string t;
+    char buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) t.append(buf, n);
+    fclose(f);
+    size_t k = t.find("\"install\"");
+    size_t c = k == std::string::npos ? k : t.find(':', k + 9);
+    size_t q = c == std::string::npos ? c : t.find('"', c + 1);
+    if (q == std::string::npos) { why = path + ": no \"install\" in the pointer"; return false; }
+    std::string r;
+    for (size_t i = q + 1; i < t.size() && t[i] != '"'; i++) {
+        if (t[i] != '\\' || i + 1 >= t.size()) { r += t[i]; continue; }
+        char ch = t[++i];
+        if (ch == 'u' && i + 4 < t.size()) {
+            unsigned v = (unsigned)strtoul(t.substr(i + 1, 4).c_str(), 0, 16);
+            i += 4;
+            if (v < 0x80) r += (char)v;
+            else if (v < 0x800) { r += (char)(0xC0 | v >> 6); r += (char)(0x80 | (v & 63)); }
+            else { r += (char)(0xE0 | v >> 12); r += (char)(0x80 | ((v >> 6) & 63)); r += (char)(0x80 | (v & 63)); }
+        } else r += ch == 'n' ? '\n' : ch == 't' ? '\t' : ch;
+    }
+    if (r.empty()) { why = path + ": the pointer's \"install\" is empty"; return false; }
+    folder = r;
+    fprintf(stderr, "sf3pc: no disc given: the install %s (pointer %s)\n", r.c_str(), path.c_str());
+    return true;
+}
+
 static int device_arg(const char *s)
 {
     if (!strcmp(s, "internal")) return saves::DEV_INTERNAL;
@@ -165,13 +213,14 @@ int main(int argc, char **argv)
     const char *disc = 0, *dump = "pc", *vdp2 = 0, *dump_at = 0, *logic_log = 0, *logic = "";
     u32 stop = 0, nth = 1, frames = 0;
     bool layout = false, headless = false, window = false, test_out = false;
-    std::string saves_dir, export_path, export_fmt, rtc;
+    std::string saves_dir, export_path, export_fmt, rtc, pointer_arg, install_dir;
     std::vector<std::string> imports, lists;
     int to = -1, from = -1, cart = -1, budget = -1, quick = -1;
     bool replace = false;
     const char *sgl_cap = 0, *sgl_mode = 0, *sgl_frames = 0, *sgl_check = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--saves") && i + 1 < argc) saves_dir = argv[++i];
+        else if (!strcmp(argv[i], "--install-pointer") && i + 1 < argc) pointer_arg = argv[++i];
         else if (!strcmp(argv[i], "--cpu-budget") && i + 1 < argc) {
             budget = atoi(argv[++i]);
             if (budget < 1 || budget > 16) { fprintf(stderr, "sf3pc: --cpu-budget is 1 to 16\n"); return 1; }
@@ -268,6 +317,11 @@ int main(int argc, char **argv)
     char why[512];
     if (!mem_init(why, sizeof why)) { fprintf(stderr, "sf3pc: %s\n", why); mem_report(); return 1; }
     if (layout) mem_report();
+    if (!disc) {
+        std::string pw;
+        if (!install_from_pointer(pointer_arg, install_dir, pw)) { fprintf(stderr, "sf3pc: %s\n", pw.c_str()); return 1; }
+        disc = install_dir.c_str();
+    }
     if (!disc) { fprintf(stderr, "usage: sf3pc DISC.cue|FOLDER [--headless] [--frames N] [--input FILE] ... (p0/src/main.cpp)\n"); return 1; }
     if (!disc_open(disc, why, sizeof why)) { fprintf(stderr, "sf3pc: %s\n", why); return 1; }
     io_init();

@@ -90,6 +90,15 @@ from the exact back end by the CPU reference, and the frame buffers and pictures
 
     sf3pc64 DISC.cue                                   the window; settings sf3pc.ini, pad input.ini (next to the program)
     sf3pc64 DISC.cue --headless --frames N ...         no window, counted time (the harness: p0/src/harness.cpp)
+    sf3pc64                                            no disc: the install the installer recorded (below)
+    sf3pc64 FOLDER                                     an install folder (its S3) or a disc folder
+
+**With no disc argument** the program runs the install the installer recorded (`tools/installer/sf3install.py`,
+`docs/INSTALL.md`): `install.json` in `%APPDATA%\SF3Sync\SF3PC\` (`{"install": "FOLDER", ...}`; its S3 for now), or the
+file `--install-pointer FILE` or the environment variable `SF3PC_INSTALL_POINTER` names (what tests use, so the player's
+own is never read). The line `sf3pc: no disc given: the install ... (pointer ...)` says which. A disc or folder argument is
+used as it always was. No pointer, or none with an `"install"`: the program says so and stops (exit 1). The pointer is
+read in `p0/src/main.cpp`, so headless runs and the window both take it.
 
 Options: `--config FILE`, `--input-map FILE`, `--scale 1-8`, `--vsync 0|1`, `--pacing 0|1`,
 `--mode windowed|borderless|fullscreen`, `--size WxH`, `--driver direct3d12|vulkan`, `--shots DIR`,
