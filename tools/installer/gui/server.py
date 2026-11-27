@@ -247,6 +247,7 @@ def api(path, body, query):
         return dict(free=free, on=on)
     if path == '/api/install':
         args = ['install', body['folder'], '--progress'] + [x for s, p in body['discs'].items() for x in ('--disc', f'{s}={p}')]
+        args += [x for s, p in (body.get('linked') or {}).items() for x in ('--linked', f'{s}={p}')]   # (translation images: the pipeline's text input, never installed)
         ptr = body.get('pointer') or CFG.get('pointer')
         if body.get('no_default'): args += ['--pointer', 'none']
         elif ptr: args += ['--pointer', ptr]

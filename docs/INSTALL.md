@@ -40,6 +40,17 @@ out afresh (other sectors than the originals). The
 translation's patch folder (`--translation`, the Patches folder) is identified by SF3Sync's `discs.patch_folder` and
 recorded by item (each item's files hashed).
 
+**A translation image is never an install source (27 Nov, the owner's rule: nothing from SF3X or the translation patcher goes
+into a build).** Its game files carry the patcher's code (4 units with patched bytes in S3). `--disc SLOT=IMAGE` refuses a
+translation image, or any image the header or `known_discs.json` marks as a patched release, with a message naming the rule
+(exit 1, no file written); the original disc is the install source. The translation stays a linked input for its text:
+`--linked SLOT=IMAGE` (also on `upgrade`) names its image, it must be the translation's image for that slot (an original is
+refused there), and `--pipeline` reads it in place of the original for the ports (`pipeline:ports`, `pipeline:pd`; the linked
+image's content hash is part of those steps' inputs and is recorded as `sources["linked:S3"]`, `rec["linked"]`), as the earlier
+runs used the images; `--translation` (the patch folder) is as before. The window lists the translation's images under
+"Linked for the English text", without a box to tick, each marked Linked or Not linked (the window runs no pipeline yet, so
+they read Not linked; the server passes a `linked` map to `--linked` when the page sends one).
+
 ```
 python -I tools/installer/discid.py IMAGE [IMAGE ...]
 python -I tools/installer/discid.py --add IMAGE=ID [...]          (development: add to known_discs.json)
@@ -115,7 +126,7 @@ DATA_AT patches over its load as on the disc (an image's files hold their patche
 
 ```
 python -I tools/installer/sf3install.py install FOLDER --disc S3=IMAGE [--disc S1=IMAGE ...] [--translation PATCHES]
-                                        [--pipeline] [--build BUILD_DIR]
+                                        [--linked SLOT=IMAGE ...] [--pipeline] [--build BUILD_DIR]
 python -I tools/installer/sf3install.py verify FOLDER [--deep]
 python -I tools/installer/sf3install.py upgrade FOLDER [--disc SLOT=IMAGE ...] [--translation PATCHES]
 python -I tools/installer/sf3install.py saves import PATH... [--saves DIR] [--program EXE] [--to internal|cartridge] [--replace]

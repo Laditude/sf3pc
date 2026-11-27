@@ -38,11 +38,13 @@ const S = {
 
 function kindOf(d) {
   if (d.error) return 'other';
-  if (d.known) return { install: 'original', translation: 'translation' }[d.use] || 'unused';
+  if (d.translated || d.use === 'translation') return d.slot && d.state === 'ok' ? 'translation' : 'other';   // (patched releases are never an install source)
+  if (d.known) return d.use === 'install' ? 'original' : 'unused';
   return d.slot && d.state === 'ok' ? 'unknown' : 'other';
 }
 const ready = d => S.st.ready_slots.includes(d.slot);
-const tickable = d => ['original', 'translation', 'unknown'].includes(kindOf(d)) && ready(d);
+const tickable = d => ['original', 'unknown'].includes(kindOf(d)) && ready(d);
+const isLinked = d => !!(S.linked || {})[d.path];
 const ticked = () => S.found.filter(d => S.tick[d.path] && tickable(d));
 const need = () => ticked().reduce((n, d) => n + d.bytes, 0);
 
@@ -100,10 +102,9 @@ function pathField(value, onInput, { placeholder = '', onEnter, label }) {
 
 function discRow(d) {
   const k = kindOf(d), can = tickable(d);
-  const waiting = ['original', 'translation', 'unknown'].includes(k) && !ready(d);
+  const waiting = ['original', 'unknown'].includes(k) && !ready(d);
   const badge = waiting ? h('span', { class: 'badge planned' }, t('ui.discs.waits'))
     : k === 'original' ? h('span', { class: 'badge ok' }, t('ui.discs.recognised'))
-    : k === 'translation' ? h('span', { class: 'badge accent' }, t('ui.discs.translation_image', { version: d.translation_version || '' }))
     : k === 'unknown' ? h('span', { class: 'badge warn' }, t('ui.discs.unknown_dump'))
     : h('span', { class: 'badge' }, t('ui.discs.other_version'));
   const box = h('input', { type: 'checkbox', checked: !!S.tick[d.path] && can, disabled: !can,
@@ -120,16 +121,31 @@ function discRow(d) {
       h('span', { class: 'disc-sub mono' }, d.path)));
 }
 
+function linkedRow(d) {
+  return h('div', { class: 'disc-pick off linked' },
+    h('span', { class: 'disc-main' },
+      h('span', { class: 'disc-name' }, t('ui.slot.' + d.slot), ' ',
+        h('span', { class: 'badge accent' }, t('ui.discs.translation_image', { version: d.translation_version || '' })), ' ',
+        h('span', { class: 'badge' + (isLinked(d) ? ' ok' : '') }, isLinked(d) ? t('ui.discs.linked_yes') : t('ui.discs.linked_no'))),
+      h('span', { class: 'disc-sub' }, d.name || base(d.path), ' · ', d.title || '', ' · ', size(d.bytes)),
+      h('span', { class: 'disc-sub mono' }, d.path)));
+}
+
 let discList = null;
 function renderDiscList() {
   if (!discList) return;
   const order = d => ['S3', 'S1', 'S2', 'PD'].indexOf(d.slot) * 10 + ['original', 'translation', 'unknown', 'unused'].indexOf(kindOf(d));
-  const shown = S.found.filter(d => kindOf(d) !== 'other').sort((a, b) => order(a) - order(b) || a.path.localeCompare(b.path));
+  const linkedImgs = S.found.filter(d => kindOf(d) === 'translation').sort((a, b) => order(a) - order(b) || a.path.localeCompare(b.path));
+  const shown = S.found.filter(d => !['other', 'translation'].includes(kindOf(d))).sort((a, b) => order(a) - order(b) || a.path.localeCompare(b.path));
   const other = S.found.filter(d => kindOf(d) === 'other');
   clear(discList,
     S.scanning ? h('p', { class: 'muted' }, h('span', { class: 'spinner' }), ' ', t('ui.discs.looking', { n: S.found.length })) : null,
     !S.scanning && !shown.length ? h('p', { class: 'muted' }, S.scanNote || t('ui.discs.none_yet')) : null,
     shown.map(discRow),
+    linkedImgs.length ? h('div', { class: 'linked-discs' },
+      h('h4', null, t('ui.discs.linked_heading')),
+      h('p', { class: 'small muted' }, t('ui.discs.linked_help')),
+      linkedImgs.map(linkedRow)) : null,
     other.length ? h('details', { class: 'other-discs' }, h('summary', null, t('ui.discs.other_files', { n: other.length })),
       h('ul', null, other.map(d => h('li', { class: 'small muted' }, base(d.path), ' — ', d.error || d.message || t('ui.discs.not_a_game_disc'))))) : null,
     shown.some(d => !ready(d)) ? h('p', { class: 'small muted' }, icon('info'), ' ', t('ui.discs.waits_help')) : null);

@@ -13,6 +13,10 @@ ui.discs.add_file	Add one disc image…
 ui.discs.folder_label	Folder with your disc images
 ui.discs.folder_placeholder	For example D:\\Games\\Saturn
 ui.discs.found	What setup recognised
+ui.discs.linked_heading	Linked for the English text
+ui.discs.linked_help	These are the translation project's images. They are not discs to install from: setup installs your original disc, and the translation's English text is taken from these through the shared pipeline, never their game files. Whether an image is linked shows beside it.
+ui.discs.linked_no	Not linked
+ui.discs.linked_yes	Linked
 ui.discs.look	Look for discs
 ui.discs.looking	Reading your disc images… {n} looked at so far.
 ui.discs.none_yet	Nothing yet. Choose the folder above.

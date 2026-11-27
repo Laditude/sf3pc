@@ -1,6 +1,6 @@
 """The installer's prototype (P7, docs/INSTALL.md): the player's discs into an install folder the PC runs from.
 
-    python -I tools/installer/sf3install.py install FOLDER --disc S3=IMAGE [--disc S1=IMAGE ...] [--translation PATCHES]
+    python -I tools/installer/sf3install.py install FOLDER --disc S3=IMAGE [--disc S1=IMAGE ...] [--translation PATCHES] [--linked SLOT=IMAGE ...]
                                             [--pipeline] [--build BUILD_DIR]
     python -I tools/installer/sf3install.py verify FOLDER [--deep]
 
@@ -10,7 +10,8 @@ install, step by step; each step is recorded in FOLDER/sf3pc_install.json when i
 done is checked by hash and kept, so an install stopped anywhere (closed, killed, a full disk) goes on where it stopped
 when run again with the same arguments, and a damaged file is written again:
 1. identify   every --disc image by its header (SF3Sync's builder identification) and its hashes (known_discs.json);
-              each must be the slot it is given for; the translation's patch folder (--translation) by its items
+              each must be the slot it is given for and an original (a translation image is refused: --linked takes it as the
+              pipeline's text input); the translation's patch folder (--translation) by its items
 2. files:<S>  the disc's files into FOLDER/<S> in their original layout (each file's bytes as the disc holds them,
               written to a .part file and renamed when whole; a file already there with the disc's SHA-1 is kept), the
               system sectors and the audio tracks into FOLDER/<S>/_disc, layout.txt (tools/installer/folderdisc.py)
@@ -141,7 +142,12 @@ def pipeline_identity():
 
 
 # ---- step 1: the discs -------------------------------------------------------------------------------------------
-def step_identify(rec, discs, translation):
+def is_patched(r):
+    """a recognised patched release: the translation's images (the header says translated) or a known_discs.json entry used as one"""
+    return bool(r['header'].get('translated')) or r.get('use') == 'translation'
+
+
+def step_identify(rec, discs, translation, linked=None):
     cache = {s['path']: s for s in rec.get('sources', {}).values() if isinstance(s, dict) and s.get('path')}
     out = {}
     for slot, path in discs.items():
@@ -150,9 +156,21 @@ def step_identify(rec, discs, translation):
         say(f'  {slot}: {discid.describe(r)}')
         if h['state'] != 'ok' or h['slot'] != slot:
             raise SystemExit(f'{path}: not a {slot} disc the installer takes ({h.get("state")}: {h.get("message") or h.get("slot")})')
+        if is_patched(r):
+            raise SystemExit(f"{path}: a translation image (a patched release) is not an install source: its files carry the patcher's code, "
+                             f"and nothing from a patched disc goes into an install. Give the original {slot} disc with --disc; "
+                             f"the translation's text is linked with --linked {slot}=IMAGE (the pipeline's text input)")
         if not r.get('known'):
             say(f'  {slot}: not in known_discs.json: installed by its header and file system (docs/INSTALL.md, the owner\'s question)')
         out[slot] = {k: r[k] for k in ('path', 'stamp', 'header', 'tracks', 'content_sha1', 'known', 'known_name', 'how', 'file_count') if k in r}
+    for slot, path in (linked or {}).items():
+        r = discid.identify(path, cache=cache)
+        h = r['header']
+        say(f'  linked {slot}: {discid.describe(r)}')
+        if h['state'] != 'ok' or h['slot'] != slot or not is_patched(r):
+            raise SystemExit(f"{path}: --linked takes the translation's image for {slot} (its text for the pipeline); this is not one "
+                             f"({h.get('state')}: {h.get('message') or h.get('slot')}); an original disc goes with --disc")
+        out['linked:' + slot] = {k: r[k] for k in ('path', 'stamp', 'header', 'tracks', 'content_sha1', 'known', 'known_name', 'how', 'file_count') if k in r}
     if translation:
         (discs_mod,) = discid.sf3sync_import('discs')
         t = discs_mod.patch_folder(translation)
@@ -397,10 +415,10 @@ def step_sig(rec, name):
     decomp's SHA-1s (not the commit: a commit that changed neither makes the same output). Recorded with each step as it
     ends; for a step an earlier record has no inputs for, worked out from the record's sources and pipeline."""
     src = rec.get('sources', {})
-    def disc(*slots): return {s: (src.get(s) or {}).get('content_sha1') for s in slots}
+    def disc(*slots): return {s: (src.get('linked:' + s) or src.get(s) or {}).get('content_sha1') for s in slots}
     pipe = rec.get('pipeline', {})
     tools = dict(tools_sha1=pipe.get('tools_sha1'), decomp_sha1=pipe.get('decomp_sha1'))
-    if name == 'identify': return dict(disc(*[s for s in SLOTS if s in src]), translation=(src.get('translation') or {}).get('items'))
+    if name == 'identify': return dict(disc(*[s for s in SLOTS if s in src]), **{'linked:' + s: (src['linked:' + s] or {}).get('content_sha1') for s in SLOTS if 'linked:' + s in src}, translation=(src.get('translation') or {}).get('items'))
     if name.startswith('files:'): return disc(name[6:])
     if name == 'pipeline:ports': return dict(disc('S3', 'S1', 'S2'), **tools)
     if name == 'pipeline:pd': return dict(disc('S3', 'PD'), **tools)
@@ -437,12 +455,18 @@ def install(a):
     for s in discs:
         if s not in SLOTS: raise SystemExit(f'--disc {s}=...: the slots are {", ".join(SLOTS)}')
     discs = {s: os.path.abspath(p) for s, p in discs.items()}
+    linked = dict(x.split('=', 1) for x in (getattr(a, 'linked', None) or []))
+    for s in linked:
+        if s not in SLOTS: raise SystemExit(f'--linked {s}=...: the slots are {", ".join(SLOTS)}')
+    linked = {s: os.path.abspath(p) for s, p in linked.items()}
+    pdiscs = {**discs, **linked}                # (the pipeline's input: the linked translation image for its text, else the original)
     pipeline_env(folder)
     rec = load_record(folder) or dict(format=FORMAT, created=now(), steps={}, files={})
-    if rec.get('discs') and rec['discs'] != discs:
+    if rec.get('discs') and (rec['discs'] != discs or (rec.get('linked') or {}) != linked):
         say(f'note: other discs than the record\'s ({rec["discs"]}): the steps run again for them')
         rec['steps'] = {}
     rec['discs'] = discs
+    rec['linked'] = linked
     rec['installer'] = dict(sf3pc_commit=git_head(REPO), python=platform.python_version(), executable=sys.executable)
     rec['pipeline'] = pipeline_identity()
     steps = rec.setdefault('steps', {})
@@ -473,14 +497,14 @@ def install(a):
         save_record(folder, rec)
 
     try:
-        run('identify', lambda: step_identify(rec, discs, a.translation))
+        run('identify', lambda: step_identify(rec, discs, a.translation, linked))
         for s in SLOTS:
             if s in discs: run(f'files:{s}', lambda s=s: step_files(folder, rec, s, a.stop_after_files), f'{s}/')
         if a.pipeline:
-            if all(s in discs for s in ('S3', 'S1', 'S2')):
-                run('pipeline:ports', lambda: step_ports(folder, rec, discs), 'pipeline/from_disc/')
-            if all(s in discs for s in ('S3', 'PD')):
-                run('pipeline:pd', lambda: step_pd(folder, rec, discs), 'pipeline/pd/')
+            if all(s in pdiscs for s in ('S3', 'S1', 'S2')):
+                run('pipeline:ports', lambda: step_ports(folder, rec, pdiscs), 'pipeline/from_disc/')
+            if all(s in pdiscs for s in ('S3', 'PD')):
+                run('pipeline:pd', lambda: step_pd(folder, rec, pdiscs), 'pipeline/pd/')
         steps['banks'] = dict(state='waiting', why=BANKS_WAIT)
         say(f'banks: waits: {BANKS_WAIT}')
         say('record:')
@@ -538,7 +562,12 @@ def upgrade(a):
         if s not in here: say(f'{s}: the image is not there ({discs[s]}): its recorded hashes stand')
     kept_sources = dict(rec.get('sources', {}))
     tpath = a.translation or (kept_sources.get('translation') or {}).get('path')
-    step_identify(rec, here, tpath)
+    linked = dict(rec.get('linked') or {})
+    for x in a.linked:
+        s, p = x.split('=', 1)
+        linked[s] = os.path.abspath(p)
+    linked = {s: p for s, p in linked.items() if os.path.isfile(p)}
+    step_identify(rec, here, tpath, linked)
     for k, v in kept_sources.items():
         if k not in rec['sources'] and k != 'translation': rec['sources'][k] = v
     rec['pipeline'] = pipeline_identity()
@@ -764,6 +793,7 @@ def main():
     p.add_argument('folder')
     p.add_argument('--disc', action='append', default=[], help='SLOT=IMAGE (S3, S1, S2, PD), a .cue or a track image')
     p.add_argument('--translation', help='the SF3 Translation Project\'s patch folder (its Patches folder)')
+    p.add_argument('--linked', action='append', default=[], help="SLOT=IMAGE: the translation's image for that scenario, linked as the pipeline's text input (never installed)")
     p.add_argument('--pipeline', action='store_true', help='run the shared pipeline\'s preparation (S1, S2, PD ports, tables)')
     p.add_argument('--build', help='a program build folder (m3/build.py): record the units each file holds')
     p.add_argument('--stop-after-files', type=int, default=0, help=argparse.SUPPRESS)
@@ -774,6 +804,7 @@ def main():
     p.add_argument('folder')
     p.add_argument('--disc', action='append', default=[], help="SLOT=IMAGE: another image than the record's")
     p.add_argument('--translation')
+    p.add_argument('--linked', action='append', default=[], help="SLOT=IMAGE: another linked translation image than the record's")
     p.set_defaults(fn=upgrade)
     p = sub.add_parser('saves')
     ss = p.add_subparsers(dest='saves_cmd', required=True)
