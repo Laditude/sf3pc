@@ -229,3 +229,7 @@ good"
 **HD texture packs** ((a) found by the texture's content: a hash of its pixels and palette). "A) sounds good"
 
 Also: "don't worry about the graphics for now" (27 Nov): SG3 and later wait.
+
+**The films' look** (27 Nov, in chat; offered: a better real-time scaler for the film picture now, or AI-upscaled
+replacement films generated at install time from the player's disc). "Better scaler is good for now, we can leave any
+upscaling to v3". So: a film scaler as a display option now; AI upscaling of the films in v3.
