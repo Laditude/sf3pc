@@ -483,7 +483,10 @@ translated ones):
   builder 2,540 s, the composition 11 s, the record about 2 minutes); 25,152 files, 3.4 GB. It left its layout record
   beside the image (105,223 bytes, 50 files);
 - *the bundle* (`bundle.py build --whole-export --layout` that record): 1,826 files, 47.9 MB, 18.3 MB zipped; the record
-  in `sf3sync_src/layouts/layout-definitive-d31b2c4b2008-e2190801b69e.json.gz`;
+  in `sf3sync_src/layouts/layout-definitive-d31b2c4b2008-e2190801b69e.json.gz`. `bundle.py build --record-layout` with the
+  same three translated images (its own normal build in its own builder data folder, 2,185 s) made the same record, all
+  50 files equal: the record is reproducible. From the three original discs alone it stopped in SF3Sync's S1 port
+  ("X5ASPI_2.BIN: ported bank too big (65960)"): an S1 from the original disc needs the translation linked;
 - *the data-only install from the bundle* with `SF3_SH2_TOOLCHAIN` (and `SF3_TOOLCHAIN`) naming a folder that does not
   exist: **1,223 s** in all (`pipeline:ports` 363 s, the builder 732 s data-only, the composition 6 s, the record under a
   minute); 19,405 files, 2.7 GB (no compiled work folder). The builder's run said "The scenario's files made from your

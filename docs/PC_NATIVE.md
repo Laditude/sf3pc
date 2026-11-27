@@ -1537,7 +1537,8 @@ before.
 
 Proofs (scratch: `Work/sf3pc/bdata`; INSTALL.md "Without the SH-2 compiler" has the numbers): a normal-build install with
 the compiler (the window's server under the bundle tracer: 3,076 s), whose banks step left its layout record (50 files,
-105 KB, link maps and the layers' size notes, no game data); a bundle carrying it; an S1+S2+S3 install from the bundle with
+105 KB, link maps and the layers' size notes, no game data; `bundle.py build --record-layout` from the same discs made
+the same 50 files); a bundle carrying it; an S1+S2+S3 install from the bundle with
 the compiler hidden (`SF3_SH2_TOOLCHAIN` and `SF3_TOOLCHAIN` naming no folder; the owner's original S3, US S1 and S2 with
 the translation linked): the banks step ran data-only, **1,223 s for the whole install** (the builder 732 s), the ports
 step's folder taken by the builder as it was. The builder's images: 3,494 data files equal, VOICE.DAT the known difference.
