@@ -247,3 +247,18 @@ discs accepted on their own with every code unit running the program's own C (th
 from the translated files), (c) translated images as they are (the patcher's code running). "b)". So a player with only
 the translated discs can install; the rule "nothing from the translation patcher beyond text and the required engine
 changes" holds because no patched code runs.
+
+## 27 Nov 2026, round 6
+
+**The install folder** (offered %LOCALAPPDATA%\SF3PC, Program Files, or next to the installer). "Is there any issue with
+it being portable? I don't to install it to my C drive for example, so having an install folder option would be
+preferred." So: portable by default (the window suggests a folder next to the installer; any folder can be chosen),
+and a portable install keeps everything in its folder (game data, settings, saves, crash logs, no pointer in
+%APPDATA%); a per-user install under %LOCALAPPDATA% stays available as a choice.
+
+**The folder picker.** The older Windows folder dialog is good enough for v1: "A)"
+
+**The Premium Disc in the PC's Campaign select.** "Bearing in mind the PD is just bonus content, it's worked into the
+Definitive Edition as Extras and Challenge Battles, but we still need a standalone...I guess it's still worth waiting
+for the decomp to make the recipe while I finalise challenge battles. No point rushing the PD." So: the PC waits for
+the main session's PD recipe; no PC-only entry.
