@@ -40,6 +40,10 @@
 // runs) only from the command line, else 1. --fn-log FILE --fn ADDR[,...] and --profile FILE[@ADDR:MASK] (test only,
 // sched.cpp): the listed functions' entries with the frame and line; the counted work by function.
 //
+// --quick-enemy-turns 0|1 (quickturns.cpp, PC_NATIVE.md 17): the AI's own one-frame waits in x012_ai_set_points,
+// x012_ai_choose and the target scans skipped. Play: the command line, else sf3pc.ini's [run] quick_enemy_turns, else 1;
+// headless runs only from the command line, else 0.
+//
 // Switches (P8, switches.cpp, PC_NATIVE.md 19): --opt NAME[=N][,...] and --opts FILE (a preset or an image's
 // .sf3sync.json) set the game C's switches' runtime flags before the game starts.
 #include "sat.h"
@@ -63,16 +67,18 @@ int frontend_run(const char *disc, void *(*start_game)(void));    // the window 
 std::string frontend_saves_ini(int *cartridge);                   // sf3pc.ini's [saves] folder ("": none) and cartridge
 std::string frontend_saves_default(void);                         // SDL's preference path + "saves"
 int frontend_cpu_budget_ini(void);                                // sf3pc.ini's [run] cpu_budget (-1: none, empty)
+int frontend_quick_turns_ini(void);                               // sf3pc.ini's [run] quick_enemy_turns (-1: none, empty)
 #endif
 bool sound_option(int argc, char **argv, int *i);                 // runtime/audio/sound.cpp: its options
 void sound_init(void);
+void quick_turns_set(int on);                                     // quickturns.cpp
 void sched_profile(const char *spec);                             // sched.cpp (test only)
 void sched_fn_log(const char *path);
 void sched_fn_list(const char *list);
 
-// the play-time CPU budget when neither --cpu-budget nor sf3pc.ini sets one: the owner's call (the question sheet's row
-// 4, PC_NATIVE.md 17); 1 keeps the Saturn's slowdown. Headless runs always default to 1.
-static const int CPU_BUDGET_PLAY = 1;
+// the play-time CPU budget when neither --cpu-budget nor sf3pc.ini sets one: 4, the owner's call (DECISIONS.md, 26 Nov
+// 2026 round 3; PC_NATIVE.md 17). Headless runs always default to 1 (the Saturn's slowdown, as the tests compare it).
+static const int CPU_BUDGET_PLAY = 4;
 #ifndef SF3PC_VERSION
 #define SF3PC_VERSION "sf3pc (unknown build)"
 #endif
@@ -161,7 +167,7 @@ int main(int argc, char **argv)
     bool layout = false, headless = false, window = false, test_out = false;
     std::string saves_dir, export_path, export_fmt, rtc;
     std::vector<std::string> imports, lists;
-    int to = -1, from = -1, cart = -1, budget = -1;
+    int to = -1, from = -1, cart = -1, budget = -1, quick = -1;
     bool replace = false;
     const char *sgl_cap = 0, *sgl_mode = 0, *sgl_frames = 0;
     for (int i = 1; i < argc; i++) {
@@ -169,6 +175,10 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--cpu-budget") && i + 1 < argc) {
             budget = atoi(argv[++i]);
             if (budget < 1 || budget > 16) { fprintf(stderr, "sf3pc: --cpu-budget is 1 to 16\n"); return 1; }
+        }
+        else if (!strcmp(argv[i], "--quick-enemy-turns") && i + 1 < argc) {
+            quick = atoi(argv[++i]);
+            if (quick < 0 || quick > 1) { fprintf(stderr, "sf3pc: --quick-enemy-turns is 0 or 1\n"); return 1; }
         }
         else if (!strcmp(argv[i], "--profile") && i + 1 < argc) sched_profile(argv[++i]);
         else if (!strcmp(argv[i], "--fn-log") && i + 1 < argc) sched_fn_log(argv[++i]);
@@ -184,6 +194,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--rtc") && i + 1 < argc) rtc = argv[++i];
         else if (!strcmp(argv[i], "--disc-cache") && i + 1 < argc) disc_cache_mode(atoi(argv[++i]));
         else if (!strcmp(argv[i], "--cd-speed") && i + 1 < argc) { void cd_speed_set(int); cd_speed_set(atoi(argv[++i])); }
+        else if (!strcmp(argv[i], "--film-delay") && i + 1 < argc) { void cd_film_delay_set(int); cd_film_delay_set(atoi(argv[++i])); }
         else if (!strcmp(argv[i], "--cd-buffer") && i + 1 < argc) { void cd_buffer_set(int); cd_buffer_set(atoi(argv[++i])); }
         else if (!strcmp(argv[i], "--stop") && i + 1 < argc) {
             char *e;
@@ -289,9 +300,14 @@ int main(int argc, char **argv)
     play = !headless && (window || !test_out);
     if (budget < 0 && play) budget = frontend_cpu_budget_ini();
 #endif
+    if (quick < 0 && play) quick = frontend_quick_turns_ini();
+    if (quick < 0) quick = play ? 1 : 0;
+    quick_turns_set(quick);
     if (budget < 0) budget = play ? CPU_BUDGET_PLAY : 1;
     sched_budget_set((u32)budget);
     if (budget > 1) printf("sf3pc: CPU budget %d (the game's counted work at 1/%d)\n", budget, budget);
+    else printf("sf3pc: CPU budget 1 (the Saturn's)\n");
+    if (quick) printf("sf3pc: quick enemy turns on\n");
     // the SMPC clock's start: --rtc, else the local time in play (headless runs keep io.cpp's fixed start)
     if (rtc == "now" || (rtc.empty() && play)) {
         time_t t = time(nullptr);

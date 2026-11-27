@@ -33,6 +33,7 @@
 // range (up to ~100 KB) only when those match; the file is read once per unit, at its first loss.
 #include "sat.h"
 #include "units.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstdarg>
 #include <cstdlib>
@@ -384,6 +385,27 @@ void *disp_unit_fn(u32 a)
         for (auto &e : c->second)
             if (resident(g_units[e.first]) && gate_ok(e.gate)) return e.second;
     return 0;
+}
+
+// where the host function that starts at f ends, as far as the units' functions tell: the next higher start of any unit
+// function (0: none). For a wrapper that asks which function a return address lies in (quickturns.cpp): the program is
+// built with no unwind tables, so there is no function table to ask
+void *disp_fn_next(void *f)
+{
+    static std::vector<void *> v;
+    static size_t n;
+    size_t total = 0;
+    for (auto &c : g_at) total += c.second.size();
+    if (v.empty() || total != n) {
+        v.clear();
+        for (auto &c : g_at)
+            for (auto &e : c.second) v.push_back(e.second);
+        std::sort(v.begin(), v.end());
+        v.erase(std::unique(v.begin(), v.end()), v.end());
+        n = total;
+    }
+    auto i = std::upper_bound(v.begin(), v.end(), f);
+    return i == v.end() ? 0 : *i;
 }
 
 const char *unit_resident_at(u32 a)

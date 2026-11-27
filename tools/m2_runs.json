@@ -31,13 +31,15 @@
   },
   {
    "name": "selftest_cd_stall",
-   "what": "the hang detector's own check: S3 battle 1 with A taps on the Saturn's 200-sector CD buffer and the drive at once (the hang fixed in 8eefe97) must be reported as a hang",
+   "what": "the hang detector's own check: S3 battle 1 with A taps on the Saturn's 200-sector CD buffer and the drive at once (the hang fixed in 8eefe97) must be reported as a hang (film start delay off: the stall depends on the boot's exact timing)",
    "script": "{repo}/tools/m2_inputs/opening_battle1_taps.txt",
    "seed": "1AD5FE49,AE267E84@0602BBB4",
    "frames": 44000,
    "pc_args": [
     "--cd-buffer",
-    "200"
+    "200",
+    "--film-delay",
+    "0"
    ],
    "expect": "hang",
    "quick": true

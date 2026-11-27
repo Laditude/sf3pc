@@ -795,6 +795,32 @@ in the game's address-error loop on Beetle, whether the editor's change was appl
 neither switch, plays the same action); the PC plays all 276 fires. Not traced (a debug-only path; the PC models no
 SH-2 cache, one candidate).
 
+**The film start delay (27 Nov 2026, branch `opts3`; the owner's answer: the Saturn's start delay for film streams, films
+only).** Beetle's drive buffers a film stream before its first picture; the PC's drive reads at once. The CD model
+(`cdblock.cpp`) now holds the first sector of a film stream back by 34 V-blanks (the 72 against 38 frames between the
+ending's clips, 34 more than the PC's) when the drive reads at once. A film stream is a data play whose first sector
+lies in a `.CPK` file; the game opens one with three plays in a row, each beginning where the one before ended (a header
+sector, a second sector, the rest of the film or clip), and only the first is held (a play that begins within 2
+V-blanks of the film's last sector at the sector the last play ended at is the same stream). No other load is slowed.
+`SF3PC_CD=1` logs each film range and whether it opens a stream. Measured on the ending (`Work/sf3pc/opts3/endgap.py`,
+the same macro, Beetle's run as before):
+
+| Ending, the seven clips | before | now | Beetle |
+|---|---|---|---|
+| clip start to the next clip's start minus the clip's length | 38 frames each | 71 each | 72 each |
+| clip start to the next start | 4,786 / 6,666 / 4,552 / 6,340 / 4,362 / 7,038 | 4,819 / 6,699 / 4,585 / 6,373 / 4,395 / 7,072 | 4,827 / 6,701 / 4,591 / 6,379 / 4,397 / 7,071 |
+| clip start since the scene's start, Beetle later by (frames) | 142, 183, 218, 257, 296, 331, 364 | 109, 117, 119, 125, 131, 133, 132 | |
+| the film against the credits, last clip against the first | 223 frames (3.7 s) | 23 frames (0.38 s) | |
+| clip lengths | 4,748 / 6,628 / 4,514 / 6,304 / 4,324 / 7,002 / 4,488 | the same | 4,755 / 6,628 / 4,519 / 6,311 / 4,324 / 7,003 / 4,489 |
+
+What is left: the first clip starts 109 frames after the PC's in the scene (Beetle's scene start-up, not a stream), and
+Beetle's clips are 0-7 frames longer. **The title films against Beetle, as before:** F33OP 1,445 pictures in common in
+the same order (the film now 6,117 frames long, Beetle 6,129; 6,082 before), SEGALOGO 38, the second pass 665 in the
+same order (667 before: the macro's Start now cuts the film 34 frames earlier in it); the sound of F33OP sample for
+sample with the earlier run's (0 differing over 96.2 s) and of the second pass (0 over its first 44.6 s; 1,533 samples
+in its last 0.07 s, where Start ends the film). The first picture of F33OP and SEGALOGO now comes 34 frames after the
+play (Beetle: 45 and 35).
+
 **Mixer** (the owner's round 2): a Films group (`vol_films`, `--vol films=N`; a PCM stream's slot whose sample start is
 one of the movie library's rings, 0x70000 and 0x78000) beside Voice (X039's ring 0x7C000), and every slider squared
 (gain = (percent / 100)^2, 50 % = -12.04 dB). On the 60 s boot `films=0` silences only the film, `voice=0` leaves it
@@ -863,7 +889,7 @@ Q5 "run the game at nominal frame rate"): count the game's work at a fraction in
 
 **The setting.** `--cpu-budget N` (1-16) or sf3pc.ini's `[run] cpu_budget = N`: the master's counted work goes onto
 the clock at 1/N (`sched_cycles`, `p0/src/sched.cpp`; the remainder carried). Play (the window) takes the command line,
-else the ini, else `CPU_BUDGET_PLAY` in `p0/src/main.cpp` (1: the default stays the Saturn's until the owner answers;
+else the ini, else `CPU_BUDGET_PLAY` in `p0/src/main.cpp` (4 since 27 Nov 2026, the owner's answer; it was 1 until then;
 the ini's key is written empty, so changing that one line changes the default for existing ini files too). Headless
 runs (the tests, the nightly, M2's and P5's runs, parity) never read the ini: 1 unless `--cpu-budget` is given. The
 program prints `CPU budget N` when N > 1.
@@ -973,8 +999,63 @@ Beetle waits at the title; compare such runs with the story rules.
 frame, the line, the address) and `--profile FILE[@ADDR:MASK]` (the counted work in Saturn cycles by the function
 entered last, while the byte at ADDR has a bit of MASK set; entries per function).
 
-**Ready to flip.** If the owner answers row 4 with a budget, `CPU_BUDGET_PLAY` in `p0/src/main.cpp` is the one line;
-the ini's key stays empty (it follows the program's default), headless runs stay at 1.
+**The default is 4 in play (27 Nov 2026, branch `opts3`).** The owner answered the sheet's row 4 with 4 (DECISIONS.md,
+26 Nov 2026 round 3): `CPU_BUDGET_PLAY` in `p0/src/main.cpp` is 4; the command line and the ini's key still win, and an
+empty key follows the default. Headless runs stay at 1. The program prints its budget at the start: `CPU budget 4 (the
+game's counted work at 1/4)` in the window, `CPU budget 1 (the Saturn's)` headless (checked: a window run of 300
+frames printed 4, a headless one 1).
+
+### Quick enemy turns (`--quick-enemy-turns 0|1`, `[run] quick_enemy_turns`; 27 Nov 2026)
+
+The owner's answer (DECISIONS.md, round 3): an option dropping the AI's own one-frame pauses, on by default, not in the
+later Base profile, with the timing parity rule that a change whose only effect is on the random draws is acceptable.
+**Default:** on in play (`--quick-enemy-turns` over the ini's key over 1); off for every headless run, the tests and
+the nightly (the command line only). The program prints `quick enemy turns on` when it is on.
+
+**What is skipped.** `p0/src/quickturns.cpp`: the platform takes 1ST's frame wait (`s1st_frame_wait`, 0x060111C0) as
+its own function (`disp_hle`, as the CD's GFS copy is) and asks who called it. Only a wait of 1 frame made from inside
+`x012_ai_set_points` (0x06070688, its first act), `x012_ai_choose` (0x06077DA8, before each strategy class it tries)
+or `x012_ai_wander` (0x060782DC, one every 4 candidates of the target scans) returns at once; every other call (the
+camera's flight, the status window, `x007_ai_turn`'s waits around the move range, `x012_ai_random_strategy`'s and
+`x012_ai_action_slots`' own waits, every wait outside X012) and every call with the option off goes on to the game's C.
+The caller is found by the host return address: the program has no unwind tables, so `dispatch.cpp` gives each
+function's end as the next higher start among the units' functions (`disp_fn_next`), and the wait's return address
+lies between a caller's start and that end or it does not. The game's C is untouched. The addresses are S3's X012;
+S1, S2 and the PD place X012 elsewhere and the option does nothing there until their addresses are added.
+
+**What a skipped wait would have run:** the frame's own work (1ST's level 0x100 jobs, SGL's frame synch and drawing, the
+pads' edges). The game's frame counter and SGL's random state (stepped once a frame) take fewer steps, so the battle's
+later random draws come out otherwise: the drift the owner's rule allows, as the CPU budget's.
+
+**Measured** (S3's first battle, scene 4.1, from the player's Ch1 save, AI vs AI, the same six enemy turns as the table
+above, units 0x83, 0x85, 0x84, 0x80, 0x81, 0x82 in that order on every run; V-blanks from the turn's start to
+`x007_unit_walk_path`; `Work/sf3pc/opts3/ai_pause.py`):
+
+| | per turn | mean start to the walk | the decision (`x012_ai_turn` and a wait) |
+|---|---|---|---|
+| Beetle (earlier table) | 64, 63, 51, 58, 64, 83 | 63.8 | 25.3 |
+| budget 1, option off | 58, 52, 47, 54, 53, 62 | 54.3 | 22.3 |
+| budget 1, option on | 45, 46, 39, 43, 39, 47 | 43.2 (0.72 s) | 11.0 |
+| budget 4, option off | 52, 42, 46, 52, 46, 46 | 47.3 | 15.3 |
+| budget 4, option on (the play default) | 39, 36, 38, 38, 31, 30 | 35.3 (0.59 s) | 3.3 |
+
+The turn start's 26 V-blanks to `x007_ai_turn` and the move range's 6 are unchanged (the camera's flight, the status
+window and the waits around the move range stay). Skipped in the 8,591-frame runs: 151 of 2,679 frame waits at budget
+1 (25 in set_points, 114 in choose, 12 in the scans) and 142 of 2,810 at budget 4 (24, 109, 9): about 12 a turn.
+
+**Against Beetle** (`tools/p5_story.py --compare`, the story rules, the Ch1 save, 12,000 frames, option on): PASS, no
+fault, at budget 1 and 4. Both first differ where they did without the option: the first hit's damage on monster
+record 0x85 (Beetle 0x11; the PC 0x13 at budget 1 without the option, 0x0C with it, 0x14 at budget 4 with it), with the
+random state already apart (M2's classification: drift). Before that hit the actors, targets and actions are Beetle's
+(at budget 4 the first difference is at the frame it is on Beetle: 2,946). `m2_runs.classify` names the first
+difference only; after a different damage roll the courses part, as they do at any budget.
+
+### Film start delay (the CD model; 27 Nov 2026)
+
+See §15 (films). The CD block holds a film stream's first sector back by the Saturn drive's buffering time, 34
+V-blanks, when the drive reads at once (`FILM_DELAY_FRAMES` in `cdblock.cpp`; `--film-delay N` sets another, 0 none:
+test only; `--cd-speed`, which models the time itself, adds none).
+
 ## 18. P6, early: SF3Sync's builder images as the PC's input (26 Nov 2026, branch `p6-early`)
 
 Report: `Work/sf3pc/p6early_report.md`. P6 proper waits for the Saturn side's banks' layout (one bank or three); this is

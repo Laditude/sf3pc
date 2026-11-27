@@ -59,9 +59,15 @@ enum : u16 {
 };
 enum : u8 { ST_BUSY = 0, ST_PAUSE = 1, ST_STANDBY = 2, ST_PLAY = 3, ST_SEEK = 4, ST_OPEN = 6, ST_NODISC = 7,
             ST_ERROR = 9, ST_PERI = 0x20, ST_TRNS = 0x40, ST_WAIT = 0x80, ST_REJECT = 0xFF };
+// The Saturn drive's buffering before a film stream's first picture, in V-blanks: the drive's seek and its fill of the
+// buffer the film player waits for. Measured on the ending's seven clips (P5 media, Beetle against the PC): a clip's
+// start to the next clip's start is 72 frames on Beetle and 38 where the drive reads at once; the difference is the
+// delay. Only with the drive at once (--cd-speed models the time itself) and only for a stream that opens in a .CPK file.
+const int FILM_DELAY_FRAMES = 34;
 const int NSLOT_SATURN = 200, NSLOT_PC = 2048, NPART = 24, NFILT = 24, SCOPE = 254;
 int NSLOT = NSLOT_PC;                                   // the buffer's sectors (cd_init: cd_buffer_set or the speed's)
 const u32 CYC_SECTOR_1X = 357948;                       // 26.8466 MHz / 75 sectors a second
+const u32 CYC_FRAME = 263 * 1707;                       // a V-blank to the next (sched.cpp: 263 lines of 1,707 cycles)
 
 struct Sector { u32 fad; u16 len; u8 fn, cn, sm, ci; u8 data[2352]; };
 struct Filter { u32 fad, range; u8 mode, fn, cn, smmask, smval, cimask, cival; u8 tcon, fcon; };
@@ -73,9 +79,13 @@ struct Cd {
     u32 fad;                                             // the pickup's place
     bool playing, audio;
     u32 play_end;                                        // the play range's end (exclusive)
+    u32 last_end;                                        // the end of the last range played
+    bool in_film;                                        // the range being played starts in a film file
+    u32 film_active;                                     // the V-blank a film range was last played or read
     u8 repeat;
     int file_read;                                       // the file Read File reads (-1: none)
     u64 audio_cyc, subq_cyc, data_cyc;
+    u64 film_delay;                                      // cycles before a film stream's first sector (the drive's buffering)
     u8 dev_filter;                                       // the drive's output (0xFF: none)
     u8 last_part;
     Filter filt[NFILT];
@@ -97,6 +107,8 @@ struct Cd {
 Cd g;
 u32 g_cmd_count[256];
 int g_cd_speed = 0;                                      // data sectors: x 75 a second (0: at once)
+int g_film_delay_frames = FILM_DELAY_FRAMES;             // a film stream's start delay (--film-delay N; 0: none)
+u64 g_film_starts;
 int g_cd_buffer = 0;                                     // the buffer's sectors (0: 200 with a speed, 2048 at once)
 
 u32 fad_of(u32 lba) { return lba + 150; }
@@ -176,6 +188,12 @@ void drive(u64 cycles)
         while (g.audio_cyc >= CYC_SECTOR_1X && g.fad < g.play_end) { g.audio_cyc -= CYC_SECTOR_1X; g.fad++; }
     } else {
         u64 per = g_cd_speed ? CYC_SECTOR_1X / g_cd_speed : 0;
+        if (g.film_delay) {                                    // a film stream's start: the Saturn drive's buffering
+            u64 d = cycles < g.film_delay ? cycles : g.film_delay;
+            g.film_delay -= d;
+            cycles -= d;
+            if (g.film_delay) return;
+        }
         g.data_cyc += cycles;
         while (g.fad < g.play_end) {
             if (g.data_cyc < per) return;                      // the next sector isn't under the head yet
@@ -196,6 +214,7 @@ void drive(u64 cycles)
             int p = filter_route(g.dev_filter, tmp);
             g.fad++;
             g.sectors_read++;
+            if (g.in_film) g.film_active = g_frames;
             if (p < 0) continue;
             int s = alloc_slot();
             Sector &d = g.slot[s];
@@ -285,8 +304,29 @@ void put_finfo(std::vector<u8> &v, const FInfo &f)
 
 void reject(void) { g.cr[0] = 0xFF00; g.cr[1] = g.cr[2] = g.cr[3] = 0; }
 
+// does a data range starting at fad open a film stream: its first sector in a .CPK file (the Cinepak movie files)?
+bool film_stream(u32 fad)
+{
+    u32 in_file;
+    int id = disc_file_at(fad - 150, &in_file);
+    char name[128];
+    u32 lba, size;
+    if (id < 0 || !disc_file_by_id(id, &lba, &size, name)) return false;
+    size_t n = strlen(name);
+    if (n > 2 && name[n - 2] == ';') n -= 2;                                // a version suffix
+    return n >= 4 && !_stricmp(name + n - 4, ".CPK");
+}
+
 void play(u32 start, u32 end, bool file)
 {
+    // a film stream is opened by three plays in a row, each beginning where the one before ended: a header sector, a
+    // second sector and the rest of the film or clip (the title films and each clip of the ending alike). Those
+    // follow-ups, within a couple of V-blanks of the film's last sector, are the same stream. A play elsewhere opens
+    // one, also at the sector the drive stands at (the ending's next clip begins where the last one's reading
+    // stopped); no play has been seen to resume a film stream, the drive's own pause for a full buffer needs none
+    u32 old_fad = g.fad, old_end = g.last_end;
+    bool cont = start == g.last_end && g.in_film && g_frames - g.film_active <= 2;
+    g.last_end = end;
     g.playing = true;
     g.fad = start;
     g.play_end = end;
@@ -297,6 +337,19 @@ void play(u32 start, u32 end, bool file)
     }
     g.audio_cyc = 0;
     g.data_cyc = 0;
+    g.film_delay = 0;
+    g.in_film = !g.audio && film_stream(start);
+    static int flog = getenv("SF3PC_CD") ? 1 : 0;
+    if (flog && g.in_film)
+        printf("sf3pc: CD film range FAD %u-%u (pickup %u, last end %u, active %u): %s (frame %u)\n", start, end, old_fad, old_end,
+               g.film_active, cont ? "goes on" : "opens a stream", g_frames);
+    if (g.in_film) {
+        if (!cont && !g_cd_speed && g_film_delay_frames) {
+            g.film_delay = (u64)g_film_delay_frames * CYC_FRAME;
+            g_film_starts++;
+        }
+        g.film_active = g_frames;
+    }
     g.status = ST_PLAY;
     g.hirq &= ~PEND;
     if (!file) g.file_read = -1;
@@ -637,6 +690,8 @@ u32 port_read(int bytes)
 void cd_speed_set(int n) { g_cd_speed = n < 0 ? 0 : n; }
 // the buffer's size in sectors (the Saturn's 200; default 200 with a speed, 2048 at once). Main's --cd-buffer N
 void cd_buffer_set(int n) { g_cd_buffer = n; }
+// a film stream's start delay in V-blanks (default 34; 0 none). Main's --film-delay N (test only)
+void cd_film_delay_set(int n) { g_film_delay_frames = n < 0 ? 0 : n; }
 
 // GFS's CPU copy (1ST 0x0601D7D0, fs_cpu_copy(dst, dst stride, src, src stride, bytes)), the transfer method 1ST's
 // files use, is called through GFS's method table, so by address: the platform's function there makes the C's call
@@ -756,6 +811,9 @@ void cd_report(void)
     for (int c = 0; c < 256; c++)
         if (g_cmd_count[c]) printf(" %02X:%u", c, g_cmd_count[c]);
     printf(" )\n");
+    if (g_film_starts)
+        printf("sf3pc: CD film streams opened: %llu (each held %d V-blanks)\n", (unsigned long long)g_film_starts,
+               g_film_delay_frames);
     // the buffer as the run ends (a stalled read shows here): each partition's sectors by file, the drive
     printf("sf3pc: CD buffer: %d of %d sectors free; drive %s FAD %u-%u, its filter %u;", (int)g.free_slots.size(),
            NSLOT, g.playing ? "playing" : "paused", g.fad, g.play_end, g.dev_filter);

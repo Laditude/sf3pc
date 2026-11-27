@@ -103,6 +103,12 @@ battle with no fault, every EFFECT.BIN block the game uses (66 of 69) shown, GPU
 snapshots; CPU = Beetle's VDP2 on all 280 of SF3Sync's effect captures (VDP1 on 263, the rest the known snapshot
 timing plus two not traced); all 150 effect sounds in play within 0.18 dB of Beetle together (single effects within
 the timer A difference). Mixer: a Films group (the movie library's sound RAM rings) and squared sliders, as decided.
+
+Round 3 options (27 Nov 2026, `Work/sf3pc/opts3_report.md`, `PC_NATIVE.md` §15 and §17): the play default CPU budget is 4
+(headless 1); a film stream's start is held 34 V-blanks in the CD model (the ending's clip gaps 71 against Beetle's 72
+frames, the film against the credits 23 frames apart from first clip to last, 223 before; the title films as before);
+quick enemy turns (`--quick-enemy-turns`, on in play, off headless and in the Base profile): an enemy's turn 54 to 43
+V-blanks at budget 1, 47 to 35 at 4, AI vs AI against Beetle still the random drift only.
 Tools: `--macro` (pad input waiting on the game's state, the same file on Beetle), `tools/p5_media`.
 
 P5 close (26 Nov 2026, `Work/sf3pc/p5close_report.md`, `PC_NATIVE.md` §16): the two untraced effect captures (E06,
