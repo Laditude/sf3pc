@@ -213,3 +213,19 @@ priority for the moment as the commonly available ones are accounted for."
 
 **All four discs in the install** ((a) keep them). "Make the install size as large as it needs to be for the best
 performance and moddability, anything under 10GB should be trivial as long as it's within reason. A)"
+
+## 27 Nov 2026, round 4 (the SGL-level path's enhanced mode)
+
+The owner's answers, verbatim (`Work/sf3pc/answers_4.md`; the design in [SGL_PATH.md](SGL_PATH.md)).
+
+**Draw order in enhanced 3D** ((a) the Saturn's painter's order by default, a depth buffer as an option). "a)"
+
+**60 and 120 fps** ((a) interpolation, one game frame behind; extrapolation the alternative; the game's logic stays at
+30). "I guess interpolation if it's the only viable way"
+
+**Widescreen** ((a) true wide 3D (Hor+), the 2D centred at 4:3, per-scene rules for the VDP2 backgrounds). "A) sounds
+good"
+
+**HD texture packs** ((a) found by the texture's content: a hash of its pixels and palette). "A) sounds good"
+
+Also: "don't worry about the graphics for now" (27 Nov): SG3 and later wait.
