@@ -129,7 +129,7 @@ def describe(r):
            (f', translation {h.get("translation_version")}' if h.get('translated') else '')
     if r.get('known'):
         how = 'the same dump (track 1 SHA-1)' if r['how'] == 'dump' else 'the same content (another dump format)'
-        return f'recognised: {r["known_name"]} [{r["known"]}], by {how}; header {head}'
+        return f'recognised: {r.get("known_name") or r["known"]} [{r["known"]}], by {how}; header {head}'
     if r['tracks']:
         return f'not in known_discs.json (track 1 {r["tracks"][0]["sha1"][:12]}, content {r["content_sha1"][:12]}); header {head}'
     return f'not identified: {h.get("message")}'

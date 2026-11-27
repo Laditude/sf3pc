@@ -151,7 +151,7 @@ def step_identify(rec, discs, translation):
             raise SystemExit(f'{path}: not a {slot} disc the installer takes ({h.get("state")}: {h.get("message") or h.get("slot")})')
         if not r.get('known'):
             say(f'  {slot}: not in known_discs.json: installed by its header and file system (docs/INSTALL.md, the owner\'s question)')
-        out[slot] = {k: r[k] for k in ('path', 'stamp', 'header', 'tracks', 'content_sha1', 'known', 'how', 'file_count')}
+        out[slot] = {k: r[k] for k in ('path', 'stamp', 'header', 'tracks', 'content_sha1', 'known', 'known_name', 'how', 'file_count') if k in r}
     if translation:
         (discs_mod,) = discid.sf3sync_import('discs')
         t = discs_mod.patch_folder(translation)
@@ -389,6 +389,42 @@ def outputs_ok(folder, rec, prefix):
     return True
 
 
+def step_sig(rec, name):
+    """what a step's output is made from: the discs' content hashes it reads and, for the pipeline's steps, the tools' and
+    decomp's SHA-1s (not the commit: a commit that changed neither makes the same output). Recorded with each step as it
+    ends; for a step an earlier record has no inputs for, worked out from the record's sources and pipeline."""
+    src = rec.get('sources', {})
+    def disc(*slots): return {s: (src.get(s) or {}).get('content_sha1') for s in slots}
+    pipe = rec.get('pipeline', {})
+    tools = dict(tools_sha1=pipe.get('tools_sha1'), decomp_sha1=pipe.get('decomp_sha1'))
+    if name == 'identify': return dict(disc(*[s for s in SLOTS if s in src]), translation=(src.get('translation') or {}).get('items'))
+    if name.startswith('files:'): return disc(name[6:])
+    if name == 'pipeline:ports': return dict(disc('S3', 'S1', 'S2'), **tools)
+    if name == 'pipeline:pd': return dict(disc('S3', 'PD'), **tools)
+    return None
+
+
+def pointer_path(arg=None):
+    """where the install pointer goes: ARG (--pointer), else SF3PC_INSTALL_POINTER, else %APPDATA%\\SF3Sync\\SF3PC\\install.json
+    (SDL's per-user folder the program also keeps its saves in; p0/src/main.cpp reads the same three)"""
+    if arg: return os.path.abspath(arg)
+    if os.environ.get('SF3PC_INSTALL_POINTER'): return os.path.abspath(os.environ['SF3PC_INSTALL_POINTER'])
+    return os.path.join(os.environ.get('APPDATA') or os.path.expanduser('~'), 'SF3Sync', 'SF3PC', 'install.json')
+
+
+def write_pointer(folder, rec, arg=None):
+    """the pointer the program starts from when it is given no disc (S3 for now: the campaign select comes later)"""
+    p = pointer_path(arg)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    d = dict(format=1, install=folder, record=RECORD, scenarios=sorted(rec.get('scenarios', {})), written=now(),
+             installer_commit=rec.get('installer', {}).get('sf3pc_commit'))
+    with open(p + '.part', 'w', encoding='utf-8', newline='\n') as f:
+        json.dump(d, f, indent=1, ensure_ascii=False)
+        f.write('\n')
+    os.replace(p + '.part', p)
+    say(f'pointer: {p} -> {folder}')
+
+
 def install(a):
     folder = os.path.abspath(a.folder)
     os.makedirs(folder, exist_ok=True)
@@ -425,8 +461,8 @@ def install(a):
             save_record(folder, rec)
             say(f'  failed: {ex}')
             return
-        steps[name] = dict(state='done', ended=now(), seconds=round(time.time() - t, 1))
-        if check_prefix:                     # (the step's files into the record now: a later stop keeps them checked)
+        steps[name] = dict(state='done', ended=now(), seconds=round(time.time() - t, 1), inputs=step_sig(rec, name))
+        if check_prefix:                   # (the step's files into the record now: a later stop keeps them checked)
             for rel, f in hash_tree(os.path.join(folder, check_prefix)).items():
                 rec['files'][check_prefix + rel] = f
         save_record(folder, rec)
@@ -443,6 +479,9 @@ def install(a):
         steps['banks'] = dict(state='waiting', why=BANKS_WAIT)
         say(f'banks: waits: {BANKS_WAIT}')
         say('record:')
+        pipe = rec['pipeline']
+        for sc in rec.get('scenarios', {}).values():       # (the pipeline's identity the scenario's build names: metadata)
+            sc['build'].update(commit=pipe.get('commit'), export=pipe.get('export'), decomp_sha1=pipe['decomp_sha1'])
         rec['files'] = hash_tree(folder)
         if a.build: units_check(folder, rec, a.build)
         rec['updated'] = now()
@@ -453,11 +492,123 @@ def install(a):
         if failed:
             say(f'failed: {", ".join(failed)} (run again to retry)')
             return 2
+        if 'S3' in discs and steps.get('files:S3', {}).get('state') == 'done' and getattr(a, 'pointer', None) != 'none':
+            write_pointer(folder, rec, getattr(a, 'pointer', None))
     except Stop as ex:
         save_record(folder, rec)
         say(f'stopped: {ex}')
         return 3
     return 0
+
+
+def sig_diff(old, new):
+    """what changed between two step signatures, in words"""
+    out = []
+    for k in sorted(set(old or {}) | set(new or {})):
+        o, n = (old or {}).get(k), (new or {}).get(k)
+        if o != n:
+            what = {'tools_sha1': 'the pipeline\'s tools', 'decomp_sha1': 'the decomp'}.get(k, f'the {k} disc' if k in SLOTS else k)
+            out.append(f'{what} {"changed" if o and n else "was added" if n else "was left out"}'
+                       f' ({str(o)[:8] or "none"} -> {str(n)[:8] or "none"})')
+    return out
+
+
+def upgrade(a):
+    """re-run only the steps whose inputs changed (the discs' content hashes; the pipeline's tools and decomp SHA-1s) and
+    keep the rest (their files are still checked by hash, as an install run again does), then the record again"""
+    folder = os.path.abspath(a.folder)
+    rec = load_record(folder)
+    if not rec: raise SystemExit(f'{folder}: no {RECORD}')
+    pipeline_env(folder)
+    discs = dict(rec.get('discs', {}))
+    for x in a.disc:
+        s, p = x.split('=', 1)
+        if s not in SLOTS: raise SystemExit(f'--disc {s}=...: the slots are {", ".join(SLOTS)}')
+        discs[s] = os.path.abspath(p)
+    steps = rec.setdefault('steps', {})
+    old = {n: st.get('inputs') or step_sig(rec, n) for n, st in steps.items() if st.get('state') == 'done' and step_sig(rec, n) is not None}
+    old_pipe = dict(rec.get('pipeline', {}))
+    here = {s: p for s, p in discs.items() if os.path.isfile(p) and all(os.path.isfile(f) for _, _, f in discid.tracks_of(p))}
+    for s in discs:
+        if s not in here: say(f'{s}: the image is not there ({discs[s]}): its recorded hashes stand')
+    kept_sources = dict(rec.get('sources', {}))
+    tpath = a.translation or (kept_sources.get('translation') or {}).get('path')
+    step_identify(rec, here, tpath)
+    for k, v in kept_sources.items():
+        if k not in rec['sources'] and k != 'translation': rec['sources'][k] = v
+    rec['pipeline'] = pipeline_identity()
+    rec['discs'] = discs
+    say(f'pipeline: {old_pipe.get("export") or old_pipe.get("commit")} -> {rec["pipeline"].get("export") or rec["pipeline"].get("commit")} '
+        f'(tools {str(old_pipe.get("tools_sha1"))[:8]} -> {rec["pipeline"]["tools_sha1"][:8]}, decomp '
+        f'{str(old_pipe.get("decomp_sha1"))[:8]} -> {rec["pipeline"]["decomp_sha1"][:8]})')
+    redo, same = {}, []
+    for n, o in old.items():
+        d = sig_diff(o, step_sig(rec, n))
+        if n == 'identify': continue
+        (redo.__setitem__(n, d) if d else same.append(n))
+    for n, why in redo.items(): say(f'{n}: again: ' + '; '.join(why))
+    for n in same: say(f'{n}: inputs unchanged: kept (its files checked by hash)')
+    if not redo and rec['pipeline'] == old_pipe: say('nothing changed: only the record is checked again')
+    for n in redo: del steps[n]
+    steps['identify'] = dict(state='done', ended=now(), inputs=step_sig(rec, 'identify'))
+    save_record(folder, rec)
+    build = ((rec.get('scenarios', {}).get('S3') or {}).get('units') or {}).get('build')
+    import argparse as ap
+    ns = ap.Namespace(folder=folder, disc=[f'{s}={p}' for s, p in here.items()], translation=tpath,
+                      pipeline=any(k.startswith('pipeline:') for k in steps), build=build if build and os.path.isdir(build) else None,
+                      stop_after_files=0, pointer='none')
+    rc = install(ns)
+    if rc == 0: say(f'upgrade: redone {", ".join(redo) or "nothing"}; kept {", ".join(same) or "nothing"}; record again')
+    return rc
+
+
+def saves_program(arg):
+    """the PC program the saves go through: --program, SF3PC_PROGRAM, sf3pc64.exe beside the installer (a bundle's folder or
+    the one above it), else on PATH"""
+    cands = [arg, os.environ.get('SF3PC_PROGRAM')] + [os.path.join(d, 'sf3pc64.exe') for d in (HERE, os.path.dirname(HERE), REPO)]
+    for c in cands:
+        if c and os.path.isfile(c): return os.path.abspath(c)
+    w = shutil.which('sf3pc64')
+    if w: return w
+    raise SystemExit('saves import: the program (sf3pc64.exe) is not found: name it with --program or SF3PC_PROGRAM')
+
+
+def saves_import(a):
+    """the player's emulator or Saturn saves into the PC's save folder, by the program's own import (p0/src/bkimage.cpp:
+    the kind of an image is read from its content, not its name; docs/SAVES.md): per file, what it holds and what was
+    imported; a folder in PATH is searched for files. Nothing in PATH is written."""
+    exe = saves_program(a.program)
+    files = []
+    for p in a.paths:
+        if os.path.isdir(p):
+            for root, dirs, names in os.walk(p):
+                dirs.sort()
+                files += [os.path.join(root, n) for n in sorted(names) if not n.lower().endswith(('.txt', '.md', '.json'))]
+        elif os.path.isfile(p): files.append(p)
+        else: raise SystemExit(f'saves import: {p}: not found')
+    base = [exe] + (['--saves', a.saves] if a.saves else []) + (['--replace'] if a.replace else [])
+    say(f'saves import: {len(files)} file(s) through {exe}' + (f' into {a.saves}' if a.saves else ' into the program\'s own save folder'))
+    ok, bad, imported, seen = 0, [], 0, {}
+    for f in files:
+        h = sha1_file(f)
+        if h in seen:                                  # (the same file twice, a copy of a backup: read once)
+            say(f'{os.path.basename(f)}: the same bytes as {seen[h]}: skipped')
+            continue
+        seen[h] = os.path.basename(f)
+        r = subprocess.run(base + ['--import-saves', f] + (['--to', a.to] if a.to else []), capture_output=True, text=True,
+                           encoding='utf-8', errors='replace')
+        out = (r.stdout + r.stderr).strip().splitlines()
+        say(f'{os.path.basename(f)}:')
+        for line in out: say('  ' + (line.split(': ', 1)[1] if line.startswith(f + ': ') else line))
+        if r.returncode == 0:
+            ok += 1
+            m = [l for l in out if l.startswith('sf3pc: ') and ' save(s) imported' in l]
+            if m: imported += int(m[0].split()[1])
+        else:
+            bad.append(f)
+    say(f'saves import: {len(seen)} distinct file(s) of {len(files)}, {ok} read without a problem, {imported} save(s) imported'
+        + (f'; with a problem (named above: no room, unreadable): {", ".join(os.path.basename(b) for b in bad)}' if bad else ''))
+    return 2 if bad else 0
 
 
 def verify(a):
@@ -530,7 +681,22 @@ def main():
     p.add_argument('--pipeline', action='store_true', help='run the shared pipeline\'s preparation (S1, S2, PD ports, tables)')
     p.add_argument('--build', help='a program build folder (m3/build.py): record the units each file holds')
     p.add_argument('--stop-after-files', type=int, default=0, help=argparse.SUPPRESS)
+    p.add_argument('--pointer', help="where the install pointer goes (S3 installs): a file, or none; else SF3PC_INSTALL_POINTER, else the user's APPDATA SF3Sync/SF3PC/install.json")
     p.set_defaults(fn=install)
+    p = sub.add_parser('upgrade', help='re-run only the steps whose inputs changed')
+    p.add_argument('folder')
+    p.add_argument('--disc', action='append', default=[], help="SLOT=IMAGE: another image than the record's")
+    p.add_argument('--translation')
+    p.set_defaults(fn=upgrade)
+    p = sub.add_parser('saves')
+    ss = p.add_subparsers(dest='saves_cmd', required=True)
+    p = ss.add_parser('import', help="emulator or Saturn saves into the PC's save folder")
+    p.add_argument('paths', nargs='+')
+    p.add_argument('--saves', help="the save folder (default: the program's own, from its ini, else the user's APPDATA SF3Sync/SF3PC/saves)")
+    p.add_argument('--program', help='sf3pc64.exe')
+    p.add_argument('--to', choices=('internal', 'cartridge'))
+    p.add_argument('--replace', action='store_true')
+    p.set_defaults(fn=saves_import)
     p = sub.add_parser('verify')
     p.add_argument('folder')
     p.add_argument('--deep', action='store_true')

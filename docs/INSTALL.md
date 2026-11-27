@@ -117,6 +117,8 @@ DATA_AT patches over its load as on the disc (an image's files hold their patche
 python -I tools/installer/sf3install.py install FOLDER --disc S3=IMAGE [--disc S1=IMAGE ...] [--translation PATCHES]
                                         [--pipeline] [--build BUILD_DIR]
 python -I tools/installer/sf3install.py verify FOLDER [--deep]
+python -I tools/installer/sf3install.py upgrade FOLDER [--disc SLOT=IMAGE ...] [--translation PATCHES]
+python -I tools/installer/sf3install.py saves import PATH... [--saves DIR] [--program EXE] [--to internal|cartridge] [--replace]
 ```
 
 Steps: `identify`, `files:<S>` per disc, `pipeline:ports` (S3, S1, S2 linked) and `pipeline:pd` (S3, PD) with
@@ -145,6 +147,41 @@ PD's port from the original PD runs (48 s). The S1 stop is SF3Sync's, reported t
 `verify` checks every file of the record by size and SHA-1 and lists files the record doesn't name; `--deep` also
 reads each disc folder back as the program does (`folderdisc.FolderDisc`) and compares every sector with the source
 image (the user data; every 64th sector raw, with the EDC and ECC the program makes up), when the image is still there.
+
+## Upgrade, saves, and the pointer (27 Nov 2026, branch `inst3`)
+
+**`upgrade FOLDER`** re-runs only the steps whose inputs changed. Each step records its inputs as it ends (`steps.<name>.inputs`
+in the record; a record from before has them worked out from its `sources` and `pipeline`): `files:<S>` the disc's content
+hash; `pipeline:ports` the S3, S1 and S2 hashes; `pipeline:pd` the S3 and PD hashes; both pipeline steps also the pipeline's
+tools SHA-1 and decomp SHA-1 (`workdisc._tools_sig`, `recipes._tree_sig`, from SF3SYNC_ROOT). The discs are identified again
+(by their stamps, so a disc that hasn't changed costs nothing), the pipeline's identity is read from the SF3SYNC_ROOT of this
+run, and the report says per step what changed (`pipeline:pd: again: the pipeline's tools changed (a6c1a6cd -> 02019d6c)`)
+or that it is kept. A kept step's files are still checked by hash, as an install run again does; a pipeline commit that
+changed neither the tools nor the decomp redoes nothing (the scenarios' build metadata in the record is refreshed). A disc
+image that is no longer where the record says keeps its recorded hashes and its steps (said in the report). The record
+step runs every time. Not an input: the installer's own code (a new installer that writes files differently needs
+`install` run again with the old record removed).
+
+**`saves import PATH...`** copies the player's emulator or Saturn saves into the PC's save folder through the program's
+own import (`sf3pc64 --import-saves`, `docs/SAVES.md`: the kind of an image is read from its content; Mednafen/Beetle
+`.bkr`/`.bcr`, expanded images, byte-interleaved internal and cartridge images such as SSF's `ExternalBackupRAM.bin`).
+PATH is files or folders (searched; `.txt`, `.md` and `.json` skipped); a file whose bytes an earlier one had is skipped.
+Per file it prints what the program found (device, size, files, each record's name, size, blocks, date, comment, notes
+such as a block list a converter wrote too short) and what it imported where; a record whose name is already in the folder
+is kept unless `--replace`, a record that doesn't fit the device is named ("no room"). Exit code 2 when a file had such a
+problem. `--saves DIR` names another save folder; without it the program's own is used (sf3pc.ini's `[saves] folder`, else
+`%APPDATA%\SF3Sync\SF3PC\saves`). The program is `--program`, else `SF3PC_PROGRAM`, else `sf3pc64.exe` beside the
+installer, else on PATH. The sources are only read.
+
+**The install pointer.** An install of an S3 disc writes `install.json` (`{"format": 1, "install": "FOLDER", "record": ...,
+"scenarios": [...]}`) to `%APPDATA%\SF3Sync\SF3PC\` (the folder the program's saves and crash logs are beside), so
+`sf3pc64` with no disc argument runs that install (its S3 for now; the campaign select will choose among the scenarios).
+Tests and trial installs never touch the player's own: `install ... --pointer FILE|none` and, for the program,
+`--install-pointer FILE` or the environment's `SF3PC_INSTALL_POINTER` (the same variable the installer honours when
+`--pointer` isn't given) move it. A disc or folder argument is used as before and the pointer isn't read. With no
+argument and no pointer (or one with no usable `"install"`) the program says so and stops. `upgrade` leaves the pointer
+alone (the install stays where it was). Question for the owner: the pointer is written without asking at the end of an
+S3 install; recommended, with `--pointer none` for the GUI's "don't make this the default" box.
 
 ## The program on an installed folder
 
