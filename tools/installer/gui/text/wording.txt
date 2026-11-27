@@ -10,45 +10,90 @@ msg.no_program	The game program (sf3pc64.exe) was not found next to setup.
 msg.server_answered	Setup's server answered {status}.
 msg.server_gone	Setup's server is not answering. Close this window and start setup again.
 ui.common.browse	Browse…
-ui.discs.add_file	Add one disc image…
+ui.common.english	English
+ui.common.file	File
+ui.common.japanese	Japanese
+ui.discs.another_scenario	Another scenario
+ui.discs.checking	Checking...
+ui.discs.choose_link	Choose the translation's image for {slot}
+ui.discs.choose_patch	Choose the translation's Patches folder
+ui.discs.choose_your_slot_disc_image	Choose your {slot} disc image
+ui.discs.disc_image	disc image
+ui.discs.either_the_original_disc	Either the original disc (
+ui.discs.english_translation_translation_version	English (translation {translation_version})
+ui.discs.expect_pd	the Japanese disc, 6106979 version 1.000
+ui.discs.expect_s1	the US release, MK-81383 version 1.001
+ui.discs.expect_s2	the Japanese disc, GS-9188 version 2.000
+ui.discs.expect_s3	the Japanese disc, GS-9203 version 1.001
+ui.discs.find_discs_in_a_folder	Find discs in a folder
 ui.discs.folder_label	Folder with your disc images
-ui.discs.folder_placeholder	For example D:\\Games\\Saturn
-ui.discs.found	What setup recognised
-ui.discs.linked_heading	Linked for the English text
-ui.discs.linked_help	These are the translation project's images. Where you have the original disc of a scenario, setup installs the original and links the translation's image as the source of the English text; nothing is copied from it. A scenario with no original disc here is installed from its translation image instead, which is listed above.
-ui.discs.linked_no	Not linked
-ui.discs.linked_yes	Linked
+ui.discs.folder_placeholder	For example D:\Games\Saturn
+ui.discs.intro	Link a disc image for each scenario: the original disc or the English translation's image of it (.cue, .bin or .iso). Setup reads them and only reads them. Scenario 3 installs on its own, quickly; Scenarios 1 and 2 install together with it. The Premium Disc is recognised but cannot be installed yet. Each path can be typed or chosen with Browse; the folder search at the end fills the empty ones.
+ui.discs.language	Language
+ui.discs.link_head	English translation (optional)
+ui.discs.link_help	The translation project's image of this scenario. Setup takes the English text and art from it, and nothing else; the original disc stays the install's source.
+ui.discs.link_label	Translation image for {slot}
 ui.discs.look	Look for discs
 ui.discs.looking	Reading your disc images… {n} looked at so far.
 ui.discs.needs_set	Needs Scenarios 1, 2 and 3 together
-ui.discs.needs_set_help	Scenarios 1 and 2 are installed together with Scenario 3, so setup needs all three of your original discs. Point it at a folder that holds them.
-ui.discs.none_yet	Nothing yet. Choose the folder above.
+ui.discs.needs_set_help	Scenarios 1 and 2 are installed together with Scenario 3, so setup needs all three scenarios linked. Link the other two, or leave this one out and install Scenario 3 alone.
+ui.discs.no_shining_force_iii_disc_images	No Shining Force III disc images found there.
+ui.discs.none_yet	Nothing is linked that can be installed yet: link at least Scenario 3.
 ui.discs.not_a_game_disc	not a Shining Force III disc
-ui.discs.other_files	{n} other disc images were looked at and are not Shining Force III discs
-ui.discs.other_version	Recognised, not used
-ui.discs.pick_file_title	Choose a disc image
+ui.discs.not_chosen	Not chosen
+ui.discs.not_found	Not found
+ui.discs.not_found_help	There is no file at this path. Check the path, or choose the disc image with Browse.
+ui.discs.not_placed	Slot already set
+ui.discs.not_this_disc	Not this disc
+ui.discs.not_translation	Not a translation image
+ui.discs.not_translation_help	This is an original disc, not the translation's image. The link takes the translation project's image of this scenario (its English text); an original disc goes in the box above.
+ui.discs.or_the_translation_s_english_image	) or the translation's English image of it
+ui.discs.original_disc_japanese	Original disc (Japanese)
+ui.discs.original_disc_us	Original disc (US)
+ui.discs.other_version	Other version
+ui.discs.other_version_help	Setup recognises this version of the disc but does not install from it. Use the version named above.
+ui.discs.others	{n} other disc images there are not usable Shining Force III discs.
+ui.discs.patch_items	Patch items
+ui.discs.patch_none	No patch items (folders with a metadata.json) are in this folder.
+ui.discs.patch_note	Your own download: setup never supplies the translation. It only reads the folder and records what it holds. The patcher program itself isn't needed.
+ui.discs.patch_placeholder	The patcher's Patches folder
+ui.discs.patch_sub	The SF3 Translation Project's "Patches" folder (optional).
+ui.discs.patch_title	Translation patch folder
+ui.discs.patch_used	recorded with the install; the English text and engine values come from the translation images
+ui.discs.path_placeholder	Path to the .cue, .bin or .iso
 ui.discs.pick_title	Choose the folder with your disc images
-ui.discs.recognised	Recognised
-ui.discs.translated_help	No original disc of this scenario was found, so setup installs the translation's own disc: its files and its English text. The translation patcher's code is never used: the game runs its own code for everything the patcher changed.
+ui.discs.product_code	Product code
+ui.discs.put_disc	Put in {slot}
+ui.discs.put_link	Linked for {slot}
+ui.discs.ready	Ready
+ui.discs.size	Size
+ui.discs.the_english_translation_s_image	The English translation's image
+ui.discs.this_is_found_not_slot	This is {found}, not {slot}.
+ui.discs.translated_help	The translation's own disc: setup installs its files and its English text. The translation patcher's code is never used: the game runs its own code for everything the patcher changed.
 ui.discs.translated_source	Translated release {version}
-ui.discs.translation_image	Translation image {version}
 ui.discs.unknown_dump	Not a dump setup has seen
-ui.discs.use_this_disc	Install from {name}
+ui.discs.unknown_help	A Shining Force III disc setup has not seen before: it is installed by its header and file system.
+ui.discs.use_banks	Install this scenario (Scenarios 1 and 2 install together)
+ui.discs.use_s3	Install this scenario
+ui.discs.used	Used
+ui.discs.version	Version
 ui.discs.waits	Recognised, not installable yet
-ui.discs.waits_help	The Premium Disc is listed so you can see it was recognised; it cannot be installed yet. Scenarios 1, 2 and 3 install together, or Scenario 3 alone.
-ui.discs.where	Where are your discs?
-ui.discs.where_help	Point setup at the folder that holds your Shining Force III disc images (the .cue files). It looks in that folder and the folders inside it, and your discs are only read, never changed.
+ui.discs.waits_help	The Premium Disc is linked so you can see it was recognised; it cannot be installed yet. Scenarios 1, 2 and 3 install together, or Scenario 3 alone.
+ui.discs.what_it_is	What it is
+ui.discs.where_help	Point setup at a folder that holds your disc images (the .cue files). It looks in that folder and the folders inside it and fills the slots above that have no path yet; a path you set yourself is never changed.
+ui.discs.which_form	Which form
+ui.discs.your_discs	Your discs
 ui.nav.brand	SF3PC
 ui.nav.brand_sub	 Setup
 ui.nav.theme	Colours: as your system, light or dark
 ui.nav.title	SF3PC Setup
 ui.plan.all	One program plays all three, chosen from the game's Campaign select. The install takes about {final} when it is finished, and up to {peak} of free space while it is being made. The first install {time} Setup keeps what it has made, so installing again on the same discs is quick.
 ui.plan.all_head	Scenarios 1, 2 and 3 together
-ui.plan.all_untick	Want only Scenario 3, and quickly? Untick Scenario 1 or Scenario 2 above.
-ui.plan.linked	The English text for {slots} comes from the translation images linked below.
+ui.plan.all_untick	Want only Scenario 3, and quickly? Untick "Install this scenario" on Scenario 1 or Scenario 2.
+ui.plan.linked	The English text for {slots} comes from the translation images linked for them.
 ui.plan.s3	Quick: about {final}, {time}
 ui.plan.s3_head	Scenario 3 only
-ui.plan.s3_tick	To install all three scenarios, tick Scenario 1 or Scenario 2 above.
+ui.plan.s3_tick	To install all three scenarios, link Scenario 1 and Scenario 2 as well.
 ui.plan.time_all	takes about 45 minutes to an hour on a fast computer, and longer on a slow one.
 ui.plan.time_note	The first install {time} You can leave it running.
 ui.plan.time_s3	usually under a minute. Scenarios 1 and 2 can be added later by installing again with all three discs.

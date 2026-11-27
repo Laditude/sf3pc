@@ -100,10 +100,7 @@ images are linked: `tools/builder` catalog, the 99 of the Definitive); the trans
 SF3Sync's. A plain S3 install of a translated release gets no `OPTS` line; a banks install the template's `switches.txt`
 as before.
 
-The window: a translation image is ticked as the install source for a scenario with no original disc found (badge
-"Translated release", with the sentence that the patcher's code isn't used); the images of scenarios that have an original
-stay under "Linked for the English text". The page sends only `discs`; the installer implies the link. Wording keys
-`ui.discs.translated_source`, `ui.discs.translated_help`, `ui.plan.translated` (wording.xlsx and its mirror).
+The window: a translation image put in a slot's own disc box is the install source (badge "Translated release", with the sentence that the patcher's code isn't used); the page sends only `discs` for it and the installer implies the link. Page 1 as it is now: "The window" below.
 
 **The translated S3's four patched units** (V25.1, against the original S3 disc; `Work/sf3pc/transl/unitdiff.json`,
 `classify.py`): every differing byte lies inside a function the C replaces (X003 `x003_expand` 0x060398B4: two `mov #n`
@@ -505,16 +502,29 @@ fetches it through `/api/wording`; `server.py check` lists keys the code uses th
 from the builder: no `wording.py` import, so the window does not depend on the builder's private functions; the file is the
 window's own.)
 
-**Pages:** 1 *Your discs* (a folder, or one image; `sf3install.py identify` per image: header and hash recognition, ticks
-for what installs: `READY_SLOTS` in `server.py`: S1, S2, S3; `BANKS_SLOTS` the two that need the banks). The three originals
-are ticked by themselves when all three are found; S1 and S2 tick together and need S3 (the banks are made from the three
-discs at once), and unticking S1 or S2 leaves S3 alone, the quick install. A panel under the list says what the ticks
-do before anything starts: all three, about 3.3 GB when finished, up to 4.5 GB of free space while the builder works, the
-first install about 45 minutes to an hour (measured: 46 minutes with 4 workers); S3 alone about 0.45 GB, under a minute.
-A translation image is ticked only as the install source of a scenario with no original disc found (badge "Translated release":
-its files and text, the patcher's code never used: "Translated discs as install sources"); the others of a ticked scenario
-stay under "Linked for the English text", each **Linked** when its scenario is ticked (the first image found for the slot),
-sent as `linked` (`--linked SLOT=IMAGE`).
+**Pages:** 1 *Your discs* (since 27 Nov, branch `discpage`, report `Work/sf3pc/discpage_report.md`: the SF3Sync builder's Discs tab, which the
+owner asked for: "link discs individually with paths displayed"). **One card per slot** (Scenario 1, 2, 3, Premium Disc), each with
+the slot's name and what it expects ("the US release, MK-81383 version 1.001", the builder's wording), a **badge** (Ready, Not
+chosen, Not found, Not this disc, Another scenario, Other version, Translated release, Not a dump setup has seen, Recognised-not
+installable yet for the PD, Needs Scenarios 1, 2 and 3 together), the **full path in a box with Browse** (typed or chosen; the
+box is checked when it changes, `sf3install.py identify` on that one file: header and hash recognition) and, once identified, the
+builder's details list: what it is, product code, version, which form (original or the English translation's image), language,
+size. **Per slot either the original disc or the translation's image** is the install source (a translated image: badge
+"Translated release", its code never run, "Translated discs as install sources"). With an original, the card shows a second path
+row, **English translation (optional)**, its own box, badge and Browse: the translation's image of that scenario, sent as
+`linked` (`--linked SLOT=IMAGE`); a box holding anything but that scenario's translation image says so. A **Translation patch
+folder** card works the same way (the Patches folder or the one above it; `/api/patch` counts the items with a `metadata.json`;
+sent as `translation` = `--translation`, recorded with the install). **Find discs in a folder** is a helper below the cards: it
+looks through the folder (`/api/scan`, the `.cue` files two levels down) and fills only the slots whose path is empty (an original
+into the disc box and the translation's image into the link box; a slot with no original gets the translation's image as its disc),
+never one the player set, and lists each image with where it went. What the slots mean for the install: S3 alone is the quick
+install; S1 and S2 install only together with S3 (the banks), so they show "Needs Scenarios 1, 2 and 3 together" until all three
+are linked, and each ready card has "Install this scenario" (unticking S1 or S2 unticks both, unticking S3 leaves nothing
+installable; so S3 alone with all three linked is one untick away). The PD is identified, never installed. A panel at the top says
+what the linked slots will do (size, time) before anything starts: all three about 3.3 GB when finished, up to 4.5 GB of free
+space while the builder works, the first install about 45 minutes to an hour (measured: 46 minutes with 4 workers); S3 alone
+about 0.45 GB, under a minute. The chosen paths live in the page's state (`S.slot`, `S.patch`), so going back to the page shows
+them as they were. Wording keys `ui.discs.*` and `ui.plan.*` (wording.xlsx and its mirror); `server.py check` is clean.
 2 *Where to install* (the
 folder, the size the plan needs (those estimates, not the discs' sizes) against the drive's free space, and the "Don't make this my default install" tick, which
 passes `--pointer none`). 3 *Your saves* (optional: files or folders of emulator or Saturn saves, `saves import --plan` shows

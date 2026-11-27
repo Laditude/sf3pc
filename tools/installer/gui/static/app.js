@@ -26,9 +26,10 @@ const base = p => p.split(/[\\/]/).pop();
 const GB = 1024 ** 3, MB = 1024 ** 2;
 const size = b => b >= GB ? t('msg.gb', { n: (b / GB).toFixed(1) }) : t('msg.mb', { n: Math.round(b / MB) });
 
+const mkSlots = () => Object.fromEntries(['S1', 'S2', 'S3', 'PD'].map(s => [s, { path: '', link: '' }]));
 const S = {
   st: null, step: 0, maxStep: 0, started: false,
-  discsFolder: '', found: [], scanning: false, scanNote: '', tick: {},
+  discsFolder: '', slot: mkSlots(), skip: {}, ident: new Map(), scanRes: null, patch: { path: '', info: null },      // (the paths the player linked, what each is, the folder search)
   install: '', noDefault: false, free: null,
   kind: 'portable', installTouched: false, saveTouched: false,      // (portable by default: the folder next to the setup; the saves follow the install)
   savePaths: [], saveFolder: '', plan: null, planning: false, planNote: '', choice: {},
@@ -36,76 +37,66 @@ const S = {
 };
 
 // ---------------------------------------------------------------- the discs
+// One card per scenario slot (the SF3Sync builder's Discs tab): the path the player linked, Browse, what setup made of it.
+// A slot takes either the original disc or the English translation's image; with an original it also takes the
+// translation's image as an optional second path (the English text). The folder search below only fills empty paths.
 
-function kindOf(d) {
-  if (d.error) return 'other';
-  if (d.translated || d.use === 'translation') return d.slot && d.state === 'ok' ? 'translation' : 'other';   // (a translated release: the install source only where the slot has no original, srcOf)
-  if (d.known) return d.use === 'install' ? 'original' : 'unused';
-  return d.slot && d.state === 'ok' ? 'unknown' : 'other';
-}
+const SLOTS = ['S1', 'S2', 'S3', 'PD'];
+const EXPECT = { S1: 'ui.discs.expect_s1', S2: 'ui.discs.expect_s2', S3: 'ui.discs.expect_s3', PD: 'ui.discs.expect_pd' };
 // Scenario 3 installs alone (quick); Scenarios 1 and 2 come with it, all three together, because their scenario banks are
-// made from the three discs at once (the banks step). So S1 and S2 tick together, and need S3.
-const ready = d => S.st.ready_slots.includes(d.slot);
-const inBanks = d => (S.st.banks_slots || []).includes(d.slot);
-const origOf = slot => S.found.find(x => x.slot === slot && kindOf(x) === 'original' && ready(x));
-// a scenario with no original disc here is installed from the translation's own image (a translated release: its files and
-// text; the game runs its own code for every unit the patcher changed): the first image found for the slot
-const translatedSrc = slot => origOf(slot) ? null : S.found.filter(x => x.slot === slot && kindOf(x) === 'translation' && ready(x)).sort((a, b) => a.path.localeCompare(b.path))[0] || null;
-const isSrcT = d => kindOf(d) === 'translation' && translatedSrc(d.slot) === d;
-const srcOf = slot => origOf(slot) || translatedSrc(slot);
-const setComplete = () => ['S3', ...(S.st.banks_slots || [])].every(srcOf);      // all of S3, S1 and S2 found: the banks can be made
-const tickable = d => (['original', 'unknown'].includes(kindOf(d)) || isSrcT(d)) && ready(d) && (!inBanks(d) || setComplete());
-const ticked = () => S.found.filter(d => S.tick[d.path] && tickable(d)).sort((a, b) => a.slot.localeCompare(b.slot));      // (S1, S2, S3)
+// made from the three discs at once (the banks step). The PD is recognised only.
+const clean = p => (p || '').trim().replace(/^"+|"+$/g, '');
+const key = p => clean(p).toLowerCase();
+const isTrans = d => !!(d && (d.translated || d.use === 'translation'));
+const isUS = d => /^MK-/.test(d.product || '');
+
+// what setup makes of the path in a row: { path, badge: [class, text], ok, translated, info, msg }
+function judge(slot, path, role) {
+  path = clean(path);
+  const out = (badge, extra) => ({ path, badge, ok: false, ...extra });
+  if (!path) return out(['', t('ui.discs.not_chosen')]);
+  const info = S.ident.get(key(path));
+  if (!info) return out(['', t('ui.discs.checking')], { busy: true });
+  if (info.missing) return out(['bad', t('ui.discs.not_found')], { msg: t('ui.discs.not_found_help') });
+  if (info.error) return out(['bad', t('ui.discs.not_this_disc')], { msg: info.error });
+  if (info.state !== 'ok' || !info.slot) return out(['bad', t('ui.discs.not_this_disc')], { info, msg: info.message || t('ui.discs.not_a_game_disc') });
+  if (info.slot !== slot) return out(['bad', t('ui.discs.another_scenario')], { info, msg: t('ui.discs.this_is_found_not_slot', { found: t('ui.slot.' + info.slot), slot: t('ui.slot.' + slot) }) });
+  const tr = isTrans(info);
+  if (role === 'link') return tr ? { path, info, ok: true, translated: true, badge: ['ok', t('ui.discs.ready')] }
+    : out(['bad', t('ui.discs.not_translation')], { info, msg: t('ui.discs.not_translation_help') });
+  if (tr) return { path, info, ok: true, translated: true, badge: ['accent', t('ui.discs.translated_source', { version: info.translation_version || '' })], msg: t('ui.discs.translated_help'), note: true };
+  if (info.known && info.use !== 'install') return out(['warn', t('ui.discs.other_version')], { info, msg: info.message || t('ui.discs.other_version_help') });
+  return { path, info, ok: true, translated: false, badge: info.known ? ['ok', t('ui.discs.ready')] : ['warn', t('ui.discs.unknown_dump')], msg: info.known ? '' : t('ui.discs.unknown_help') };
+}
+const main = slot => judge(slot, S.slot[slot].path, 'main');
+const link = slot => judge(slot, S.slot[slot].link, 'link');
+
+const installable = slot => S.st.ready_slots.includes(slot);
+const valid = slot => installable(slot) && main(slot).ok && !S.skip[slot];
+const setComplete = () => ['S3', ...S.st.banks_slots].every(valid);              // all of S3, S1 and S2 linked: the banks can be made
+const active = slot => valid(slot) && (!S.st.banks_slots.includes(slot) || setComplete());
+const ticked = () => ['S1', 'S2', 'S3'].filter(active).map(slot => ({ slot, path: clean(S.slot[slot].path), translated: main(slot).translated }));
 const hasSlot = slot => ticked().some(d => d.slot === slot);
-const banksMode = () => (S.st.banks_slots || []).some(hasSlot);
-// the translation image linked for each ticked slot (its English text for the pipeline): the first found for the slot
-// (a slot installed from its translation image needs no link: the image is the text input as well)
-const linkFor = slot => hasSlot(slot) && !ticked().some(d => d.slot === slot && isSrcT(d)) ? S.found.filter(d => kindOf(d) === 'translation' && d.slot === slot).sort((a, b) => a.path.localeCompare(b.path))[0] : null;
-const linkMap = () => Object.fromEntries(ticked().map(d => [d.slot, linkFor(d.slot)]).filter(([, l]) => l).map(([s, l]) => [s, l.path]));
-const isLinked = d => linkFor(d.slot) === d;
+const banksMode = () => S.st.banks_slots.some(hasSlot);
+// the translation image linked for each installed original (its English text for the pipeline; a translated image as the
+// slot's disc needs no link: the image is the text input as well)
+const linkMap = () => Object.fromEntries(ticked().filter(d => !d.translated && link(d.slot).ok).map(d => [d.slot, clean(S.slot[d.slot].link)]));
 // what the install takes: the figures measured on the owner's discs (docs/INSTALL.md "The banks")
 const EST = { s3: { final: 0.45 * GB, peak: 0.5 * GB }, all: { final: 3.3 * GB, peak: 4.5 * GB } };
 const est = () => banksMode() ? EST.all : EST.s3;
 const need = () => est().peak;
 
-function setTick(d, on) {
-  const pick = slot => { const o = srcOf(slot); if (o) S.tick[o.path] = true; };
-  const clearSlots = slots => { for (const o of S.found) if (slots.includes(o.slot)) S.tick[o.path] = false; };
-  if (on) {
-    for (const o of S.found) if (o.slot === d.slot) S.tick[o.path] = false;
-    S.tick[d.path] = true;
-    if (inBanks(d)) { S.st.banks_slots.forEach(pick); if (!hasSlot('S3')) pick('S3'); }      // (S1 and S2 together, with S3)
-  } else if (inBanks(d)) { clearSlots(S.st.banks_slots); S.tick[d.path] = false; }
-  else { S.tick[d.path] = false; if (d.slot === 'S3') clearSlots(S.st.banks_slots); }       // (S1 and S2 need S3)
+// "Install this scenario": S1 and S2 go together (and with S3); S3 alone is the quick install
+function setUse(slot, on) {
+  const group = S.st.banks_slots.includes(slot) ? [...S.st.banks_slots] : [slot];
+  if (on) { for (const s of group) S.skip[s] = false; if (group.length > 1) S.skip.S3 = false; }
+  else { for (const s of group) S.skip[s] = true; if (slot === 'S3') for (const s of S.st.banks_slots) S.skip[s] = true; }
 }
 
-function autoTick() {
-  S.tick = {};
-  for (const slot of ['S3', ...(S.st.banks_slots || [])]) {
-    const d = srcOf(slot);
-    if (d && tickable(d)) S.tick[d.path] = true;
-  }
-}
+// ---- looking at images: one at a time (the server runs one job at a time)
 
-async function scan(body) {
-  if (S.scanning) return;                         // one look at a time (the server runs one job at a time)
-  S.scanning = true; S.scanNote = ''; renderPage(); nav();
-  try {
-    const r = await call('/api/scan', body);
-    if (!r.started) { S.scanning = false; S.scanNote = t('msg.no_cue_files'); renderPage(); nav(); return; }
-    const j = await watch(() => {}, job => { S.found = mergeFound(body.file ? S.found : [], job.discs); renderDiscList(); });
-    S.found = mergeFound(body.file ? S.found : [], j.discs);
-    S.scanning = false;
-    autoTick();
-    if (!S.found.length) S.scanNote = t('msg.no_cue_files');
-  } catch (e) { S.scanning = false; S.scanNote = e.message; }
-  renderPage(); nav();
-}
-function mergeFound(old, add) {
-  const m = new Map(old.map(d => [d.path, d]));
-  for (const d of add) m.set(d.path, d);
-  return [...m.values()];
-}
+let queue = Promise.resolve();
+const inQueue = fn => (queue = queue.then(fn, fn));
 
 // polls the running job until it ends; ON_LINES / ON_JOB are called with each update; resolves to the last view
 async function watch(onLines, onJob) {
@@ -116,7 +107,65 @@ async function watch(onLines, onJob) {
     if (onLines && j.lines && j.lines.length) onLines(j.lines);
     if (onJob) onJob(j);
     if (j.status !== 'running') return j;
-    await new Promise(r => setTimeout(r, 400));
+    await new Promise(r => setTimeout(r, 300));
+  }
+}
+
+// what one path is, remembered by path; the page draws again when it is known
+function identify(path) {
+  path = clean(path);
+  if (!path || S.ident.has(key(path))) return Promise.resolve();
+  S.ident.set(key(path), null);
+  return inQueue(async () => {
+    let info;
+    try {
+      const r = await call('/api/scan', { file: path });
+      if (r.started) info = (await watch()).discs[0] || { error: t('ui.discs.not_a_game_disc') };
+      else info = { missing: true };
+    } catch (e) { info = { error: e.message }; }
+    S.ident.set(key(path), info);
+    renderDiscs(); nav();
+  });
+}
+
+function setPath(slot, field, path) {
+  S.slot[slot][field] = clean(path);
+  const p = S.slot[slot][field];
+  identify(p);
+  renderDiscs(); nav();
+}
+
+// ---- the folder helper: fills the slots that have no path yet, never one the player set
+
+async function findIn(folder) {
+  folder = clean(folder);
+  if (!folder) return;
+  const R = S.scanRes = { busy: true, folder, images: [], note: '', where: {} };
+  renderDiscs(); nav();
+  try {
+    const r = await inQueue(() => call('/api/scan', { folder }));
+    if (!r.started) { R.note = t('msg.no_cue_files'); }
+    else {
+      const j = await inQueue(() => watch(() => {}, job => { R.images = job.discs; renderDiscs(); }));
+      R.images = j.discs;
+      for (const d of R.images) if (!d.error) S.ident.set(key(d.path), d);
+      fillFrom(R);
+      if (!R.images.length) R.note = t('msg.no_cue_files');
+    }
+  } catch (e) { R.note = e.message; }
+  R.busy = false;
+  renderDiscs(); nav();
+}
+
+function fillFrom(R) {
+  const good = R.images.filter(d => !d.error && d.state === 'ok' && d.slot).sort((a, b) => a.path.localeCompare(b.path));
+  for (const slot of SLOTS) {
+    const mine = good.filter(d => d.slot === slot);
+    const orig = mine.find(d => !isTrans(d) && !(d.known && d.use !== 'install'));
+    const tr = mine.find(isTrans);
+    const e = S.slot[slot];
+    if (!e.path && (orig || tr)) { e.path = (orig || tr).path; R.where[(orig || tr).path] = t('ui.discs.put_disc', { slot: t('ui.slot.' + slot) }); }
+    if (!e.link && tr && tr.path !== e.path && main(slot).ok && !main(slot).translated) { e.link = tr.path; R.where[tr.path] = t('ui.discs.put_link', { slot: t('ui.slot.' + slot) }); }
   }
 }
 
@@ -125,68 +174,116 @@ async function browse(kind, start, title) {
   catch (e) { toast(e.message, 6000); return []; }
 }
 
-function pathField(value, onInput, { placeholder = '', onEnter, label }) {
-  const input = h('input', { class: 'input mono', type: 'text', value, spellcheck: false, placeholder, 'aria-label': label,
-    oninput: e => onInput(e.target.value), onkeydown: e => { if (e.key === 'Enter' && onEnter) onEnter(); } });
-  return input;
+// ---- drawing
+
+const bytesText = n => size(n);
+function detailsList(info) {
+  const tr = isTrans(info);
+  return h('div', { class: 'ident' }, h('dl', { class: 'kv' },
+    h('dt', null, t('ui.discs.what_it_is')), h('dd', null, info.title || info.name || ''),
+    h('dt', null, t('ui.discs.product_code')), h('dd', null, info.product || ''),
+    h('dt', null, t('ui.discs.version')), h('dd', null, (info.version || '').replace(/^V/i, '')),
+    h('dt', null, t('ui.discs.which_form')), h('dd', null, tr ? t('ui.discs.the_english_translation_s_image') : isUS(info) ? t('ui.discs.original_disc_us') : t('ui.discs.original_disc_japanese')),
+    h('dt', null, t('ui.discs.language')), h('dd', null, tr ? t('ui.discs.english_translation_translation_version', { translation_version: info.translation_version }) : isUS(info) ? t('ui.common.english') : t('ui.common.japanese')),
+    h('dt', null, t('ui.discs.size')), h('dd', null, bytesText(info.bytes || 0))));
 }
 
-function discRow(d) {
-  const k = kindOf(d), can = tickable(d);
-  const src = ['original', 'unknown'].includes(k) || isSrcT(d);
-  const waiting = src && !ready(d);
-  const needsSet = src && ready(d) && !can;
-  const badge = waiting ? h('span', { class: 'badge planned' }, t('ui.discs.waits'))
-    : needsSet ? h('span', { class: 'badge planned' }, t('ui.discs.needs_set'))
-    : isSrcT(d) ? h('span', { class: 'badge accent' }, t('ui.discs.translated_source', { version: d.translation_version || '' }))
-    : k === 'original' ? h('span', { class: 'badge ok' }, t('ui.discs.recognised'))
-    : k === 'unknown' ? h('span', { class: 'badge warn' }, t('ui.discs.unknown_dump'))
-    : h('span', { class: 'badge' }, t('ui.discs.other_version'));
-  const box = h('input', { type: 'checkbox', checked: !!S.tick[d.path] && can, disabled: !can,
-    'aria-label': t('ui.discs.use_this_disc', { name: d.name || base(d.path) }),
-    onchange: e => { setTick(d, e.target.checked); renderDiscList(); nav(); } });
-  return h('label', { class: 'disc-pick' + (can ? '' : ' off') + (S.tick[d.path] && can ? ' on' : '') },
-    box,
-    h('span', { class: 'disc-main' },
-      h('span', { class: 'disc-name' }, t('ui.slot.' + d.slot), ' ', badge),
-      h('span', { class: 'disc-sub' }, d.name || base(d.path), ' · ', d.title || '', ' · ', size(d.bytes)),
-      isSrcT(d) ? h('span', { class: 'disc-sub' }, t('ui.discs.translated_help')) : null,
-      h('span', { class: 'disc-sub mono' }, d.path)));
+// a path row: the full path in a box and Browse; the badge says what setup made of it
+function pathRow(slot, field, j, label, pickTitle, showLabel) {
+  const inp = h('input', { class: 'input mono', type: 'text', spellcheck: false, value: S.slot[slot][field], title: S.slot[slot][field], placeholder: t('ui.discs.path_placeholder'), 'aria-label': label,
+    onchange: e => setPath(slot, field, e.target.value), onkeydown: e => { if (e.key === 'Enter') setPath(slot, field, e.target.value); } });
+  return h('div', { class: 'link-row' },
+    showLabel ? h('div', { class: 'link-label' }, h('span', null, label), j.path || j.busy ? h('span', { class: 'badge ' + j.badge[0] }, j.busy ? [h('span', { class: 'spinner' }), ' '] : null, j.badge[1]) : null) : null,
+    h('div', { class: 'path-row' }, h('div', { style: { flex: 1, minWidth: 0 } }, inp),
+      h('button', { class: 'btn', type: 'button', onclick: async () => {
+        const p = await browse('disc', S.slot[slot][field] || S.discsFolder, pickTitle);
+        if (p[0]) setPath(slot, field, p[0]);
+      } }, t('ui.common.browse'))));
 }
 
-function linkedRow(d) {
-  return h('div', { class: 'disc-pick off linked' },
-    h('span', { class: 'disc-main' },
-      h('span', { class: 'disc-name' }, t('ui.slot.' + d.slot), ' ',
-        h('span', { class: 'badge accent' }, t('ui.discs.translation_image', { version: d.translation_version || '' })), ' ',
-        h('span', { class: 'badge' + (isLinked(d) ? ' ok' : '') }, isLinked(d) ? t('ui.discs.linked_yes') : t('ui.discs.linked_no'))),
-      h('span', { class: 'disc-sub' }, d.name || base(d.path), ' · ', d.title || '', ' · ', size(d.bytes)),
-      h('span', { class: 'disc-sub mono' }, d.path)));
+function discCard(slot) {
+  const m = main(slot);
+  const needsSet = installable(slot) && m.ok && S.st.banks_slots.includes(slot) && !setComplete() && !S.skip[slot];
+  const waits = !installable(slot) && m.ok;
+  const head = waits ? ['planned', t('ui.discs.waits')] : needsSet ? ['planned', t('ui.discs.needs_set')] : m.badge;
+  const showLink = m.ok && !m.translated;
+  const l = link(slot);
+  const slotName = t('ui.slot.' + slot);
+  return h('div', { class: 'card disc-card' },
+    h('div', { class: 'card-head' }, h('div', { class: 'card-icon' }, icon('disc')),
+      h('div', null, h('h3', null, slotName), h('div', { class: 'sub' }, t('ui.discs.either_the_original_disc') + t(EXPECT[slot]) + t('ui.discs.or_the_translation_s_english_image'))),
+      h('span', { class: 'badge ' + head[0] }, m.busy ? [h('span', { class: 'spinner' }), ' '] : null, head[1])),
+    pathRow(slot, 'path', { ...m, badge: m.badge }, t('ui.discs.disc_image') + ' ' + slotName.toLowerCase(), t('ui.discs.choose_your_slot_disc_image', { slot: slotName })),
+    m.info && (m.ok || m.badge[1] === t('ui.discs.other_version')) ? detailsList(m.info) : null,
+    m.msg ? h('div', { class: 'msg ' + (m.note ? 'note' : m.ok ? 'warn' : 'bad') }, m.msg) : null,
+    waits ? h('div', { class: 'msg note' }, t('ui.discs.waits_help')) : null,
+    needsSet ? h('div', { class: 'msg note' }, t('ui.discs.needs_set_help')) : null,
+    showLink ? [h('div', { class: 'link-sep' }, t('ui.discs.link_head')),
+      pathRow(slot, 'link', l, t('ui.discs.link_label', { slot: slotName }), t('ui.discs.choose_link', { slot: slotName }), true),
+      l.info && l.ok ? detailsList(l.info) : null,
+      l.msg ? h('div', { class: 'msg bad' }, l.msg) : null,
+      h('div', { class: 'small muted' }, t('ui.discs.link_help'))] : null,
+    installable(slot) && m.ok ? h('label', { class: 'check use-box' },
+      h('input', { type: 'checkbox', checked: !S.skip[slot],
+        onchange: e => { setUse(slot, e.target.checked); renderDiscs(); nav(); } }),
+      t(S.st.banks_slots.includes(slot) ? 'ui.discs.use_banks' : 'ui.discs.use_s3')) : null);
 }
 
-let discList = null;
-function renderDiscList() {
-  if (!discList) return;
-  const order = d => ['S3', 'S1', 'S2', 'PD'].indexOf(d.slot) * 10 + ['original', 'translation', 'unknown', 'unused'].indexOf(kindOf(d));
-  const linkedImgs = S.found.filter(d => kindOf(d) === 'translation' && !isSrcT(d)).sort((a, b) => order(a) - order(b) || a.path.localeCompare(b.path));
-  const shown = S.found.filter(d => !['other', 'translation'].includes(kindOf(d)) || isSrcT(d)).sort((a, b) => order(a) - order(b) || a.path.localeCompare(b.path));
-  const other = S.found.filter(d => kindOf(d) === 'other');
-  clear(discList,
-    S.scanning ? h('p', { class: 'muted' }, h('span', { class: 'spinner' }), ' ', t('ui.discs.looking', { n: S.found.length })) : null,
-    !S.scanning && ticked().length ? planPanel() : null,
-    !S.scanning && !shown.length ? h('p', { class: 'muted' }, S.scanNote || t('ui.discs.none_yet')) : null,
-    shown.map(discRow),
-    linkedImgs.length ? h('div', { class: 'linked-discs' },
-      h('h4', null, t('ui.discs.linked_heading')),
-      h('p', { class: 'small muted' }, t('ui.discs.linked_help')),
-      linkedImgs.map(linkedRow)) : null,
-    other.length ? h('details', { class: 'other-discs' }, h('summary', null, t('ui.discs.other_files', { n: other.length })),
-      h('ul', null, other.map(d => h('li', { class: 'small muted' }, base(d.path), ' — ', d.error || d.message || t('ui.discs.not_a_game_disc'))))) : null,
-    shown.some(d => !ready(d)) ? h('p', { class: 'small muted' }, icon('info'), ' ', t('ui.discs.waits_help')) : null,
-    shown.some(d => ready(d) && inBanks(d) && !tickable(d)) ? h('p', { class: 'small muted' }, icon('info'), ' ', t('ui.discs.needs_set_help')) : null);
+function patchCard() {
+  const p = S.patch, i = p.info;
+  const badge = !p.path ? ['', t('ui.discs.not_chosen')] : !i ? ['', t('ui.discs.checking')] : i.state === 'ok' ? ['ok', t('ui.discs.ready')] : !i.found ? ['bad', t('ui.discs.not_found')] : ['bad', t('ui.discs.not_this_disc')];
+  const inp = h('input', { class: 'input mono', type: 'text', spellcheck: false, value: p.path, placeholder: t('ui.discs.patch_placeholder'), 'aria-label': t('ui.discs.patch_title'),
+    onchange: e => setPatch(e.target.value), onkeydown: e => { if (e.key === 'Enter') setPatch(e.target.value); } });
+  return h('div', { class: 'card disc-card' },
+    h('div', { class: 'card-head' }, h('div', { class: 'card-icon' }, icon('folder')),
+      h('div', null, h('h3', null, t('ui.discs.patch_title')), h('div', { class: 'sub' }, t('ui.discs.patch_sub'))),
+      h('span', { class: 'badge ' + badge[0] }, badge[1])),
+    h('div', { class: 'path-row' }, h('div', { style: { flex: 1, minWidth: 0 } }, inp),
+      h('button', { class: 'btn', type: 'button', onclick: async () => { const x = await browse('folder', p.path || S.discsFolder, t('ui.discs.choose_patch')); if (x[0]) setPatch(x[0]); } }, t('ui.common.browse'))),
+    i && i.state === 'ok' ? h('div', { class: 'ident' }, h('dl', { class: 'kv' }, h('dt', null, t('ui.discs.patch_items')), h('dd', null, String(i.items)),
+      h('dt', null, t('ui.discs.used')), h('dd', null, t('ui.discs.patch_used')))) : null,
+    i && i.state !== 'ok' && p.path ? h('div', { class: 'msg bad' }, t(i.found ? 'ui.discs.patch_none' : 'ui.discs.not_found_help')) : null,
+    h('div', { class: 'msg note' }, t('ui.discs.patch_note')));
 }
 
-// what the ticks will do: the size and the time, before anything starts
+async function setPatch(path) {
+  const p = S.patch;
+  p.path = clean(path); p.info = null;
+  renderDiscs(); nav();
+  if (!p.path) return;
+  try { p.info = await call('/api/patch', { path: p.path }); } catch (e) { p.info = { state: 'wrong', found: true, items: 0 }; }
+  renderDiscs(); nav();
+}
+
+function scanBox() {
+  const inp = h('input', { class: 'input mono', type: 'text', spellcheck: false, value: S.discsFolder, placeholder: t('ui.discs.folder_placeholder'), 'aria-label': t('ui.discs.folder_label'),
+    oninput: e => { S.discsFolder = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') findIn(S.discsFolder); } });
+  const R = S.scanRes;
+  return h('div', { class: 'scan-box' },
+    h('p', { class: 'muted', style: { margin: 0 } }, t('ui.discs.where_help')),
+    h('div', { class: 'row' }, h('div', { class: 'grow' }, inp),
+      h('button', { class: 'btn', type: 'button', onclick: async () => { const p = await browse('folder', S.discsFolder, t('ui.discs.pick_title')); if (p[0]) { S.discsFolder = p[0]; findIn(p[0]); } } }, t('ui.common.browse')),
+      h('button', { class: 'btn btn-primary', type: 'button', disabled: !!(R && R.busy), onclick: () => findIn(S.discsFolder) }, icon('search'), t('ui.discs.look'))),
+    R ? scanResults(R) : null);
+}
+
+function scanResults(R) {
+  const shown = R.images.filter(d => !d.error && d.state === 'ok' && d.slot);
+  const others = R.images.length - shown.length;
+  return h('div', null,
+    R.busy ? h('p', { class: 'muted' }, h('span', { class: 'spinner' }), ' ', t('ui.discs.looking', { n: R.images.length })) : null,
+    R.note ? h('p', { class: 'muted' }, R.note) : null,
+    !R.busy && !R.note && !shown.length ? h('p', { class: 'muted' }, t('ui.discs.no_shining_force_iii_disc_images')) : null,
+    shown.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'list' },
+      h('thead', null, h('tr', null, h('th', null, t('ui.discs.what_it_is')), h('th', null, t('ui.common.file')), h('th', null, ''))),
+      h('tbody', null, shown.map(d => h('tr', null,
+        h('td', null, icon('checkCircle'), ' ', t('ui.slot.' + d.slot), ' · ', isTrans(d) ? t('ui.discs.the_english_translation_s_image') : isUS(d) ? t('ui.discs.original_disc_us') : t('ui.discs.original_disc_japanese')),
+        h('td', null, h('code', null, d.path.slice(R.folder.length).replace(/^[\\/]/, '') || base(d.path))),
+        h('td', { style: { textAlign: 'right' } }, R.where[d.path] ? h('span', { class: 'badge ok' }, R.where[d.path]) : h('span', { class: 'small muted' }, t('ui.discs.not_placed')))))))) : null,
+    others ? h('p', { class: 'small muted', style: { marginTop: '8px' } }, t('ui.discs.others', { n: others })) : null);
+}
+
+// what the install will do: the size and the time, before anything starts
 function planPanel() {
   const e = est();
   return h('div', { class: 'callout plan' }, icon('info'), h('div', null,
@@ -196,22 +293,33 @@ function planPanel() {
       : t('ui.plan.s3', { final: size(e.final), time: t('ui.plan.time_s3') })),
     banksMode() ? h('p', { class: 'small muted' }, t('ui.plan.all_untick')) : (setComplete() ? h('p', { class: 'small muted' }, t('ui.plan.s3_tick')) : null),
     Object.keys(linkMap()).length ? h('p', { class: 'small muted' }, t('ui.plan.linked', { slots: Object.keys(linkMap()).map(s => t('ui.slot.' + s)).join(', ') })) : null,
-    ticked().some(isSrcT) ? h('p', { class: 'small muted' }, t('ui.plan.translated', { slots: ticked().filter(isSrcT).map(d => t('ui.slot.' + d.slot)).join(', ') })) : null));
+    ticked().some(d => d.translated) ? h('p', { class: 'small muted' }, t('ui.plan.translated', { slots: ticked().filter(d => d.translated).map(d => t('ui.slot.' + d.slot)).join(', ') })) : null));
+}
+
+let discBox = null;
+function renderDiscs() {
+  if (!discBox) return;
+  const top = discBox.parentElement ? discBox.parentElement.scrollTop : 0;
+  clear(discBox,
+    h('h3', { class: 'gold' }, t('ui.discs.your_discs')),
+    h('p', { class: 'muted' }, t('ui.discs.intro')),
+    ticked().length ? planPanel() : h('p', { class: 'small muted' }, t('ui.discs.none_yet')),
+    h('div', { class: 'grid-cards one' }, SLOTS.map(discCard), patchCard()),
+    h('div', { class: 'section-title' }, h('h3', null, t('ui.discs.find_discs_in_a_folder'))),
+    scanBox());
+  // long paths: show their end (the file's name)
+  requestAnimationFrame(() => { discBox.querySelectorAll('.path-row .input').forEach(i => { i.scrollLeft = i.scrollWidth; }); if (discBox.parentElement) discBox.parentElement.scrollTop = top; });
 }
 
 function pageDiscs(page) {
-  discList = h('div', { class: 'disc-list', 'aria-live': 'polite' });
-  const folder = pathField(S.discsFolder, v => { S.discsFolder = v; }, { placeholder: t('ui.discs.folder_placeholder'), label: t('ui.discs.folder_label'), onEnter: () => scan({ folder: S.discsFolder }) });
-  page.append(h('div', { class: 'wiz-cols one-col' }, h('section', { class: 'panel wiz-one', 'aria-labelledby': 'wiz-title' },
-    h('h3', { class: 'gold' }, t('ui.discs.where')),
-    h('p', { class: 'muted' }, t('ui.discs.where_help')),
-    h('div', { class: 'row' }, folder,
-      h('button', { class: 'btn', type: 'button', onclick: async () => { const p = await browse('folder', S.discsFolder, t('ui.discs.pick_title')); if (p[0]) { S.discsFolder = p[0]; folder.value = p[0]; scan({ folder: p[0] }); } } }, t('ui.common.browse')),
-      h('button', { class: 'btn btn-primary', type: 'button', disabled: S.scanning, onclick: () => scan({ folder: S.discsFolder }) }, icon('search'), t('ui.discs.look'))),
-    h('div', { class: 'row-note' }, h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: async () => { const p = await browse('disc', S.discsFolder, t('ui.discs.pick_file_title')); if (p[0]) scan({ file: p[0] }); } }, icon('disc'), t('ui.discs.add_file'))),
-    h('h3', { class: 'gold' }, t('ui.discs.found')),
-    discList)));
-  renderDiscList();
+  discBox = h('section', { class: 'panel wiz-one', 'aria-labelledby': 'wiz-title', 'aria-live': 'polite' });
+  page.append(h('div', { class: 'wiz-cols one-col' }, discBox));
+  renderDiscs();
+}
+
+function pathField(value, onInput, { placeholder = '', onEnter, label }) {
+  return h('input', { class: 'input mono', type: 'text', value, spellcheck: false, placeholder, 'aria-label': label,
+    oninput: e => onInput(e.target.value), onkeydown: e => { if (e.key === 'Enter' && onEnter) onEnter(); } });
 }
 
 // ---------------------------------------------------------------- where to
@@ -337,7 +445,8 @@ async function runAll() {
   try {
     const discs = {};
     for (const d of ticked()) discs[d.slot] = d.path;
-    await call('/api/install', { folder: S.install, kind: S.kind, discs, linked: linkMap(), no_default: S.noDefault, pointer: S.st.defaults.pointer });
+    const patch = S.patch.info && S.patch.info.state === 'ok' ? S.patch.info.path : '';
+    await call('/api/install', { folder: S.install, kind: S.kind, discs, linked: linkMap(), translation: patch, no_default: S.noDefault, pointer: S.st.defaults.pointer });
     const j = await watch(ls => { R.lines.push(...ls); renderRun(); }, j => { R.step = j.step; R.progress = j.progress; R.elapsed = j.elapsed; renderRun(); });
     R.rc = j.rc;
     if (j.status !== 'done') { R.phase = 'failed'; R.error = j.status === 'cancelled' ? t('ui.run.cancelled') : lastWords(R.lines); renderRun(); nav(); return; }
@@ -487,7 +596,7 @@ function nav() {
   els.next.hidden = i === 4;
   els.next.textContent = i === 2 ? t('ui.steps.install') : t('ui.steps.next');
   els.next.disabled =
-    i === 0 ? !ticked().length || S.scanning :
+    i === 0 ? !ticked().length || !!(S.scanRes && S.scanRes.busy) :
     i === 1 ? !S.install.trim() || S.space_ok === false :
     i === 2 ? S.planning :
     i === 3 ? !(S.run && S.run.phase === 'done') : false;
@@ -518,6 +627,6 @@ async function boot() {
   setInterval(() => { call('/api/ping').catch(() => {}); }, 5000);
   frame();
   goStep(0);
-  if (S.discsFolder) scan({ folder: S.discsFolder });
+  if (S.discsFolder) findIn(S.discsFolder);
 }
 boot();

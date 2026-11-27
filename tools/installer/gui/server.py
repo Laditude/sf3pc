@@ -230,6 +230,18 @@ def find_cues(folder, depth=2):
     return out
 
 
+def patch_folder(path):
+    """the translation's Patches folder, as the builder's card reads it (SF3Sync discs.patch_folder): the folder itself or the
+    one above it; its items are the folders holding a metadata.json. {state: ok|missing|wrong, path, items, found}"""
+    p = os.path.normpath(os.path.expanduser((path or '').strip().strip('"')))
+    r = dict(state='missing', path=p, items=0, found=os.path.isdir(p))
+    if not path or not r['found']: return r
+    if os.path.isdir(os.path.join(p, 'Patches')): p = r['path'] = os.path.join(p, 'Patches')
+    r['items'] = sum(1 for d in os.listdir(p) if os.path.isfile(os.path.join(p, d, 'metadata.json')))
+    r['state'] = 'ok' if r['items'] else 'wrong'
+    return r
+
+
 def free_space(path):
     p = os.path.abspath(path)
     while p and not os.path.exists(p):
@@ -248,10 +260,13 @@ def api(path, body, query):
     if path == '/api/pick':
         return dict(paths=pick(body.get('kind', 'folder'), body.get('start', ''), body.get('title', '')))
     if path == '/api/scan':
+        if body.get('file') and not os.path.isfile(body['file']): return dict(started=False, count=0, missing=True)      # (a typed path that is not a file)
         cues = [body['file']] if body.get('file') else find_cues(body['folder'])
         if not cues: return dict(started=False, count=0)
         j = start_job('identify', ['identify'] + cues)
         return dict(started=True, count=len(cues), job=j.id)
+    if path == '/api/patch':
+        return patch_folder(body.get('path', ''))
     if path == '/api/space':
         free, on = free_space(body['path'])
         return dict(free=free, on=on)
@@ -263,6 +278,7 @@ def api(path, body, query):
         if program(): args += ['--program', program()]
         args += [x for s, p in body['discs'].items() for x in ('--disc', f'{s}={p}')]
         args += [x for s, p in (body.get('linked') or {}).items() for x in ('--linked', f'{s}={p}')]   # (translation images: the pipeline's text input, never installed)
+        if body.get('translation'): args += ['--translation', body['translation']]      # (the patcher's Patches folder, optional: recorded with the install)
         if any(s in body['discs'] for s in BANKS_SLOTS): args += ['--pipeline']     # (the pipeline's steps and the banks step)
         ptr = body.get('pointer') or CFG.get('pointer')
         if portable: pass                                             # (a portable install has no pointer)
@@ -398,6 +414,7 @@ def check():
     names = ('discs', 'where', 'saves', 'install', 'play')
     used |= {f'ui.slot.{x}' for x in ('S1', 'S2', 'S3', 'PD')} | {f'ui.steps.{x}' for x in names} | {f'ui.steps.title_{x}' for x in names}
     used |= {f'ui.where.{x}' for x in ('kind_portable', 'kind_peruser', 'kind_portable_help', 'kind_peruser_help', 'folder_note_portable', 'folder_note_peruser')}
+    used |= {f'ui.discs.expect_{x}' for x in ('s1', 's2', 's3', 'pd')} | {'ui.discs.use_banks', 'ui.discs.use_s3', 'ui.discs.patch_none'}
     used |= {'ui.saves.keep', 'ui.saves.replace', 'ui.saves.dev_internal', 'ui.saves.dev_cartridge'}
     used -= {'ui.saves.', 'ui.slot.', 'ui.steps.', 'ui.steps.title_', 'ui.saves.dev_'}
     print('missing from the file:', sorted(used - have) or 'none')
