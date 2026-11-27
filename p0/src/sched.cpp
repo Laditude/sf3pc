@@ -248,6 +248,7 @@ static void line_start(void)
         if (g_sglcap_on) sglcap_vblank_in(g_frames);         // TEST HOOK: where VDP1 starts drawing, the list traced
         if (g_sgltap_on) sgltap_vblank_in(g_frames);         // the SGL tap: gate E0 (--sgl-check), its bookkeeping
         cd_frame();                                           // the CD block's periodic status report
+        { void trv_frame(void); trv_frame(); }                 // the active scenario's translation values (transl_values.cpp)
         harness_frame(g_frames);
         if (g_vdp2_dir) vdp2_dump(g_vdp2_dir, g_frames);
         pad_latch(g_frames);                                  // the pad the next frame's INTBACK answers report

@@ -119,6 +119,7 @@ struct InstallBlock { std::string name; u32 lba, offset, size; };   // an overla
 extern std::vector<InstallBlock> g_install_blocks;
 extern std::vector<std::pair<u32, u32>> g_install_aliases;          // SF3X's addresses -> where the install has the code
 extern std::string g_install_opts;
+extern std::string g_folder_dir;                                    // the installed disc folder in use (cdfile.cpp)
 void cd_init(void);                                       // cdblock.cpp: the CD block over the disc image
 
 // ---- the BIOS and the hand-written parts (bios.cpp) ----

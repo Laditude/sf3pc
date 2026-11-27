@@ -47,6 +47,8 @@
 //
 // Switches (P8, switches.cpp, PC_NATIVE.md 19): --opt NAME[=N][,...] and --opts FILE (a preset or an image's
 // .sf3sync.json) set the game C's switches' runtime flags before the game starts.
+// The translation's engine values (transl_values.cpp): --trv-dir DIR (trv_<S3|S1|S2|PD>.json; default: translation/ beside the install's
+// disc folder), --no-trv (the originals' values).
 #include "sat.h"
 #include "frontend.h"
 #include "saves.h"
@@ -247,7 +249,8 @@ int main(int argc, char **argv)
     const char *disc = 0, *dump = "pc", *vdp2 = 0, *dump_at = 0, *logic_log = 0, *logic = "";
     u32 stop = 0, nth = 1, frames = 0;
     bool layout = false, headless = false, window = false, test_out = false;
-    std::string saves_dir, export_path, export_fmt, rtc, pointer_arg, install_dir;
+    std::string saves_dir, export_path, export_fmt, rtc, pointer_arg, install_dir, trv_dir;
+    bool no_trv = false;
     std::vector<std::pair<bool, const char *>> opt_args;      // --opt / --opts in order (a file: true)
     std::vector<std::string> imports, lists;
     int to = -1, from = -1, cart = -1, budget = -1, quick = -1;
@@ -314,6 +317,8 @@ int main(int argc, char **argv)
             opt_args.push_back({argv[i][5] != 0, argv[i + 1]});      // (set once the disc is open: an install's own first)
             i++;
         }
+        else if (!strcmp(argv[i], "--trv-dir") && i + 1 < argc) trv_dir = argv[++i];     // (transl_values.cpp) the translation's engine values
+        else if (!strcmp(argv[i], "--no-trv")) no_trv = true;
         else if (!strcmp(argv[i], "--input") && i + 1 < argc) {
             char why[512];
             if (!pad_script(argv[++i], why, sizeof why)) { fprintf(stderr, "sf3pc: %s\n", why); return 1; }
@@ -356,6 +361,11 @@ int main(int argc, char **argv)
     }
     if (!disc) { fprintf(stderr, "usage: sf3pc DISC.cue|FOLDER [--headless] [--frames N] [--input FILE] ... (p0/src/main.cpp)\n"); return 1; }
     if (!disc_open(disc, why, sizeof why)) { fprintf(stderr, "sf3pc: %s\n", why); return 1; }
+    {   // the translation's engine values (p0/src/transl_values.cpp): the install's translation/trv_<scenario>.json, if it has them
+        bool trv_init(const char *, bool, char *, size_t);
+        char w[300];
+        if (!trv_init(trv_dir.empty() ? nullptr : trv_dir.c_str(), no_trv, w, sizeof w)) { fprintf(stderr, "sf3pc: %s\n", w); return 1; }
+    }
     {   // (P8) the switches: an install's own (its banks' preset, P6) first, then the command line's
         bool switches_arg(const char *, char *, size_t), switches_file(const char *, char *, size_t);
         char w[300];

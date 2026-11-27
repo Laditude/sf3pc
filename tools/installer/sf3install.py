@@ -21,6 +21,10 @@ when run again with the same arguments, and a damaged file is written again:
 2. files:<S>  the disc's files into FOLDER/<S> in their original layout (each file's bytes as the disc holds them,
               written to a .part file and renamed when whole; a file already there with the disc's SHA-1 is kept), the
               system sectors and the audio tracks into FOLDER/<S>/_disc, layout.txt (tools/installer/folderdisc.py)
+2b. trv       (a translated image linked or given as the disc) the translation's engine values: per scenario with a translated image,
+              the 19 menu constants read from that image's X003/X011/X017/X032 by the pipeline's own reader (SF3Sync
+              tools/builder/transl_values.py) into FOLDER/translation/trv_<slot>.json; the program fills sf3_trv[] from them
+              (docs/INSTALL.md "The translation's engine values"); none without a translated image
 3. pipeline:ports   (--pipeline; S3, S1 and S2 linked) the shared pipeline's preparation from the discs as SF3Sync's
               builder runs it (tools/builder/workdisc.prepare 'ALL': the S1 and S2 ports to Scenario 3's layout and the
               data tables, into FOLDER/pipeline/from_disc/<key>; the builder's data folder is FOLDER/pipeline)
@@ -421,6 +425,71 @@ def step_pd(folder, rec, discs):
     say(f'  the PD\'s port: pipeline/pd ({round(time.time() - t)} s)')
 
 
+TRV_DIR = 'translation'                 # FOLDER/translation/trv_<slot>.json (the program's p0/src/transl_values.cpp reads them from here)
+
+
+def trv_sources(rec):
+    """{slot: (image path, content SHA-1)}: the translation's image each scenario's engine values are read from: the linked
+    translation image (an original's text input) or the translated image given as the disc itself (linked implied)"""
+    src = rec.get('sources', {})
+    out = {}
+    for s in SLOTS:
+        e = src.get('linked:' + s)
+        if e and e.get('path'): out[s] = (e['path'], e.get('content_sha1'))
+    return out
+
+
+def trv_file(folder, slot):
+    return os.path.join(folder, TRV_DIR, f'trv_{slot}.json')
+
+
+def trv_tools_sha():
+    """what the values are read with: the pipeline's reader and site list (their SHA-1s together)"""
+    root = discid.sf3sync_root()
+    h = hashlib.sha1()
+    for rel in ('tools/builder/transl_values.py', 'data/translation/sites.json'):
+        p = os.path.join(root, *rel.split('/'))
+        h.update(sha1_file(p).encode() if os.path.isfile(p) else b'-')
+    return h.hexdigest()
+
+
+def step_trv(folder, rec):
+    """the translation's engine values (the 19 menu constants the translation patcher changes: docs/INSTALL.md "The
+    translation's engine values"): per scenario with a translated image, the values read from that image's own modules by the
+    pipeline's reader (SF3Sync tools/builder/transl_values.py, sites in data/translation/sites.json), into
+    FOLDER/translation/trv_<slot>.json ({"format": 1, "values": {site id: value}}, every site). A scenario with no translated
+    image gets no file: the program keeps the originals' values for it"""
+    (tv,) = discid.sf3sync_import('transl_values')
+    srcs = trv_sources(rec)
+    out_dir = os.path.join(folder, TRV_DIR)
+    os.makedirs(out_dir, exist_ok=True)
+    doc = tv.sites()
+    dflt = tv.defaults(doc)
+    info = {}
+    for s in SLOTS:
+        p = trv_file(folder, s)
+        if s not in srcs:
+            if os.path.isfile(p): os.remove(p)
+            continue
+        path, sha = srcs[s]
+        try:
+            values, got = tv.extract({s: path}, {s: True}, doc)
+        except tv.Mismatch as ex:
+            raise StepFailed(f'{s}: {ex}')
+        except (OSError, KeyError, ValueError) as ex:
+            raise StepFailed(f'{s}: the translated image cannot be read for its engine values ({type(ex).__name__}: {ex})')
+        tv.write_json(values, p + '.part', doc)
+        os.replace(p + '.part', p)
+        diff = {k: v for k, v in values.items() if v != dflt[k]}
+        info[s] = dict(file=f'{TRV_DIR}/trv_{s}.json', source=path, source_sha1=sha, sites=len(values), from_image=len(got),
+                       differ=len(diff), values={k: diff[k] for k in sorted(diff)})
+        say(f'  {s}: {len(got)} of {len(values)} sites read from the translated image, {len(diff)} differ from the originals'
+            + (': ' + ', '.join(f'{k}={v}' for k, v in sorted(diff.items())) if diff else ''))
+    for n in os.listdir(out_dir):                      # (a file of a scenario no longer linked)
+        if n.startswith('trv_') and n.endswith('.json') and n[4:-5] not in srcs: os.remove(os.path.join(out_dir, n))
+    rec['translation_values'] = dict(reader='tools/builder/transl_values.py', reader_sha1=trv_tools_sha(), scenarios=info)
+
+
 def step_banks(folder, rec, discs):
     """the scenario banks (tools/installer/banks.py): the bank tools' all-in-one from the install's discs, laid out as
     FOLDER/banks"""
@@ -521,6 +590,8 @@ def step_sig(rec, name):
     if name == 'pipeline:ports': return dict(disc('S3', 'S1', 'S2'), **tools)
     if name == 'pipeline:pd': return dict(disc('S3', 'PD'), **tools)
     if name == 'banks': return dict(disc('S3', 'S1', 'S2', 'PD'), **tools)
+    if name == 'trv':
+        return dict({'translation image ' + s: sha for s, (_, sha) in trv_sources(rec).items()}, translation_reader=trv_tools_sha())
     return None
 
 
@@ -631,7 +702,7 @@ def install(a):
     rec['installer'] = dict(sf3pc_commit=git_head(REPO), python=platform.python_version(), executable=sys.executable)
     rec['pipeline'] = pipeline_identity()
     steps = rec.setdefault('steps', {})
-    known = {'identify', 'pipeline:ports', 'pipeline:pd', 'banks', 'record'} | {f'files:{s}' for s in SLOTS}
+    known = {'identify', 'pipeline:ports', 'pipeline:pd', 'banks', 'trv', 'record'} | {f'files:{s}' for s in SLOTS}
     for k in [k for k in steps if k not in known]: del steps[k]          # (an earlier installer's step names)
 
     def run(name, fn, check_prefix=None):
@@ -661,6 +732,14 @@ def install(a):
         run('identify', lambda: step_identify(rec, discs, a.translation, linked))
         for s in SLOTS:
             if s in discs: run(f'files:{s}', lambda s=s: step_files(folder, rec, s, a.stop_after_files), f'{s}/')
+        if trv_sources(rec):                  # (the translation's engine values: a small file per scenario with a translated image)
+            run('trv', lambda: step_trv(folder, rec), TRV_DIR + '/')
+        else:
+            if steps.pop('trv', None) or os.path.isdir(os.path.join(folder, TRV_DIR)):
+                shutil.rmtree(os.path.join(folder, TRV_DIR), ignore_errors=True)
+                for k in [k for k in rec.get('files', {}) if k.startswith(TRV_DIR + '/')]: del rec['files'][k]
+            rec.pop('translation_values', None)
+            say("trv: no translated image linked: the originals' engine values")
         if a.pipeline:
             if all(s in pdiscs for s in ('S3', 'S1', 'S2')):
                 run('pipeline:ports', lambda: step_ports(folder, rec, pdiscs), 'pipeline/from_disc/')
@@ -712,7 +791,8 @@ def sig_diff(old, new):
     for k in sorted(set(old or {}) | set(new or {})):
         o, n = (old or {}).get(k), (new or {}).get(k)
         if o != n:
-            what = {'tools_sha1': 'the pipeline\'s tools', 'decomp_sha1': 'the decomp'}.get(k, f'the {k} disc' if k in SLOTS else k)
+            what = {'tools_sha1': 'the pipeline\'s tools', 'decomp_sha1': 'the decomp',
+                    'translation_reader': 'the values reader and site list'}.get(k, f'the {k} disc' if k in SLOTS else k)
             out.append(f'{what} {"changed" if o and n else "was added" if n else "was left out"}'
                        f' ({str(o)[:8] or "none"} -> {str(n)[:8] or "none"})')
     return out

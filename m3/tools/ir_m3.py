@@ -17,7 +17,7 @@ every game pointer is a 32-bit Saturn address:
   (structure copies) become the platform's pc_memcpy / pc_memmove / pc_memset on Saturn addresses.
 - **Host values stay host:** stack slots the function never lets out (P0's rule: used only as the address of its own
   loads and stores) stay native allocas (64-bit host pointers, `ptr`); so do the return address, the host function
-  pc_fn gives, and the platform's variables the game C reads by name (`sf3_opt_<NAME>`, the switches; `sf3_pc_*`).
+  pc_fn gives, and the platform's variables the game C reads by name (`sf3_opt_<NAME>`, the switches; `sf3_pc_*`; `sf3_trv`, the translation's engine values).
   Every other stack slot (an array, a structure, a local passed by pointer) needs a Saturn address: it gets a frame on
   the PC stack (pc_ssp, in Saturn address space) at the function's entry, freed before each return.
 - **Symbols used as addresses (P1).** Every symbol the C names gets a Saturn address: a function by its ORIG()
@@ -76,7 +76,7 @@ GLOBAL_DEF = re.compile(r'^@([\w.$-]+) = (?!external\b)((?:[\w()]+ )*?)(global|c
 GLOBAL_EXT = re.compile(r'^@([\w.$-]+) = external (?:[\w()]+ )*?(?:global|constant) ')
 DECLARE = re.compile(r'^declare [^@]*@([\w.$-]+)\(')
 # the platform's own: variables the game C reads by name (host memory, no byte swap), functions it calls by name
-HOST_VAR = re.compile(r'^(sf3_opt_\w+|sf3_pc_\w+)$')
+HOST_VAR = re.compile(r'^(sf3_opt_\w+|sf3_pc_\w+|sf3_trv)$')
 PLATFORM_FN = re.compile(r'^(pc_\w+|sf3_pc_\w+)$')
 VALUE_REF = re.compile(r'(?<![\w.$-])@([\w.$-]+)(?![\w.$-]|\()')     # a symbol as a value (not a callee)
 CALLEE = re.compile(r'(\bcall [^@]*?)@([\w.$-]+)\(')
@@ -477,6 +477,10 @@ def rewrite(lines, module, stats, syms=None, data_base=None, pcfn_base=None, bss
                 p = rest[:e]
                 if p in local:
                     stats['native_' + t] += 1; nb.append(host_back(ren(b), host)); continue
+                if p.startswith('getelementptr') and any(re.search(r'ptr @' + re.escape(h) + r'[,)]', p) for h in host_vars):
+                    # a constant offset into a platform array (sf3_trv[k]): a native load
+                    stats['native_' + t] += 1
+                    nb.append(host_back(ren(b), host).replace('ptr addrspace(271) getelementptr', 'ptr getelementptr', 1)); continue
                 stats[('vload_' if vol else 'load_') + t] += 1
                 rt = G if t == 'ptr' else t
                 nb.append(f'{ind}{res} = call {rt} @pc_ld{"v" if vol else ""}.{t}({G} {ren(p)}){dbg}'); continue

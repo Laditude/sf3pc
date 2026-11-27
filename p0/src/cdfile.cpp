@@ -108,6 +108,7 @@ u32 msf(const char *s) { int m = 0, sec = 0, f = 0; sscanf(s, "%d:%d:%d", &m, &s
 // (P6) what an install's banks layout gives the program besides its files (layout 2): its switches' preset, the units its
 // built files hold (dispatch.cpp), and its ids (the build's opts.cpp, m3/tools/pc_layer.py)
 std::string g_install_opts;
+std::string g_folder_dir;                           // the installed disc folder in use (its layout.txt's folder)
 std::vector<InstallUnit> g_install_units;
 std::vector<InstallBlock> g_install_blocks;
 std::vector<std::pair<u32, u32>> g_install_aliases;
@@ -419,6 +420,7 @@ bool open_folder(std::string dir, char *why, size_t n)
     while (dir.size() > 1 && (dir.back() == '/' || dir.back() == '\\')) dir.pop_back();
     if (!fs::exists(dir + "/layout.txt", ec) && fs::exists(dir + "/banks/layout.txt", ec)) dir += "/banks";   // an install
     else if (!fs::exists(dir + "/layout.txt", ec) && fs::exists(dir + "/S3/layout.txt", ec)) dir += "/S3";   // folder
+    g_folder_dir = dir;                                  // (the translation's values: p0/src/transl_values.cpp looks beside the install)
     FILE *c = fopen((dir + "/layout.txt").c_str(), "rb");
     if (!c) { snprintf(why, n, "%s: no layout.txt (a disc folder written by tools/installer)", dir.c_str()); return false; }
     char line[1024];

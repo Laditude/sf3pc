@@ -1473,3 +1473,22 @@ sf3pc64.exe FOLDER                                                         (FOLD
 python -I tools/p5_story.py OUT --exe sf3pc64.exe --disc FOLDER --campsel s1|s2|s3 [--save IMAGE --record NAME] ...
 SF3PC_IMAGE=<layout of the image> python -I tools/p5_story.py OUT --host beetle --disc IMAGE.cue --campsel s1 --logic ...
 ```
+
+## 22. The translation's engine values (27 Nov 2026, branch `trv`)
+
+The translation changes 19 menu constants SF3Sync's C reads as `TRV(ID)` (`decomp/include/transl_values.h`, generated from
+`data/translation/sites.json`; Saturn builds define them from the player's discs, the PC reads an array). The install holds
+them per scenario (INSTALL.md "The translation's engine values"); this is the program's side.
+- **The build** (`m3/build.py gen_trv`): `trv.cpp` defines `int sf3_trv[N]` in the site list's order (`TRVI_` order) with the
+  originals' values (`TRV_DEFAULTS`), `sf3_trv_default[]`, the names, and `sf3_trv_campaign` (the scenario layer's campaign
+  block). `sf3_trv` is a host variable of the IR rewrite (`m3/tools/ir_m3.py HOST_VAR`, like `sf3_opt_*`): the units read it
+  natively. An export without the site list gets an empty table (no unit refers to it). `p0/build.py` (the module-only
+  build) defines an empty one.
+- **The program** (`p0/src/transl_values.cpp`): `trv_init` (after the disc is open, before the game starts) reads
+  `<install>/translation/trv_<S3|S1|S2|PD>.json` (the layout folder's parent: `FOLDER/S3` or `FOLDER/banks`; `--trv-dir`,
+  `--no-trv`), refuses a file that names a site the build doesn't have, and fills `sf3_trv[]` from the S3 table; `trv_frame`
+  (called at each V-blank-in, `sched.cpp`) reads byte 1 of the campaign block (`BANK_ACTIVE`) and copies the table of the new
+  bank when it changes (a scenario with no file: the originals' values). Nothing is read or changed when no file exists: the
+  game's logic is the same as before (the nightly's quick runs pass).
+- The values are not in the game's save or state; they are inputs, like the switches.
+

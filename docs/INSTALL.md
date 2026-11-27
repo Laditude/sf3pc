@@ -83,9 +83,34 @@ immediates; X011 `x011_readout` 0x0606A29C: one; X017 `x017_list_draw`, `x017_pa
 units hold the original's bytes; of its 189 differing files, 185 are the translation's text (X5*.BIN) and character art
 (*.CHR), data the game reads and the translation's own (they are the install's English text). S1's and S2's translated modules
 carry the same kind of changes (S2 X003/X011/X017/X032: 2, 1, 20, 6 bytes; S1 X003/X017/X032: 9, 1, 3), their scene files'
-code is equal (the units stand for the port's files, equal in the earlier installs). The C runs the originals' constants,
-so those layout adjustments of the English text in four menus are not carried: the same as the original + linked installs
-always were (an owner's call whether any belongs in SF3Sync's C).
+code is equal (the units stand for the port's files, equal in the earlier installs). The C reads those changed constants
+as `TRV(SITE_ID)`; the installer's `trv` step takes their values from the translated modules ("The translation's engine
+values" below), so the English menus have the translation's layout.
+
+### The translation's engine values (27 Nov 2026, branch `trv`; SF3Sync 22800530, `docs/TRANSLATION_CHANGES.md`)
+
+The translation patcher changes 19 menu constants (columns and offsets, in X003, X011, X017 and X032) that the English text
+needs. SF3Sync's C reads each as `TRV(ID)` (`decomp/include/transl_values.h`; under PLATFORM_PC `sf3_trv[TRVI_<ID>]`); nothing
+of the translation is in a repository: the values come from the player's own translated discs.
+- **Step `trv`** (after `files`; run when any scenario has a translated image: the `--linked` image, or the translated image
+  given as `--disc`): for each such scenario S (S3, S1, S2, PD) the pipeline's own reader, `tools/builder/transl_values.py`
+  from `SF3SYNC_ROOT` (`extract`, sites in `data/translation/sites.json`: the module's file offset per disc), reads the
+  sites from that image's X003/X011/X017/X032 and `write_json` writes `FOLDER/translation/trv_<S>.json`:
+  `{"format": 1, "values": {site id: value, ...}}`, every site, the originals' value where the image has none. A module of
+  another size or another instruction at a site stops the step (recorded as failed with the reason; the install goes on). A
+  scenario with no translated image gets no file (an original disc alone: the originals' values). The record
+  (`translation_values`) names, per scenario, the file, the image's path and content SHA-1, how many sites differ and their
+  values; the files are in `files` (hash checked by `verify`).
+- **upgrade**: `trv` is a step like the others. Its inputs are the translated images' content hashes and the reader and
+  site list's SHA-1 (`translation_reader`); a changed image, a newer pipeline reader or site list redoes it, nothing else
+  does. When no translated image is linked any more, the folder and the record's entry are removed.
+- **The program** (`p0/src/transl_values.cpp`, `docs/PC_NATIVE.md` section 22) reads `FOLDER/translation/trv_<S>.json` at the start
+  (found from the disc folder it opened: the folder beside `S3/` or `banks/`) and logs once, on stderr, per scenario:
+  `sf3pc: translation values for S3: <file> (19 sites, 19 differ from the originals: X003_NAME_CAT_U20=2, ...)`. In a banks
+  install each scenario's table is the one its own translated image gave (bank 0 S3, 1 S1, 2 S2, 3 PD), applied when that
+  bank becomes active (looked up every frame in the scenario layer's campaign block); a scenario without a file has the
+  originals' values. `--trv-dir DIR` reads the files from another folder, `--no-trv` leaves the originals' values (tests).
+- **Left out** (SF3Sync's side, open issue O157): PD X1SEWIN's moved labels and PD X044's re-sorted id lists.
 
 ```
 python -I tools/installer/discid.py IMAGE [IMAGE ...]
@@ -168,7 +193,7 @@ python -I tools/installer/sf3install.py upgrade FOLDER [--disc SLOT=IMAGE ...] [
 python -I tools/installer/sf3install.py saves import PATH... [--saves DIR] [--program EXE] [--to internal|cartridge] [--replace]
 ```
 
-Steps: `identify`, `files:<S>` per disc, `pipeline:ports` (S3, S1, S2 linked) and `pipeline:pd` (S3, PD) with
+Steps: `identify`, `files:<S>` per disc, `trv` (a translated image linked or given: "The translation's engine values"), `pipeline:ports` (S3, S1, S2 linked) and `pipeline:pd` (S3, PD) with
 `--pipeline`, `banks` (with `--pipeline`, S3, S1 and S2 given, unless `--no-banks`: "The banks" below), `record`. Each step is recorded when it ends; a step the record calls done is checked by
 hash (every file it wrote, size and SHA-1) and kept, else run again; a step that fails is recorded as failed with the
 reason, the install goes on with the rest (exit code 2) and a later run retries it. Inside `files:<S>` every file is
