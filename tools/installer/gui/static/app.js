@@ -38,7 +38,7 @@ const S = {
 
 function kindOf(d) {
   if (d.error) return 'other';
-  if (d.translated || d.use === 'translation') return d.slot && d.state === 'ok' ? 'translation' : 'other';   // (patched releases are never an install source)
+  if (d.translated || d.use === 'translation') return d.slot && d.state === 'ok' ? 'translation' : 'other';   // (a translated release: the install source only where the slot has no original, srcOf)
   if (d.known) return d.use === 'install' ? 'original' : 'unused';
   return d.slot && d.state === 'ok' ? 'unknown' : 'other';
 }
@@ -47,13 +47,19 @@ function kindOf(d) {
 const ready = d => S.st.ready_slots.includes(d.slot);
 const inBanks = d => (S.st.banks_slots || []).includes(d.slot);
 const origOf = slot => S.found.find(x => x.slot === slot && kindOf(x) === 'original' && ready(x));
-const setComplete = () => ['S3', ...(S.st.banks_slots || [])].every(origOf);      // all of S3, S1 and S2 found: the banks can be made
-const tickable = d => ['original', 'unknown'].includes(kindOf(d)) && ready(d) && (!inBanks(d) || setComplete());
+// a scenario with no original disc here is installed from the translation's own image (a translated release: its files and
+// text; the game runs its own code for every unit the patcher changed): the first image found for the slot
+const translatedSrc = slot => origOf(slot) ? null : S.found.filter(x => x.slot === slot && kindOf(x) === 'translation' && ready(x)).sort((a, b) => a.path.localeCompare(b.path))[0] || null;
+const isSrcT = d => kindOf(d) === 'translation' && translatedSrc(d.slot) === d;
+const srcOf = slot => origOf(slot) || translatedSrc(slot);
+const setComplete = () => ['S3', ...(S.st.banks_slots || [])].every(srcOf);      // all of S3, S1 and S2 found: the banks can be made
+const tickable = d => (['original', 'unknown'].includes(kindOf(d)) || isSrcT(d)) && ready(d) && (!inBanks(d) || setComplete());
 const ticked = () => S.found.filter(d => S.tick[d.path] && tickable(d)).sort((a, b) => a.slot.localeCompare(b.slot));      // (S1, S2, S3)
 const hasSlot = slot => ticked().some(d => d.slot === slot);
 const banksMode = () => (S.st.banks_slots || []).some(hasSlot);
 // the translation image linked for each ticked slot (its English text for the pipeline): the first found for the slot
-const linkFor = slot => hasSlot(slot) ? S.found.filter(d => kindOf(d) === 'translation' && d.slot === slot).sort((a, b) => a.path.localeCompare(b.path))[0] : null;
+// (a slot installed from its translation image needs no link: the image is the text input as well)
+const linkFor = slot => hasSlot(slot) && !ticked().some(d => d.slot === slot && isSrcT(d)) ? S.found.filter(d => kindOf(d) === 'translation' && d.slot === slot).sort((a, b) => a.path.localeCompare(b.path))[0] : null;
 const linkMap = () => Object.fromEntries(ticked().map(d => [d.slot, linkFor(d.slot)]).filter(([, l]) => l).map(([s, l]) => [s, l.path]));
 const isLinked = d => linkFor(d.slot) === d;
 // what the install takes: the figures measured on the owner's discs (docs/INSTALL.md "The banks")
@@ -62,7 +68,7 @@ const est = () => banksMode() ? EST.all : EST.s3;
 const need = () => est().peak;
 
 function setTick(d, on) {
-  const pick = slot => { const o = origOf(slot); if (o) S.tick[o.path] = true; };
+  const pick = slot => { const o = srcOf(slot); if (o) S.tick[o.path] = true; };
   const clearSlots = slots => { for (const o of S.found) if (slots.includes(o.slot)) S.tick[o.path] = false; };
   if (on) {
     for (const o of S.found) if (o.slot === d.slot) S.tick[o.path] = false;
@@ -75,7 +81,7 @@ function setTick(d, on) {
 function autoTick() {
   S.tick = {};
   for (const slot of ['S3', ...(S.st.banks_slots || [])]) {
-    const d = origOf(slot);
+    const d = srcOf(slot);
     if (d && tickable(d)) S.tick[d.path] = true;
   }
 }
@@ -126,10 +132,12 @@ function pathField(value, onInput, { placeholder = '', onEnter, label }) {
 
 function discRow(d) {
   const k = kindOf(d), can = tickable(d);
-  const waiting = ['original', 'unknown'].includes(k) && !ready(d);
-  const needsSet = ['original', 'unknown'].includes(k) && ready(d) && !can;
+  const src = ['original', 'unknown'].includes(k) || isSrcT(d);
+  const waiting = src && !ready(d);
+  const needsSet = src && ready(d) && !can;
   const badge = waiting ? h('span', { class: 'badge planned' }, t('ui.discs.waits'))
     : needsSet ? h('span', { class: 'badge planned' }, t('ui.discs.needs_set'))
+    : isSrcT(d) ? h('span', { class: 'badge accent' }, t('ui.discs.translated_source', { version: d.translation_version || '' }))
     : k === 'original' ? h('span', { class: 'badge ok' }, t('ui.discs.recognised'))
     : k === 'unknown' ? h('span', { class: 'badge warn' }, t('ui.discs.unknown_dump'))
     : h('span', { class: 'badge' }, t('ui.discs.other_version'));
@@ -141,6 +149,7 @@ function discRow(d) {
     h('span', { class: 'disc-main' },
       h('span', { class: 'disc-name' }, t('ui.slot.' + d.slot), ' ', badge),
       h('span', { class: 'disc-sub' }, d.name || base(d.path), ' · ', d.title || '', ' · ', size(d.bytes)),
+      isSrcT(d) ? h('span', { class: 'disc-sub' }, t('ui.discs.translated_help')) : null,
       h('span', { class: 'disc-sub mono' }, d.path)));
 }
 
@@ -158,8 +167,8 @@ let discList = null;
 function renderDiscList() {
   if (!discList) return;
   const order = d => ['S3', 'S1', 'S2', 'PD'].indexOf(d.slot) * 10 + ['original', 'translation', 'unknown', 'unused'].indexOf(kindOf(d));
-  const linkedImgs = S.found.filter(d => kindOf(d) === 'translation').sort((a, b) => order(a) - order(b) || a.path.localeCompare(b.path));
-  const shown = S.found.filter(d => !['other', 'translation'].includes(kindOf(d))).sort((a, b) => order(a) - order(b) || a.path.localeCompare(b.path));
+  const linkedImgs = S.found.filter(d => kindOf(d) === 'translation' && !isSrcT(d)).sort((a, b) => order(a) - order(b) || a.path.localeCompare(b.path));
+  const shown = S.found.filter(d => !['other', 'translation'].includes(kindOf(d)) || isSrcT(d)).sort((a, b) => order(a) - order(b) || a.path.localeCompare(b.path));
   const other = S.found.filter(d => kindOf(d) === 'other');
   clear(discList,
     S.scanning ? h('p', { class: 'muted' }, h('span', { class: 'spinner' }), ' ', t('ui.discs.looking', { n: S.found.length })) : null,
@@ -185,7 +194,8 @@ function planPanel() {
       ? t('ui.plan.all', { final: size(e.final), peak: size(e.peak), time: t('ui.plan.time_all') })
       : t('ui.plan.s3', { final: size(e.final), time: t('ui.plan.time_s3') })),
     banksMode() ? h('p', { class: 'small muted' }, t('ui.plan.all_untick')) : (setComplete() ? h('p', { class: 'small muted' }, t('ui.plan.s3_tick')) : null),
-    Object.keys(linkMap()).length ? h('p', { class: 'small muted' }, t('ui.plan.linked', { slots: Object.keys(linkMap()).map(s => t('ui.slot.' + s)).join(', ') })) : null));
+    Object.keys(linkMap()).length ? h('p', { class: 'small muted' }, t('ui.plan.linked', { slots: Object.keys(linkMap()).map(s => t('ui.slot.' + s)).join(', ') })) : null,
+    ticked().some(isSrcT) ? h('p', { class: 'small muted' }, t('ui.plan.translated', { slots: ticked().filter(isSrcT).map(d => t('ui.slot.' + d.slot)).join(', ') })) : null));
 }
 
 function pageDiscs(page) {

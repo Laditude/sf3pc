@@ -20,17 +20,20 @@ is made up: sync, header (the sector's MSF, mode 1), the user data, EDC and ECC 
 import os, struct
 
 MAGIC = 'SF3PC-DISC 1'
+MAGIC2 = 'SF3PC-DISC 2'            # the same lines plus FILE extents and UNIT rows (a translated release's patched units)
 SYNC = b'\x00' + b'\xff' * 10 + b'\x00'
 
 
-def write_layout(folder, data_track, data_sectors, system_sectors, audio, leadout, mode='MODE1/2352'):
-    """AUDIO: [(track, file's first LBA, INDEX 01's LBA, path relative to FOLDER)]"""
-    lines = [MAGIC,
+def write_layout(folder, data_track, data_sectors, system_sectors, audio, leadout, mode='MODE1/2352', extra=None):
+    """AUDIO: [(track, file's first LBA, INDEX 01's LBA, path relative to FOLDER)]. EXTRA: more layout lines (FILE and
+    UNIT rows, units.layout_lines): the layout is then version 2 (p0/src/cdfile.cpp takes those lines from version 2 only)"""
+    lines = [MAGIC2 if extra else MAGIC,
              '# A disc as files (SF3PC docs/INSTALL.md): written by tools/installer; the program reads it (p0/src/cdfile.cpp)',
              f'DATA {data_track} {mode} 0 {data_sectors}',
              f'SYSTEM {system_sectors} _disc/system.bin']
     lines += [f'AUDIO {t} {l0} {l1} {p}' for t, l0, l1, p in audio]
     lines.append(f'LEADOUT {leadout}')
+    lines += extra or []
     p = os.path.join(folder, 'layout.txt')
     with open(p + '.part', 'w', encoding='ascii', newline='\n') as f: f.write('\n'.join(lines) + '\n')
     os.replace(p + '.part', p)
@@ -39,7 +42,7 @@ def write_layout(folder, data_track, data_sectors, system_sectors, audio, leadou
 def read_layout(folder):
     lay = {'audio': []}
     with open(os.path.join(folder, 'layout.txt'), encoding='ascii') as f:
-        if f.readline().strip() != MAGIC: raise ValueError(f'{folder}/layout.txt: not a disc layout ({MAGIC})')
+        if f.readline().strip() not in (MAGIC, MAGIC2): raise ValueError(f'{folder}/layout.txt: not a disc layout ({MAGIC})')
         for ln in f:
             w = ln.split()
             if not w or w[0].startswith('#'): continue

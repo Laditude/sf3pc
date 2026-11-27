@@ -10,8 +10,13 @@ install, step by step; each step is recorded in FOLDER/sf3pc_install.json when i
 done is checked by hash and kept, so an install stopped anywhere (closed, killed, a full disk) goes on where it stopped
 when run again with the same arguments, and a damaged file is written again:
 1. identify   every --disc image by its header (SF3Sync's builder identification) and its hashes (known_discs.json);
-              each must be the slot it is given for and an original (a translation image is refused: --linked takes it as the
-              pipeline's text input); the translation's patch folder (--translation) by its items
+              each must be the slot it is given for. An original is the file source (--linked then names the translation's
+              image, the pipeline's text input). A translation image given as --disc (no original for that slot) is a
+              translated release: the file source and the pipeline's text input both (--linked implied). Every code unit
+              runs the program's own C, never the image's bytes: a unit whose bytes the translation patcher changed gets
+              a layout row (UNIT) with the translated file's own CRC and is recorded "C, translated release" (the unit
+              table: units_table.json, or --build's, tools/installer/units.py); the translation's patch folder
+              (--translation) by its items
 2. files:<S>  the disc's files into FOLDER/<S> in their original layout (each file's bytes as the disc holds them,
               written to a .part file and renamed when whole; a file already there with the disc's SHA-1 is kept), the
               system sectors and the audio tracks into FOLDER/<S>/_disc, layout.txt (tools/installer/folderdisc.py)
@@ -48,11 +53,12 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
-import discid, folderdisc
+import discid, folderdisc, units as unit_table
 
 RECORD = 'sf3pc_install.json'
 FORMAT = 'sf3pc-install 1'
 SLOTS = ('S3', 'S1', 'S2', 'PD')
+UNITS = dict(rows=[], sha1=None, src=None)     # the program's units that stand for a disc's own files (units.py)
 PROGRESS = False                  # --progress: '@progress STEP DONE TOTAL' lines, for a window that shows a bar (tools/installer/gui)
 
 
@@ -168,12 +174,12 @@ def step_identify(rec, discs, translation, linked=None):
         if h['state'] != 'ok' or h['slot'] != slot:
             raise SystemExit(f'{path}: not a {slot} disc the installer takes ({h.get("state")}: {h.get("message") or h.get("slot")})')
         if is_patched(r):
-            raise SystemExit(f"{path}: a translation image (a patched release) is not an install source: its files carry the patcher's code, "
-                             f"and nothing from a patched disc goes into an install. Give the original {slot} disc with --disc; "
-                             f"the translation's text is linked with --linked {slot}=IMAGE (the pipeline's text input)")
+            say(f"  {slot}: a translated release: its files are the install's files and its text the pipeline's; every code unit "
+                f"runs the program's own C, none of this image's code (the translation patcher's code never runs)")
         if not r.get('known'):
             say(f'  {slot}: not in known_discs.json: installed by its header and file system (docs/INSTALL.md, the owner\'s question)')
         out[slot] = {k: r[k] for k in ('path', 'stamp', 'header', 'tracks', 'content_sha1', 'known', 'known_name', 'how', 'file_count') if k in r}
+        if is_patched(r): out[slot]['translated_release'] = True
     for slot, path in (linked or {}).items():
         r = discid.identify(path, cache=cache)
         h = r['header']
@@ -281,11 +287,27 @@ def step_files(folder, rec, slot, stop_after):
             write_file(p, b)
         audio.append((t['n'], t['start'], t['index1'], name))
     leadout = tracks[-1]['end']
-    folderdisc.write_layout(dest, 1, nsect, first, audio, leadout)
+    # a translated release: the units whose bytes the patcher changed run the program's C all the same (a UNIT row with the
+    # file's own CRC; the layout is then version 2, which lists every file's extent)
+    prow, short = [], []
+    if src.get('translated_release'):
+        prow, short = unit_table.patched(slot, dest, files, UNITS['rows'])
+    folderdisc.write_layout(dest, 1, nsect, first, audio, leadout,
+                            extra=unit_table.layout_lines(files, prow) if prow else None)
     outside = [e['name'] for e in entries if e not in data_ent]
     i.f.close()
     say(f'  {slot}: {len(files)} files ({written} written, {kept} kept), {first} system sectors, {len(audio)} audio '
         f'track(s); directory entries outside the data track: {", ".join(outside) or "none"}')
+    if src.get('translated_release'):
+        n_units = sum(1 for u in UNITS['rows'] if u['disc'] == slot and u['file'] in files)
+        if not n_units and slot != 'S3':
+            say(f"  {slot}: translated release: the program runs none of this disc's files as code (its scenario's units stand for the "
+                f"pipeline's port outputs, the banks); the disc's own text is the pipeline's text input")
+        else:
+            say(f"  {slot}: translated release: {len(prow)} of the program's {n_units} units hold other bytes than the ones its C "
+                f"stands for ({', '.join(r['unit'] for r in prow) or 'none'}): they run as C (C, translated release), the layout "
+                f"names the translated file's own CRC" + (f"; {len(short)} units its files hold too little of" if short else '') +
+                ('' if UNITS['rows'] else ": NO unit table (units_table.json): the program would run those units' bytes in the interpreter"))
     stages = {'orig': {'flags': []}}
     pipe = rec['pipeline']
     rec.setdefault('scenarios', {})[slot] = dict(
@@ -294,6 +316,14 @@ def step_files(folder, rec, slot, stop_after):
         build=dict(commit=pipe.get('commit'), export=pipe.get('export'), decomp_sha1=pipe['decomp_sha1'], scenario=slot,
                    stages=stages, files={n: dict(f, stage='orig', layout='orig', build=n) for n, f in files.items()}),
         switches=[], outside=outside)
+    if src.get('translated_release'):
+        rec['scenarios'][slot]['translated_release'] = dict(
+            image=src['path'], how='C, translated release', unit_table=UNITS['sha1'], layout=2 if prow else 1,
+            units=[dict(r, how='C, translated release') for r in prow], units_short=[list(x) for x in short])
+        for r in prow:
+            fe = rec['scenarios'][slot]['build']['files'][r['file']]
+            fe.setdefault('units', []).append(r['unit'])
+            fe['unit_source'] = 'C, translated release'
 
 
 # ---- step 3: the shared pipeline ----------------------------------------------------------------------------------
@@ -387,10 +417,31 @@ def step_banks(folder, rec, discs):
         try:
             cue, recp = banks.run_builder(folder, discs, root, say, log, step_sig(rec, 'banks'), progress)
             rec['banks'] = banks.compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress)
+            banks_translated(folder, rec)
         except (RuntimeError, OSError, KeyError) as ex:
             raise StepFailed(f'{type(ex).__name__}: {ex} (logs/banks.log)')
     for s in ('S1', 'S2'):
         if s in rec.get('scenarios', {}): rec['scenarios'][s]['state'] = 'runs: its bank (banks/, the Campaign select)'
+
+
+def banks_translated(folder, rec):
+    """a translated Scenario 3: the units whose bytes the patcher changed must have a UNIT row in the banks' layout (the
+    CRC of the file as installed: the compose writes one for every engine module, whichever S3 file it is made from), else
+    their C would not run: the step stops and says which"""
+    tr = rec['scenarios'].get('S3', {}).get('translated_release')
+    if not tr: return
+    rows = {}
+    with open(os.path.join(folder, 'banks', 'layout.txt'), encoding='ascii') as f:
+        for ln in f:
+            w = ln.split()
+            if w and w[0] == 'UNIT': rows.setdefault(w[1], []).append(w[5])
+    miss = [u['unit'] for u in tr['units'] if u['unit'] not in rows]
+    if miss:
+        raise RuntimeError(f'the translated Scenario 3 changes units that have no row in the banks layout ({", ".join(miss)}): '
+                           f"their C would not run; this needs the owner's decision")
+    rec['banks']['translated_release'] = dict(how='C, translated release', units={u['unit']: len(rows[u['unit']]) for u in tr['units']})
+    say(f"  translated release: {len(tr['units'])} units with the patcher's bytes ({', '.join(u['unit'] for u in tr['units'])}) "
+        f'have layout rows ({sum(len(rows[u["unit"]]) for u in tr["units"])}): their C runs')
 
 
 BANKS_NOT = 'the scenario banks need the S3, S1 and S2 discs, --pipeline and pipeline:ports done'
@@ -448,11 +499,19 @@ def step_sig(rec, name):
     pipe = rec.get('pipeline', {})
     tools = dict(tools_sha1=pipe.get('tools_sha1'), decomp_sha1=pipe.get('decomp_sha1'))
     if name == 'identify': return dict(disc(*[s for s in SLOTS if s in src]), **{'linked:' + s: (src['linked:' + s] or {}).get('content_sha1') for s in SLOTS if 'linked:' + s in src}, translation=(src.get('translation') or {}).get('items'))
-    if name.startswith('files:'): return disc(name[6:])
+    if name.startswith('files:'):
+        d = disc(name[6:])
+        if (src.get(name[6:]) or {}).get('translated_release'): d['units_table'] = unit_table_sha()
+        return d
     if name == 'pipeline:ports': return dict(disc('S3', 'S1', 'S2'), **tools)
     if name == 'pipeline:pd': return dict(disc('S3', 'PD'), **tools)
     if name == 'banks': return dict(disc('S3', 'S1', 'S2', 'PD'), **tools)
     return None
+
+
+def unit_table_sha():
+    if UNITS['sha1'] is None and not UNITS['rows']: UNITS['rows'], UNITS['sha1'], UNITS['src'] = unit_table.load()
+    return UNITS['sha1']
 
 
 def pointer_path(arg=None):
@@ -489,9 +548,19 @@ def install(a):
     for s in linked:
         if s not in SLOTS: raise SystemExit(f'--linked {s}=...: the slots are {", ".join(SLOTS)}')
     linked = {s: os.path.abspath(p) for s, p in linked.items()}
-    pdiscs = {**discs, **linked}                # (the pipeline's input: the linked translation image for its text, else the original)
     pipeline_env(folder)
     rec = load_record(folder) or dict(format=FORMAT, created=now(), steps={}, files={})
+    # a translation image given as the disc (no original for the slot) is the pipeline's text input as well: --linked implied
+    # (an explicit --linked for that slot, another translation image, stays the pipeline's)
+    cache = {s['path']: s for s in rec.get('sources', {}).values() if isinstance(s, dict) and s.get('path')}
+    translated = []
+    for s, p in discs.items():
+        r = discid.identify(p, cache=cache)
+        if r['header'].get('state') == 'ok' and r['header'].get('slot') == s and is_patched(r): translated.append(s)
+    for s in translated: linked.setdefault(s, discs[s])
+    rec['translated_release'] = sorted(translated)
+    pdiscs = {**discs, **linked}                # (the pipeline's input: the linked translation image for its text, else the original)
+    UNITS['rows'], UNITS['sha1'], UNITS['src'] = unit_table.load(getattr(a, 'units', None), getattr(a, 'build', None))
     if rec.get('discs') and (rec['discs'] != discs or (rec.get('linked') or {}) != linked):
         say(f'note: other discs than the record\'s ({rec["discs"]}): the steps run again for them')
         rec['steps'] = {}
@@ -833,7 +902,8 @@ def main():
                    'and the scenario banks')
     p.add_argument('--no-banks', action='store_true', help='with --pipeline: leave the scenario banks out (the bank tools take '
                    'about an hour the first time)')
-    p.add_argument('--build', help='a program build folder (m3/build.py): record the units each file holds')
+    p.add_argument('--build', help='a program build folder (m3/build.py): record the units each file holds (and take its unit table)')
+    p.add_argument('--units', help="the unit table (units.py export; default tools/installer/units_table.json): the units a translated release's files change")
     p.add_argument('--stop-after-files', type=int, default=0, help=argparse.SUPPRESS)
     p.add_argument('--progress', action='store_true', help="'@progress STEP DONE TOTAL' lines (for the window's bar)")
     p.add_argument('--pointer', help="where the install pointer goes (S3 installs): a file, or none; else SF3PC_INSTALL_POINTER, else the user's APPDATA SF3Sync/SF3PC/install.json")

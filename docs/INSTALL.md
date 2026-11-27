@@ -41,16 +41,51 @@ out afresh (other sectors than the originals). The
 translation's patch folder (`--translation`, the Patches folder) is identified by SF3Sync's `discs.patch_folder` and
 recorded by item (each item's files hashed).
 
-**A translation image is never an install source (27 Nov, the owner's rule: nothing from SF3X or the translation patcher goes
-into a build).** Its game files carry the patcher's code (4 units with patched bytes in S3). `--disc SLOT=IMAGE` refuses a
-translation image, or any image the header or `known_discs.json` marks as a patched release, with a message naming the rule
-(exit 1, no file written); the original disc is the install source. The translation stays a linked input for its text:
-`--linked SLOT=IMAGE` (also on `upgrade`) names its image, it must be the translation's image for that slot (an original is
-refused there), and `--pipeline` reads it in place of the original for the ports (`pipeline:ports`, `pipeline:pd`; the linked
-image's content hash is part of those steps' inputs and is recorded as `sources["linked:S3"]`, `rec["linked"]`), as the earlier
-runs used the images; `--translation` (the patch folder) is as before. The window lists the translation's images under
-"Linked for the English text", without a box to tick, each marked Linked or Not linked (the window runs no pipeline yet, so
-they read Not linked; the server passes a `linked` map to `--linked` when the page sends one).
+## Translated discs as install sources (27 Nov 2026, branch `translated-src`; DECISIONS.md "Translated discs as install sources", option b)
+
+A player with only the translated discs can install. `--disc SLOT=IMAGE` takes a translation image (the header says
+translated, or `known_discs.json` marks it) as the slot's file source when no original is given; an original stays
+preferred (give it as `--disc` and the translation as `--linked`: nothing changes there). The translation image is then the
+pipeline's text input as well: **`--linked` is implied** (`rec["linked"]`, `rec["translated_release"]`; an explicit
+`--linked` for the slot, another translation image, wins). The installed files are the image's files; **no code of the
+image runs**: every unit of the program's C (modules, scene files, effect blocks, 1ST) runs as C.
+
+How a unit is kept off the image's bytes. The program runs a unit's C only while the file's bytes at the unit's place are
+the CRC-32 the build recorded of the original's (p0/src/dispatch.cpp; PC_NATIVE.md 11). A translated S3 differs in four
+modules (X003, X011, X017, X032: 2, 1, 20 and 2 bytes), so those would run as the patcher's SH-2 code. The installer reads
+the unit table (`tools/installer/units_table.json`, 273 S3 units: name, file, offset, size, CRC of the original bytes;
+`units.py export BUILD` writes it, `units.py check --build BUILD` compares it; `--units FILE` or `--build` replace it) and,
+for a translated slot, writes a `UNIT name lba offset size crc` row for each unit whose bytes differ, with the CRC of the
+**translated file's own bytes** (layout `SF3PC-DISC 2`: the layout then also lists every file's `FILE` extent, which version
+2 needs; `folderdisc.py` reads both). The program takes the row as an eligible copy of the unit (the same rows the banks
+use), so its C runs and the file's bytes are never executed. The record: `scenarios.S3.translated_release` (image, `units`
+with `how: "C, translated release"`, the unit and file CRCs), the files' `unit_source`, and with the banks
+`banks.translated_release` (the banks' layout holds a UNIT row for each of those units, made on the S3 folder's module as
+installed; the step stops with a message if a patched unit had no row, so its C would not run). S1's and S2's disc folders
+hold translated bytes the program never runs (their units stand for the pipeline's port outputs); the record says so.
+The patched bytes' classification: "The translated S3's four patched units" below.
+
+The switches: the builder sets none because a translation is linked (the template's switches are the same whichever
+images are linked: `tools/builder` catalog, the 99 of the Definitive); the translation's engine changes are no switch of
+SF3Sync's. A plain S3 install of a translated release gets no `OPTS` line; a banks install the template's `switches.txt`
+as before.
+
+The window: a translation image is ticked as the install source for a scenario with no original disc found (badge
+"Translated release", with the sentence that the patcher's code isn't used); the images of scenarios that have an original
+stay under "Linked for the English text". The page sends only `discs`; the installer implies the link. Wording keys
+`ui.discs.translated_source`, `ui.discs.translated_help`, `ui.plan.translated` (wording.xlsx and its mirror).
+
+**The translated S3's four patched units** (V25.1, against the original S3 disc; `Work/sf3pc/transl/unitdiff.json`,
+`classify.py`): every differing byte lies inside a function the C replaces (X003 `x003_expand` 0x060398B4: two `mov #n`
+immediates; X011 `x011_readout` 0x0606A29C: one; X017 `x017_list_draw`, `x017_page_part`, `x017_page_friends`,
+`x017_page_desc`: 15 runs, immediates and word constants of the literal pools (columns and offsets: 0xA3 to 0x9C, 0xB7 to
+0xC1 ...); X032 `x032_fm_detail` 0x0608B948: two immediates). No byte of a data table outside a function. S3's other 269
+units hold the original's bytes; of its 189 differing files, 185 are the translation's text (X5*.BIN) and character art
+(*.CHR), data the game reads and the translation's own (they are the install's English text). S1's and S2's translated modules
+carry the same kind of changes (S2 X003/X011/X017/X032: 2, 1, 20, 6 bytes; S1 X003/X017/X032: 9, 1, 3), their scene files'
+code is equal (the units stand for the port's files, equal in the earlier installs). The C runs the originals' constants,
+so those layout adjustments of the English text in four menus are not carried: the same as the original + linked installs
+always were (an owner's call whether any belongs in SF3Sync's C).
 
 ```
 python -I tools/installer/discid.py IMAGE [IMAGE ...]
@@ -362,8 +397,10 @@ are ticked by themselves when all three are found; S1 and S2 tick together and n
 discs at once), and unticking S1 or S2 leaves S3 alone, the quick install. A panel under the list says what the ticks
 do before anything starts: all three, about 3.3 GB when finished, up to 4.5 GB of free space while the builder works, the
 first install about 45 minutes to an hour (measured: 46 minutes with 4 workers); S3 alone about 0.45 GB, under a minute.
-The translation images are never ticked and never installed: under "Linked for the English text" each shows **Linked**
-when its scenario is ticked (the first image found for the slot), and the page sends them as `linked` (`--linked SLOT=IMAGE`).
+A translation image is ticked only as the install source of a scenario with no original disc found (badge "Translated release":
+its files and text, the patcher's code never used: "Translated discs as install sources"); the others of a ticked scenario
+stay under "Linked for the English text", each **Linked** when its scenario is ticked (the first image found for the slot),
+sent as `linked` (`--linked SLOT=IMAGE`).
 2 *Where to install* (the
 folder, the size the plan needs (those estimates, not the discs' sizes) against the drive's free space, and the "Don't make this my default install" tick, which
 passes `--pointer none`). 3 *Your saves* (optional: files or folders of emulator or Saturn saves, `saves import --plan` shows

@@ -15,7 +15,7 @@ ui.discs.folder_label	Folder with your disc images
 ui.discs.folder_placeholder	For example D:\\Games\\Saturn
 ui.discs.found	What setup recognised
 ui.discs.linked_heading	Linked for the English text
-ui.discs.linked_help	These are the translation project's images. They are not discs to install from: setup installs your original discs, and links the translation's image for each scenario you installed, as the source of the English text. Nothing is copied from them.
+ui.discs.linked_help	These are the translation project's images. Where you have the original disc of a scenario, setup installs the original and links the translation's image as the source of the English text; nothing is copied from it. A scenario with no original disc here is installed from its translation image instead, which is listed above.
 ui.discs.linked_no	Not linked
 ui.discs.linked_yes	Linked
 ui.discs.look	Look for discs
@@ -29,6 +29,8 @@ ui.discs.other_version	Recognised, not used
 ui.discs.pick_file_title	Choose a disc image
 ui.discs.pick_title	Choose the folder with your disc images
 ui.discs.recognised	Recognised
+ui.discs.translated_help	No original disc of this scenario was found, so setup installs the translation's own disc: its files and its English text. The translation patcher's code is never used: the game runs its own code for everything the patcher changed.
+ui.discs.translated_source	Translated release {version}
 ui.discs.translation_image	Translation image {version}
 ui.discs.unknown_dump	Not a dump setup has seen
 ui.discs.use_this_disc	Install from {name}
@@ -50,6 +52,7 @@ ui.plan.s3_tick	To install all three scenarios, tick Scenario 1 or Scenario 2 ab
 ui.plan.time_all	takes about 45 minutes to an hour on a fast computer, and longer on a slow one.
 ui.plan.time_note	The first install {time} You can leave it running.
 ui.plan.time_s3	usually under a minute. Scenarios 1 and 2 can be added later by installing again with all three discs.
+ui.plan.translated	{slots}: installed from the translation's own disc image. Its English text is used; the translation patcher's code is not: the game's own code runs in its place.
 ui.play.close	Close setup
 ui.play.closed	Setup has closed. You can close this window.
 ui.play.default_not_set	This is not your default install. Start it from the button below.
