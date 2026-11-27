@@ -300,10 +300,10 @@ void disp_init(void)
         for (int i = 0; i < *m.u->pcfn_n; i++) g_pcfn[m.u->pcfn[i].a] = m.u->pcfn[i].f;
         unit_data_reset(k);
     }
-    // (P8/P6) the split battles' continuation record (split.h; m3/tools/pc_layer.py SPLIT_REC_ADDR): a PC range of its own
-    for (int k = 0; k < pc_units_n; k++)
-        if (!strcmp(pc_units[k].name, "ov_splitbtl") && !mem_mapped(0x1CF00000) && !mem_add(0x1CF00000, 0x100000, "the split battles' record"))
-            fatal("the split battles' record (0x1CF00000) can't be mapped");
+    // (P8/P6) the split battles' continuation record and its second place (split.h version 2; m3/tools/pc_layer.py
+    // SPLIT_REC_ADDR, SPLIT_TMP_ADDR): a PC range of their own, whatever units the program holds (the code is X039's)
+    if (pc_units_n && !mem_mapped(0x1CF00000) && !mem_add(0x1CF00000, 0x100000, "the split battles' record"))
+        fatal("the split battles' record (0x1CF00000) can't be mapped");
     // (P6) an install's rows: the unit each built file holds, by the record's word (see the head)
     int rows = 0, rows_ok = 0;
     for (const InstallUnit &r : g_install_units) {

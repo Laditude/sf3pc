@@ -95,7 +95,7 @@ def classify_path(rel):
 
 
 OVERLAY_DEFINES = {'banks.c': {'OPT_SCENARIO_BANKS': 1}, 'bestiary.c': {'OPT_HQ_BESTIARY': 1},
-                   'campsel.c': {'OPT_CAMPAIGN_SELECT': 1}, 'splitbtl.c': {'OPT_SPLIT_BATTLE': 1}}
+                   'campsel.c': {'OPT_CAMPAIGN_SELECT': 1}}
 
 
 def source_files(root):

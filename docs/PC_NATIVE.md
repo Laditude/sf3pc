@@ -466,7 +466,7 @@ it into a unit (1ST with its 14 parts, a module, a scene file's library blocks p
 library plus its own C). The tool imports SF3Sync's own build tools read-only (`build_modules.MODULES`,
 `pd_base.OWN`, `scenes.resolve()/source()` per disc, `effects.resolve()/source()`, the overlays' build tools), with
 their analysis caches copied to `Work/pc_p1/units/cache` so nothing of the Saturn session's is written. 664 units: 35
-S3 modules, 3 PD modules, 4 overlays (banks, bestiary, campsel, splitbtl, compiled with their own switch on: off they
+S3 modules, 3 PD modules, 3 overlays (banks, bestiary, campsel, compiled with their own switch on: off they
 are empty), 69 effect blocks, 553 scene files (S3 169, S1 159, S2 197, PD 28). The spike's 23 "census set-up" stops
 are gone: those files are compiled as their units.
 
@@ -1406,9 +1406,13 @@ generic program runs it: no program per image any more for S1 and S2.
   CONFIG_PAGE). The transform's macro merge can't take banks.h's address blocks (a macro of the `#else` arm defined again
   after the `#if` arm's nested `#else`, which put SF3X's thunks over the layer's functions and `BANKSYM_* 0` over the
   map): the hand list fixes those five blocks at SCENARIO_BANKS=1 (`compile_time` entries now take switch values),
-  since the layer is always there and its callers test the runtime flag themselves; split.h the same at
-  SPLIT_BATTLE=1 (the split battles' two functions at PC addresses of `ov_splitbtl`, the record in a PC range of its
-  own, 0x1CF00000: its place on a Saturn is not decided, on the PC it is not saved). X007's `x007_sheets_load` is written
+  since the layer is always there and its callers test the runtime flag themselves. SPLIT_BATTLE (split.h version 2, the
+  Synchronology's phase 3, SF3Sync fcee42a3): its three routines are X039's code now (`x039_split_begin / _resume / _cut`,
+  called by address from X007), so no unit of their own and no hand entry (the transform gates them on the flag, `ORIG_G`);
+  the record (`SPLIT_REC_ADDR`) and the second waiting place (`SPLIT_TMP_ADDR`) are PC ranges, 0x1CF00000 and 0x1CF01000,
+  because the Saturn's homes (X039's reserved tail 0x060C6D4C, the slave stack's depth 0x06001000) belong to the relinked
+  layout, while the PC runs X039 in the original layout whose code and data cover 0x060C6D4C. The save carries the record
+  (su_cont, `SU_CONT_REC` = `SPLIT_REC_ADDR`); the second place is not saved (as on the Saturn). (split2, 27 Nov 2026) X007's `x007_sheets_load` is written
   per combination (an `#if OPT_SCENARIO_BANKS / #else` that ends inside an if-else chain). BANK_BATTLES stays
   compile-time: the campaign block (banks.h BankCampaign, the save's block) has the switch inside its structure.
 - *The overlays at their bases.* The Campaign select's `cs_main` and the Bestiary's `bst_main` are in their units'

@@ -11,7 +11,7 @@ themselves). A unit is one compile of the Saturn build:
 |---|---|---|
 | module | S3's 1ST and engine modules, the libraries (X009, X039, X049) | tools/decomp/build_modules.py MODULES: decomp/s3/<m>.c (its own #include'd parts) at its base |
 | pdmodule | the PD's own X026, X032, X044 | tools/decomp/pd_base.py OWN: decomp/pd/<m>.c at the PD's address |
-| overlay | the new overlays: banks.c (the layer), bestiary.c, campsel.c, splitbtl.c | their build tools' addresses; compiled with their own switch on (with it off each is empty) |
+| overlay | the new overlays: banks.c (the layer), bestiary.c, campsel.c (splitbtl.c is X039's since the Synchronology's phase 3: part of that module) | their build tools' addresses; compiled with their own switch on (with it off each is empty) |
 | effect | EFFECT.BIN's 69 blocks | tools/decomp/effects.py resolve() + source(): the library blocks present at each copy's address, the block's own C, its LIBSYM addresses |
 | scene | every scene file of S3, S1, S2 and the PD | tools/decomp/scenes.py resolve() + source() per disc: the same |
 
@@ -37,7 +37,7 @@ TOOLS = os.path.join(ROOT, 'tools', 'decomp')
 DEFAULT_OUT = os.path.join(p0.WORK, 'pc_p1', 'units')
 # the overlays' own switches (with each off, its file compiles to nothing) and their addresses
 OVERLAYS = {'banks': ('BANKS', 'OPT_SCENARIO_BANKS', '_BANKL.BIN'), 'bestiary': ('BESTIARY', 'OPT_HQ_BESTIARY', 'X004.BIN'),
-            'campsel': ('CAMPSEL', 'OPT_CAMPAIGN_SELECT', '_CAMPSEL.BIN'), 'splitbtl': ('SPLITBTL', 'OPT_SPLIT_BATTLE', None)}
+            'campsel': ('CAMPSEL', 'OPT_CAMPAIGN_SELECT', '_CAMPSEL.BIN')}
 # an overlay's data block (a binary its build tool makes from the player's discs and links after the code under a
 # symbol: `.global _NAME` / `.incbin "block.bin"` in the tool's head): a place of its own in the PC's block area, 1 MB
 # each, where the loader puts the block when the overlay is used (not yet: the overlays run with their switches, P8)
@@ -98,7 +98,7 @@ def modules():
                           covers=[rel(x) for x in c_includes(c)], syms=dict(hyb.LIBGCC)), module_file('PD', n)))
     # the overlays (their build tools link them normally: .text/.data/.bss after a head; the PC gives their functions
     # and data addresses of its own, so only the base is taken)
-    bases = {'banks': None, 'bestiary': None, 'campsel': None, 'splitbtl': None}
+    bases = {'banks': None, 'bestiary': None, 'campsel': None}
     try: bases['bestiary'] = tool('bestiary_build').BASE
     except Exception: pass
     try: bases['campsel'] = tool('campsel_build').BASE

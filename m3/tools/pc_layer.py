@@ -60,25 +60,21 @@ def buffer_bytes(root):
     return int(eval(m.group(1), {})) if m else 6144
 
 
-# the split battles' continuation record (split.h, OPT_SPLIT_BATTLE): its two functions at PC addresses of the overlay
-# unit's range (always callable), the record in a PC range of its own (its place on a Saturn is not decided yet: the
-# campaign block's field or X039's reserved tail; on the PC it lives as long as the run, not in the save)
-SPLIT_FNS = ('split_capture', 'split_apply')
-SPLIT_REC_ADDR = 0x1CF00000                                  # units.py's block area's last MB (dispatch.cpp maps it)
+# the split battles' continuation record (split.h, OPT_SPLIT_BATTLE; version 2 since the Synchronology's phase 3): its code is
+# X039's (x039_split_begin / _resume / _cut, pinned at 0x060C59FC / 0x060C5DF0 / 0x060C64A8 and called by address from
+# X007), an ordinary unit of the generic program. The record's Saturn home (0x060C6D4C) is X039's reserved tail of the
+# *relinked* layout only: the PC runs X039 in its own layout (the original's, whose code and data cover that range), so
+# the record and the second waiting place (SPLIT_TMP_ADDR; the Saturn's is the slave stack's unused depth) take PC
+# ranges: the last MB of units.py's block area (dispatch.cpp maps it), the record first, the second place 0x1000 above.
+# The save carries the record (su_cont, save_unified.h SU_CONT_REC = SPLIT_REC_ADDR), the second place isn't saved
+SPLIT_REC_ADDR = 0x1CF00000
+SPLIT_TMP_ADDR = 0x1CF01000
 
 
-def split_addrs(pcfn_base):
-    return {n: pcfn_base + STUB_OFFSET + 4 * k for k, n in enumerate(SPLIT_FNS)}
-
-
-def generic_defines(root, split_base=None):
-    """the -D flags every unit of the generic program gets (SPLIT_BASE: the split battles' unit's PC function range)"""
-    out = FIXED_DEFINES + [f'-DBANK_BUFFER_BYTES={buffer_bytes(root)}'] + [f'-D{n}=sf3_pc_id_{n}' for n in ID_MACROS]
-    if split_base is not None:
-        a = split_addrs(split_base)
-        out += [f'-DSPLIT_CAPTURE_ADDR=0x{a["split_capture"]:08X}', f'-DSPLIT_APPLY_ADDR=0x{a["split_apply"]:08X}',
-                f'-DSPLIT_REC_ADDR=0x{SPLIT_REC_ADDR:08X}']
-    return out
+def generic_defines(root):
+    """the -D flags every unit of the generic program gets"""
+    return FIXED_DEFINES + [f'-DBANK_BUFFER_BYTES={buffer_bytes(root)}'] + [f'-D{n}=sf3_pc_id_{n}' for n in ID_MACROS] + [
+        f'-DSPLIT_REC_ADDR=0x{SPLIT_REC_ADDR:08X}', f'-DSPLIT_TMP_ADDR=0x{SPLIT_TMP_ADDR:08X}']
 
 
 def stubs(root):

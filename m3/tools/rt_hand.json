@@ -15,7 +15,7 @@
   ],
   [
    "include/banks.h",
-   377,
+   382,
    "the scenario layer's addresses as with SCENARIO_BANKS on (P6, docs/PC_NATIVE.md section 21): in the generic program the layer is always a unit (its entry points and campaign block at the build's banks_map.h, PC addresses), and its callers test the runtime flag themselves (X002, 1ST, the modules: `if (OPT_SCENARIO_BANKS && BANK_LAYER_READY)`); S1's, S2's and the PD's scene C only runs from a bank. The transform's macro merge can't take these blocks (a macro of the #else arm defined again after the #if arm's nested #else)",
    {
     "SCENARIO_BANKS": 1
@@ -23,7 +23,7 @@
   ],
   [
    "include/banks.h",
-   394,
+   399,
    "the scenario layer's addresses as with SCENARIO_BANKS on (P6, docs/PC_NATIVE.md section 21): in the generic program the layer is always a unit (its entry points and campaign block at the build's banks_map.h, PC addresses), and its callers test the runtime flag themselves (X002, 1ST, the modules: `if (OPT_SCENARIO_BANKS && BANK_LAYER_READY)`); S1's, S2's and the PD's scene C only runs from a bank. The transform's macro merge can't take these blocks (a macro of the #else arm defined again after the #if arm's nested #else)",
    {
     "SCENARIO_BANKS": 1
@@ -31,7 +31,7 @@
   ],
   [
    "include/banks.h",
-   660,
+   670,
    "the scenario layer's addresses as with SCENARIO_BANKS on (P6, docs/PC_NATIVE.md section 21): in the generic program the layer is always a unit (its entry points and campaign block at the build's banks_map.h, PC addresses), and its callers test the runtime flag themselves (X002, 1ST, the modules: `if (OPT_SCENARIO_BANKS && BANK_LAYER_READY)`); S1's, S2's and the PD's scene C only runs from a bank. The transform's macro merge can't take these blocks (a macro of the #else arm defined again after the #if arm's nested #else)",
    {
     "SCENARIO_BANKS": 1
@@ -39,16 +39,16 @@
   ],
   [
    "include/banks.h",
-   702,
+   712,
    "the scenario layer's addresses as with SCENARIO_BANKS on (P6, docs/PC_NATIVE.md section 21): in the generic program the layer is always a unit (its entry points and campaign block at the build's banks_map.h, PC addresses), and its callers test the runtime flag themselves (X002, 1ST, the modules: `if (OPT_SCENARIO_BANKS && BANK_LAYER_READY)`); S1's, S2's and the PD's scene C only runs from a bank. The transform's macro merge can't take these blocks (a macro of the #else arm defined again after the #if arm's nested #else)",
    {
     "SCENARIO_BANKS": 1
    }
   ],
   [
-   "include/split.h",
-   27,
-   "the split battles' functions and record at the generic program's places (m3/tools/pc_layer.py: PC function addresses, a PC range for the record); splitbtl.c compiles with SPLIT_SELF, and its callers test the runtime flag themselves (x007.c, x039.c, save_unified.h). The transform's macro merge would define split_capture over the overlay's own function",
+   "s3/x039.c",
+   349,
+   "the split battles' code in X039 (split.h version 2, the Synchronology's phase 3: su_cont and x039_split_begin / _resume / _cut, HELPER and ORIG pins of the relinked layout): compiled in whatever the flag says (a function head's attributes can't follow a runtime flag); its callers test the flag themselves (x007.c, x002.c, save_unified.h's SU_CONT_BLOCK), and the record and its second place are PC ranges (m3/tools/pc_layer.py SPLIT_REC_ADDR, SPLIT_TMP_ADDR)",
    {
     "SPLIT_BATTLE": 1
    }

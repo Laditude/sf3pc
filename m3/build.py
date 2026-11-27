@@ -188,7 +188,9 @@ def run(cmd, **kw):
 
 def first_error(text):
     for ln in text.splitlines():
-        if 'error' in ln.lower(): return re.sub(r'^.*?error: ', '', ln).strip()[:300]
+        if 'error' in ln.lower():
+            m = re.match(r'^(.*?):(\d+):\d+: error: (.*)$', ln.strip())      # the file and line first (a front end's report)
+            return (f'{os.path.basename(m.group(1))}:{m.group(2)}: {m.group(3)}' if m else re.sub(r'^.*?error: ', '', ln).strip())[:300]
     return text.strip()[-300:]
 
 
@@ -242,8 +244,7 @@ def main():
     generic = rt_map is not None
     nopt = gen_opts(out, preset, gates, fixed, pc_layer.opts_lines(p0.ROOT) if generic else None)
     allu_index = {u['name']: k for k, u in enumerate(man['units'])}
-    split_base = PCFN_REGION + PCFN_STEP * allu_index['ov_splitbtl'] if generic and 'ov_splitbtl' in allu_index else None
-    pc_defs = pc_layer.generic_defines(p0.ROOT, split_base) if generic else []
+    pc_defs = pc_layer.generic_defines(p0.ROOT) if generic else []
     gen_inc = os.path.join(out, 'gen_inc')
     allu = man['units']
     index = {u['name']: k for k, u in enumerate(allu)}             # a unit's PC function block follows its index
@@ -282,6 +283,7 @@ def main():
         inc = (['-I', gen_inc] if generic else []) + inc            # (P6) the generic program's banks_map.h first
         rc, txt = run([p0.CC, *p0.GAME_CFLAGS, *g, '-DPLATFORM_PC', *opt_flags, *pc_defs, *defs, '-include', prelude,
                        '-include', opts_h, *inc, '-S', '-emit-llvm', source(u), '-o', ll], env=env)
+        if rc: open(os.path.join(out, 'll', u['name'] + '.err'), 'w', encoding='utf-8').write(txt)
         return u['name'], ll if rc == 0 else None, txt
 
     # 3. IR
@@ -305,11 +307,6 @@ def main():
         lay_u['layout'] = lp
     elif generic:
         raise SystemExit("the generic program needs the scenario layer's unit (ov_banks): not in this build's units")
-    for u in units:                              # (P6) the split battles' functions at their PC addresses
-        if generic and u['name'] == 'ov_splitbtl':
-            lp = os.path.join(out, 'll', 'ov_splitbtl.layout.json')
-            json.dump(dict(pcfn_at=pc_layer.split_addrs(split_base)), open(lp, 'w', encoding='utf-8'), indent=0)
-            u['layout'] = lp
     for u in units:                              # (P6) the overlays' entries at their bases (pc_layer.OVERLAY_ENTRIES)
         if generic and u['name'] in pc_layer.OVERLAY_ENTRIES and not u.get('layout'):
             fn, at_ = pc_layer.OVERLAY_ENTRIES[u['name']]
