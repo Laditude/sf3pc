@@ -233,3 +233,10 @@ Also: "don't worry about the graphics for now" (27 Nov): SG3 and later wait.
 **The films' look** (27 Nov, in chat; offered: a better real-time scaler for the film picture now, or AI-upscaled
 replacement films generated at install time from the player's disc). "Better scaler is good for now, we can leave any
 upscaling to v3". So: a film scaler as a display option now; AI upscaling of the films in v3.
+
+## 27 Nov 2026, round 5
+
+**The installer window** ((a) a short wizard in the builder's style: the discs it recognised, the install location
+with its size, optional save import, progress, play; for S3 now, extended when the banks are settled; installing makes
+the install the default, with a "don't make this my default" tick; a save whose name clashes asks each time, default
+keep; one install holds all scenarios). "Agreed with A, use the builder as a style/design guide."
