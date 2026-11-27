@@ -263,3 +263,11 @@ and a portable install keeps everything in its folder (game data, settings, save
 Definitive Edition as Extras and Challenge Battles, but we still need a standalone...I guess it's still worth waiting
 for the decomp to make the recipe while I finalise challenge battles. No point rushing the PD." So: the PC waits for
 the main session's PD recipe; no PC-only entry.
+
+## 28 Nov 2026, round 7
+
+**The suggested install folder name** ((a) SF3PC-install, (b) SF3PC). "Default name "Shining Force III Definitive
+Edition"" So the window suggests `Shining Force III Definitive Edition` next to the setup's folder.
+
+**Shortcuts for a portable install** ((a) an optional desktop / Start menu shortcut tick box later, off by default).
+"a)"

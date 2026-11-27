@@ -204,10 +204,10 @@ def default_install():
 
 
 def default_portable():
-    """a portable install's suggested folder: SF3PC-install next to the setup (a sibling of the folder the setup is unpacked
-    in: the bundle's root, or tools/ in a checkout)"""
+    """a portable install's suggested folder: 'Shining Force III Definitive Edition' next to the setup (a sibling of the
+    folder the setup is unpacked in: the bundle's root, or tools/ in a checkout; the owner's choice, 28 Nov 2026)"""
     root = os.path.dirname(INSTALLER)
-    return os.path.join(os.path.dirname(root), 'SF3PC-install')
+    return os.path.join(os.path.dirname(root), 'Shining Force III Definitive Edition')
 
 
 def program():

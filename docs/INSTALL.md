@@ -331,7 +331,7 @@ ini files, `saves/`, `logs/`, `screenshots/`), so playing does not make an insta
 portable folder removes the marker (and `--portable` on a per-user one writes it).
 
 **The window.** The Location page starts with the kind: "Portable (everything in this folder)", on by default, and "Per
-user", each with a line of help. The suggested folder for a portable install is `SF3PC-install` next to the folder the setup
+user", each with a line of help. The suggested folder for a portable install is `Shining Force III Definitive Edition` next to the folder the setup
 is unpacked in (a sibling of the bundle's root); for a per-user one `%LOCALAPPDATA%\SF3PC`; a folder the player typed or
 picked stays when the kind changes. Any folder can be chosen (Browse), and the free-space bar and sizes are as before. The
 "Don't make this my default install" box is shown for per-user installs only. The Saves page's folder is the install's own
