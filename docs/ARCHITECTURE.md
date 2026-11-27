@@ -233,9 +233,10 @@ function a set of variants, one per combination of its conditions, picked at eac
 become one definition that picks at run time. File-scope definitions are always compiled; an ORIG() function under a
 switch has a gated dispatch entry and DATA_AT() bytes are gated patches (On load), so with the switch off the address
 and the file are what they were. 470 of the 534 conditionals follow the flags; 60 are decided by the compile-time
-switches or the builder's own defines alone; 6 stay compile-time, listed with the reason. Four switches stay
-compile-time in the generic program (`m3/tools/rt_hand.json`): SCENARIO_BANKS, BANK_BATTLES and SPLIT_BATTLE need an
-image's link (the layer's addresses, the split battle's), CONFIG_PAGE is the Saturn's own options page. At their
+switches or the builder's own defines alone; 6 stay compile-time, listed with the reason. One switch stays
+compile-time in the generic program (`m3/tools/rt_hand.json`): CONFIG_PAGE, the Saturn's own options page.
+SCENARIO_BANKS and SPLIT_BATTLE became runtime with P6 (the layer a unit at PC addresses), BANK_BATTLES with `bdata`
+(28 Nov 2026: SF3Sync's request 36 lays the campaign block out the same in both modes on PC). At their
 defaults the flags give today's program (the same function-entry trace and counted cycles; the nightly passes);
 with the Definitive template's switches set at run time the logic equals a program compiled with them (battle 1 AI
 vs AI, a story stretch). The capacity extensions are runtime flags too, default off, so the original discs run as

@@ -1292,7 +1292,8 @@ files' and effect blocks' library copies) add 65 (41 runtime, 24 decided by comp
 name it by the image's link: banks_map.h's BANKSYM_*, SF3X's cartridge thunks with it off), BANK_BATTLES (the saved
 campaign block's layout), SPLIT_BATTLE (its routines at addresses the builder passes), CONFIG_PAGE (the Saturn options
 page's table and sizes are built from the switches it lists; the PC's own options replace it). `--opt` refuses them;
-they need a program built with them (`--preset`, `--image`).
+they need a program built with them (`--preset`, `--image`). (Since P6, §21, SCENARIO_BANKS and SPLIT_BATTLE are runtime,
+and since `bdata`, §21.1, BANK_BATTLES: only CONFIG_PAGE is left.)
 
 **Parity at the defaults.** A first build differed from today's by one frame at the new game (6,438 against 6,439):
 1ST's Unbroken Music helpers name s1st_sound_pump's slot (`section(".orig.0x0601293C")`) and their always-true gate
@@ -1404,8 +1405,8 @@ generic program runs it: no program per image any more for S1 and S2.
   compound literal on PC, `pc_layer.PREP`). The build's own choices: BANK_ALL=1 (a directory per bank), BANK_DIR_HIGH=1
   (GFS's table from 0x0020B800, 1,536 entries, as the all-in-one's 1ST), BANK_BUFFER_BYTES (banks_build's), BANK_SYNC
   off (the Synchronology is not in the template's defaults). None of them does anything while SCENARIO_BANKS is off.
-- *Switches.* SCENARIO_BANKS and SPLIT_BATTLE are runtime switches now (rt_hand.json "fixed" keeps BANK_BATTLES and
-  CONFIG_PAGE). The transform's macro merge can't take banks.h's address blocks (a macro of the `#else` arm defined again
+- *Switches.* SCENARIO_BANKS and SPLIT_BATTLE are runtime switches now (rt_hand.json "fixed" kept BANK_BATTLES and
+  CONFIG_PAGE; BANK_BATTLES is runtime too since `bdata`, §21.1). The transform's macro merge can't take banks.h's address blocks (a macro of the `#else` arm defined again
   after the `#if` arm's nested `#else`, which put SF3X's thunks over the layer's functions and `BANKSYM_* 0` over the
   map): the hand list fixes those five blocks at SCENARIO_BANKS=1 (`compile_time` entries now take switch values),
   since the layer is always there and its callers test the runtime flag themselves. SPLIT_BATTLE (split.h version 2, the
@@ -1415,8 +1416,8 @@ generic program runs it: no program per image any more for S1 and S2.
   because the Saturn's homes (X039's reserved tail 0x060C6D4C, the slave stack's depth 0x06001000) belong to the relinked
   layout, while the PC runs X039 in the original layout whose code and data cover 0x060C6D4C. The save carries the record
   (su_cont, `SU_CONT_REC` = `SPLIT_REC_ADDR`); the second place is not saved (as on the Saturn). (split2, 27 Nov 2026) X007's `x007_sheets_load` is written
-  per combination (an `#if OPT_SCENARIO_BANKS / #else` that ends inside an if-else chain). BANK_BATTLES stays
-  compile-time: the campaign block (banks.h BankCampaign, the save's block) has the switch inside its structure.
+  per combination (an `#if OPT_SCENARIO_BANKS / #else` that ends inside an if-else chain). BANK_BATTLES stayed
+  compile-time here (the campaign block had the switch inside its structure) until SF3Sync's request 36 (§21.1).
 - *The overlays at their bases.* The Campaign select's `cs_main` and the Bestiary's `bst_main` are in their units'
   dispatch tables at 0x06078000 (the file's first words are a jump to the Saturn link's entry, which the PC lacks); an
   overlay's data block (`cs_block`, `bst_block`, units.py's block area) is copied from the install's file at each load of
@@ -1462,7 +1463,7 @@ The nightly (`--skip-build`, `--runs quick`) on this build: PASS, boot and the q
 nightly (title 6,208, loop 14,570; battle 1 lost at 41,895, 13.4 11 v 21): the original disc's path is unchanged with
 SCENARIO_BANKS and SPLIT_BATTLE runtime.
 
-Not done: BANK_BATTLES stays compile-time (above); the PD is not in the all-in-one (the Saturn needs the 80-minute
+Not done here (done in §21.1: BANK_BATTLES at run time, the banks step without the SH-2 compiler); the PD is not in the all-in-one (the Saturn needs the 80-minute
 disc; the builder has no PD recipe) and the Campaign select offers no entry that starts it (Challenge Battles and
 Extras are grey): its bank (3) waits for both; the Bestiaries are units with their blocks but not reached in play.
 
@@ -1473,6 +1474,80 @@ sf3pc64.exe FOLDER                                                         (FOLD
 python -I tools/p5_story.py OUT --exe sf3pc64.exe --disc FOLDER --campsel s1|s2|s3 [--save IMAGE --record NAME] ...
 SF3PC_IMAGE=<layout of the image> python -I tools/p5_story.py OUT --host beetle --disc IMAGE.cue --campsel s1 --logic ...
 ```
+
+### 21.1 BANK_BATTLES at run time; the banks without the SH-2 compiler (28 Nov 2026, branch `bdata`)
+
+Report: `Work/sf3pc/bdata_report.md`. Work files: `Work/sf3pc/bdata/`. SF3Sync export `c77cddca` (requests 36 and 37 and
+the S1 item-text room fix).
+
+**BANK_BATTLES runtime.** SF3Sync's request 36 lays `BankCampaign` (banks.h) out the same in both modes under PLATFORM_PC
+(`BANK_BB_SLOTS` and `BANK_BB_OLD` both 1: `game[]`, `owner[]`, `slot[][532]`, `cut`, `pad`, `story[][]`), `bank_enter`
+tests `OPT(BANK_BATTLES)` (0: `story_switch_old`, the game bytes and flags 0x400-0xFFF; 1 and 2: `slot_switch`, flags
+0x380-0xFFF and at 2 the rounds), `BANK_S3_RULES` / `BANK_S3_PD_RULES` read the flag, and `BANK_CAMPAIGN_VERSION` is
+`1 + OPT(BANK_BATTLES)` (a save made in another mode is not read). So `m3/tools/rt_hand.json` "fixed" keeps only
+CONFIG_PAGE, and `tools/installer/banks.py` no longer leaves BANK_BATTLES out of an install's `switches.txt`.
+- *SPLIT_BATTLE stays out of an install's switches* (`banks.py` PC_LEFT_OUT, as before under PC_FIXED). The builder's recipe
+  turns it on for every engine stage, so with only BANK_BATTLES taken off the list it came into `switches.txt` too, and
+  `p6b_s2_save` logged "write of 0x00000000 (unmapped)" at the Continue (frame 2,053) in `su_cont` (X039 0x060C2DF4). The
+  cause is the transform's macro merge: save_unified.h defines `SU_CONT_REC` in the `#if OPT_SPLIT_BATTLE` arm inside a
+  nested `#ifdef SPLIT_REC_ADDR` and as `0` in the `#else` arm; the merge only takes a group's own definitions, so the
+  `#else` arm's `#define SU_CONT_REC 0` stays unconditional after the nested one and wins (the pattern §21 notes for
+  banks.h). With the switch on, a Continue writes the record's state byte to address 0 and a save copies 1,600 bytes from
+  it. Left for a follow-up: the merge taking definitions in nested builder-define groups of an arm (or a hand entry); then
+  SPLIT_BATTLE can join the install's switches, as on the builder's image.
+- *The transform* (`m3/tools/rt_transform.py`). SF3Sync's PC arms come first in a chain (`#ifdef PLATFORM_PC` /
+  `#elif OPT_BANK_BATTLES` / `#else`). `constant()` looked at every arm, so the chain counted as runtime: bank_enter was
+  written per combination, and its dead variants (PLATFORM_PC "off") called the Saturn arm's `story_switch`, which the PC
+  build doesn't define (ov_banks: "no address for the function story_switch"). Now the arms are read in order and an arm
+  that holds whatever the switches are decides the group (the arms after it are never reached): the three chains (banks.h
+  503 and 672, banks.c 638) are the preprocessor's, PLATFORM_PC's arm. `reachable()` (the variants' combinations) also
+  takes `defined(PLATFORM_PC)` as 1, as `rtc()` and `constant()` do. The transformed copy differs from before only in
+  banks.h and banks.c (`diff -r` of DIR/rt); the struct groups stay compile-time "inside a structure" with both field sets.
+- *The build:* 663 units, 155 switches, `--opt BANK_BATTLES=1` accepted (`--opt CONFIG_PAGE=1` still refused). The nightly
+  (`--skip-build`, `--runs quick`): PASS, the title at 6,208 and again at 14,570, lockstep equal apart from its known
+  stretch, funcdiff 0 new, the quick runs as main's (battle 1 lost at 41,895; the CD-stall self-test at 39,279; 13.4 11 v 21).
+- *BANK_BATTLES on, at run time, in a bank's battle* (`--opt BANK_BATTLES=1` on the install, whose template leaves it off:
+  the Definitive's plan has no BANK_BATTLES at c77cddca, the battle-numbering extension being "auto", off while the content
+  fits the shared numbering; on, the install's data is the same: the bank tools write no bank file differently, only the
+  layer reads the flag, and the layer is the program's own unit). A logic log of the campaign block (0x18000014 in this
+  build), the battle id (game state +24), the won flags 0x380-0x3FF and the game-state bytes +0x100..+0x103, from the
+  data-only install (the same on the normal one):
+  - S1's new game and battle 1 (`p6b_s1_battle1`'s route): the block's version 2 (1 + the flag; 1 with it off) from frame 59;
+    at bank 1's entry (frame 1,230) `slot_switch` parks bank 0's tables: `owner[0]` = 1 (bank 0 + 1), the slot's game bytes
+    07 03 03 00 (S3's leader, scenario, force, front), the live ones S1's 00 01 01 00; with the flag off no slot is used
+    (`story_switch_old`). S1's new game (3,953) clears the campaign; battle 1 reads id 1 from bank 1's battle list (29,849);
+  - the owner's S1 save (`p6b_s1_save`'s route: SFORCE31_04, Continue in bank 1, battle 2 by the forced move): the save's
+    won flag of id 1 (0x381) in the live flags, battle 2 reads id 2, its win sets 0x382 (the won bytes 02, then 06), in bank
+    1's own range, which `slot_switch` keeps per bank with the flag on;
+  - both runs PASS with the same course and frames as with the flag off (battle 1 lost, the church 44.1 at 36,905; the save
+    to 54.3 at 35,801): S3's rules the flag turns off outside S3's bank (X012's battles 90+, X019's 98 and 108, the won
+    flags of S3's 95 and 107) are not reached by S1's battles 1 and 2. Not shown: a bank switch after a won battle (the
+    single-scenario campaign the Campaign select starts has no transition back to S3), the rounds table (level 2).
+- *The P6 runs* on the data-only install: `p6b_s3_battle1` (Campaign select at 1,124, S3's new game 43.4 at 2,528, battle 1
+  to 44.2, until 37,626), `p6b_s1_battle1` (bank 1's room 4.1 at 1,230, S1's new game 38.1 at 3,953, battle 1, 44.1 at
+  36,905), `p6b_s2_battle1` (47.9 at 29,850) and `p6b_s2_save` (54.1, until 2,655): PASS, every frame as on the normal-build
+  install and as in §21's proofs.
+
+**The banks step without the SH-2 compiler** ([INSTALL.md](INSTALL.md) "The banks", "Without the SH-2 compiler"):
+`banks.py` runs the builder's data-only build (`--data-only --layout`, SF3Sync request 37) when a layout record for the
+template's switch list and the export's decomp/ is at hand (the bundle's `sf3sync_src/layouts/`, `--layouts DIR`), else
+the normal build where the compiler is (which then writes its own record), else stops with a plain message;
+`bundle.py build --record-layout` makes the record on the build machine (one normal build), `--layout` ships one made
+before.
+
+Proofs (scratch: `Work/sf3pc/bdata`; INSTALL.md "Without the SH-2 compiler" has the numbers): a normal-build install with
+the compiler (the window's server under the bundle tracer: 3,076 s), whose banks step left its layout record (50 files,
+105 KB, link maps and the layers' size notes, no game data); a bundle carrying it; an S1+S2+S3 install from the bundle with
+the compiler hidden (`SF3_SH2_TOOLCHAIN` and `SF3_TOOLCHAIN` naming no folder; the owner's original S3, US S1 and S2 with
+the translation linked): the banks step ran data-only, **1,223 s for the whole install** (the builder 732 s), the ports
+step's folder taken by the builder as it was. The builder's images: 3,494 data files equal, VOICE.DAT the known difference.
+The installs: 2,672 of 2,688 files equal; the rest follow from VOICE.DAT's size or come from the builder's code files (the
+layer, the Campaign select and Bestiaries, whose data blocks are equal; nine modules where the data-only install has bytes
+of the bank step's tables the normal composition misses: INSTALL.md).
+- *The story runs' Campaign select check* (`tools/p5_story.py campsel_open`) waited for the overlay's entry stub
+  (0xD001402B at 0x06078000); a data-only install's `_CAMPSEL.BIN` has zeros for the code (the program runs its own C), so
+  every run hung at the list (frame 1,130) until the check also took 0. The program itself was at the list as on the
+  normal install.
 
 ## 22. The translation's engine values (27 Nov 2026, branch `trv`)
 

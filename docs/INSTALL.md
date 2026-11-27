@@ -369,11 +369,12 @@ runs that recipe once and lays the image's directories out again as the install'
 
 **The step.** With `--pipeline` (and without `--no-banks`), once `pipeline:ports` is done and S3, S1 and S2 are given:
 1. SF3Sync's builder (`tools/builder/build.py definitive`, from SF3SYNC_ROOT, read only), the builder's data folder
-   `FOLDER/pipeline` (so the from-disc preparation `pipeline:ports` made is reused), its discs the pipeline's (the
-   linked translation images where given, else the originals), into `FOLDER/pipeline/banks` (the image, its record
-   `*.sf3sync.json`, the build's work folder). About an hour the first time (the builder's caches then help); an image
-   there made from the same inputs (`sf3pc_banks_stamp.json`: the discs' content hashes, the pipeline's tools and decomp
-   SHA-1s) is kept.
+   `FOLDER/pipeline` (so the from-disc preparation `pipeline:ports` made is reused: the same key, see below), its discs
+   the pipeline's (the linked translation images where given, else the originals), into `FOLDER/pipeline/banks` (the
+   image, its record `*.sf3sync.json`, the build's work folder). Its **data-only** build when a layout record matches,
+   no SH-2 compiler needed (below, "Without the SH-2 compiler"); else its normal build where the compiler is; else the
+   step stops with a plain message. An image there made from the same inputs (`sf3pc_banks_stamp.json`: the discs'
+   content hashes, the pipeline's tools and decomp SHA-1s, data-only or normal and the layout record's SHA-1) is kept.
 2. `FOLDER/banks`: every directory, name and id as the image has them, each file once:
 
 | A file of the image | In the install |
@@ -393,15 +394,18 @@ runs that recipe once and lays the image's directories out again as the install'
      1190, the specials block's 1200, the films' 200 / 1202 / 1203 and 429), which the generic program reads from its
      variables (`m3/tools/pc_layer.py`, PC_NATIVE.md 21);
    - `OPTS switches.txt`: the template's switches (the record's), less those the generic program keeps compile-time
-     (CONFIG_PAGE; listed in the file's head);
+     (CONFIG_PAGE; BANK_BATTLES is runtime since `bdata`), and SPLIT_BATTLE, which the recipe turns on for every engine
+     stage, left out (`banks.py` PC_LEFT_OUT: the transformed save code names the split record's home 0, so a Continue
+     would write to address 0; the split battles only run in the Synchronology); both listed in the file's head;
    - `UNIT unit lba offset size crc`: the unit each built file holds and the CRC-32 of its bytes there (the S1/S2 scene
      files by their port names, the modules with the bank step's data, the S3 modules);
    - `BLOCK name lba offset size`: an overlay's data block in its file (the Campaign select's `cs_block`, the
      Bestiaries' `bst_block`);
    - `ALIAS from to`: S1's battle functions SF3X's port put in cartridge RAM, which S1's scene files name, where the bank
      step put them (its X007 / X013 builds; banks_build.py `s1_functions.json`).
-4. The record's `banks` entry: the layout, the image and its record, the directories, the ids, the switches, and per file
-   its source, place, size and unit.
+4. The record's `banks` entry: the layout, the image and its record, the directories, the ids, the switches, per file
+   its source, place, size and unit, and `build`: how the builder ran (`mode` data-only or normal, the layout record and
+   its SHA-1, the data-only manifest's counts and known differences, or the normal build's own record).
 
 `sf3pc64 FOLDER` runs `FOLDER/banks` when it is there (the Campaign select), else `FOLDER/S3`; `FOLDER/S3` itself stays
 S3's original disc as files. The step adds the image (about 640 MB), the builder's work folder and `banks/files`
@@ -416,6 +420,90 @@ S3 folder, 24 module builds with the bank step's blocks, 673 S3 files the image 
 tools' own; 412 UNIT rows, 5 data blocks, 7 aliases, 13 ids, 101 switches. The install with its pipeline and banks:
 17,419 files, 3.3 GB. The program on it: see PC_NATIVE.md 21.
 
+### Without the SH-2 compiler: the data-only build and the layout record (28 Nov 2026, branch `bdata`)
+
+A player's machine has no SH-2 compiler (SF3Sync's `Toolchain/sh-gcc-14.2.0`), and the install throws the code the builder
+compiles away anyway: the program's units are the code. Since SF3Sync's request 37 (`b54ed936`; in the export from
+`c77cddca`) the builder has a **data-only** build of the all-in-one: `build.py definitive ... --data-only --layout RECORD`
+replaces every compile with a stand-in (an engine module or scene file: the original's bytes; the layer `_BANKL`: its magic
+and zeros; the Campaign select and the Bestiaries: zeros for the code, their data block where the record's link map puts
+it) and makes every data file byte for byte as a normal build does, with one known difference: S1's VOICE.DAT
+(`S1/_SF0145.DAT`) stays whole (4.6 MiB), because a normal build trims it by reading the compiled scene functions. The whole
+file is the one S1's original scene files address, and those are the files the install runs, so the data-only pair is the
+consistent one. It writes `NAME.dataonly.json` beside the image (the code stand-ins, the ids, every data file's size and
+SHA-1).
+
+**The layout record.** A compile-free build still needs to know where the code would have been: the bank step puts the
+items' rows, the stage lists and S1's battle functions after the relinked code, and the composition's `relink_back` reads
+each function's old and new address. The record holds the link maps of the 35 engine modules, the layer's `banks_map.h`,
+the Campaign select's and the Bestiaries' maps and the layers' one-line size notes (`layer.txt`, `campsel.txt`: sizes,
+addresses, which banner art went where): addresses and names of SF3Sync's own code, **no game data** (50 text files,
+105 KB as .json.gz for c77cddca). It holds for one template, one switch list and one decomp/ (the builder refuses
+another switch list: `dataonly.check`). A normal build makes it (`build.py ... --record-layout FILE`). Its name says
+what it is for: `layout-definitive-<switches' SHA-1>-<decomp SHA-1>.json.gz` (both cut to 12 digits; the decomp SHA-1
+is the export's as the installer works it out: the record's own `decomp_sha1` is the builder's copy's, the export's
+decomp/ with the layer's generated `include/banks_map.h`, which `bundle.py` works out again with SF3Sync's own
+`recipes._tree_sig` before it ships a record, and refuses a record of another decomp/).
+
+**Which build the step runs** (`banks.py choose_build`):
+1. the builder's plan for the template (its switch list, from the install's discs: the switches can follow the discs, see
+   below), worked out by the export's own `server.make_plan` in a child process;
+2. a layout record for that template, switch list and the pipeline's decomp/ SHA-1, looked for in the bundle's
+   `sf3sync_src/layouts/` (beside the export's folder) and in every `--layouts DIR`: the decomp by the name, the switch
+   list by the record's contents (the builder checks it again): found, the **data-only** build runs (no compiler
+   looked for);
+3. none found (or the template turns on a switch the data-only build can't make yet: BATTLE_PREP, SF3Sync's O160), the
+   **normal** build runs where the compiler is (SF3Sync's `tools/decomp/hybrid.py`: `SF3_SH2_TOOLCHAIN`, else its fixed
+   folder); it also writes its own layout record beside the image (`pipeline/banks/layout-*.json.gz`), which a bundle
+   can carry (`bundle.py build --layout`);
+4. neither: the step stops with a plain message ("the scenario banks can't be made on this computer: this installer has
+   no layout record for the definitive template's switches and this SF3Sync version ..., and the SH-2 compiler a full
+   build needs is not here. Use the installer bundle made for this SF3Sync version ..., or install Scenario 3 alone").
+
+The record's `banks.build` says which ran, with the record's name and SHA-1 or the normal build's own record. The
+composition is the same for both (the builder's record `.sf3sync.json` has the normal format; in a data-only build the
+scenes' entries say `packed` with no map, which the composition does not read).
+
+**One record for originals and translated discs.** The builder's plan for the Definitive template comes from the template and
+its settings; for c77cddca it is the same 110 switches with the original discs, with the translation images linked (the
+pipeline's discs are then the translated ones) and with no discs given (checked with `banks.plan_switches`). It can follow
+the discs in principle: an image given for the wrong slot (the PD's translation as S1, found while testing) has no S1
+opening film and turns FILM_OPEN_S1 off, which would need another record. (The record holds link maps; the translation's
+19 engine values are compiled into the Saturn code as constants, so a record made from translated discs and one made from
+originals could differ in a function's size without the data the bank step writes changing: not compared yet.)
+
+**The ports step once.** The builder's from-disc key equals the installer's `pipeline:ports` key for the same S3, S1 and
+S2 (SF3Sync's request 37: a folder made without the PD is reused with it too), so the builder's run says "The scenario's
+files made from your discs are ready from an earlier build" and converts nothing again.
+
+**Measured** (28 Nov 2026, `Work/sf3pc/bdata/`, the c77cddca export, the window driven through its API with 4 builder
+workers; the owner's original S3, S1 (US) and S2 with the translation's images linked, so the builder's discs are the
+translated ones):
+- *the normal build* (the worktree's installer, the compiler there, no record): 3,076 s in all (`pipeline:ports` 342 s, the
+  builder 2,540 s, the composition 11 s, the record about 2 minutes); 25,152 files, 3.4 GB. It left its layout record
+  beside the image (105,223 bytes, 50 files);
+- *the bundle* (`bundle.py build --whole-export --layout` that record): 1,826 files, 47.9 MB, 18.3 MB zipped; the record
+  in `sf3sync_src/layouts/layout-definitive-d31b2c4b2008-e2190801b69e.json.gz`;
+- *the data-only install from the bundle* with `SF3_SH2_TOOLCHAIN` (and `SF3_TOOLCHAIN`) naming a folder that does not
+  exist: **1,223 s** in all (`pipeline:ports` 363 s, the builder 732 s data-only, the composition 6 s, the record under a
+  minute); 19,405 files, 2.7 GB (no compiled work folder). The builder's run said "The scenario's files made from your
+  discs are ready from an earlier build": the ports step's folder (key 8ee63cb5...) was taken, nothing converted again.
+
+**Against the normal build.** The two images (SF3Sync's `dataonly_compare.py`): 3,494 data files equal, the one known
+difference (VOICE.DAT), 680 code files (stand-ins) not compared. The two installs (every file under `banks/` and `S3/`
+by SHA-1): 2,672 of 2,688 equal. The 16 others: S1's VOICE.DAT (the known difference); `_disc/system.bin` and
+`layout.txt`, which follow from its size (every later extent moves; the UNIT lines' CRCs of the files below); and files
+made from the builder's code files: the layer `_BANKL` (the stand-in: its magic, which is all the program checks), the
+Campaign select and the two Bestiaries (zeros for the code; their five data blocks, the `BLOCK` bytes the program copies,
+are equal), and nine modules with the bank step's data. In those nine the data-only install holds the bank step's bytes
+and the normal one does not: the composition copies what the bank step changed against the build it started from, and
+where the bank step wrote a byte the relinked build already had there (the first byte of X002's and X003's appended
+tables, `00` as a relinked nop's high byte: X002 0x31DC, X003 0x3E04, X011, X021, X026, S1's X008, S2's X014; S2's X019
+0x3F9E `1414`), the normal install keeps S3's original byte. The data-only stand-in is S3's original module, so the
+comparison there is against the original and every byte the bank step wrote is taken. (The other eight bytes: alignment
+padding inside S1's transplanted X007 code, never run.) So the data-only install is the right one in all nine; the
+normal path's overlay is a known issue (`Work/sf3pc/bdata_report.md`).
+
 ## The bundle (embedded Python)
 
 `tools/installer/bundle.py` assembles the installer as one folder that runs with no Python installed (prototype, 26 Nov
@@ -426,6 +514,8 @@ Authenticode-signed by the Python Software Foundation), copied and never run fro
     python -I tools/installer/bundle.py tracer TRACE_DIR --embed UNPACKED
     (a full install with TRACE_DIR/python/python.exe: the same arguments the proof below uses)
     python -I tools/installer/bundle.py build OUT --embed UNPACKED --export SF3SYNC_ROOT --trace TRACE_DIR/log [--zip FILE]
+                 [--whole-export] [--record-layout --disc S3=IMAGE --disc S1=IMAGE --disc S2=IMAGE [--layout-work DIR]]
+                 [--layout RECORD ...]
 
 Nothing is listed by hand: the tracer's `sitecustomize.py` records, for every process of the install (the pipeline's child
 processes too), the files opened and the modules imported; `build` copies exactly those. A module the run imported from
@@ -587,8 +677,15 @@ a trace of a full banks run stopped in the builder at "Taking a copy of the proj
 ones; the Python's extension modules still come from the trace, which was a full window install with the banks step
 (`bundle.py tracer`, then the window's server under it driven through its API: 25,143 files). `--no-decomp` leaves the C
 sources out, so it can't run the banks step; it stays for the S3-only install. Not in the bundle and not in the export: the
-SH-2 compiler (`Toolchain/sh-gcc-14.2.0`, a fixed path in SF3Sync's `tools/decomp/hybrid.py`), so the banks step runs only
-where that folder is. How it is to reach a player's machine is a question for the owner (`Work/sf3pc/gui3_report.md`).
+SH-2 compiler (`Toolchain/sh-gcc-14.2.0`, a fixed path in SF3Sync's `tools/decomp/hybrid.py`). Since `bdata` (28 Nov 2026)
+it isn't needed: the bundle carries the banks step's **layout records** in `sf3sync_src/layouts/` and the step runs the
+builder's data-only build ("The banks", "Without the SH-2 compiler"). `build --record-layout` makes a record on the build
+machine: one normal build of the `definitive` template with the compiler, from the `--disc` images (the pipeline's: the
+translation images when the install links them), in `--layout-work` (default `OUT.layout_work`, its own builder data
+folder); `--layout RECORD` ships one made before (a normal banks step leaves one in `FOLDER/pipeline/banks`). Each is
+checked against the export's decomp/ SHA-1 (the installer's own `decomp_sha1`) and named for the template, its switch list
+and that SHA-1; a record is a few dozen text files of link maps, no game data. A record is needed per switch list the
+bundle is for (one covers the original and the translated discs alike: "The banks").
 
 **Measured (27 Nov, `Work/sf3pc/gui3/`):** the window from the bundle on the owner's discs, S1+S2+S3 with the translation linked,
 4 builder workers: 41 minutes (ports 8 min, the builder about 30, the composition 10 s, the record about 1 min), 25,127 files,

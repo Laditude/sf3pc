@@ -153,13 +153,14 @@ the banks' layout settled (bank 0 S3, 1 S1, 2 S2, 3 the PD, a directory per bank
 bank tools (the builder's all-in-one, from the install's discs and the linked translation) and lays them out as the
 install's files in their original layout, and the generic program runs them: the scenario layer is a unit of it (its
 entry points and campaign block at PC addresses, the install's ids as variables), SCENARIO_BANKS and SPLIT_BATTLE are
-runtime switches (BANK_BATTLES stays compile-time: the campaign block's layout), and residency follows the file each
+runtime switches (BANK_BATTLES too since `bdata`, 28 Nov: SF3Sync's request 36), and residency follows the file each
 load reads. From one install folder the program boots to the Campaign select; Scenario 3 plays its opening and battle
 1, Scenario 1 its opening and battle 1 (by a forced move), Scenario 2 its opening and battle 1, each to the battle's
 end with no fault; against Beetle on the builder's image of the same export, all three are equal from power-on through
 the Campaign select into the battle, then the AI's draws drift. The owner's original S1, S2 and S3 saves continue from
 their scenario's Continue. Open: the PD (not on the all-in-one, no Campaign select entry starts it: the owner's question),
-BANK_BATTLES at run time, the S1/S2 Bestiaries in play.
+the S1/S2 Bestiaries in play. (Done since: BANK_BATTLES at run time, and the banks step without the SH-2 compiler, the
+builder's data-only build with the bundle's layout record: `bdata`, 28 Nov 2026, PC_NATIVE.md §21.)
 
 P7, groundwork (27 Nov 2026, `Work/sf3pc/p7_report.md`, [INSTALL.md](INSTALL.md), `PC_NATIVE.md` §20; P7 proper
 waits for the banks' layout): the installer's prototype (`tools/installer`, a CLI) identifies the player's discs by
@@ -197,8 +198,8 @@ pipeline and catalog; P8's runtime switches must cover every `#if OPT_X` site so
 P8's status (26 Nov 2026, `PC_NATIVE.md` §19): the runtime switches are in. The build's transform makes 470 of the
 534 switch conditionals follow the runtime flags (ifs, per-combination variants, merged macros, gated ORIG functions
 and DATA_AT patches); 60 more are decided by compile-time switches or the builder's defines; 6 stay compile-time
-(listed); SCENARIO_BANKS, BANK_BATTLES, SPLIT_BATTLE and CONFIG_PAGE stay compile-time in the generic program (they
-need an image's link, or are the Saturn's options page). Defaults = today's program (the nightly passes, the same
+(listed); SCENARIO_BANKS, BANK_BATTLES, SPLIT_BATTLE and CONFIG_PAGE stayed compile-time in the generic program then
+(an image's link, or the Saturn's options page); since P6 and `bdata` only CONFIG_PAGE does. Defaults = today's program (the nightly passes, the same
 trace and counted cycles); the Definitive template's switches at run time = compiled in (battle 1 AI vs AI and a
 story stretch, logic equal). The class table (Live 63, On load 13, New game 50; 110 derived, for review). Not yet:
 profiles, the catalog export, data and code mods, the save's mod record; a builder image needs its own program until
