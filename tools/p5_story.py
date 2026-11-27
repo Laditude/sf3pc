@@ -27,6 +27,12 @@ the room visits are SF3Sync's emu/npc_visit.py, imported read-only from SF3SYNC_
   logged as a forced move).
 Stops at the first scene of --until (after 600 frames there), at --frames, or when the program ends.
 
+--disc INSTALL --campsel s1|s2|s3 (P6): the Definitive's start (an install's banks, docs/INSTALL.md "The banks"; on Beetle
+the builder's all-in-one image made from the same export): Start at the title until the Campaign select is up in S3's
+Gabriel's room, the cursor to the scenario's entry and A, then A through the room (the bank's own for S1 and S2), Begin
+and the name entry to the scenario's new game (S3 0x2B, S1 38, S2 46: on the bank's scene table for S1 and S2); the
+story battles are the active scene table's rows with a battle (S1 and S2), S3's as before.
+
 --disc CUE --standalone (P6): an image made by SF3Sync's builder (a Definitive Standalone S1 or S2; the PC program built
 for it, m3/build.py --image): the boot is Start at the scenario's own title (scene 2) and A through the file menu and
 the new game; the story battles are the scene table's rows with a battle, in scene order. On Beetle the same image.
@@ -80,17 +86,50 @@ class Retro:
     def buttons(self, ids): self.h.buttons = {self.MAP[i] for i in ids if i in self.MAP}
 
 
-def scene_rows(h, disc=DISC):
-    """{scene: (X1 file name, battle id)} from X002's table in RAM and the disc's directory"""
-    sys.path.insert(0, os.path.join(SF3SYNC, 'tools', 'disc'))
-    from iso import Iso
-    track = disc[:-4] + ' (Track 1).bin'
-    by = {e['dirindex']: e['name'] for e in Iso(track).walk()}
+def folder_names(disc, bank=0):
+    """{file id: name} of an installed folder's directory: a disc folder's root, or (an install's banks, layout 2) the
+    bank's directory (0 the root, 1 S1, 2 S2), from its system sectors"""
+    d = disc
+    if not os.path.isfile(os.path.join(d, 'layout.txt')):
+        d = os.path.join(disc, 'banks') if os.path.isfile(os.path.join(disc, 'banks', 'layout.txt')) else os.path.join(disc, 'S3')
+    sysb = open(os.path.join(d, '_disc', 'system.bin'), 'rb').read()
+    def recs(lba, size):
+        out, o, b = [], 0, sysb[lba * 2048:lba * 2048 + size]
+        while o < len(b):
+            n = b[o]
+            if not n: o = (o // 2048 + 1) * 2048; continue
+            out.append((b[o + 33:o + 33 + b[o + 32]].decode('ascii', 'replace').split(';')[0],
+                        struct.unpack_from('<I', b, o + 2)[0], struct.unpack_from('<I', b, o + 10)[0], b[o + 25]))
+            o += n
+        return out
+    root = recs(struct.unpack_from('<I', sysb, 16 * 2048 + 158)[0], struct.unpack_from('<I', sysb, 16 * 2048 + 166)[0])
+    ents = root
+    if bank:
+        sub = next((r for r in root if r[0] == f'S{bank}' and r[3] & 2), None)
+        if sub: ents = recs(sub[1], sub[2])
+    return {k: e[0] for k, e in enumerate(ents)}
+
+
+def scene_rows(h, disc=DISC, bank=0):
+    """{scene: (X1 file name, battle id)} from X002's table in RAM (the active bank's: the pointer 0x06030260) and the
+    disc's directory (an installed folder's: the bank's, P6)"""
+    if os.path.isdir(disc):
+        by = folder_names(disc, bank)
+    else:
+        sys.path.insert(0, os.path.join(SF3SYNC, 'tools', 'disc'))
+        from iso import Iso
+        track = disc[:-4] + ' (Track 1).bin'
+        it = Iso(track)
+        by = {e['dirindex']: e['name'] for e in it.walk() if '/' not in e['name']}
+        if bank:                                            # (a built image's bank directory, P6)
+            by = {e['dirindex']: e['name'].split('/', 1)[1] for e in it.walk() if e['name'].startswith(f'S{bank}/')} or by
     t = h.r32(0x06030260)
-    if not 0x06000000 <= t < 0x06100000: t = SCENE_TABLE
-    d = h.read(t, 16 * 169)
+    # (a bank's rows: the layer's buffer, in work RAM on a Saturn image, in the PC data region in the generic program)
+    if not (0x06000000 <= t < 0x06100000 or 0x18000000 <= t < 0x20000000): t = SCENE_TABLE
+    n = {0: 169, 1: 173, 2: 206, 3: 30}.get(bank, 169)
+    d = h.read(t, 16 * n)
     out = {}
-    for k in range(169):
+    for k in range(n):
         r = struct.unpack_from('>8H', d, 16 * k)
         out[k] = (by.get(r[1], '?')[:-4], r[2])
     return out
@@ -270,6 +309,7 @@ class Story:
     # boot: power-on to the save's scene (or the new game's first)
     def boot(self):
         h = self.h
+        if self.a.campsel: return self.boot_campsel()
         if self.a.pd: return self.boot_pd()
         if self.a.standalone: return self.boot_standalone()
         title_seen, dream_seen, left = False, False, None
@@ -289,6 +329,59 @@ class Story:
             if dream_seen and sc2 is not None and sc2 not in DREAM + (0,):
                 if left is None: left = h.frame; self.say(f'left Gabriel\'s room for scene {sc2}.{self.scene()[1]}')
             if left is not None and h.frame - left > 120: return True
+        return False
+
+    CAMPSEL_DOWNS = {'s1': 0, 's2': 1, 's3': 2}          # DOWN presses from the first open bank entry (Scenario 1)
+    CAMPSEL_NEW = {'s1': 38, 's2': 46, 's3': 0x2B}         # the scenario's new game's first scene
+
+    def campsel_open(self):
+        """the Campaign select's list is up (SF3Sync emu/campsel_nav.py list_open: S3's Gabriel's room, the overlay's
+        entry stub at 0x06078000, X003's windows of the list's three sizes open)"""
+        h = self.h
+        if self.scene() not in ((1, 1), (0, 1)) or h.r32(0x06078000) != 0xD001402B: return False
+        pool = h.r32(0x0603AF7C)
+        ok = lambda w, v: v == w or pool <= v < pool + 255 * 48
+        sizes = {(h.r16(WINDOWS + 56 * k + 8), h.r16(WINDOWS + 56 * k + 10)) for k in range(12)
+                 if ok(WINDOWS + 56 * k, h.r32(WINDOWS + 56 * k + 4))}
+        return {(158, 48), (158, 104), (296, 24)} <= sizes
+
+    def boot_campsel(self):
+        """(P6) the Definitive's start (SF3Sync emu/campsel_routes.py's route, on the PC host or Beetle): Start at the title
+        every 120 frames from 900 until the list is up in S3's Gabriel's room; 40 frames, the DOWN taps (4 frames pressed,
+        12 released) to the route's entry, A; then A (4 frames in 40) and, in the rooms (scene 1, the bank's 4), Start every
+        240 (the name entry's Done) until the new game's first scene (S1 and S2 on the bank's table)"""
+        h, route = self.h, self.a.campsel
+        last, f_list, chosen, k_tap = None, None, None, 0
+        while h.alive and h.frame < 40000:
+            sc, en = self.scene()
+            f = h.frame
+            t = h.r32(0x06030260)
+            if (sc, en, t) != last: self.say(f'boot: scene {sc}.{en} (table {t:08X})'); last = (sc, en, t)
+            if chosen is None:
+                if f_list is None and self.campsel_open():
+                    f_list = f
+                    self.say('the Campaign select is up' + (f' (a VDP snapshot: shots)' if self.a.shots else ''))
+                    if self.a.shots: self.shot('campsel')
+                if f_list is None:
+                    b = {'START'} if f > 900 and f % 120 in range(60, 64) and (sc, en) != (1, 1) else set()
+                else:
+                    k, r = divmod(f - f_list - 40, 16) if f - f_list >= 40 else (-1, 0)
+                    b = set()
+                    if 0 <= k < self.CAMPSEL_DOWNS[route]: b = {'DOWN'} if r < 4 else set()
+                    elif k == self.CAMPSEL_DOWNS[route]:
+                        if r < 4: b = {'A'}
+                        else: chosen = f; self.say(f'chose {route} (choice byte {h.read(0x060FC440, 1)[0]:#x})')
+            else:
+                g = f - chosen
+                b = {'A'} if g > 120 and g % 40 in range(20, 24) else set()
+                if g > 120 and sc in (1, 4) and g % 240 in range(160, 164): b = {'START'}
+            self.tick(b)
+            sc2, en2 = self.scene()
+            ok_t = route == 's3' or h.r32(0x06030260) != SCENE_TABLE
+            if chosen is not None and ok_t and (sc2 == self.CAMPSEL_NEW[route] or (self.a.save and sc2 not in (None, 0, 1, 2, 3, 4))):
+                self.say(f'the {"save" if self.a.save else "new game"}, its first scene: {sc2}.{en2} (table '
+                         f'{h.r32(0x06030260):08X}; choice byte {h.read(0x060FC440, 1)[0]:#x})')
+                return True
         return False
 
     def boot_standalone(self):
@@ -436,8 +529,9 @@ class Story:
         a, h = self.a, self.h
         if not self.boot():
             self.say('the boot did not reach the game'); return self.finish('boot')
-        rows = scene_rows(h, a.disc)
-        battles = story_battles(rows, a.standalone or a.pd)
+        bank = {'s1': 1, 's2': 2}.get(a.campsel or '', 0)
+        rows = scene_rows(h, a.disc, bank)
+        battles = story_battles(rows, a.standalone or a.pd or bool(bank))
         later = {k: i for i, (k, fn, b) in enumerate(battles)}
         until = [tuple(int(x) for x in u.split('.')) for u in a.until.split(',')] if a.until else []
         sc0 = self.scene()[0]
@@ -883,6 +977,8 @@ def main():
     ap.add_argument('--new-game', action='store_true')
     ap.add_argument('--disc', default=DISC, help='the disc image (P6: an image made by the SF3Sync builder)')
     ap.add_argument('--standalone', action='store_true', help='a Definitive Standalone image: its own title and new game')
+    ap.add_argument('--campsel', choices=('s1', 's2', 's3'), help='(P6) the Definitive\'s start: the Campaign select\'s '
+                    'scenario (an install\'s banks on the PC; the builder\'s all-in-one image on Beetle)')
     ap.add_argument('--pd', action='store_true', help='the Definitive Standalone PD: Mode Select, the Special Battles with '
                     'the save (--save, an S3 file) as the party, Special Battle 1 (Story.boot_pd)')
     ap.add_argument('--seed', help='--rng-seed for the PC (lockstep from power-on with Beetle)')

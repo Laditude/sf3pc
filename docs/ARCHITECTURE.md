@@ -175,7 +175,12 @@ hash, the sources, the pipeline's commit and, per scenario, the builder record's
 build), stops and resumes by hash, and runs the shared pipeline's preparation (the builder's own `workdisc.prepare`,
 the PD's port). The program takes a folder in place of a cue: the disc layer serves the same tracks, LBAs, directory and
 file ids from the files, so S3 from the folder runs exactly as from the disc (the same function-entry trace, logic and
-RAM to the attract loop). The scenario banks wait for their layout. Tables are not limited by
+RAM to the attract loop). Since 27 Nov (P6 proper, `PC_NATIVE.md` §21) the scenario banks are there: the installer's
+`banks` step runs SF3Sync's bank tools (the builder's all-in-one) once and lays their output out as a directory per bank
+(the root S3's, `S1`, `S2`), each file in its original layout, with the units, ids and switches the program takes in the
+layout file; the one generic program runs it (the scenario layer a unit of it at PC addresses, SCENARIO_BANKS and
+SPLIT_BATTLE runtime switches, the CD block's file system with a current directory, residency by the file each load
+reads), so S1, S2 and S3 start from the game's own Campaign select. Tables are not limited by
 the Saturn's budgets; the engine's own id limits (for example 126 characters) stay until raised in the shared C.
 
 ## Saves

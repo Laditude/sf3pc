@@ -1,8 +1,9 @@
 # The installer
 
-P7's groundwork (27 Nov 2026, branch `p7-groundwork`): the parts of the installer that don't depend on the scenario
-banks' layout, which the Saturn side hasn't settled (one bank or three). Code: `tools/installer/` (Python, a CLI; no
-GUI yet), the program's folder mode in `p0/src/cdfile.cpp`. Report: `Work/sf3pc/p7_report.md`.
+P7's groundwork (27 Nov 2026, branch `p7-groundwork`): the installer's prototype. Code: `tools/installer/` (Python, a
+CLI; the window: "The window" below), the program's folder mode in `p0/src/cdfile.cpp`. Report:
+`Work/sf3pc/p7_report.md`. Since P6 proper (27 Nov 2026, branch `p6-banks`, `Work/sf3pc/p6banks_report.md`) the
+scenario banks too ("The banks" below): S1, S2 and S3 from one install folder through the Campaign select.
 
 The installer and SF3Sync's builder stay separate front ends over one shared pipeline and catalog (DECISIONS.md, 26
 Nov): the installer prepares the install folder once from the player's discs; the PC's mod manager turns mods on at
@@ -126,14 +127,14 @@ DATA_AT patches over its load as on the disc (an image's files hold their patche
 
 ```
 python -I tools/installer/sf3install.py install FOLDER --disc S3=IMAGE [--disc S1=IMAGE ...] [--translation PATCHES]
-                                        [--linked SLOT=IMAGE ...] [--pipeline] [--build BUILD_DIR]
+                                        [--linked SLOT=IMAGE ...] [--pipeline] [--no-banks] [--build BUILD_DIR]
 python -I tools/installer/sf3install.py verify FOLDER [--deep]
 python -I tools/installer/sf3install.py upgrade FOLDER [--disc SLOT=IMAGE ...] [--translation PATCHES]
 python -I tools/installer/sf3install.py saves import PATH... [--saves DIR] [--program EXE] [--to internal|cartridge] [--replace]
 ```
 
 Steps: `identify`, `files:<S>` per disc, `pipeline:ports` (S3, S1, S2 linked) and `pipeline:pd` (S3, PD) with
-`--pipeline`, `banks` (waits), `record`. Each step is recorded when it ends; a step the record calls done is checked by
+`--pipeline`, `banks` (with `--pipeline`, S3, S1 and S2 given, unless `--no-banks`: "The banks" below), `record`. Each step is recorded when it ends; a step the record calls done is checked by
 hash (every file it wrote, size and SHA-1) and kept, else run again; a step that fails is recorded as failed with the
 reason, the install goes on with the rest (exit code 2) and a later run retries it. Inside `files:<S>` every file is
 written to a `.part` file and renamed when whole, and a file already there with the disc's SHA-1 is kept: an install
@@ -196,7 +197,8 @@ S3 install; recommended, with `--pointer none` for the GUI's "don't make this th
 
 ## The program on an installed folder
 
-`sf3pc64 FOLDER` (a disc folder, or an install folder: its `S3/`) instead of a cue. The disc layer
+`sf3pc64 FOLDER` (a disc folder, or an install folder: its `banks/` when the banks step made one, else its `S3/`)
+instead of a cue. The disc layer
 (`p0/src/cdfile.cpp`) reads `layout.txt`, makes each folder file an image file of 2,048-byte sectors at its LBA (opened
 per read; the RAM copy thread as for an image), and the CD block, GFS, the residency checks and IP.BIN's and 1ST's loads
 read it as they read a disc. A file whose size isn't its directory entry's stops the start ("the install is damaged"),
@@ -210,19 +212,64 @@ nightly's verdict (equal apart from the start-up reset's halfway states). The pr
 disc gives the same files again: the disc path is unchanged. The install folder's root (`sf3pc64 INSTALL`, the
 four-disc install: its S3) gives the same logic log again. The nightly passes on the final build.
 
-## What waits on the banks' layout
+## The banks (27 Nov 2026, branch `p6-banks`)
 
-- The scenario banks: S1, S2 and the PD as files the generic program runs (the bank files and their ids, the text
-  placement, the scenario layer as a unit of the generic program at PC-given addresses with ids from the record, so
-  SCENARIO_BANKS, BANK_BATTLES and SPLIT_BATTLE become runtime; the campaign select). The installer's `banks` step
-  says so and stops.
-- The ports' file ids: `port_scenes --base-count` numbers them after S3's files as today's merged directory does
-  (S2's, the PD's, then S1's); one bank or three may change that, so the ports in `pipeline/` are provisional.
-- How S1/S2/PD files reach the program: one disc folder per bank (the layer swapping folders) or one merged directory.
-- Which bytes the program's S1/S2/PD scene units stand for in an install. The generic program's units were made from
-  the developer's port outputs (SF3_WORK): against the discs' own files none match (S3's 273 units and the PD's own
-  three modules do); on the PD, 18 of the 28 scene units match the installer's own port's scene originals and 5 its
-  retargeted files. The banks' files decide what the record's `build` names for them.
+The scenario banks' layout is settled (SF3Sync docs/SCENARIO_BANKS.md 0, 4, 17; the Saturn session's reply of 27 Nov):
+bank 0 is S3 (the root directory), 1 S1, 2 S2, 3 the PD, a directory per bank; the root holds S3's files, the layer
+`_BANKL`, the bank files `_BANK0`-`_BANK2`, the Campaign select `_CAMPSEL` and the bank directories `S1`, `S2`; each bank's
+directory lists S3's files again (the same extents) and the scenario's own files in the places of S3's own-row files and
+after S3's, by the ids its bank file's rows, map and swaps name. The bank tools make exactly that layout for the builder's
+all-in-one Definitive (`definitive`, banks_build.py with BANKS_ALL), so the `banks` step (`tools/installer/banks.py`)
+runs that recipe once and lays the image's directories out again as the install's files.
+
+**The step.** With `--pipeline` (and without `--no-banks`), once `pipeline:ports` is done and S3, S1 and S2 are given:
+1. SF3Sync's builder (`tools/builder/build.py definitive`, from SF3SYNC_ROOT, read only), the builder's data folder
+   `FOLDER/pipeline` (so the from-disc preparation `pipeline:ports` made is reused), its discs the pipeline's (the
+   linked translation images where given, else the originals), into `FOLDER/pipeline/banks` (the image, its record
+   `*.sf3sync.json`, the build's work folder). About an hour the first time (the builder's caches then help); an image
+   there made from the same inputs (`sf3pc_banks_stamp.json`: the discs' content hashes, the pipeline's tools and decomp
+   SHA-1s) is kept.
+2. `FOLDER/banks`: every directory, name and id as the image has them, each file once:
+
+| A file of the image | In the install |
+|---|---|
+| 1ST and the engine modules (relinked for the Saturn, the C compiled with the switches) | the S3 folder's own file (`../S3/X002.BIN`): the bytes the generic program's units stand for, in their original layout; the switches are the program's runtime flags |
+| a module the bank step changed data in (X002's rows of the scenarios' own items, X003's item text, X011 / X021 / X026's icon tables) and a scenario's own build of a module (`_S1X033.BIN`, `_S1X022.BIN`, `_S1X008.BIN`, the battle builds) | the S3 module with the bank step's bytes at the same offsets (the difference between the builder's build and its bank step's copy: tables the C reads by address), `files/<dir>/` |
+| S3's scene files, EFFECT.BIN, SOUND.ENV (compiled by the builder) | the S3 folder's own |
+| S1's and S2's scene files (compiled and relinked for the Saturn) | the pipeline's scene originals (`from_disc/<key>/decomp_build/<S>/originals`: the port's files the generic program's units were made from; 159 of 159 S1 and 197 of 197 S2 units equal) with the data the bank tools' link step changes in them: the treasure rows' scenario items to the registry's ids, S1's ending clip table. SF3X's cartridge words stay: the program names the layer by them |
+| the layer, the Campaign select, the Bestiaries | the image's (the layer: for its magic; the program runs its own C of each); the overlay's data block noted (`BLOCK`) |
+| everything else (the bank files, the ports' maps, models, text, films, the specials block) | the image's bytes (`../S3/<name>` when they are the S3 folder's) |
+
+3. `banks/layout.txt` (`SF3PC-DISC 2`): the data track's system sectors (`_disc/system.bin`: the image's IP.BIN and volume
+   descriptor, every directory's records with each extent's new place and size, the path tables), one `FILE lba size
+   path` line per extent (a path from `banks/`: the S3 folder's files are `../S3/...`), S3's audio track, then what the
+   program takes from the install:
+   - `ID NAME VALUE`: the ids the builder passed its stages as -D flags (the bank files' 1187-1189, the Campaign select's
+     1190, the specials block's 1200, the films' 200 / 1202 / 1203 and 429), which the generic program reads from its
+     variables (`m3/tools/pc_layer.py`, PC_NATIVE.md 21);
+   - `OPTS switches.txt`: the template's switches (the record's), less those the generic program keeps compile-time
+     (CONFIG_PAGE; listed in the file's head);
+   - `UNIT unit lba offset size crc`: the unit each built file holds and the CRC-32 of its bytes there (the S1/S2 scene
+     files by their port names, the modules with the bank step's data, the S3 modules);
+   - `BLOCK name lba offset size`: an overlay's data block in its file (the Campaign select's `cs_block`, the
+     Bestiaries' `bst_block`);
+   - `ALIAS from to`: S1's battle functions SF3X's port put in cartridge RAM, which S1's scene files name, where the bank
+     step put them (its X007 / X013 builds; banks_build.py `s1_functions.json`).
+4. The record's `banks` entry: the layout, the image and its record, the directories, the ids, the switches, and per file
+   its source, place, size and unit.
+
+`sf3pc64 FOLDER` runs `FOLDER/banks` when it is there (the Campaign select), else `FOLDER/S3`; `FOLDER/S3` itself stays
+S3's original disc as files. The step adds the image (about 640 MB), the builder's work folder and `banks/files`
+(S1's and S2's own files and the root's new ones).
+
+Measured (27 Nov, `Work/sf3pc/p6banks/inst2`: the owner's four original discs with `--disc`, the translation's four
+images with `--linked`, the 2de16474 export): `pipeline:ports` from the linked images found the from-disc folder by its
+key (the same images, the same tools: 14 s); the builder's run 2,747 s the first time (its caches and an image of the
+same inputs are kept: a second run keeps the image by its stamp); the composition: 3 directories (the root 1,204
+entries, S1 1,458, S2 1,521), 2,368 files: 159 S1 and 197 S2 scene originals, 169 S3 scene files and 27 modules from the
+S3 folder, 24 module builds with the bank step's blocks, 673 S3 files the image holds unchanged, 1,119 of the bank
+tools' own; 412 UNIT rows, 5 data blocks, 7 aliases, 13 ids, 101 switches. The install with its pipeline and banks:
+17,419 files, 3.3 GB. The program on it: see PC_NATIVE.md 21.
 
 ## The bundle (embedded Python)
 

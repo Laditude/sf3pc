@@ -1,7 +1,7 @@
 """The installer's prototype (P7, docs/INSTALL.md): the player's discs into an install folder the PC runs from.
 
     python -I tools/installer/sf3install.py install FOLDER --disc S3=IMAGE [--disc S1=IMAGE ...] [--translation PATCHES] [--linked SLOT=IMAGE ...]
-                                            [--pipeline] [--build BUILD_DIR]
+                                            [--pipeline] [--no-banks] [--build BUILD_DIR]
     python -I tools/installer/sf3install.py verify FOLDER [--deep]
 
 SF3SYNC_ROOT names the shared pipeline (SF3Sync's tree, a checkout or a read-only export; nothing is written there).
@@ -20,7 +20,13 @@ when run again with the same arguments, and a damaged file is written again:
               data tables, into FOLDER/pipeline/from_disc/<key>; the builder's data folder is FOLDER/pipeline)
    pipeline:pd      (--pipeline; S3 and PD linked) the PD's port (tools/port/port_pd.py, FOLDER/pipeline/pd)
    A step that fails is recorded as failed with the reason and the install goes on (exit code 2); run again to retry.
-4. banks      stops: the scenario banks (their files, ids, the layer) wait for the Saturn side's banks' layout
+4. banks      (--pipeline; S3, S1 and S2 linked and pipeline:ports done; not with --no-banks) the scenario banks: SF3Sync's
+              bank tools (the builder's all-in-one Definitive, from the install's discs and pipeline folder, into
+              FOLDER/pipeline/banks), laid out as FOLDER/banks: a directory per bank (the root S3's, S1, S2), each file
+              once, the C the builder compiled for a Saturn layout replaced by the files the generic program's units
+              stand for, layout.txt (SF3PC-DISC 2) with the units, ids and switches the program takes
+              (tools/installer/banks.py, docs/INSTALL.md "The banks"); the program run on FOLDER starts there (the
+              Campaign select), FOLDER/S3 stays S3's original disc
 5. record     every file's size and SHA-1, the sources, the pipeline's commit and decomp SHA-1, per scenario its files'
               stage, layout and build (the builder record's seam) and, with --build, the program's units each file
               holds and whether its bytes are the ones the unit stands for (the check the program makes at its start)
@@ -361,10 +367,24 @@ def step_pd(folder, rec, discs):
     say(f'  the PD\'s port: pipeline/pd ({round(time.time() - t)} s)')
 
 
-BANKS_WAIT = ('the scenario banks: S1, S2 and the PD as files the generic program runs (the bank files and their ids, '
-              'the scenario layer as a unit at PC-given addresses, the campaign select) wait for the Saturn side\'s '
-              'banks\' layout (one bank or three); the ports\' file ids (port_scenes --base-count) follow today\'s '
-              'numbering and are provisional')
+def step_banks(folder, rec, discs):
+    """the scenario banks (tools/installer/banks.py): the bank tools' all-in-one from the install's discs, laid out as
+    FOLDER/banks"""
+    import banks
+    pipeline_env(folder)
+    os.makedirs(os.path.join(folder, 'logs'), exist_ok=True)
+    root = discid.sf3sync_root()
+    with open(os.path.join(folder, 'logs', 'banks.log'), 'a', encoding='utf-8') as log:
+        try:
+            cue, recp = banks.run_builder(folder, discs, root, say, log, step_sig(rec, 'banks'))
+            rec['banks'] = banks.compose(folder, rec, cue, recp, root, cue_tracks, write_file, say)
+        except (RuntimeError, OSError, KeyError) as ex:
+            raise StepFailed(f'{type(ex).__name__}: {ex} (logs/banks.log)')
+    for s in ('S1', 'S2'):
+        if s in rec.get('scenarios', {}): rec['scenarios'][s]['state'] = 'runs: its bank (banks/, the Campaign select)'
+
+
+BANKS_NOT = 'the scenario banks need the S3, S1 and S2 discs, --pipeline and pipeline:ports done'
 
 
 # ---- step 5: the record -------------------------------------------------------------------------------------------
@@ -422,6 +442,7 @@ def step_sig(rec, name):
     if name.startswith('files:'): return disc(name[6:])
     if name == 'pipeline:ports': return dict(disc('S3', 'S1', 'S2'), **tools)
     if name == 'pipeline:pd': return dict(disc('S3', 'PD'), **tools)
+    if name == 'banks': return dict(disc('S3', 'S1', 'S2', 'PD'), **tools)
     return None
 
 
@@ -505,8 +526,12 @@ def install(a):
                 run('pipeline:ports', lambda: step_ports(folder, rec, pdiscs), 'pipeline/from_disc/')
             if all(s in pdiscs for s in ('S3', 'PD')):
                 run('pipeline:pd', lambda: step_pd(folder, rec, pdiscs), 'pipeline/pd/')
-        steps['banks'] = dict(state='waiting', why=BANKS_WAIT)
-        say(f'banks: waits: {BANKS_WAIT}')
+        if a.pipeline and not getattr(a, 'no_banks', False) and steps.get('pipeline:ports', {}).get('state') == 'done' \
+                and all(s in discs for s in ('S3', 'S1', 'S2')):
+            run('banks', lambda: step_banks(folder, rec, pdiscs), 'banks/')
+        elif steps.get('banks', {}).get('state') != 'done':
+            steps['banks'] = dict(state='waiting', why=BANKS_NOT + (' (--no-banks)' if getattr(a, 'no_banks', False) else ''))
+            say(f'banks: not run: {steps["banks"]["why"]}')
         say('record:')
         pipe = rec['pipeline']
         for sc in rec.get('scenarios', {}).values():       # (the pipeline's identity the scenario's build names: metadata)
@@ -590,7 +615,8 @@ def upgrade(a):
     import argparse as ap
     ns = ap.Namespace(folder=folder, disc=[f'{s}={p}' for s, p in here.items()], translation=tpath,
                       pipeline=any(k.startswith('pipeline:') for k in steps), build=build if build and os.path.isdir(build) else None,
-                      stop_after_files=0, pointer='none')
+                      stop_after_files=0, pointer='none', linked=[f'{s}={p}' for s, p in linked.items()],
+                      no_banks='banks' not in redo and (steps.get('banks') or {}).get('state') != 'done')
     rc = install(ns)
     if rc == 0: say(f'upgrade: redone {", ".join(redo) or "nothing"}; kept {", ".join(same) or "nothing"}; record again')
     return rc
@@ -794,7 +820,10 @@ def main():
     p.add_argument('--disc', action='append', default=[], help='SLOT=IMAGE (S3, S1, S2, PD), a .cue or a track image')
     p.add_argument('--translation', help='the SF3 Translation Project\'s patch folder (its Patches folder)')
     p.add_argument('--linked', action='append', default=[], help="SLOT=IMAGE: the translation's image for that scenario, linked as the pipeline's text input (never installed)")
-    p.add_argument('--pipeline', action='store_true', help='run the shared pipeline\'s preparation (S1, S2, PD ports, tables)')
+    p.add_argument('--pipeline', action='store_true', help='run the shared pipeline\'s preparation (S1, S2, PD ports, tables) '
+                   'and the scenario banks')
+    p.add_argument('--no-banks', action='store_true', help='with --pipeline: leave the scenario banks out (the bank tools take '
+                   'about an hour the first time)')
     p.add_argument('--build', help='a program build folder (m3/build.py): record the units each file holds')
     p.add_argument('--stop-after-files', type=int, default=0, help=argparse.SUPPRESS)
     p.add_argument('--progress', action='store_true', help="'@progress STEP DONE TOTAL' lines (for the window's bar)")

@@ -21,7 +21,8 @@ runtime/scu_dsp/tests/lockstep_input.py's `pc` (headless, the logic log, the anc
   difference is a fault (runs with a program of their own, P6's images, are not checked);
 - an image made by SF3Sync's builder (P6): the run names its disc (a .cue path), the program built for it ("exe":
   m3/build.py --image) and the image's units folder ("image": m3/tools/image_units.py's; the Beetle side's watches then
-  follow the image's layout, SF3PC_IMAGE);
+  follow the image's layout, SF3PC_IMAGE); an install's banks (P6, docs/INSTALL.md "The banks"): the run's disc is the
+  install folder, the generic program runs it, and "beetle_disc" names the builder's image of the same export for Beetle;
 - with --beetle (runs marked "beetle"): Beetle gets the same presses at the same game moments (lockstep_input.py
   `beetle`, A taps of its own once the runs part: --free-after), and p0/tools/lockstep_pc.py compares the logic:
   EQUAL, or the first difference classified: "drift" when SGL's random state already differed between the two at
@@ -233,6 +234,7 @@ def run_story(a, spec, exe):
     res = dict(name=name, what=spec.get('what', ''), expect=spec.get('expect'), kind='story')
     args = [subst(x) for x in spec['story']]
     need = [x for x in args if os.sep in os.path.normpath(x) and x.lower().endswith(('.bin', '.bcr', '.bkr', '.cue'))] + [exe]
+    need += [args[i + 1] for i, x in enumerate(args[:-1]) if x == '--disc']      # (an install folder too: P6)
     missing = [p for p in need if not os.path.exists(p)]
     if missing:
         res.update(result='SKIP', why='missing: ' + ', '.join(missing)); return res
@@ -270,6 +272,8 @@ def run_story(a, spec, exe):
         frames = next((int(args[i + 1]) for i, x in enumerate(args) if x == '--frames'), 30000)
         bargs = [x for x in args]
         if '--frames' in bargs: bargs[bargs.index('--frames') + 1] = str(frames + spec.get('beetle_extra', 3000))
+        if spec.get('beetle_disc') and '--disc' in bargs:     # (P6: an install's banks on the PC, the builder's image of
+            bargs[bargs.index('--disc') + 1] = subst(spec['beetle_disc'])    # the same export on Beetle)
         rb = subprocess.run([sys.executable, '-I', P5, d, '--exe', exe, '--host', 'beetle', '--logic'] + bargs,
                             capture_output=True, text=True, timeout=spec.get('beetle_timeout_s', 7200), env=spec_env(spec))
         open(os.path.join(d, 'beetle_stdout.txt'), 'w', encoding='utf-8').write(rb.stdout + rb.stderr)

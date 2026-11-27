@@ -1379,3 +1379,91 @@ SF3SYNC_ROOT=... python -I tools/installer/sf3install.py install FOLDER --disc S
 SF3SYNC_ROOT=... python -I tools/installer/sf3install.py verify FOLDER [--deep]
 sf3pc64.exe FOLDER [the usual options]                                   (an install folder runs its S3)
 ```
+
+## 21. P6 proper: S1, S2 and S3 from one install folder, the scenario layer a unit of the generic program (27 Nov 2026, branch `p6-banks`)
+
+Report: `Work/sf3pc/p6banks_report.md`. Work files: `Work/sf3pc/p6banks/`. The scenario banks' layout is settled (the
+Saturn session, 27 Nov: bank 0 S3, 1 S1, 2 S2, 3 the PD, a directory per bank, the unified save); the installer's
+`banks` step lays the bank tools' output out as the install's files ([INSTALL.md](INSTALL.md) "The banks"), and the one
+generic program runs it: no program per image any more for S1 and S2.
+
+**The scenario layer as a unit of the generic program** (`m3/tools/pc_layer.py`, `m3/build.py`):
+- *Addresses.* On a Saturn every other build names the layer's entry points and campaign block by the addresses of its
+  own link (`banks_map.h`, BANKSYM_*). The generic program writes its own `banks_map.h` (DIR/gen_inc, first on every
+  unit's include path) before the other units are compiled: the 43 entry points (banks_build.py's STUBS less RETIRED)
+  at PC function addresses of the unit's range (its block + 0x8000: `ir_m3 --layout` `pcfn_at`, always callable,
+  whatever is loaded), the campaign block where the unit's C-defined data puts it (the PC data region's first block:
+  `ov_banks` is compiled first). SF3X's cartridge addresses the scenarios' original data still names (the loader thunks
+  0x02431200 + 8 x (8 x source + routine), S1's field functions at 0x02718000+) are aliases of those functions
+  (units_reg.cpp's `pc_image_alias`), as banks_build.py's link step rewrites them in a Saturn image.
+- *Ids.* The builder's -D ids are the platform's variables (`sf3_pc_id_<NAME>`, the headers' defaults: the original
+  discs' behaviour), set from the install's layout at the start (`ID` lines): BANK_FILE_S3/S1/S2/PD, CAMPSEL_FILE,
+  SPEC_BLOCK_FILE, MON_BANK_FILE, FILM_OPEN_N/ID0-2, FILM_LOGO_N/ID0-2 (all in expressions only; banks.c's id array is a
+  compound literal on PC, `pc_layer.PREP`). The build's own choices: BANK_ALL=1 (a directory per bank), BANK_DIR_HIGH=1
+  (GFS's table from 0x0020B800, 1,536 entries, as the all-in-one's 1ST), BANK_BUFFER_BYTES (banks_build's), BANK_SYNC
+  off (the Synchronology is not in the template's defaults). None of them does anything while SCENARIO_BANKS is off.
+- *Switches.* SCENARIO_BANKS and SPLIT_BATTLE are runtime switches now (rt_hand.json "fixed" keeps BANK_BATTLES and
+  CONFIG_PAGE). The transform's macro merge can't take banks.h's address blocks (a macro of the `#else` arm defined again
+  after the `#if` arm's nested `#else`, which put SF3X's thunks over the layer's functions and `BANKSYM_* 0` over the
+  map): the hand list fixes those five blocks at SCENARIO_BANKS=1 (`compile_time` entries now take switch values),
+  since the layer is always there and its callers test the runtime flag themselves; split.h the same at
+  SPLIT_BATTLE=1 (the split battles' two functions at PC addresses of `ov_splitbtl`, the record in a PC range of its
+  own, 0x1CF00000: its place on a Saturn is not decided, on the PC it is not saved). X007's `x007_sheets_load` is written
+  per combination (an `#if OPT_SCENARIO_BANKS / #else` that ends inside an if-else chain). BANK_BATTLES stays
+  compile-time: the campaign block (banks.h BankCampaign, the save's block) has the switch inside its structure.
+- *The overlays at their bases.* The Campaign select's `cs_main` and the Bestiary's `bst_main` are in their units'
+  dispatch tables at 0x06078000 (the file's first words are a jump to the Saturn link's entry, which the PC lacks); an
+  overlay's data block (`cs_block`, `bst_block`, units.py's block area) is copied from the install's file at each load of
+  the overlay (`BLOCK` lines).
+
+**The platform.** `p0/src/cdfile.cpp`: layout `SF3PC-DISC 2` (explicit `FILE` extents, files outside the root numbered
+0x10000 up for the residency checks, `ID`, `OPTS`, `UNIT`, `BLOCK`); an install folder with `banks/layout.txt` runs it
+(else its `S3/`). `p0/src/cdblock.cpp`: the CD block's file system keeps a current directory (Change Directory into a
+directory's id reads its records; 0xFFFFFF the root), so GFS's directory change (`fs_dir_change`, the layer's
+`bank_directory`) works on an install's banks and on a built image with subdirectories. `p0/src/dispatch.cpp`: a row per
+`UNIT` line (the unit's tables again, eligible by the record's CRC of the file's bytes, resident by that file's id: a
+bank switch, another directory or a swapped entry loads the right unit as any load does). `p0/src/main.cpp`: an
+install's switches before the command line's.
+
+**What the install holds for the program** ([INSTALL.md](INSTALL.md) "The banks"): the bank tools' all-in-one laid out
+as files, the code the builder compiled for a Saturn layout replaced by the files the units stand for (S3's own modules,
+scene files, EFFECT.BIN and SOUND.ENV; S1's and S2's scene originals with the bank tools' data changes); a scenario's own
+build of a module and the modules the bank step changes data in are the S3 module with the bank step's blocks at the
+same offsets (a block of differing bytes whole; S1's transplanted battle functions, its AI search and the battle block
+whole, a word in that code naming a function of the relinked engine turned back to its original address). Its switches
+are the template's and the ones the recipe adds to every engine stage (SCENARIO_BANKS, CAMPAIGN_SELECT, FILM_PICK).
+`ALIAS` lines name where S1's transplanted functions are (SF3X's cartridge addresses 0x02718xxx, which S1's scene
+files' original data and code name): `pc_fn` takes them for the C, and the interpreter gets a hook at each (kept.cpp
+`kept_alias`) so original code calling them reaches the same place; the program's own SF3X aliases (the loader thunks)
+get the same hooks.
+
+**Proofs** (the install `Work/sf3pc/p6banks/inst2`: the owner's original discs, the translation's four images linked as
+the pipeline's text input; the program from the 2de16474 export; Beetle on the builder's all-in-one image made by the
+banks step from the same export and discs, its watches at the image's addresses, `SF3PC_IMAGE`; the story rules of
+`tools/p5_story.py --campsel`, the PC with Beetle's seeds):
+
+| Run | PC (one install folder, the generic program) | Against Beetle (M2's rule) |
+|---|---|---|
+| Boot | the film, the title, Start, S3's Gabriel's room (1.1), the Campaign select up at frame 1,124 | equal (Beetle: the list at 1,437, its CD reads take longer) |
+| Scenario 3 | S3's new game 0x2B.4 at 2,528, the opening, battle 1 (4.1) at 24,745, AI vs AI to its end, on to 43.5 | equal from power-on through the Campaign select, the new game and the opening into battle 1; first difference PC 24,817 / Beetle 25,867 in the turn order (GS +44), SGL's random state parted before: **drift**; both win and go on to 43.5 |
+| Scenario 1 | 0x1E1, the S3 bank file's portal into bank 1 (the scene table the layer's, PC data region), S1's own Gabriel's room 4.1 at 1,230, Begin, 0x1F1, S1's new game 38.1 at 3,953, 39.1, 40.1; battle 1 (scene 6) by a forced move at 29,777, AI vs AI to its end (the church 44.1) | equal from power-on through the Campaign select, bank 1's room, the new game, the opening and the forced move into battle 1; first difference PC 32,415 / Beetle 34,955, character record 1 +0x7C, random state parted: **drift**; both end in 44.1 |
+| Scenario 2 | bank 2's room, S2's new game 46.1 at 4,247, 47.1, battle 1 on the ship (7.1) at 14,546 by the story, AI vs AI to its end (47.9) | (not run) |
+| The owner's S1 save | SFORCE31_04 (the cartridge dump, imported into the run's own save folder): Scenario 1, bank 1's room, Continue, the file: scene 44.1 at 1,878 on bank 1's table (the unified save widens the original); battle 2 (scene 7) by the forced move at 3,218, AI vs AI to the budget, the forced win (10 enemies), on to 54.3: no fault (as p6next found it on the Standalone image) | |
+| The owner's S2 save | SFORCE32_04: Scenario 2, Continue, the file: Saraband's church 54.1 at 2,055 on bank 2's table | |
+| The owner's S3 save | SFORCE33_06 (the Sc3-Ch1 cartridge dump): Scenario 3, Continue, the file: Destonia's church 54.2 at 2,551 (S3's table) | |
+
+The nightly (`--skip-build`, `--runs quick`) on this build: PASS, boot and the quick runs to the frame as main's last
+nightly (title 6,208, loop 14,570; battle 1 lost at 41,895, 13.4 11 v 21): the original disc's path is unchanged with
+SCENARIO_BANKS and SPLIT_BATTLE runtime.
+
+Not done: BANK_BATTLES stays compile-time (above); the PD is not in the all-in-one (the Saturn needs the 80-minute
+disc; the builder has no PD recipe) and the Campaign select offers no entry that starts it (Challenge Battles and
+Extras are grey): its bank (3) waits for both; the Bestiaries are units with their blocks but not reached in play.
+
+```
+SF3SYNC_ROOT=<export> python -I tools/installer/sf3install.py install FOLDER --disc S3=... --disc S1=... --disc S2=...
+                 [--disc PD=...] --linked S3=... --linked S1=... --linked S2=... [--linked PD=...] --pipeline   (+ banks)
+sf3pc64.exe FOLDER                                                         (FOLDER/banks: the Campaign select)
+python -I tools/p5_story.py OUT --exe sf3pc64.exe --disc FOLDER --campsel s1|s2|s3 [--save IMAGE --record NAME] ...
+SF3PC_IMAGE=<layout of the image> python -I tools/p5_story.py OUT --host beetle --disc IMAGE.cue --campsel s1 --logic ...
+```

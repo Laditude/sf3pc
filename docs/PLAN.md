@@ -148,6 +148,19 @@ unified save widens them) and play on to their next battle (S2 also from a battl
 the load into the battle, then drift. Open: P6 proper (the banks' layout, the campaign select) waits on the Saturn
 side; the PD has no builder template yet (the owner's call).
 
+P6 proper (27 Nov 2026, `Work/sf3pc/p6banks_report.md`, `PC_NATIVE.md` §21, [INSTALL.md](INSTALL.md) "The banks"): with
+the banks' layout settled (bank 0 S3, 1 S1, 2 S2, 3 the PD, a directory per bank), the installer's `banks` step runs the
+bank tools (the builder's all-in-one, from the install's discs and the linked translation) and lays them out as the
+install's files in their original layout, and the generic program runs them: the scenario layer is a unit of it (its
+entry points and campaign block at PC addresses, the install's ids as variables), SCENARIO_BANKS and SPLIT_BATTLE are
+runtime switches (BANK_BATTLES stays compile-time: the campaign block's layout), and residency follows the file each
+load reads. From one install folder the program boots to the Campaign select; Scenario 3 plays its opening and battle
+1, Scenario 1 its opening and battle 1 (by a forced move), Scenario 2 its opening and battle 1, each to the battle's
+end with no fault; against Beetle on the builder's image of the same export, S3 and S1 are equal from power-on through
+the Campaign select into the battle, then the AI's draws drift. The owner's original S1 save continues from Scenario
+1's Continue. Open: the PD (not on the all-in-one, no Campaign select entry starts it: the owner's question),
+BANK_BATTLES at run time, the S1/S2 Bestiaries in play.
+
 P7, groundwork (27 Nov 2026, `Work/sf3pc/p7_report.md`, [INSTALL.md](INSTALL.md), `PC_NATIVE.md` §20; P7 proper
 waits for the banks' layout): the installer's prototype (`tools/installer`, a CLI) identifies the player's discs by
 SF3Sync's own header identification and by hash (`known_discs.json`: the owner's 11 images, each recognised as the same
