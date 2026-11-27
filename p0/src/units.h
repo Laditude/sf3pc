@@ -34,6 +34,11 @@ extern const int pc_image_remap_n;
 // SF3X's port placed in cartridge RAM, which S1's scene files name, and where the image has them
 extern const unsigned pc_image_alias[][2];
 extern const int pc_image_alias_n;
+// (P6) an overlay's data block the C names (units.py's block area, 0x1C000000 up): an install's banks give its bytes
+// (cdfile.cpp `BLOCK` lines: the Campaign select's cs_block), copied there at the start
+struct PcBlock { const char *name; uint32_t at; };
+extern const PcBlock pc_blocks[];
+extern const int pc_blocks_n;
 // (P8) the build's gates: whether gate g's condition on the runtime switches holds now (m3/build.py writes it from the
 // transform's conditions; 0 always holds)
 int pc_gate_holds(int g);

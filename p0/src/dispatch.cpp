@@ -20,6 +20,13 @@
 // its range. (P8, PC_NATIVE.md §19) A DATA_AT() under a runtime switch is written only while its gate holds
 // (pc_gate_holds), and an ORIG() function under one is a gated entry, tried before the unit's own at that address.
 //
+// (P6) An install's banks (docs/INSTALL.md "The banks"; cdfile.cpp's layout 2): its record names the unit each built
+// file holds (`UNIT` lines: the S1/S2 scene files by their port names in a bank's directory, a scenario's own build of a
+// module, a module whose data the scenario changed, the translation's modules), with the CRC-32 of the file's bytes the
+// unit stands for there. Each becomes a row of its own: the unit's tables again, eligible when the file's bytes are the
+// record's (a damaged file runs from its bytes, as a changed one does), resident by that file's id, so a bank switch
+// (another directory, the swapped entries) loads the right unit as any load does.
+//
 // A unit's bytes put back by a copy (not a load) make it resident again. X007 parks 0x06070000-0x06087FFF (X012 and
 // X013) in VDP1's frame buffers around every combat scene (s1st_fb_copy_start, the 1x frame-buffer shadow: vdp1fb.cpp)
 // and copies it back afterwards; the combat's own files load over that range meanwhile, which ends the two units'
@@ -52,6 +59,8 @@ struct Unit {
     bool eligible;                               // its file is on this disc with the original bytes
     bool resident;
     int file_id;                                 // its file's id on this disc (-1: none)
+    u32 offset, crc;                             // its place in that file, the CRC-32 of its bytes (the registry's, or
+                                                 // an install record's row: P6)
     u32 size;                                    // its range from the base
     u64 loads;                                   // times it was loaded
     u64 patched;                                 // DATA_AT bytes written over its loads
@@ -60,6 +69,19 @@ struct Unit {
     std::vector<u8> image;                       // its range as a load leaves it (file bytes + DATA_AT), once displaced
 };
 static std::vector<Unit> g_units;
+// (P6) an install's overlay data blocks by the file they come from: copied to the C's block address at each load
+struct Blk { u32 at, lba, offset, size; };
+static std::map<int, std::vector<Blk>> g_blocks;
+static void blocks_copy(int id)
+{
+    auto i = g_blocks.find(id);
+    if (i == g_blocks.end()) return;
+    for (const Blk &bl : i->second) {
+        std::vector<u8> b(((bl.offset + bl.size + 2047) & ~2047u) - (bl.offset & ~2047u));
+        disc_read(bl.lba + bl.offset / 2048, (u32)b.size() / 2048, b.data());
+        for (u32 k = 0; k < bl.size; k++) bus_wr8(bl.at + k, b[(bl.offset & 2047u) + k]);
+    }
+}
 // address -> (unit, function, gate), registry order; a unit's gated functions (P8) before its own at the same address
 struct AtEnt { int first; void *second; int gate; };
 static std::unordered_map<u32, std::vector<AtEnt>> g_at;
@@ -233,6 +255,8 @@ void disp_init(void)
         m.always = m.u->file && !strcmp(m.u->file, "1ST.BIN");
         m.eligible = m.resident = false;
         m.file_id = -1;
+        m.offset = m.u->offset;
+        m.crc = m.u->crc;
         m.size = m.u->size;
         m.loads = 0;
         m.patched = 0;
@@ -276,6 +300,64 @@ void disp_init(void)
         for (int i = 0; i < *m.u->pcfn_n; i++) g_pcfn[m.u->pcfn[i].a] = m.u->pcfn[i].f;
         unit_data_reset(k);
     }
+    // (P8/P6) the split battles' continuation record (split.h; m3/tools/pc_layer.py SPLIT_REC_ADDR): a PC range of its own
+    for (int k = 0; k < pc_units_n; k++)
+        if (!strcmp(pc_units[k].name, "ov_splitbtl") && !mem_mapped(0x1CF00000) && !mem_add(0x1CF00000, 0x100000, "the split battles' record"))
+            fatal("the split battles' record (0x1CF00000) can't be mapped");
+    // (P6) an install's rows: the unit each built file holds, by the record's word (see the head)
+    int rows = 0, rows_ok = 0;
+    for (const InstallUnit &r : g_install_units) {
+        int k = -1;
+        for (int i = 0; i < pc_units_n && k < 0; i++)
+            if (!strcmp(pc_units[i].name, r.unit.c_str())) k = i;
+        if (k < 0) { fprintf(stderr, "sf3pc: the install names a unit this program lacks: %s\n", r.unit.c_str()); continue; }
+        u32 in_file;
+        int id = disc_file_at(r.lba, &in_file);
+        u32 lba, fsize;
+        if (id < 0 || in_file || !disc_file_by_id(id, &lba, &fsize, 0) || r.offset + r.size > fsize) {
+            fprintf(stderr, "sf3pc: the install's row for %s names no file at %u\n", r.unit.c_str(), r.lba);
+            continue;
+        }
+        g_units.push_back(Unit());
+        int j = (int)g_units.size() - 1;
+        Unit &m = g_units[j];
+        m.u = &pc_units[k];
+        m.always = false;
+        m.resident = m.displaced = false;
+        m.file_id = id;
+        m.offset = r.offset;
+        m.crc = r.crc;
+        m.size = r.size;
+        m.loads = m.patched = m.restored = 0;
+        std::vector<u8> b(((r.offset + r.size + 2047) & ~2047u) - (r.offset & ~2047u));
+        disc_read(lba + r.offset / 2048, (u32)b.size() / 2048, b.data());
+        m.eligible = crc32(b.data() + (r.offset & 2047u), r.size) == r.crc;
+        if (!m.eligible) fprintf(stderr, "sf3pc: %s: its file at %u is not the install record's (the install is damaged: "
+                                 "tools/installer verify); it runs from its own bytes\n", r.unit.c_str(), r.lba);
+        rows++; rows_ok += m.eligible;
+        if (m.u->gate_n)
+            for (int i = 0; i < *m.u->gate_n; i++) g_at[m.u->gate[i].a].push_back({j, m.u->gate[i].f, m.u->gate[i].gate});
+        for (int i = 0; i < *m.u->disp_n; i++) g_at[m.u->disp[i].a].push_back({j, m.u->disp[i].f, 0});
+    }
+    if (rows && getenv("SF3PC_DEBUG"))
+        printf("sf3pc: the install's rows: %d (%d eligible)\n", rows, rows_ok);
+    // (P6) the install's aliases reached from code the interpreter runs as well (kept.cpp)
+    void kept_alias(u32 from, u32 to);
+    for (auto &x : g_install_aliases) kept_alias(x.first, x.second);
+    for (int i = 0; i < pc_image_alias_n; i++)              // (and the program's own: SF3X's thunks -> the layer)
+        if (pc_image_alias[i][0]) kept_alias(pc_image_alias[i][0], pc_image_alias[i][1]);
+    // (P6) an overlay's data block the C names at its place in the block area (units.py): the block of the file the
+    // overlay was loaded from, put there at each load (a bank's Bestiary is another file with another block)
+    for (const InstallBlock &bl : g_install_blocks) {
+        u32 at = 0, in_file;
+        for (int i = 0; i < pc_blocks_n; i++)
+            if (pc_blocks[i].name && bl.name == pc_blocks[i].name) at = pc_blocks[i].at;
+        int id = disc_file_at(bl.lba, &in_file);
+        if (!at || id < 0) { fprintf(stderr, "sf3pc: the install names a data block this program lacks: %s\n", bl.name.c_str()); continue; }
+        if (!mem_mapped(at) && !mem_add(at & ~0xFFFFFu, 0x100000, "an overlay's data block (an install's)"))
+            fatal("the data block %s (0x%08X) can't be mapped", bl.name.c_str(), at);
+        g_blocks[id].push_back({at, bl.lba, bl.offset, bl.size});
+    }
     if (getenv("SF3PC_DEBUG"))
         printf("sf3pc: %d of %d units eligible on this disc (%d with the file there but other bytes)\n", eligible,
                pc_units_n, differ);
@@ -308,7 +390,7 @@ void residency_load(int id, u32 pos, u32 to, u32 n)
         Unit &m = g_units[k];
         u32 ub = m.u->base & 0x1FFFFFFF;
         if (!m.size || to >= ub + m.size || to + n <= ub) continue;
-        bool same = m.eligible && id == m.file_id && (s64)pos + ((s64)ub - (s64)to) == (s64)m.u->offset;
+        bool same = m.eligible && id == m.file_id && (s64)pos + ((s64)ub - (s64)to) == (s64)m.offset;
         if (!same) {
             if (m.resident && getenv("SF3PC_DEBUG"))
                 printf("sf3pc: %s no longer resident (file %d at 0x%08X, frame %u)\n", m.u->name, id, to, g_frames);
@@ -319,6 +401,7 @@ void residency_load(int id, u32 pos, u32 to, u32 n)
         m.displaced = false;
         if (to <= ub && ub < to + n) {                         // the load starts the unit: a (re)load of its file
             unit_data_reset((int)k);
+            blocks_copy(id);
             m.loads++;
             if (getenv("SF3PC_DEBUG"))
                 printf("sf3pc: %s resident (load %llu, frame %u)\n", m.u->name, (unsigned long long)m.loads, g_frames);
@@ -340,14 +423,14 @@ static const std::vector<u8> &unit_image(int k)
     if (!m.image.empty()) return m.image;
     u32 lba, fsize;
     char name[64];
-    if (m.file_id < 0 || !disc_file_by_id(m.file_id, &lba, &fsize, name) || m.u->offset + m.size > fsize) {
+    if (m.file_id < 0 || !disc_file_by_id(m.file_id, &lba, &fsize, name) || m.offset + m.size > fsize) {
         m.image.assign(1, 0);                                   // (can't be read: never matches)
         return m.image;
     }
-    u32 first = m.u->offset / 2048, last = (m.u->offset + m.size + 2047) / 2048;
+    u32 first = m.offset / 2048, last = (m.offset + m.size + 2047) / 2048;
     std::vector<u8> b((last - first) * 2048);
     disc_read(lba + first, last - first, b.data());
-    m.image.assign(b.begin() + (m.u->offset - first * 2048), b.begin() + (m.u->offset - first * 2048) + m.size);
+    m.image.assign(b.begin() + (m.offset - first * 2048), b.begin() + (m.offset - first * 2048) + m.size);
     u32 ub = m.u->base & 0x1FFFFFFF;
     for (int i = 0; i < *m.u->patch_n; i++)
         for (u32 j = 0; gate_ok(m.u->patch[i].gate) && j < m.u->patch[i].n; j++) {
@@ -455,6 +538,12 @@ void *kept_thunk(u32 addr);                                // kept.cpp
 extern "C" void *pc_fn(u32 a)
 {
     // (the game's C never holds a host function's address: every function it calls by address is a Saturn address)
+    if (!g_install_aliases.empty()) {                       // (P6: an install's, before the program's own)
+        static std::unordered_map<u32, u32> al;
+        if (al.empty()) for (auto &x : g_install_aliases) al[x.first] = x.second;
+        auto i = al.find(a & 0x1FFFFFFF);
+        if (i != al.end()) a = i->second;
+    }
     if (pc_image_alias_n) {                                 // (P6: an image's aliases)
         u32 b = pair_find(pc_image_alias, pc_image_alias_n, a & 0x1FFFFFFF);
         if (b != (a & 0x1FFFFFFF)) a = b;

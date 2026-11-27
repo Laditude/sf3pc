@@ -1,0 +1,150 @@
+"""The scenario layer as a unit of the generic program (P6, docs/PC_NATIVE.md section 21): what m3/build.py needs to
+compile SF3Sync's scenario layer (decomp/s3/banks.c, the unit ov_banks) into the one program that runs every install,
+with SCENARIO_BANKS a runtime switch like the others.
+
+On the Saturn the layer is a file linked at BANK_LAYER_ADDR and every other build names its entry points and its
+campaign block by the addresses of that link (banks_map.h, BANKSYM_*, written by banks_build.py `layer`), and the ids it
+needs (the bank files', the Campaign select's, the films') are -D flags of each build. On the PC:
+- the entry points are PC function addresses the build gives (a block of the unit's own PC function range: always
+  callable, whatever is loaded), the campaign block is in the unit's C-defined data (the PC data region, its first
+  block): the build writes its own banks_map.h with them before the other units are compiled (ov_banks first);
+- the ids are the platform's variables (sf3_pc_id_<NAME>, the defaults the headers give), set at the start from the
+  install's layout (p0/src/cdfile.cpp, `ID NAME VALUE` lines), so one program serves any install;
+- the directory table's place (BANK_DIR_HIGH: 0x0020B800, 1,536 entries, as the all-in-one's 1ST) and the all-in-one's
+  directory handling (BANK_ALL: a directory per bank) are the PC's own build choices: every install has a directory per
+  bank. Neither does anything while SCENARIO_BANKS is off (the original discs).
+- SF3X's cartridge addresses the scenario files' original data still names (the loader thunks 0x02431200 + 8 x (8 x
+  source + routine), S1's field functions at 0x02718000+) are aliases of the layer's functions (units_reg.cpp's
+  pc_image_alias), as banks_build.py's link_scenes rewrites them in a Saturn image.
+"""
+import os, re, ast, json
+
+# the builder's -D ids the generic program takes from the install instead (expressions only in the C: no #if)
+ID_MACROS = ['BANK_FILE_S3', 'BANK_FILE_S1', 'BANK_FILE_S2', 'BANK_FILE_PD', 'CAMPSEL_FILE', 'SPEC_BLOCK_FILE',
+             'MON_BANK_FILE', 'FILM_OPEN_N', 'FILM_OPEN_ID0', 'FILM_OPEN_ID1', 'FILM_OPEN_ID2', 'FILM_LOGO_N',
+             'FILM_LOGO_ID0', 'FILM_LOGO_ID1', 'FILM_LOGO_ID2']
+# where each one's default is (#ifndef NAME / #define NAME value)
+ID_HOMES = ['decomp/s3/banks.c', 'decomp/include/campsel.h', 'decomp/include/registry_specials.h',
+            'decomp/include/registry_monsters.h', 'decomp/include/options.h']
+# the build's own choices for the generic program (the all-in-one's: a directory per bank, GFS's table from 0x0020B800)
+FIXED_DEFINES = ['-DBANK_ALL=1', '-DBANK_DIR_HIGH=1']
+# the layer's entry points' block in its unit's PC function range (ir_m3 numbers the unit's other PC functions from the
+# range's start)
+STUB_OFFSET = 0x8000
+SF3X_ROUTINES = ('file_load_cb', 'file_load_whole_cb', 'file_load', 'file_load_part', 'file_load_wait',
+                 'file_load_part_wait', 'force_list', 'voice_play')
+SF3X_SOURCES = {'s2': 0, 's1': 1, 'pd': 2}                  # banks.h BANK_THUNK_S2 / _S1 / _PD (SF3X's source numbers)
+S1_CART = {0x02718000: 'bank_s1_x008_stat_pair', 0x02718098: 'bank_s1_x008_tex_free', 0x027180E0: 'bank_s1_x022_join',
+           0x02718428: 'bank_s1_x022_obj_lit', 0x027191D4: 'bank_s1_zero'}     # banks.h, without OPT_SCENARIO_BANKS
+
+
+def id_defaults(root):
+    """{NAME: default} of ID_MACROS from SF3Sync's headers"""
+    out = {}
+    for h in ID_HOMES:
+        p = os.path.join(root, *h.split('/'))
+        if not os.path.exists(p): continue
+        t = open(p, encoding='utf-8', errors='replace').read()
+        for n in ID_MACROS:
+            m = re.search(r'#ifndef\s+%s\s*\n\s*#define\s+%s\s+([^\s/]+)' % (n, n), t)
+            if m and n not in out: out[n] = int(m.group(1), 0)
+    missing = [n for n in ID_MACROS if n not in out]
+    if missing: raise SystemExit(f'pc_layer: no default for {", ".join(missing)} in the headers')
+    return out
+
+
+def buffer_bytes(root):
+    """the all-in-one's resident buffer (banks_build.py BUFFER_BYTES, its layer's -DBANK_BUFFER_BYTES)"""
+    t = open(os.path.join(root, 'tools', 'decomp', 'banks_build.py'), encoding='utf-8').read()
+    m = re.search(r'^BUFFER_BYTES\s*=\s*([0-9 *x]+)', t, re.M)
+    return int(eval(m.group(1), {})) if m else 6144
+
+
+# the split battles' continuation record (split.h, OPT_SPLIT_BATTLE): its two functions at PC addresses of the overlay
+# unit's range (always callable), the record in a PC range of its own (its place on a Saturn is not decided yet: the
+# campaign block's field or X039's reserved tail; on the PC it lives as long as the run, not in the save)
+SPLIT_FNS = ('split_capture', 'split_apply')
+SPLIT_REC_ADDR = 0x1CF00000                                  # units.py's block area's last MB (dispatch.cpp maps it)
+
+
+def split_addrs(pcfn_base):
+    return {n: pcfn_base + STUB_OFFSET + 4 * k for k, n in enumerate(SPLIT_FNS)}
+
+
+def generic_defines(root, split_base=None):
+    """the -D flags every unit of the generic program gets (SPLIT_BASE: the split battles' unit's PC function range)"""
+    out = FIXED_DEFINES + [f'-DBANK_BUFFER_BYTES={buffer_bytes(root)}'] + [f'-D{n}=sf3_pc_id_{n}' for n in ID_MACROS]
+    if split_base is not None:
+        a = split_addrs(split_base)
+        out += [f'-DSPLIT_CAPTURE_ADDR=0x{a["split_capture"]:08X}', f'-DSPLIT_APPLY_ADDR=0x{a["split_apply"]:08X}',
+                f'-DSPLIT_REC_ADDR=0x{SPLIT_REC_ADDR:08X}']
+    return out
+
+
+def stubs(root):
+    """the layer's entry points other builds name (banks_build.py STUBS less RETIRED)"""
+    t = open(os.path.join(root, 'tools', 'decomp', 'banks_build.py'), encoding='utf-8').read()
+    m = re.search(r'^STUBS = (.*?)\n(?=RETIRED)', t, re.M | re.S)
+    names = eval(compile(ast.parse(re.sub(r'#[^\n]*', '', m.group(1)), mode='eval'), 'STUBS', 'eval'), {})
+    r = re.search(r'^RETIRED = \{(.*?)\}', t, re.M | re.S)
+    retired = set(re.findall(r"'(\w+)'", r.group(1))) if r else set()
+    return [n for n in names if n not in retired]
+
+
+def layer_map(module_cls, ll_lines, data_base, pcfn_base, root, gen_inc):
+    """banks_map.h for the generic program (GEN_INC/banks_map.h) and ov_banks's layout (pcfn_at): every entry point at
+    a PC address of the unit's range, the campaign block where the unit's data puts it. -> (layout, {name: address})"""
+    mod = module_cls(ll_lines)
+    fns = {}
+    for k, n in enumerate(stubs(root)):
+        if n not in mod.fns: raise SystemExit(f'pc_layer: the layer defines no {n}')
+        fns[n] = pcfn_base + STUB_OFFSET + 4 * k
+    if 'bank_campaign' not in mod.places: raise SystemExit('pc_layer: the layer has no bank_campaign')
+    camp = data_base + mod.places['bank_campaign'][0]
+    os.makedirs(gen_inc, exist_ok=True)
+    lines = ['/* written by SF3PC m3/build.py (m3/tools/pc_layer.py): the scenario layer\'s entry points and campaign block in',
+             ' * the generic program (PC function addresses, the PC data region), in place of banks_build.py `layer`\'s map */']
+    lines += [f'#define BANKSYM_{n} 0x{a:08X}' for n, a in fns.items()]
+    lines.append(f'#define BANKSYM_bank_campaign 0x{camp:08X}')
+    text = '\n'.join(lines) + '\n'
+    p = os.path.join(gen_inc, 'banks_map.h')
+    if not os.path.exists(p) or open(p, encoding='utf-8').read() != text:
+        open(p, 'w', encoding='utf-8', newline='\n').write(text)
+    return dict(pcfn_at=fns), dict(fns, bank_campaign=camp)
+
+
+def aliases(syms):
+    """[(SF3X's address, the layer's PC address)]: the cartridge thunks and S1's field functions"""
+    out = []
+    for s, src in SF3X_SOURCES.items():
+        for r, n in enumerate(SF3X_ROUTINES):
+            name = 'bank_force_list' if n == 'force_list' else f'bank_{s}_{n}'
+            if name in syms: out.append((0x02431200 + 8 * (8 * src + r), syms[name]))
+    out += [(a, syms[n]) for a, n in S1_CART.items() if n in syms]
+    return sorted(out)
+
+
+# the overlays a scene calls at their base (campsel.h CAMPSEL_OPEN, the Bestiary's slot): their entry function there, in
+# the unit's dispatch table (the file's own first words are a jump to the Saturn link's entry, which the PC lacks)
+OVERLAY_ENTRIES = {'ov_campsel': ('cs_main', 0x06078000), 'ov_bestiary': ('bst_main', 0x06078000)}
+
+
+# the generic program's changes to a unit's C (a copy; SF3Sync's decomp is never written): (file, old, new, why)
+PREP = [('banks.c', 'static const u16 bank_file_ids[BANK_COUNT] = { BANK_FILE_S3, BANK_FILE_S1, BANK_FILE_S2, BANK_FILE_PD };',
+         '#define bank_file_ids ((const u16[BANK_COUNT]){ BANK_FILE_S3, BANK_FILE_S1, BANK_FILE_S2, BANK_FILE_PD })',
+         'the bank files\' ids are the install\'s (sf3_pc_id_BANK_FILE_*), not constants')]
+
+
+def opts_lines(root):
+    """sf3_opts.h's and opts.cpp's lines for the ids: (declarations, definitions with the table and the setter)"""
+    d = id_defaults(root)
+    h = [f'extern int sf3_pc_id_{n};' for n in ID_MACROS]
+    c = [f'int sf3_pc_id_{n} = {d[n]};' for n in ID_MACROS]
+    c += ['struct Sf3Id { const char *name; int *v; int def; };',
+          'extern const Sf3Id sf3_pc_id_table[] = {'] + [f'    {{"{n}", &sf3_pc_id_{n}, {d[n]}}},' for n in ID_MACROS]
+    c += ['};', f'extern const int sf3_pc_id_count = {len(ID_MACROS)};',
+          'int sf3_pc_id_set(const char *name, int v) {',
+          '    for (int i = 0; i < sf3_pc_id_count; i++)',
+          '        if (!__builtin_strcmp(sf3_pc_id_table[i].name, name)) { *sf3_pc_id_table[i].v = v; return 1; }',
+          '    return 0;', '}']
+    return h, c

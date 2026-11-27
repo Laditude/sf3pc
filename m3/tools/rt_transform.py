@@ -420,6 +420,9 @@ class FileT:
             if self.default_guard(g):
                 self.done.add(id(g)); continue
             own = g.arms[0][0] == 'ifndef' and self.is_switch(g.arms[0][1].split()[0])
+            if (self.display, g.line + 1) in self.tr.force_ct:            # (the hand list's, before any other rule)
+                why = self.tr.force_ct[(self.display, g.line + 1)]       # (a reason, or (reason, {switch: value}))
+                self.compile_time(g, *(why if isinstance(why, tuple) else (why,))); continue
             if not own and not self.depends(g):
                 self.leave(g, 'depends on the builder\'s own defines only (no switch once they are folded)')
                 continue
@@ -428,8 +431,6 @@ class FileT:
                                      'folded (no switch decides it)')
                 self.sites[-1]['disposition'] = 'preprocessor'
                 continue
-            if (self.display, g.line + 1) in self.tr.force_ct:
-                self.compile_time(g, self.tr.force_ct[(self.display, g.line + 1)]); continue
             if g.ctx == 'fn' and g.func_index is not None: by_fn[g.func_index].append(g)
         for g in groups:
             if id(g) in self.done or g.ctx == 'fn': continue

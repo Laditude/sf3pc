@@ -11,6 +11,8 @@
 #pragma once
 #include <cstdint>
 #include <cstddef>
+#include <string>
+#include <vector>
 
 typedef uint8_t u8;
 typedef uint16_t u16;
@@ -108,6 +110,15 @@ bool disc_open(const char *cue_or_bin, char *why, size_t n);
 int disc_read(u32 lba, u32 count, u8 *out);               // 2048-byte sectors; sectors read
 bool disc_file(const char *name, u32 *lba, u32 *size, int *id);
 bool disc_file_by_id(int id, u32 *lba, u32 *size, char *name);
+int disc_file_at(u32 lba, u32 *sector_in_file);           // the file holding a data sector (-1: none)
+// (P6) an install's banks (layout 2): the unit each built file holds, by the install record's word (dispatch.cpp's rows),
+// and its switches' preset (applied before the command line's)
+struct InstallUnit { std::string unit; u32 lba, offset, size, crc; };
+extern std::vector<InstallUnit> g_install_units;
+struct InstallBlock { std::string name; u32 lba, offset, size; };   // an overlay's data block in an install's file
+extern std::vector<InstallBlock> g_install_blocks;
+extern std::vector<std::pair<u32, u32>> g_install_aliases;          // SF3X's addresses -> where the install has the code
+extern std::string g_install_opts;
 void cd_init(void);                                       // cdblock.cpp: the CD block over the disc image
 
 // ---- the BIOS and the hand-written parts (bios.cpp) ----

@@ -111,7 +111,9 @@ def main():
             'extern const int pc_image_remap_n = 0; extern const unsigned pc_image_alias[][2] = {{0, 0}};',
             'extern const int pc_image_alias_n = 0;',            # (P6: no built image, m3/build.py --image)
             'int pc_gate_holds(int g) { return 1; }',            # (P8: no gates; the transform is M3's)
-            'int sf3_opt_set(const char *, int) { return 0; }', '}']
+            'int sf3_opt_set(const char *, int) { return 0; }',
+            'int sf3_pc_id_set(const char *, int) { return 0; }',
+            'extern const PcBlock pc_blocks[] = {{0, 0}}; extern const int pc_blocks_n = 0;', '}']   # (P6: an install's ids are M3's)
     open(os.path.join(out, 'units_reg.cpp'), 'w', newline='\n').write('\n'.join(reg) + '\n')
     sh2 = os.path.join(REPO, 'runtime', 'sh2')              # the SH-2 interpreter (the slave CPU, kept code: P1)
     vflags = version_flags()

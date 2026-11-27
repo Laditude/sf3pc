@@ -167,6 +167,28 @@ void kept_hle(u32 addr, hostfn f)
     g_hle_of[addr] = f;
 }
 
+// (P6) an address SF3X's port named in cartridge RAM, reached from code the interpreter runs (a scene file's original
+// code calling S1's transplanted battle functions): the call goes where the install has the function (dispatch.cpp's
+// pc_fn: its C, or its own original code run here again), with R4-R7 and the stack's words as a hook passes them
+extern "C" void *pc_fn(u32 a);
+static void alias_bridge(sh2::Cpu &cpu, void *ctx)
+{
+    u32 save_gbr = pc_gbr_get(), ssp = host_enter(cpu);
+    pc_gbr_set(cpu.gbr);
+    void *f = pc_fn((u32)(uintptr_t)ctx);
+    cpu.r[0] = ((u32 (*)(u32, u32, u32, u32, u32, u32, u32, u32))f)(
+        cpu.r[4], cpu.r[5], cpu.r[6], cpu.r[7], bus_rd32(cpu.r[15]), bus_rd32(cpu.r[15] + 4), bus_rd32(cpu.r[15] + 8),
+        bus_rd32(cpu.r[15] + 12));
+    cpu.gbr = pc_gbr_get();
+    pc_gbr_set(save_gbr);
+    host_leave(ssp);
+}
+
+void kept_alias(u32 from, u32 to)
+{
+    sh2_memory().set_hook(from, alias_bridge, (void *)(uintptr_t)to, 1);
+}
+
 // the host function that runs the original code at addr (dispatch.cpp's last resort)
 void *kept_thunk(u32 addr)
 {

@@ -214,6 +214,7 @@ int main(int argc, char **argv)
     u32 stop = 0, nth = 1, frames = 0;
     bool layout = false, headless = false, window = false, test_out = false;
     std::string saves_dir, export_path, export_fmt, rtc, pointer_arg, install_dir;
+    std::vector<std::pair<bool, const char *>> opt_args;      // --opt / --opts in order (a file: true)
     std::vector<std::string> imports, lists;
     int to = -1, from = -1, cart = -1, budget = -1, quick = -1;
     bool replace = false;
@@ -276,10 +277,7 @@ int main(int argc, char **argv)
             void harness_hash(const char *, const char *); harness_hash(argv[i + 1], argv[i + 3]); i += 3; test_out = true;
         }
         else if ((!strcmp(argv[i], "--opt") || !strcmp(argv[i], "--opts")) && i + 1 < argc) {   // (P8) switches.cpp
-            bool switches_arg(const char *, char *, size_t), switches_file(const char *, char *, size_t);
-            char why[300];
-            bool ok = argv[i][5] ? switches_file(argv[i + 1], why, sizeof why) : switches_arg(argv[i + 1], why, sizeof why);
-            if (!ok) { fprintf(stderr, "sf3pc: %s\n", why); return 1; }
+            opt_args.push_back({argv[i][5] != 0, argv[i + 1]});      // (set once the disc is open: an install's own first)
             i++;
         }
         else if (!strcmp(argv[i], "--input") && i + 1 < argc) {
@@ -324,6 +322,17 @@ int main(int argc, char **argv)
     }
     if (!disc) { fprintf(stderr, "usage: sf3pc DISC.cue|FOLDER [--headless] [--frames N] [--input FILE] ... (p0/src/main.cpp)\n"); return 1; }
     if (!disc_open(disc, why, sizeof why)) { fprintf(stderr, "sf3pc: %s\n", why); return 1; }
+    {   // (P8) the switches: an install's own (its banks' preset, P6) first, then the command line's
+        bool switches_arg(const char *, char *, size_t), switches_file(const char *, char *, size_t);
+        char w[300];
+        if (!g_install_opts.empty() && !switches_file(g_install_opts.c_str(), w, sizeof w)) {
+            fprintf(stderr, "sf3pc: the install's switches: %s\n", w); return 1;
+        }
+        for (auto &o : opt_args)
+            if (!(o.first ? switches_file(o.second, w, sizeof w) : switches_arg(o.second, w, sizeof w))) {
+                fprintf(stderr, "sf3pc: %s\n", w); return 1;
+            }
+    }
     io_init();
     sound_init();
     void slave_init(void);

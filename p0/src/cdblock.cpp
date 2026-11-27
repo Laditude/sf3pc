@@ -45,8 +45,8 @@ bool disc_read_raw(u32 lba, u8 *out);
 int disc_track_count(void);
 bool disc_track(int i, int *number, bool *audio, u32 *lba);
 u32 disc_leadout(void);
-int disc_file_count(void);
-u8 disc_file_flags(int id);
+int disc_read(u32 lba, u32 count, u8 *out);
+bool disc_root(u32 *lba, u32 *size);
 int disc_file_at(u32 lba, u32 *sector_in_file);
 void residency_load(int id, u32 pos, u32 to, u32 n);    // dispatch.cpp
 void code_written(u32 a, u32 n);                         // slave.cpp
@@ -287,13 +287,41 @@ bool pick(int p, u32 pos, u32 n, std::vector<int> &out)
 }
 
 // ---- the file system ----
+// The current directory, its file ids as GFS counts them ("." 0, ".." 1): the root at the start; Change Directory (0x70)
+// to a directory's id reads that directory's records (P6: a scenario bank's directory, an install's banks or a built
+// image with subdirectories; its ".." leads back), 0xFFFFFF the root again. The ids the residency checks use are the
+// disc layer's own (cdfile.cpp), whatever the current directory.
+struct CdEnt { u32 lba, size; u8 flags; };
+std::vector<CdEnt> g_cdir;
+void cd_dir_load(u32 lba, u32 size)
+{
+    std::vector<u8> d((size + 2047) & ~2047u);
+    g_cdir.clear();
+    if (d.empty() || disc_read(lba, (u32)d.size() / 2048, d.data()) != (int)(d.size() / 2048)) return;
+    for (u32 o = 0; o < d.size();) {
+        u32 len = d[o];
+        if (!len) { o = (o / 2048 + 1) * 2048; continue; }
+        g_cdir.push_back({(u32)(d[o + 2] | d[o + 3] << 8 | d[o + 4] << 16 | (u32)d[o + 5] << 24),
+                          (u32)(d[o + 10] | d[o + 11] << 8 | d[o + 12] << 16 | (u32)d[o + 13] << 24), d[o + 25]});
+        o += len;
+    }
+}
+void cd_dir_root(void)
+{
+    u32 lba, size;
+    if (disc_root(&lba, &size)) cd_dir_load(lba, size);
+}
+int cd_dir_count(void)
+{
+    if (g_cdir.empty()) cd_dir_root();
+    return (int)g_cdir.size();
+}
 struct FInfo { u32 fad, size; u8 unit, gap, fn, attr; };
 FInfo finfo(int id)
 {
-    u32 lba, size;
-    disc_file_by_id(id, &lba, &size, 0);
-    u8 fl = disc_file_flags(id);
-    return FInfo{fad_of(lba), size, 0, 0, 0, (u8)((fl & 2) ? 0x02 : 0x00)};
+    if (id < 0 || id >= cd_dir_count()) return FInfo{0, 0, 0, 0, 0, 0};
+    const CdEnt &e = g_cdir[id];
+    return FInfo{fad_of(e.lba), e.size, 0, 0, 0, (u8)((e.flags & 2) ? 0x02 : 0x00)};
 }
 void put_finfo(std::vector<u8> &v, const FInfo &f)
 {
@@ -595,14 +623,19 @@ void command(void)
     case 0x67:                                                               // copy error: none
         resp_status(); g.cr[0] = (u16)(cur_status() << 8); g.cr[1] = g.cr[2] = g.cr[3] = 0;
         break;
-    case 0x70: case 0x71: {                                                  // change / read directory: the root's
+    case 0x70: case 0x71: {                                                  // change / read directory
         u32 id = len24;
-        g.scope_first = (op == 0x71 && id != 0xFFFFFF && id < (u32)disc_file_count()) ? id : 0;
+        if (op == 0x70) {
+            if (id == 0xFFFFFF) cd_dir_root();
+            else if ((int)id < cd_dir_count() && (g_cdir[id].flags & 2)) { CdEnt e = g_cdir[id]; cd_dir_load(e.lba, e.size); }
+            else { reject(); break; }
+        }
+        g.scope_first = (op == 0x71 && id != 0xFFFFFF && id < (u32)cd_dir_count()) ? id : 0;
         resp_status(); set_flags(EFLS);
         break;
     }
     case 0x72: {                                                             // the scope
-        u32 n = (u32)disc_file_count() - g.scope_first;
+        u32 n = (u32)cd_dir_count() - g.scope_first;
         bool end = n <= SCOPE;
         if (!end) n = SCOPE;
         g.cr[0] = (u16)(cur_status() << 8); g.cr[1] = (u16)n;
@@ -613,11 +646,11 @@ void command(void)
     case 0x73: {                                                             // file information
         std::vector<u8> v;
         if (len24 == 0xFFFFFF) {
-            u32 n = (u32)disc_file_count() - g.scope_first;
+            u32 n = (u32)cd_dir_count() - g.scope_first;
             if (n > SCOPE) n = SCOPE;
             for (u32 i = 0; i < n; i++) put_finfo(v, finfo((int)(g.scope_first + i)));
         } else {
-            if ((int)len24 >= disc_file_count()) { reject(); break; }
+            if ((int)len24 >= cd_dir_count()) { reject(); break; }
             put_finfo(v, finfo((int)len24));
         }
         u32 words = (u32)v.size() / 2;
@@ -626,7 +659,7 @@ void command(void)
         break;
     }
     case 0x74: {                                                             // read a file through a filter
-        if ((int)len24 >= disc_file_count() || fnum >= NFILT) { reject(); break; }
+        if ((int)len24 >= cd_dir_count() || fnum >= NFILT) { reject(); break; }
         FInfo fi = finfo((int)len24);
         u32 sectors = (fi.size + 2047) / 2048, off = pos24;
         Filter &f = g.filt[fnum];
@@ -724,6 +757,7 @@ void cd_init(void)
     g.get_len = g.put_len = 2048;
     g.file_read = -1;
     g.x_origin_file = -1;
+    g_cdir.clear();                                      // (the root again, read at its first use)
     report(ST_PAUSE | ST_PERI);
 }
 

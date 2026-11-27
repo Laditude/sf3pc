@@ -1,11 +1,63 @@
 {
- "about": "m3/tools/rt_switch.py's hand list (P8, docs/PC_NATIVE.md section 19). fixed: switches the PC build keeps compile-time everywhere (name: why); compile_time: [file, line, why] sites kept compile-time; variants: [file, function] written per combination even where an if would do.",
+ "about": "m3/tools/rt_switch.py's hand list (P8, docs/PC_NATIVE.md section 19). fixed: switches the PC build keeps compile-time everywhere (name: why); compile_time: [file, line, why(, {switch: value})] sites kept compile-time (at today's values, or those given); variants: [file, function] written per combination even where an if would do.",
  "fixed": {
-  "SCENARIO_BANKS": "the scenario layer: its callers name its functions and state by the addresses of the image's own link (banks_map.h, BANKSYM_*) and SF3X's cartridge thunks with it off; the generic program has no layer link, so the switch needs a program laid out for a builder image (m3/build.py --image)",
-  "BANK_BATTLES": "the layer's saved campaign block changes layout (banks.h BankCampaign); only with SCENARIO_BANKS",
-  "CONFIG_PAGE": "the Saturn's own options page (X018): its table (x018_cfg's rows, CFG_ITEMS, the page's text) is built from the switches it lists at compile time; on PC the options are the program's own (the owner's redesigned config menu), so the page stays as options.h has it",
-  "SPLIT_BATTLE":"the split battle's capture and apply routines are placed at addresses the builder chooses (SPLIT_REC_ADDR, SPLIT_CAPTURE_ADDR, SPLIT_APPLY_ADDR: -D flags of its build)"
+  "BANK_BATTLES": "the layer's campaign block (banks.h BankCampaign, the save's block) has the switch inside its structure: two layouts, which one compile can't hold; runtime would need the layer built once per value (the units picked at the start) or the block laid out the same both ways (a request to the Saturn session); only with SCENARIO_BANKS",
+  "CONFIG_PAGE": "the Saturn's own options page (X018): its table (x018_cfg's rows, CFG_ITEMS, the page's text) is built from the switches it lists at compile time; on PC the options are the program's own (the owner's redesigned config menu), so the page stays as options.h has it"
  },
- "compile_time": [],
- "variants": []
+ "compile_time": [
+  [
+   "include/banks.h",
+   216,
+   "the scenario layer's addresses as with SCENARIO_BANKS on (P6, docs/PC_NATIVE.md section 21): in the generic program the layer is always a unit (its entry points and campaign block at the build's banks_map.h, PC addresses), and its callers test the runtime flag themselves (X002, 1ST, the modules: `if (OPT_SCENARIO_BANKS && BANK_LAYER_READY)`); S1's, S2's and the PD's scene C only runs from a bank. The transform's macro merge can't take these blocks (a macro of the #else arm defined again after the #if arm's nested #else)",
+   {
+    "SCENARIO_BANKS": 1
+   }
+  ],
+  [
+   "include/banks.h",
+   377,
+   "the scenario layer's addresses as with SCENARIO_BANKS on (P6, docs/PC_NATIVE.md section 21): in the generic program the layer is always a unit (its entry points and campaign block at the build's banks_map.h, PC addresses), and its callers test the runtime flag themselves (X002, 1ST, the modules: `if (OPT_SCENARIO_BANKS && BANK_LAYER_READY)`); S1's, S2's and the PD's scene C only runs from a bank. The transform's macro merge can't take these blocks (a macro of the #else arm defined again after the #if arm's nested #else)",
+   {
+    "SCENARIO_BANKS": 1
+   }
+  ],
+  [
+   "include/banks.h",
+   394,
+   "the scenario layer's addresses as with SCENARIO_BANKS on (P6, docs/PC_NATIVE.md section 21): in the generic program the layer is always a unit (its entry points and campaign block at the build's banks_map.h, PC addresses), and its callers test the runtime flag themselves (X002, 1ST, the modules: `if (OPT_SCENARIO_BANKS && BANK_LAYER_READY)`); S1's, S2's and the PD's scene C only runs from a bank. The transform's macro merge can't take these blocks (a macro of the #else arm defined again after the #if arm's nested #else)",
+   {
+    "SCENARIO_BANKS": 1
+   }
+  ],
+  [
+   "include/banks.h",
+   660,
+   "the scenario layer's addresses as with SCENARIO_BANKS on (P6, docs/PC_NATIVE.md section 21): in the generic program the layer is always a unit (its entry points and campaign block at the build's banks_map.h, PC addresses), and its callers test the runtime flag themselves (X002, 1ST, the modules: `if (OPT_SCENARIO_BANKS && BANK_LAYER_READY)`); S1's, S2's and the PD's scene C only runs from a bank. The transform's macro merge can't take these blocks (a macro of the #else arm defined again after the #if arm's nested #else)",
+   {
+    "SCENARIO_BANKS": 1
+   }
+  ],
+  [
+   "include/banks.h",
+   702,
+   "the scenario layer's addresses as with SCENARIO_BANKS on (P6, docs/PC_NATIVE.md section 21): in the generic program the layer is always a unit (its entry points and campaign block at the build's banks_map.h, PC addresses), and its callers test the runtime flag themselves (X002, 1ST, the modules: `if (OPT_SCENARIO_BANKS && BANK_LAYER_READY)`); S1's, S2's and the PD's scene C only runs from a bank. The transform's macro merge can't take these blocks (a macro of the #else arm defined again after the #if arm's nested #else)",
+   {
+    "SCENARIO_BANKS": 1
+   }
+  ],
+  [
+   "include/split.h",
+   27,
+   "the split battles' functions and record at the generic program's places (m3/tools/pc_layer.py: PC function addresses, a PC range for the record); splitbtl.c compiles with SPLIT_SELF, and its callers test the runtime flag themselves (x007.c, x039.c, save_unified.h). The transform's macro merge would define split_capture over the overlay's own function",
+   {
+    "SPLIT_BATTLE": 1
+   }
+  ]
+ ],
+ "variants": [
+  [
+   "s3/x007.c",
+   "x007_sheets_load"
+  ]
+ ]
 }

@@ -29,6 +29,17 @@
 // Each folder file is an image file of 2048-byte sectors in the same RAM copy; files are opened per read (a disc has
 // over a thousand). A sector held as 2048 bytes (a folder's, a 2048-byte image's) gets its raw form made up: sync,
 // header, EDC and ECC (ECMA-130), byte for byte a 2352-byte image's.
+//
+// (P6) An install's banks (docs/INSTALL.md "The banks"; layout `SF3PC-DISC 2`, the installer's banks step): a disc made
+// of the install's files, a directory per scenario bank (the root S3's, `S1`, `S2` ...). Its system sectors hold every
+// directory's records; each file's extent is a `FILE lba size path` line (the path from the layout's folder: S3's
+// files are the S3 folder's own), so a file the root and a bank's directory both list is one extent. File ids for the
+// residency checks: the root's own (as GFS counts them in the root), and 0x10000 up for extents only a bank's
+// directory lists. The layout also gives the install's ids (`ID NAME VALUE`: the bank files', the Campaign select's ...,
+// m3/tools/pc_layer.py), its switches (`OPTS FILE`: a preset), which unit each built file holds (`UNIT name lba
+// offset size crc`: dispatch.cpp's rows, by the install record's word, not the file's name), an overlay's data block
+// (`BLOCK name lba offset size`) and where the install has code SF3X's port named in cartridge RAM (`ALIAS from to`:
+// S1's transplanted battle functions in its X007 / X013 builds).
 #include "sat.h"
 #include <algorithm>
 #include <atomic>
@@ -75,6 +86,8 @@ struct DirEnt { std::string name; u32 lba, size; u8 flags; };
 std::vector<std::unique_ptr<ImgFile>> &g_files = *new std::vector<std::unique_ptr<ImgFile>>;
 std::vector<Track> g_tracks;
 std::vector<DirEnt> g_dir;                               // index = file id
+std::vector<DirEnt> g_ext;                               // (layout 2) extents no root entry covers: ids 0x10000 + index
+const int EXT_ID = 0x10000;
 u32 g_leadout;
 
 int g_cache_mode = 1;                                    // 0 direct, 1 RAM copy
@@ -89,6 +102,18 @@ bool g_folder;                                           // an installed folder 
 u32 g_folder_data_end;                                   // its data track's sectors
 
 u32 msf(const char *s) { int m = 0, sec = 0, f = 0; sscanf(s, "%d:%d:%d", &m, &sec, &f); return (u32)((m * 60 + sec) * 75 + f); }
+
+}   // namespace
+
+// (P6) what an install's banks layout gives the program besides its files (layout 2): its switches' preset, the units its
+// built files hold (dispatch.cpp), and its ids (the build's opts.cpp, m3/tools/pc_layer.py)
+std::string g_install_opts;
+std::vector<InstallUnit> g_install_units;
+std::vector<InstallBlock> g_install_blocks;
+std::vector<std::pair<u32, u32>> g_install_aliases;
+extern "C" int sf3_pc_id_set(const char *name, int v);
+
+namespace {
 
 // one request to the image file (the test delay first)
 bool file_read(FILE *f, long long off, void *dst, size_t n)
@@ -392,13 +417,17 @@ bool open_folder(std::string dir, char *why, size_t n)
     namespace fs = std::filesystem;
     std::error_code ec;
     while (dir.size() > 1 && (dir.back() == '/' || dir.back() == '\\')) dir.pop_back();
-    if (!fs::exists(dir + "/layout.txt", ec) && fs::exists(dir + "/S3/layout.txt", ec)) dir += "/S3";   // an install folder
+    if (!fs::exists(dir + "/layout.txt", ec) && fs::exists(dir + "/banks/layout.txt", ec)) dir += "/banks";   // an install
+    else if (!fs::exists(dir + "/layout.txt", ec) && fs::exists(dir + "/S3/layout.txt", ec)) dir += "/S3";   // folder
     FILE *c = fopen((dir + "/layout.txt").c_str(), "rb");
     if (!c) { snprintf(why, n, "%s: no layout.txt (a disc folder written by tools/installer)", dir.c_str()); return false; }
     char line[1024];
-    if (!fgets(line, sizeof line, c) || strncmp(line, "SF3PC-DISC 1", 12)) {
-        fclose(c); snprintf(why, n, "%s/layout.txt: not a disc layout (SF3PC-DISC 1)", dir.c_str()); return false;
+    if (!fgets(line, sizeof line, c) || (strncmp(line, "SF3PC-DISC 1", 12) && strncmp(line, "SF3PC-DISC 2", 12))) {
+        fclose(c); snprintf(why, n, "%s/layout.txt: not a disc layout (SF3PC-DISC 1 or 2)", dir.c_str()); return false;
     }
+    bool v2 = line[11] == '2';                           // (P6) an install's banks: explicit extents, ids, units
+    struct Ext { u32 lba, size; std::string path; };
+    std::vector<Ext> ext;
     struct Aud { int track; u32 lba0, lba1; std::string file; };
     std::vector<Aud> aud;
     int data_track = 1;
@@ -413,6 +442,32 @@ bool open_folder(std::string dir, char *why, size_t n)
         else if (sscanf(line, "SYSTEM %u %511s", &x, a) == 2) { sys_sectors = x; sys_file = a; }
         else if (sscanf(line, "AUDIO %d %u %u %511s", &t, &x, &y, a) == 4) aud.push_back({t, x, y, a});
         else if (sscanf(line, "LEADOUT %u", &x) == 1) leadout = x;
+        else if (v2 && sscanf(line, "FILE %u %u %511[^\r\n]", &x, &y, a) == 3) ext.push_back({x, y, a});
+        else if (v2 && !strncmp(line, "ID ", 3)) {
+            char nm[128] = "";
+            long long v;
+            if (sscanf(line, "ID %127s %lli", nm, &v) != 2 || !sf3_pc_id_set(nm, (int)v)) {
+                fclose(c); snprintf(why, n, "%s/layout.txt: %s: not an id this program takes", dir.c_str(), nm); return false;
+            }
+        }
+        else if (v2 && sscanf(line, "OPTS %511[^\r\n]", a) == 1) g_install_opts = dir + "/" + a;
+        else if (v2 && !strncmp(line, "UNIT ", 5)) {
+            char nm[128];
+            unsigned l, o, sz, cr;
+            if (sscanf(line, "UNIT %127s %u %u %u %x", nm, &l, &o, &sz, &cr) != 5) {
+                fclose(c); snprintf(why, n, "%s/layout.txt: a UNIT line that isn't `name lba offset size crc`", dir.c_str()); return false;
+            }
+            g_install_units.push_back({nm, l, o, sz, cr});
+        }
+        else if (v2 && sscanf(line, "ALIAS %x %x", &x, &y) == 2) g_install_aliases.push_back({x & 0x1FFFFFFF, y});
+        else if (v2 && !strncmp(line, "BLOCK ", 6)) {
+            char nm[128];
+            unsigned l, o, sz;
+            if (sscanf(line, "BLOCK %127s %u %u %u", nm, &l, &o, &sz) != 4) {
+                fclose(c); snprintf(why, n, "%s/layout.txt: a BLOCK line that isn't `name lba offset size`", dir.c_str()); return false;
+            }
+            g_install_blocks.push_back({nm, l, o, sz});
+        }
     }
     fclose(c);
     if (data_lba || !g_folder_data_end || !sys_sectors) { snprintf(why, n, "%s/layout.txt: no DATA or SYSTEM line", dir.c_str()); return false; }
@@ -424,11 +479,35 @@ bool open_folder(std::string dir, char *why, size_t n)
     g_tracks.push_back({data_track, false, 0, 0});
     if (!read_root(dir.c_str(), why, n)) return false;
     std::vector<size_t> order;
-    for (size_t i = 2; i < g_dir.size(); i++)
-        if (!(g_dir[i].flags & 2) && g_dir[i].size && g_dir[i].lba >= sys_sectors && g_dir[i].lba < g_folder_data_end)
-            order.push_back(i);                          // (an empty file has no sectors: its directory entry only)
-    std::sort(order.begin(), order.end(), [](size_t a, size_t b) { return g_dir[a].lba < g_dir[b].lba; });
-    for (size_t i : order) {
+    if (v2) {                                            // (P6) the extents the layout lists, each file once
+        std::sort(ext.begin(), ext.end(), [](const Ext &a, const Ext &b) { return a.lba < b.lba; });
+        u32 end = sys_sectors;
+        for (const Ext &e : ext) {
+            if (e.lba < end || e.lba >= g_folder_data_end) {
+                snprintf(why, n, "%s/layout.txt: the file at %u (%s) overlaps the one before it or lies past the data track",
+                         dir.c_str(), e.lba, e.path.c_str());
+                return false;
+            }
+            if (!e.size) continue;
+            if (!add_file(dir + "/" + e.path, 2048, 0, e.lba, why, n, true)) return false;
+            if (g_files.back()->bytes != e.size) {
+                snprintf(why, n, "%s/%s: %llu bytes, the layout says %u (the install is damaged: tools/installer verify)",
+                         dir.c_str(), e.path.c_str(), (unsigned long long)g_files.back()->bytes, e.size);
+                return false;
+            }
+            end = e.lba + (e.size + 2047) / 2048;
+            bool root = false;
+            for (size_t i = 2; i < g_dir.size() && !root; i++) root = g_dir[i].lba == e.lba && !(g_dir[i].flags & 2);
+            if (!root) g_ext.push_back({e.path.substr(e.path.find_last_of("/\\") + 1), e.lba, e.size, 0});
+            order.push_back(0);
+        }
+    } else {
+        for (size_t i = 2; i < g_dir.size(); i++)
+            if (!(g_dir[i].flags & 2) && g_dir[i].size && g_dir[i].lba >= sys_sectors && g_dir[i].lba < g_folder_data_end)
+                order.push_back(i);                      // (an empty file has no sectors: its directory entry only)
+        std::sort(order.begin(), order.end(), [](size_t a, size_t b) { return g_dir[a].lba < g_dir[b].lba; });
+    }
+    for (size_t i : v2 ? std::vector<size_t>() : order) {
         if (!add_file(dir + "/" + g_dir[i].name, 2048, 0, g_dir[i].lba, why, n, true)) return false;
         if (g_files.back()->bytes != g_dir[i].size) {
             snprintf(why, n, "%s/%s: %llu bytes, the disc's directory says %u (the install is damaged: tools/installer verify)",
@@ -446,7 +525,8 @@ bool open_folder(std::string dir, char *why, size_t n)
     }
     g_leadout = leadout ? leadout : g_files.back()->lba0 + g_files.back()->sectors;
     cache_start();
-    printf("sf3pc: disc: the installed folder %s (%zu files, %zu audio track(s))\n", dir.c_str(), order.size(), aud.size());
+    printf("sf3pc: disc: the installed folder %s (%zu files, %zu audio track(s)%s)\n", dir.c_str(), order.size(), aud.size(),
+           v2 ? ", the install's banks" : "");
     return true;
 }
 
@@ -519,6 +599,12 @@ bool disc_file(const char *name, u32 *lba, u32 *size, int *id)
 
 bool disc_file_by_id(int id, u32 *lba, u32 *size, char *name)
 {
+    if (id >= EXT_ID && id - EXT_ID < (int)g_ext.size()) {           // (layout 2) an extent only a bank's directory lists
+        const DirEnt &e = g_ext[id - EXT_ID];
+        *lba = e.lba; *size = e.size;
+        if (name) strcpy(name, e.name.c_str());
+        return true;
+    }
     if (id < 0 || id >= (int)g_dir.size()) return false;
     *lba = g_dir[id].lba; *size = g_dir[id].size;
     if (name) strcpy(name, g_dir[id].name.c_str());
@@ -533,7 +619,11 @@ int disc_file_at(u32 lba, u32 *sector_in_file)
 {
     for (size_t i = 2; i < g_dir.size(); i++) {
         u32 s = (g_dir[i].size + 2047) / 2048;
-        if (lba >= g_dir[i].lba && lba < g_dir[i].lba + s) { *sector_in_file = lba - g_dir[i].lba; return (int)i; }
+        if (lba >= g_dir[i].lba && lba < g_dir[i].lba + s && !(g_dir[i].flags & 2)) { *sector_in_file = lba - g_dir[i].lba; return (int)i; }
+    }
+    for (size_t i = 0; i < g_ext.size(); i++) {                       // (layout 2)
+        u32 s = (g_ext[i].size + 2047) / 2048;
+        if (lba >= g_ext[i].lba && lba < g_ext[i].lba + s) { *sector_in_file = lba - g_ext[i].lba; return EXT_ID + (int)i; }
     }
     return -1;
 }

@@ -277,6 +277,12 @@ def rewrite(lines, module, stats, syms=None, data_base=None, pcfn_base=None, bss
         syms[start] = (data_base or 0) + mod.bss_start
         syms[end] = (data_base or 0) + mod.data_size
     pcfn, pcfn_next = {}, [pcfn_base]
+    # (P6, the scenario layer as a unit of the generic program) pcfn_at {name: PC address}: functions with no ORIG()
+    # that other units call by a fixed PC address (the build's banks_map.h): always in the unit's PC function table
+    for nm, a in (lay.get('pcfn_at') or {}).items():
+        if nm not in mod.fns: raise SystemExit(f'{module}: pcfn_at names {nm}, which the unit does not define')
+        if mod.fns[nm] is not None: raise SystemExit(f'{module}: pcfn_at names {nm}, which has an ORIG() address')
+        pcfn[nm] = int(a)
     data_at = {nm: a for nm, _, _, a, _ in mod.data_at}
     host_vars = {n for n in mod.ext if HOST_VAR.match(n)}
 
@@ -637,7 +643,8 @@ def main():
     ap.add_argument('--data-base', type=lambda x: int(x, 0))
     ap.add_argument('--pcfn-base', type=lambda x: int(x, 0))
     ap.add_argument('--bss-syms', help='START,END: the names an overlay\'s linker script gives its .bss bounds')
-    ap.add_argument('--layout', help='a built image\'s layout of the unit (JSON: remap, pins, fn_at, data_at; rewrite())')
+    ap.add_argument('--layout', help='a built image\'s layout of the unit (JSON: remap, pins, fn_at, data_at; rewrite()), '
+                    'or the generic program\'s fixed PC addresses of a unit\'s functions (pcfn_at: the scenario layer)')
     ap.add_argument('--stats', action='store_true')
     a = ap.parse_args()
     lines = open(a.inp, encoding='utf-8').read().split('\n')
