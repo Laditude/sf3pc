@@ -876,6 +876,11 @@ def install(a):
 
     def run(name, fn, check_prefix=None):
         st = steps.get(name, {})
+        if st.get('state') == 'done' and st.get('inputs') is not None and name != 'identify':
+            changed = sig_diff(st['inputs'], step_sig(rec, name))      # (as upgrade: a setup with newer tools or decomp redoes
+            if changed:                                                 #  what they make, e.g. "Carry on" with a newer bundle)
+                say(f'{name}: done before, but its inputs changed: again (' + '; '.join(changed) + ')')
+                st = steps[name] = {}
         if st.get('state') == 'done' and (check_prefix is None or outputs_ok(folder, rec, check_prefix)):
             say(f'{name}: done before' + (', its files checked by hash' if check_prefix else '') + ': kept')
             return
