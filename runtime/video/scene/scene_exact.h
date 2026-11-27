@@ -1,0 +1,38 @@
+// The exact back end (docs/SGL_PATH.md section 4, gate E0): the VDP1 command list made again from a scene list, with
+// the original slave's own records attributed to their entries, in the order SGL's frame end (stream type 4) puts
+// them; the existing rasterisers (CPU reference and GPU) then draw it, so the pixels are today's by construction.
+//
+// The list, as type 4 and SGL's SCU DMA lay it out from VDP1 VRAM 0x25C00000 in 32-byte slots:
+//   0-2   SGL's system clip, the user clip, the local coordinates (FrameState::head)
+//   then  1ST's backdrop sprite when GBR+0xB0 bit 7 is set (FrameState::backdrop_cmd)
+//         the records of bucket group 0: depth key descending, equal keys in the order the slave pushed them
+//         (type 4's radix sort: 128 buckets by the key's high byte, pushed at the front as the handlers emit; each
+//         bucket moved onto 256 lists by the low byte, again at the front, so equal keys come back in push order)
+//         with a second group (type 56): its clip and local commands, then its records the same way
+//   last  the end command (0x8000)
+#pragma once
+#include "scene_list.h"
+
+namespace scene {
+
+struct ExactList {
+    std::vector<u8> bytes;          // the list from VDP1 VRAM 0x25C00000 (Saturn order)
+    u32 slots = 0;                  // 32-byte commands, the end command included
+};
+
+void exact_build(const SceneFrame &f, ExactList &out);
+
+struct ExactMatch {
+    bool equal = false;
+    int first_diff = -1;            // the first slot that differs (-1: none)
+    u32 slots = 0;
+};
+// the list against a VDP1 VRAM image (512 KB, Saturn order): every slot whole, the end command's first halfword
+ExactMatch exact_compare(const ExactList &l, const u8 *vram);
+
+// The back end's step for a frame: the list built from the scene list is checked against the list already in the
+// latched VRAM copy (the VDP1 path's input, kept as the check) and, when equal, written over it, so the renderer draws
+// the scene list's list. On a difference vram is left as it is (the VDP1 path) and false comes back.
+bool exact_apply(const SceneFrame &f, u8 *vram, ExactList &scratch, ExactMatch *m = nullptr);
+
+}  // namespace scene

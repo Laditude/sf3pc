@@ -7,10 +7,12 @@
 // time. The main thread owns SDL: events, input, the GPU renderer (runtime/video/gpu) and the swapchain.
 #pragma once
 #include "../video/ref/vdp_snapshot.h"
+#include "../video/scene/scene_list.h"
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -24,6 +26,9 @@ using u32 = uint32_t;
 // ---- one displayed frame, handed from the game's thread to the window ----
 struct FrameOut {
     vdpref::VdpSnapshot snap;       // VDP1 VRAM and registers as the frame buffer on screen was drawn; VDP2 now
+    // the SGL-level scene list that VDP1 list was made from (p0/src/sgltap.cpp; null when the tap is off or the list
+    // did not come from SGL's stream), latched with that VRAM copy
+    std::shared_ptr<const scene::SceneFrame> scene;
     u32 frame = 0;                  // the V-blank-in count (the harness's frame number)
     u32 game_frame = 0;             // the game's own frame counter (0x06029A18)
     u16 pad = 0;                    // the pad the next frame reads (frontend.h PAD_* bits)

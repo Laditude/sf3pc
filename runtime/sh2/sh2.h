@@ -87,6 +87,10 @@ public:
 
     // HLE hooks at addr (any form), on the CPUs in cpu_mask (bit 0 master, bit 1 slave)
     void set_hook(u32 addr, HookFn fn, void *ctx, unsigned cpu_mask = 3);
+    // An observer at addr: fn runs when the CPU is about to execute the instruction there (after the step budget's
+    // check, so it runs once per execution), then the instruction runs as usual (its step counted). Not in delay slots
+    // (as hooks). The platform's SGL tap watches the slave's command dispatcher this way (p0/src/sgltap.cpp).
+    void set_watch(u32 addr, HookFn fn, void *ctx, unsigned cpu_mask = 3);
     void clear_hook(u32 addr);
 
     size_t pages_cached() const { return npages_; }
@@ -94,7 +98,7 @@ public:
 private:
     friend class Cpu;
     struct Page { Op ops[PAGE / 2]; };
-    struct Hook { u32 addr; HookFn fn; void *ctx; unsigned mask; };
+    struct Hook { u32 addr; HookFn fn; void *ctx; unsigned mask; bool watch; };
     const uintptr_t *map_ = nullptr;
     bool sh2emu_cache_writes_ = false;
     Page **dir_[1u << 10];              // per 4 MB: 1024 pages, allocated on demand
@@ -118,6 +122,7 @@ private:
         if (n == 4 && (o & 1)) p->ops[(o + 2) >> 1].kind = 0;
     }
     int hook_at(u32 fa) const;
+    void hook_put(u32 addr, HookFn fn, void *ctx, unsigned cpu_mask, bool watch);
 };
 
 enum Stop {

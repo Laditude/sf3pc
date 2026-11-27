@@ -25,7 +25,8 @@ Steps (each timed; the first failure doesn't stop the later steps that can still
    power-on, the Destonia town walk, battle 10 AI vs AI from the player's Ch3 save, selftest_cd_stall; about 4 minutes
    with 4 jobs), all (every run in tools/m2_runs.json: 51, the 9 story stretches 10-25 minutes each; about 1.5 hours
    with 4 jobs) or none. A run whose input isn't there (the player's saves are never in git) is skipped and listed,
-   not failed.
+   not failed. Every run also checks gate E0 of the SGL-level path (m2_runs.py --sgl-check: the exact back end's list
+   from the scene list equal to VDP1's at every drawing start).
 OUT_DIR/summary.txt (one page: pass or fail per step, its time, the first difference) and summary.json, with the
 build's log, the boot's log, lockstep's verdict and the funcdiff output. The build itself is kept in
 Work/pc_tests/nightly/build between runs (the window's renderer objects are compiled again only when they change).
@@ -236,7 +237,8 @@ def main():
             t = time.time()
             try:
                 r, secs = sh([sys.executable, '-I', os.path.join(HERE, 'm2_runs.py'), ro, '--exe', exe, '--set', a.runs,
-                              '--jobs', str(a.runs_jobs), '--slim'], env=env, timeout=7200 if a.runs == 'all' else 1800)
+                              '--jobs', str(a.runs_jobs), '--slim', '--sgl-check'], env=env,
+                             timeout=7200 if a.runs == 'all' else 1800)
             except subprocess.TimeoutExpired:
                 r, secs = subprocess.CompletedProcess([], 1, '', 'the runs step timed out'), time.time() - t
             try:

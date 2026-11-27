@@ -167,7 +167,10 @@ command stream 1ST's builders write for SGL's slave, read by the platform at eac
 (`--sgl-capture`) traced every VDP1 command of 17 frames (a town, a battle map, two combat scenes with EFFECT blocks 48
 and 32: 10,103 commands) to a stream entry except SGL's system clip and 1ST's backdrop, re-projected every polygon from
 the capture within one dot (8,937 of 8,968 exactly), found type 4's order rule without exception, and costs about 22 us
-a frame. Item 6 (request 30) gives the exact back end its own arithmetic; SG1-SG4 go ahead without it.
+a frame. Item 6 (request 30) gives the exact back end its own arithmetic; SG1-SG4 go ahead without it. SG1 and SG2
+built (27 Nov, `Work/sf3pc/sg12_report.md`, SGL_PATH.md section 9): the stream tap and scene list, the exact back end
+behind `[video] scene_list` (default off until the owner's answers); gate E0 equal on every drawing start of the quick
+runs and of S1 and S2 image battles, the window's frames equal to the VDP1 path and GPU = CPU; 20-40 us a frame.
 
 ## Order
 

@@ -17,6 +17,7 @@
 #include "sat.h"
 #include "onchip.h"
 #include "sh2.h"
+#include "sgltap.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -154,6 +155,7 @@ void slave_signal(void)
     if (!g_started && !start()) return;
     g_onchip[1].capture();
     if (g_sglcap_on) sglcap_signal();               // TEST HOOK (--sgl-capture): the stream before the slave runs
+    if (g_sgltap_on) sgltap_signal();               // the SGL tap (sgltap.cpp): its watches on the dispatcher
     run();
 }
 

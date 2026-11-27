@@ -2,7 +2,8 @@
 
 The design for taking the game's 3D before it becomes VDP1 commands, so the PC's 3D is not bound by VDP1's memory,
 SGL's caps or the Saturn's 320-dot, 30-frame picture. The capture spike that proves the hand-over is section 6
-(27 Nov 2026, branch `sgl-path`; `p0/src/sglcap.cpp`, `tools/sgl_capture.py`, `Work/sf3pc/sgl/`). The owner's
+(27 Nov 2026, branch `sgl-path`; `p0/src/sglcap.cpp`, `tools/sgl_capture.py`, `Work/sf3pc/sgl/`); phases SG1 (the
+stream tap and scene list) and SG2 (the exact back end, gate E0) are built, section 9. The owner's
 priority (DECISIONS.md, round 3): "the quicker we can get to non-saturn restricted architecture, the better. Taking
 incremental steps might be wasting time when that's the end goal, unless they're necessary for learning." So every
 phase below builds the end architecture; the one step that is not an enhancement (the exact back end, section 4) is
@@ -55,12 +56,12 @@ names are enough to draw it again.
 |---|---|---|---|---|
 | 20 | sgl_cmd_queue_obj | 18: point count, points, polygon count, polygons, attributes, the 3x4 matrix | transforms the points (MAC.L 16.16), projects them (the divider: focal / z), tests the window, the plane rule (single / dual), the attribute's sort mode, lighting (the sort byte's light flag: the normal against the type 36 light into the Gouraud ramp), the texture (attribute's texno into SGL's texture table, GBR+60), one record per visible polygon | Yes: SGL's object data (16.16 points; polygons = normal + 4 point numbers; attributes = plane flag, sort byte, texture number, draw mode (CMDPMOD), colour (CMDCOLR), Gouraud table, direction) and the matrix copied into the command; the state below |
 | 24, 28 | sgl_cmd_polygon, sgl_cmd_sprite | 9 / 7: texture halfwords, depth, screen x, y, scale (projected by the master), turn (24) | a scaled sprite record | Yes in screen space; the view position follows from x, y, depth and the focal |
-| 40 | sgl_cmd_dma, sgl_cmd_quad | 4: record pointer, count | links the master's ready records (a VDP1 command at a depth) | Yes: screen-space 2D (windows, text, field characters, shadows, distorted sprites) |
+| 40 | sgl_cmd_dma, sgl_cmd_quad | 4: record pointer, count, a word the handler skips | links the master's ready records (a VDP1 command at a depth), from the pointer downward by 36 | Yes: screen-space 2D (windows, text, field characters, shadows, distorted sprites) |
 | 12 | sgl_queue_cmd12(_div) | 2 | the projection's focal (GBR+108) | state |
 | 36 | sgl_cmd_origin | 4 | the light (GBR+88..96), made through the camera | state |
 | 52 | sgl_slave_mode_set | 2 | the depth key's shift (GBR+173) | state |
 | 8, 16 | sgl_screen_init; the PD's X1ILLUST writes 16 itself | 2 / 7 | the screen mode: window, centre, the Gouraud ramp at 0x25C7FF00, the DMA table's slots | state |
-| 44, 56, 60, 64, 68 | sgl_frame_synch, sgl_cmd_word* | 1-2 | buffer and bucket selection, words | state |
+| 44, 56, 60, 64, 68 | sgl_frame_synch, sgl_cmd_word* | 1-2 | 44: the frame's start (the record cursor to the other half of the buffer, GBR+169 cleared, group 0); 56: the bucket group (0 the upper 128 buckets, 1 the lower; GBR+169 bit 0) with its focal, depth shift and polygon limit; 60-68: words | state |
 | 48 | sgl_slave_call | 3 | runs a function on the slave (the cache purge 0x06016F42, X006's mark 0x06044E38, 1ST's 0x06011188) | no drawing seen (section 6) |
 | 4 | sgl_frame_synch | 1 | the frame's end (above) | the order rule |
 | 0, 32 | | 1 / ? | nothing / not seen | |
@@ -341,8 +342,8 @@ Sized in sessions as PLAN.md; every phase lands in the end architecture.
 | Phase | Work | Ends with | Sessions | Needs |
 |---|---|---|---|---|
 | SG0 | This design, the capture spike | done | done | |
-| SG1 Stream tap, scene list | The platform's consumer of every stream type, the scene list per frame, mesh cache, the dispatcher-loop observer for attribution (no tracing), the frame state; handed over with the VDP2 snapshot | Gate E0's check passing on every frame of the nightly's quick runs | 2-3 | |
-| SG2 Exact back end | The renderer takes the scene list; the VDP1 list built from it into the existing rasterisers (CPU and GPU); the VRAM latch kept as the check | Pixels and lists equal to today on the quick runs and the snapshot sets; GPU = CPU | 1-2 | SG1 |
+| SG1 Stream tap, scene list | The platform's consumer of every stream type, the scene list per frame, mesh cache, the dispatcher-loop observer for attribution (no tracing), the frame state; handed over with the VDP2 snapshot | Gate E0's check passing on every frame of the nightly's quick runs | done (section 9) | |
+| SG2 Exact back end | The renderer takes the scene list; the VDP1 list built from it into the existing rasterisers (CPU and GPU); the VRAM latch kept as the check | Pixels and lists equal to today on the quick runs and the snapshot sets; GPU = CPU | done (section 9) | SG1 |
 | SG3 Textures | Upload registry, content keys, the decoded texture cache, HD lookup; host texture ids for new content | Every texture of the quick runs keyed stably across scenes; a replacement test | 2-3 | SG1 |
 | SG4 Enhanced 3D | Float front end from the scene list; a graphics-pipeline back end (VDP1's colour modes, end codes, transparent dots, half transparency, shadow, mesh, MSB, Gouraud) into the sprite-layer target at Nx; perspective-correct, sub-dot, 24-bit Gouraud as switches | Gate E2's report on the quick runs; the owner's review | 5-8 | SG2, SG3 |
 | SG5 Exact consumer | Item 6's C natively as the scene list's exact consumer | Gate E1 on the nightly's runs; the interpreter off the 3D path | 2 | item 6 |
@@ -353,3 +354,69 @@ Sized in sessions as PLAN.md; every phase lands in the end architecture.
 About 21-31 sessions besides item 6 and the game C. SG1-SG4 need nothing from the Saturn side and nothing from v1's
 remaining phases (P6 and P7 wait on the banks' layout), so they can start now (PLAN.md "After v1" and the question in
 the report). SG7 and SG8 wait for the game-side work and the owner's rules on 2D placement.
+
+## 9. SG1 and SG2 as built (27 Nov 2026)
+
+Branch `sgl-sg12`; work files `Work/sf3pc/sg12/`, report `Work/sf3pc/sg12_report.md`.
+
+**The tap** (`p0/src/sgltap.cpp`). Two watches on the slave's dispatcher loop (runtime/sh2 `Memory::set_watch`: an
+observer that runs before the instruction, which then runs with its step counted, so the slave's timing and its
+master-visible state are unchanged): where it reads a command's type word (0x060157FC, R4 at the command) and where
+the handler has returned (0x0601580C, R4 at the next command), with the record cursor GBR+52 at both. Per command:
+type 20 an OBJECT entry (the mesh, the 3x4 model-view matrix, the light and focal in force) with its records
+[cursor before, cursor after); 24 / 28 a SPRITE entry (the command's words) and its records; 40 a PRIM2D entry with
+the records it names, in the handler's push order; 4 closes the frame (the backdrop flag GBR+0xB0 bit 7 and its record
+at 0x06015BAC, the second group's clip and local commands at GBR+0x300 / +0x32C when GBR+169 bit 5, SGL's DMA table
+*0x06021488, the three commands type 4 leaves at VDP1 0x25C00000); the rest is state. An entry's bucket group is
+GBR+169 bit 0 when it was read. Records are copied as the slave made them (32 bytes, the depth key in the last
+halfword). The submitter is the latest function entered before the signal that is not 1ST's (a direct-mapped cache
+of the residency's answer). Only types 20, 24 and 28 (and 0, 32, 48, never seen to) leave records: 44 and 4 move the
+cursor to the other half of the record buffer, which the first build took for 1,506 records.
+
+**Mesh cache**: slots keyed by the object data's three addresses and counts, each with a copy of the bytes; a
+submission compares (memcmp) and only on a difference copies, hashes (64-bit content key) and decodes the mesh, or
+takes the mesh of that content from another address. Frames name meshes by pointer; a mesh no slot names goes to a
+grave and is freed once every frame made until then is let go (no reference counts on the way).
+
+**Hand-over**: an indirect SCU DMA from the closed frame's table (io.cpp) makes that frame the one in VDP1 VRAM; the
+window's latch takes it with its VRAM copy (`V1Copy::scene`, `FrameOut::scene`), so it is shown with the list it made
+and that V-blank's VDP2. The tap runs only when the window's setting is on or `--sgl-check` is given; it checks the
+loop's instructions at its first signal and stays off where they differ.
+
+**The exact back end** (`runtime/video/scene/scene_exact.*`): the list as type 4 and SGL's DMA lay it out in 32-byte
+slots from VDP1 0x25C00000: the three head commands, the backdrop when on, group 0's records by depth key descending
+with equal keys in push order (a stable radix sort; type 4 gives the same: the handlers push at the front of a bucket
+by the key's high byte, type 4 moves each bucket at the front of 256 lists by the low byte, so equal keys come back in
+push order), group 1's clip and local commands and records, the end command. `exact_apply` checks the built list
+against the latched one (the VDP1 path's input, kept as the check) and writes it over it, so the existing rasterisers
+(CPU reference and GPU) draw the scene list's list; on a difference the frame is drawn from VDP1's memory and counted.
+**Switch**: sf3pc.ini `[video] scene_list` (default 0), `--scene-list 0|1`.
+
+**Gate E0** (`--sgl-check FILE`; tools/m2_runs.py `--sgl-check`, which the nightly passes): at every drawing start
+(a frame-buffer change with PTMR 2, the latch's moment) the exact back end's list against VDP1 VRAM, word for word.
+
+| Run | Drawing starts | Equal | Differ | Without a scene list |
+|---|---|---|---|---|
+| town_destonia (11,500 V-blanks) | 2,671 | 2,670 | 0 | 1 (the boot's first) |
+| battle_s13_4_ch3_02 (40,000: the map, combat scenes with EFFECT blocks 48 and 32) | 15,277 | 15,276 | 0 | 1 |
+| S2 image, battle save SFORCE32_05 (8.1 AI vs AI, 16,000) | 7,183 | 7,182 | 0 | 1 |
+| S1 image, save SFORCE31_04, battle 2 (scene 7) AI vs AI (22,000) | 10,323 | 10,322 | 0 | 1 |
+
+The nightly's quick runs (all four) carry it from now on. Live window frames (`--scene-check`; the window at 2x, no
+pacing; every frame the window drew, checked at 1x): town 1,605 frames, battle 5,074 (the map at 16,709-16,729, the
+combat with EFFECT block 48 at 20,203-20,253 and block 32 at 38,576-38,598 among them): lists equal in all; the GPU
+from the scene list equal to the GPU from VDP1's memory and to the CPU reference from the scene list, frame buffer and
+picture, in every frame (7 and 9 boot frames had no scene list and were drawn from VDP1's memory). The renderer's state
+sets (Beetle snapshots: no stream in them, so the exact back end draws them from VDP1's memory) on this tree: GPU = CPU
+at 1x on 65 + 23 + 4 + 69 + 36 states, D3D12 and Vulkan.
+
+**Cost** (the tap's own work, TSC, on a machine shared with other jobs; `--sgl-check`'s totals): battle 13.4
+33.7-41.1 us a scene frame on average (median 27-39, p99 113-115), 19.5-23.8 us a V-blank with commands; town 36.0 us
+(median 20.6, p99 127); the S1 / S2 image battles 28.8 / 38.1 us. The mesh cache: 97 % (battle) and 99.8 % (town) of
+the submissions unchanged (no hash), 0.2-0.4 KB of object data each, 110-300 ns a lookup (cold memory: the game's frame
+runs in between). The exact back end's build and compare: 5.6-8.1 us a frame. A first version (hash maps and shared
+pointers per entry, the submitter at every signal) cost 100-130 us.
+
+**The builder's images.** The S1 and S2 Standalone images' relinked 1ST (`Work/sf3pc/p6next`) keep the dispatcher,
+its handlers, type 4, the backdrop record and SGL's work area at S3's addresses (bytes compared: only the unused type
+32's table entry and the idle count differ), so the tap needs nothing for them (the table above).

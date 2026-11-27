@@ -36,6 +36,8 @@ void cd_dma_landed(u32 to, u32 n, u32 port_pos_before);
 static int g_unknown_logged[4096];
 extern bool g_sglcap_on;                                // TEST HOOK (sglcap.cpp, --sgl-capture)
 void sglcap_copy(u32 src, u32 dst);
+extern bool g_sgltap_on;                                // the SGL tap (sgltap.cpp)
+void sgltap_list_dma(u32 table);
 
 u32 scu_ims(void) { return rd32(0x25FE00A0); }
 u32 scu_ist(void) { return g_ist; }
@@ -90,6 +92,7 @@ static void scu_dma(int lv)
     };
     if (md & 0x01000000) {                       // indirect: {count, write address, read address (bit 31: last)}
         u32 t = w;
+        if (g_sgltap_on) sgltap_list_dma(t);     // SGL's list DMA: the tap's frame now in VDP1 VRAM
         for (int k = 0; k < 4096; k++) {
             u32 n = bus_rd32(t), dst = bus_rd32(t + 4), src = bus_rd32(t + 8);
             run(src & 0x07FFFFFF, dst, n);

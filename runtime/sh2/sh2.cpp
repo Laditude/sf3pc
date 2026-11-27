@@ -165,13 +165,16 @@ void Memory::invalidate_all() {
     }
 }
 
-void Memory::set_hook(u32 addr, HookFn fn, void *ctx, unsigned cpu_mask) {
+void Memory::hook_put(u32 addr, HookFn fn, void *ctx, unsigned cpu_mask, bool watch) {
     u32 fa = fold(addr);
     invalidate(fa, 2);
     for (Hook &h : hooks_)
-        if (h.addr == fa) { h.fn = fn; h.ctx = ctx; h.mask = cpu_mask; return; }
-    hooks_.push_back(Hook{fa, fn, ctx, cpu_mask});
+        if (h.addr == fa) { h.fn = fn; h.ctx = ctx; h.mask = cpu_mask; h.watch = watch; return; }
+    hooks_.push_back(Hook{fa, fn, ctx, cpu_mask, watch});
 }
+
+void Memory::set_hook(u32 addr, HookFn fn, void *ctx, unsigned cpu_mask) { hook_put(addr, fn, ctx, cpu_mask, false); }
+void Memory::set_watch(u32 addr, HookFn fn, void *ctx, unsigned cpu_mask) { hook_put(addr, fn, ctx, cpu_mask, true); }
 
 void Memory::clear_hook(u32 addr) {
     u32 fa = fold(addr);
@@ -566,8 +569,15 @@ template <bool TRACE> Stop Cpu::loop(u64 max_steps) {
             if (op->kind == K_DECODE) decode_into(op, fold(addr));
             if (op->kind == K_HOOK) {
                 const Memory::Hook &h = mem_->hooks_[op->imm];
-                if (h.fn && (h.mask >> id_ & 1)) { h.fn(*this, h.ctx); pc = pr; continue; }
+                HookFn fn = h.fn;
+                void *ctx = h.ctx;
+                bool on = fn && (h.mask >> id_ & 1), watch = h.watch;
+                if (on && !watch) { fn(*this, ctx); pc = pr; continue; }
                 tmp = decode_uncached(addr); op = &tmp;
+                if (on) {                                         // an observer: once per execution, then the instruction
+                    if (__builtin_expect(steps >= end_, 0)) { stop_ = halt_ ? HALTED : BUDGET; break; }
+                    fn(*this, ctx);
+                }
             }
         }
         if (__builtin_expect(steps >= end_, 0)) { stop_ = halt_ ? HALTED : BUDGET; break; }

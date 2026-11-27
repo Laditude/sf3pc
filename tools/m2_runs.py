@@ -2,7 +2,7 @@
 step, as tools/nightly_pc.py runs its own).
 
     python -I tools/m2_runs.py OUT_DIR [--exe BUILD\\sf3pc64.exe] [--runs tools/m2_runs.json] [--only NAME,...]
-                               [--set quick|all] [--jobs N] [--beetle] [--frames-scale X] [--slim]
+                               [--set quick|all] [--jobs N] [--beetle] [--frames-scale X] [--slim] [--sgl-check]
 
 Each run (tools/m2_runs.json) is a pad script from power-on (`--input`), optionally from one of the player's saves
 (an emulator backup image and the record kept: only that record is imported, so Gabriel's Continue loads it), with the
@@ -16,6 +16,9 @@ runtime/scu_dsp/tests/lockstep_input.py's `pc` (headless, the logic log, the anc
   included) or the wall-clock time-out (no frames at all);
 - course: the scenes it went through; for a battle run (ai_from) whether the battle ended within the frame budget and
   how (the force or the enemies left standing), else "budget";
+- with --sgl-check, gate E0 of the SGL-level path (docs/SGL_PATH.md section 4; p0/src/sgltap.cpp): at every drawing
+  start the list the exact back end builds from the scene list against VDP1 VRAM, word for word; a run with a
+  difference is a fault (runs with a program of their own, P6's images, are not checked);
 - an image made by SF3Sync's builder (P6): the run names its disc (a .cue path), the program built for it ("exe":
   m3/build.py --image) and the image's units folder ("image": m3/tools/image_units.py's; the Beetle side's watches then
   follow the image's layout, SF3PC_IMAGE);
@@ -321,6 +324,8 @@ def run_one(a, spec, exe):
     if spec.get('seed'): cmd += ['--seed', spec['seed']]
     if spec.get('ai_from'): cmd += ['--ai-from', str(spec['ai_from'])]
     cmd += [f'--pc-arg={x}' for x in spec.get('pc_args', [])]
+    e0 = a.sgl_check and not spec.get('exe')
+    if e0: cmd += ['--pc-arg=--sgl-check', f'--pc-arg={os.path.join(d, "sgl_check.txt")}']
     t = time.time()
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=spec.get('timeout_s', 900), env=spec_env(spec))
@@ -339,6 +344,15 @@ def run_one(a, spec, exe):
         res['faults'] = faults(text, code)
     res['bios'] = bios_reads(text)
     res['exit'] = code
+    if e0 and not to:
+        m = re.search(r'E0 (\d+) drawing starts: (\d+) equal, (\d+) differ, (\d+) without a scene list', text)
+        if m:
+            res['e0'] = dict(zip(('starts', 'equal', 'differ', 'none'), map(int, m.groups())))
+            if res['e0']['differ']:
+                res['faults'].append(dict(kind='e0', what=f"{res['e0']['differ']} of {res['e0']['starts']} drawing starts' "
+                                                         "lists differ from the scene list's (sgl_check.txt)"))
+        elif not any(f['kind'] in ('stop', 'crash') for f in res['faults']):
+            res['faults'].append(dict(kind='e0', what='no gate E0 totals in the output'))
     if os.path.exists(os.path.join(d, 'pc_full.logic')):
         res['course'] = course(os.path.join(d, 'pc_full.logic'), spec.get('ai_from'))
     if a.beetle and spec.get('beetle') and not any(f['kind'] in ('stop', 'crash', 'hang') for f in res['faults']):
@@ -359,7 +373,7 @@ def verdict(res):
     unmapped access), PASS"""
     if res.get('expect') == 'hang':                           # the detector's own check: the hang must be seen
         return 'PASS' if any(f['kind'] == 'hang' for f in res['faults']) else 'FAULT'
-    if any(f['kind'] in ('stop', 'crash', 'hang', 'stuck') for f in res['faults']): return 'FAULT'
+    if any(f['kind'] in ('stop', 'crash', 'hang', 'stuck', 'e0') for f in res['faults']): return 'FAULT'
     if res.get('parity', {}).get('class') == 'split': return 'SPLIT'
     return 'WARN' if res['faults'] else 'PASS'
 
@@ -393,6 +407,7 @@ def line(res):
               f"{c['last_frame']}; battles {' '.join(c['battles']) or '-'}")
     elif c:
         s += 'scenes ' + ' '.join(x[1] for x in c['scenes'][-4:]) + f" (to frame {c['last_frame']})"
+    if res.get('e0'): s += f"; E0 {res['e0']['equal']}/{res['e0']['starts']} equal ({res['e0']['none']} without a scene list)"
     for f in res['faults']: s += f"; {f['kind'].upper()}: {f['what']}"
     other = sorted({x['addr'] for x in res.get('bios', []) if x['addr'] not in ('00000050', '00000051')})
     if other: s += '; BIOS-area reads besides 0x50/0x51: ' + ', '.join('0x' + x for x in other)
@@ -419,6 +434,7 @@ def main():
     ap.add_argument('--frames-scale', type=float, default=1.0)
     ap.add_argument('--beetle-only', action='store_true', help="the runs' Beetle part only (their PC runs kept)")
     ap.add_argument('--slim', action='store_true', help="a passing run's logic logs and save folder removed (nightly)")
+    ap.add_argument('--sgl-check', action='store_true', help="gate E0 of the SGL-level path in every run (nightly)")
     ap.add_argument('--summarize', action='store_true', help="no runs: OUT_DIR's results classified and summed up again")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)

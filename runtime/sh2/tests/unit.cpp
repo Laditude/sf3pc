@@ -50,6 +50,7 @@ static const u16 RTS = 0x000B, RTE = 0x002B, NOP = 0x0009, SLEEP_OP = 0x001B;
 
 static void hook_set_r0(Cpu &c, void *ctx) { c.r[0] = *(u32 *)ctx; }
 static void hook_halt(Cpu &c, void *) { c.halt(); }
+static void watch_count(Cpu &, void *ctx) { ++*(u32 *)ctx; }
 
 int main() {
     // --- the decoder: as many legal opcodes as sh2emu.py's table (difftest.py checks each name)
@@ -130,6 +131,31 @@ int main() {
         w.mem.set_hook(F, hook_halt, nullptr);
         master.pc = F; master.pr = 0x06000000;
         CHECK(master.run(100) == HALTED);
+    }
+    // --- watches (observers): run before the instruction, which then runs with its step counted; once per
+    //     execution, also across a budget stop at that instruction; not on a delay slot
+    {
+        World w;
+        Cpu c(w.mem, w, 1);
+        const u32 F = 0x06042000;
+        w.code(F, {MOVI(0, 3), ADDI(0, 1), RTS, NOP});
+        u32 seen = 0;
+        w.mem.set_watch(F + 2, watch_count, &seen, 2);            // slave only
+        c.steps = 0;
+        CHECK(c.call(F, nullptr, 0) == 4);
+        CHECK(seen == 1 && c.steps == 4);
+        Cpu m(w.mem, w, 0);
+        CHECK(m.call(F, nullptr, 0) == 4 && seen == 1);
+        c.pc = F; c.pr = Cpu::MAGIC_RET;
+        CHECK(c.run(1) == BUDGET);                              // stops before F + 2: the watch has not run
+        CHECK(seen == 1);
+        CHECK(c.run(10) == RETURNED && seen == 2 && c.r[0] == 4);
+        const u32 G = 0x06043000;
+        w.code(G, {BRA(2), MOVI(0, 4), NOP, NOP, RTS, NOP});
+        w.mem.set_watch(G + 2, watch_count, &seen, 2);
+        CHECK(c.call(G, nullptr, 0) == 4 && seen == 2);
+        w.mem.clear_hook(F + 2);
+        CHECK(c.call(F, nullptr, 0) == 4 && seen == 2);
     }
     // --- the budget never splits a delayed branch from its slot; resuming continues exactly
     {

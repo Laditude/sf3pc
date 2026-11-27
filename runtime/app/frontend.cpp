@@ -5,6 +5,7 @@
 //   sf3pc64 DISC.cue [--config FILE] [--input-map FILE] [--scale N] [--vsync 0|1] [--pacing 0|1]
 //                    [--mode windowed|borderless|fullscreen] [--size WxH] [--driver direct3d12|vulkan]
 //                    [--shots DIR] [--shot-at N[,N...]] [--frame-log FILE] [--virtual-pad FILE] [--no-save]
+//                    [--scene-list 0|1] [--scene-check FILE]
 //
 // --config / --input-map: the settings and pad mapping files (default sf3pc.ini and input.ini next to the program,
 // written with the defaults in defaults/ when missing). --shot-at: a screenshot of the first frame drawn at or after
@@ -19,11 +20,20 @@
 // virtual gamepad pressed by a script, so the whole gamepad path runs (SDL's gamepad state, the mapping file, the SMPC):
 // lines "FRAME[-LAST] BUTTONS", BUTTONS SDL gamepad button names (south, east, start, dpdown, ...) joined by + or
 // spaces, held while the game's newest frame is in the range. --no-save: hotkey changes are not written back.
+// --scene-list: sf3pc.ini's video.scene_list for this run (1: the 3D drawn from the SGL-level scene list by the exact
+// back end, runtime/video/scene; 0: from VDP1's memory). --scene-check FILE (test): for every new frame the window
+// draws, the exact back end's list against the latched one, then at 1x the GPU's VDP1 frame buffer and picture from the
+// VDP1 path and from the exact back end, and the CPU reference's from the exact back end, compared dot for dot (one
+// line per frame in FILE, the totals at the end).
 #include "app.h"
 #include "sat.h"
 #include "frontend.h"
 #include "../video/gpu/gpu_renderer.h"
 #include "../video/ref/png_write.h"
+#include "../video/ref/vdp1_ref.h"
+#include "../video/ref/vdp2_ref.h"
+#include "../video/scene/scene_exact.h"
+#include "sgltap.h"
 #include "app_defaults_gen.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -47,8 +57,8 @@ const char *SCALING_NAMES[] = {"integer", "fit", "stretch"};
 const char *FILTER_NAMES[] = {"sharp", "sharp-bilinear", "smooth"};
 
 struct CmdLine {
-    std::string config, input_map, driver, shots, frame_log, vpad, mode;
-    int scale = 0, vsync = -1, pacing = -1, w = 0, h = 0;
+    std::string config, input_map, driver, shots, frame_log, vpad, mode, scene_check;
+    int scale = 0, vsync = -1, pacing = -1, w = 0, h = 0, scene_list = -1;
     bool no_save = false;
     std::vector<u32> shot_at;
 } g_cl;
@@ -57,6 +67,7 @@ struct Settings {
     int scale = 2, scaling = SCALE_FIT, filter = FILTER_SHARP_BILINEAR, mode = MODE_WINDOWED, w = 1280, h = 960;
     float crt = 0, crt_level = 0.6f;
     bool mesh = false, tex = false, vsync = true, pacing = true, save = true;
+    bool scene_list = false;        // the 3D from the SGL-level scene list (the exact back end); off: VDP1's memory
     std::string driver, shots;
 } g_set;
 
@@ -330,6 +341,7 @@ void load_settings(const std::string &path)
     s.tex = ini.geti("video.texture_filter", 0) != 0;
     s.vsync = ini.geti("video.vsync", 1) != 0;
     s.driver = ini.get("video.driver", "");
+    s.scene_list = ini.geti("video.scene_list", 0) != 0;
     s.mode = index_of(MODE_NAMES, 3, ini.get("window.mode", "windowed"), MODE_WINDOWED);
     s.w = std::max(320, ini.geti("window.width", 1280));
     s.h = std::max(224, ini.geti("window.height", 960));
@@ -349,6 +361,7 @@ void load_settings(const std::string &path)
     if (!g_cl.driver.empty()) s.driver = g_cl.driver;
     if (!g_cl.shots.empty()) s.shots = g_cl.shots;
     if (g_cl.no_save) s.save = false;
+    if (g_cl.scene_list >= 0) s.scene_list = g_cl.scene_list != 0;
 }
 
 void save_settings(const std::string &path, SDL_Window *win)
@@ -415,6 +428,114 @@ std::vector<u32> parse_frames(const char *s)
     }
     std::sort(v.begin(), v.end());
     return v;
+}
+
+// ---- the 3D from the scene list (runtime/video/scene: the exact back end) ----
+struct ScenePath {
+    scene::ExactList list;
+    u64 drawn = 0, vdp1 = 0, none = 0, differ = 0;          // frames from the scene list; from VDP1's memory (why)
+    // --scene-check
+    FILE *chk = nullptr;
+    u64 c_frames = 0, c_none = 0, c_differ = 0, c_path_fb = 0, c_path_pic = 0, c_cpu_fb = 0, c_cpu_pic = 0;
+} g_scene;
+
+// the exact back end for the frame about to be drawn: the scene list's VDP1 list over the latched one when they agree
+void scene_apply(FrameOut *f)
+{
+    if (!f->scene) { g_scene.vdp1++; g_scene.none++; return; }
+    scene::ExactMatch m;
+    if (scene::exact_apply(*f->scene, f->snap.vdp1_vram.data(), g_scene.list, &m)) g_scene.drawn++;
+    else {
+        g_scene.vdp1++;
+        if (g_scene.differ++ < 5)
+            printf("sf3pc: scene list: frame %u's list differs from VDP1's at slot %d: drawn from VDP1's memory\n",
+                   f->frame, m.first_diff);
+    }
+}
+
+bool render_sync(GpuRenderer &g, const vdpref::VdpSnapshot &s, std::vector<u16> &fb, std::vector<u8> &pic)
+{
+    RenderOptions o;
+    o.scale = 1;
+    FrameInfo fi;
+    SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(g.device());
+    if (!cmd) return false;
+    if (!g.render(cmd, s, o, &fi)) { SDL_CancelGPUCommandBuffer(cmd); return false; }
+    SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    if (!fence) return false;
+    SDL_WaitForGPUFences(g.device(), true, &fence, 1);
+    SDL_ReleaseGPUFence(g.device(), fence);
+    int w = 0, h = 0;
+    return g.read_fb(fb, w, h) && w == 512 && h == 256 && g.read_output(pic);
+}
+
+long count_diff16(const std::vector<u16> &a, const std::vector<u16> &b)
+{
+    if (a.size() != b.size()) return -1;
+    long d = 0;
+    for (size_t i = 0; i < a.size(); i++) d += a[i] != b[i];
+    return d;
+}
+
+long count_diff_rgb(const std::vector<u8> &a, const std::vector<u8> &b)
+{
+    if (a.size() != b.size()) return -1;
+    long d = 0;
+    for (size_t i = 0; i + 2 < a.size(); i += 3) d += a[i] != b[i] || a[i + 1] != b[i + 1] || a[i + 2] != b[i + 2];
+    return d;
+}
+
+// --scene-check: one new frame (before it is drawn as set)
+void scene_check(GpuRenderer &g, FrameOut *f)
+{
+    g_scene.c_frames++;
+    if (!f->scene) { g_scene.c_none++; fprintf(g_scene.chk, "%u none\n", f->frame); return; }
+    vdpref::VdpSnapshot b = f->snap;                    // the exact back end's input; f->snap stays the VDP1 path's
+    scene::ExactMatch m;
+    if (!scene::exact_apply(*f->scene, b.vdp1_vram.data(), g_scene.list, &m)) {
+        g_scene.c_differ++;
+        fprintf(g_scene.chk, "%u DIFFER slot %d of %u\n", f->frame, m.first_diff, m.slots);
+        return;
+    }
+    std::vector<u16> fa, fb, cfb(512 * 256);
+    std::vector<u8> pa, pb, cpic;
+    bool ok = render_sync(g, f->snap, fa, pa) && render_sync(g, b, fb, pb);
+    vdpref::Vdp1Ref r1;
+    r1.draw_frame(b, cfb.data());
+    vdpref::Vdp2Ref r2;
+    r2.compose(b, cfb.data(), cpic);
+    long d_path_fb = ok ? count_diff16(fa, fb) : -1, d_path_pic = ok ? count_diff_rgb(pa, pb) : -1;
+    long d_cpu_fb = ok ? count_diff16(fb, cfb) : -1, d_cpu_pic = ok ? count_diff_rgb(pb, cpic) : -1;
+    g_scene.c_path_fb += d_path_fb != 0;
+    g_scene.c_path_pic += d_path_pic != 0;
+    g_scene.c_cpu_fb += d_cpu_fb != 0;
+    g_scene.c_cpu_pic += d_cpu_pic != 0;
+    fprintf(g_scene.chk, "%u serial %u entries %zu records %zu slots %u: VDP1 path vs scene list (GPU) fb %ld picture "
+            "%ld; GPU vs CPU (scene list) fb %ld picture %ld (%dx%d)\n", f->frame, f->scene->serial,
+            f->scene->entries.size(), f->scene->recs.size(), m.slots, d_path_fb, d_path_pic, d_cpu_fb, d_cpu_pic,
+            r2.width, r2.height);
+}
+
+void scene_report(void)
+{
+    sgltap_report();                                    // the tap's totals (the process ends with _exit)
+    if (g_set.scene_list)
+        printf("sf3pc: scene list: %llu frames drawn from the scene list, %llu from VDP1's memory (%llu without a scene "
+               "list, %llu whose list differed)\n", (unsigned long long)g_scene.drawn, (unsigned long long)g_scene.vdp1,
+               (unsigned long long)g_scene.none, (unsigned long long)g_scene.differ);
+    if (g_scene.chk) {
+        char b[600];
+        snprintf(b, sizeof b, "scene check: %llu frames: %llu without a scene list, %llu whose list differed; frames with "
+                 "any dot different: VDP1 path vs scene list (GPU, 1x) fb %llu picture %llu; GPU vs CPU (scene list, 1x) "
+                 "fb %llu picture %llu", (unsigned long long)g_scene.c_frames, (unsigned long long)g_scene.c_none,
+                 (unsigned long long)g_scene.c_differ, (unsigned long long)g_scene.c_path_fb,
+                 (unsigned long long)g_scene.c_path_pic, (unsigned long long)g_scene.c_cpu_fb,
+                 (unsigned long long)g_scene.c_cpu_pic);
+        printf("sf3pc: %s\n", b);
+        fprintf(g_scene.chk, "# %s\n", b);
+        fclose(g_scene.chk);
+        g_scene.chk = nullptr;
+    }
 }
 
 }  // namespace
@@ -489,6 +610,8 @@ int frontend_arg(int argc, char **argv, int i)
     if (a == "--frame-log" && v) { g_cl.frame_log = n; return 2; }
     if (a == "--virtual-pad" && v) { g_cl.vpad = n; return 2; }
     if (a == "--no-save") { g_cl.no_save = true; return 1; }
+    if (a == "--scene-list" && v) { g_cl.scene_list = atoi(n); return 2; }
+    if (a == "--scene-check" && v) { g_cl.scene_check = n; return 2; }
     return 0;
 }
 
@@ -553,6 +676,12 @@ int frontend_run(const char *disc, void *(*start_game)(void))
     printf("%s", HOTKEYS);
     g_ctl.pacing = g_set.pacing;
     thread_priority_raise("window");
+    if (!g_cl.scene_check.empty()) {
+        g_scene.chk = fopen(g_cl.scene_check.c_str(), "w");
+        if (!g_scene.chk) { fprintf(stderr, "sf3pc: --scene-check: cannot write %s\n", g_cl.scene_check.c_str()); return 1; }
+    }
+    if (g_set.scene_list || g_scene.chk) sgltap_enable();      // the SGL tap (p0/src/sgltap.cpp) feeds the scene list
+    if (g_set.scene_list) printf("sf3pc: the 3D from the SGL-level scene list (the exact back end)\n");
     latch_install();
     g_fe_finish = on_finish;
     // crash logs (a fatal stop): SDL's per-user folder (%APPDATA%\SF3Sync\SF3PC on Windows, the default save folder's
@@ -675,6 +804,8 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         o.scale = g_set.scale; o.mesh_transparency = g_set.mesh; o.texture_filter = g_set.tex;
         PresentOptions po;
         po.scale_mode = g_set.scaling; po.filter = g_set.filter; po.crt = g_set.crt;
+        if (f && g_scene.chk) scene_check(g, cur);              // TEST: the scene list against the VDP1 path
+        if (rerender && g_set.scene_list) scene_apply(cur);     // the exact back end: the scene list's VDP1 list
         if (rerender) g.render(cmd, cur->snap, o, &fi);         // a repeat only presents the last frame again
         rerender = false;
         g.present(cmd, target, tw, th, po);
@@ -743,6 +874,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
     for (int i = 0; i < 500 && g_shots_busy > 0; i++) Sleep(10);      // screenshots still being written
     if (g_set.save) save_settings(cfg, win);
     if (flog) fclose(flog);
+    scene_report();
     printf("sf3pc: window closed%s%s\n", g_finish_why ? ": " : "", g_finish_why ? (const char *)g_finish_why : "");
     if (target) SDL_ReleaseGPUTexture(dev, target);
     SDL_ReleaseWindowFromGPUDevice(dev, win);

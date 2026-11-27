@@ -1,0 +1,79 @@
+// The exact back end: see scene_exact.h.
+#include "scene_exact.h"
+#include <cstring>
+
+namespace scene {
+
+namespace {
+
+// the records of one bucket group in the frame end's order: a stable LSD radix sort (two passes of 256) on the
+// inverted key over the records in push order (entries in submission order, each entry's records as pushed)
+void sorted_group(const SceneFrame &f, u8 group, std::vector<u32> &idx, std::vector<u32> &tmp)
+{
+    idx.clear();
+    for (const Entry &e : f.entries)
+        if (e.group == group)
+            for (u32 k = 0; k < e.rec_count; k++) idx.push_back(e.rec_first + k);
+    tmp.resize(idx.size());
+    for (int pass = 0; pass < 2; pass++) {
+        u32 count[257] = {};
+        int sh = pass * 8;
+        for (u32 i : idx) count[((0xFFFFu - f.recs[i].key()) >> sh & 0xFF) + 1]++;
+        for (int b = 0; b < 256; b++) count[b + 1] += count[b];
+        for (u32 i : idx) tmp[count[(0xFFFFu - f.recs[i].key()) >> sh & 0xFF]++] = i;
+        idx.swap(tmp);
+    }
+}
+
+}  // namespace
+
+void exact_build(const SceneFrame &f, ExactList &out)
+{
+    static thread_local std::vector<u32> idx, tmp;
+    u32 n = (u32)f.recs.size();
+    out.bytes.resize((size_t)(3 + 1 + 2 + n + 1) * 32);
+    u8 *p = out.bytes.data();
+    u32 k = 0;
+    auto put = [&](const Rec &r) { memcpy(p + 32 * k++, r.w, 32); };
+    for (const Rec &h : f.st.head) put(h);
+    if (f.st.backdrop) put(f.st.backdrop_cmd);
+    for (u8 g = 0; g < 2; g++) {
+        if (g == 1) {
+            if (!f.st.mid) break;
+            put(f.st.mid_cmd[0]);
+            put(f.st.mid_cmd[1]);
+        }
+        sorted_group(f, g, idx, tmp);
+        for (u32 i : idx) put(f.recs[i]);
+    }
+    memset(p + 32 * k, 0, 32);
+    p[32 * k] = 0x80;                                       // the end command
+    k++;
+    out.slots = k;
+    out.bytes.resize((size_t)k * 32);
+}
+
+ExactMatch exact_compare(const ExactList &l, const u8 *vram)
+{
+    ExactMatch m;
+    m.slots = l.slots;
+    if (!l.slots || (size_t)l.slots * 32 > 0x80000) return m;
+    for (u32 s = 0; s < l.slots; s++) {
+        size_t n = s + 1 < l.slots ? 32 : 2;
+        if (memcmp(l.bytes.data() + 32 * s, vram + 32 * s, n)) { m.first_diff = (int)s; return m; }
+    }
+    m.equal = true;
+    return m;
+}
+
+bool exact_apply(const SceneFrame &f, u8 *vram, ExactList &scratch, ExactMatch *m)
+{
+    exact_build(f, scratch);
+    ExactMatch r = exact_compare(scratch, vram);
+    if (m) *m = r;
+    if (!r.equal) return false;
+    memcpy(vram, scratch.bytes.data(), (size_t)(scratch.slots - 1) * 32 + 2);
+    return true;
+}
+
+}  // namespace scene

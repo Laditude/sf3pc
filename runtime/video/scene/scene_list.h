@@ -1,0 +1,106 @@
+// The SGL-level scene list (docs/SGL_PATH.md section 3.2): one frame of the game's 3D and VDP1 2D as 1ST's builders
+// submitted it to SGL's slave, taken from the command stream by the platform's tap (p0/src/sgltap.cpp) and handed to
+// the renderer with the VDP1 latch. The renderers read only this (and the VdpSnapshot), never Saturn memory.
+//
+// Byte order: Rec holds the slave's 32-byte VDP1 commands as the Saturn has them (big-endian words), so the exact back
+// end (scene_exact.h) copies them as they are; everything else is in host order.
+#pragma once
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+namespace scene {
+
+using u8 = uint8_t;
+using u16 = uint16_t;
+using u32 = uint32_t;
+using u64 = uint64_t;
+using s32 = int32_t;
+
+// one VDP1 command as the original slave made it (or the master, for type 40): the 32 bytes VDP1 reads, its 16-bit
+// depth key in the last halfword (CMDGRDA's neighbour, unused by VDP1)
+struct Rec {
+    u8 w[32];
+    u16 key() const { return (u16)(w[30] << 8 | w[31]); }
+};
+
+// SGL's object data, decoded once per content (the platform's mesh cache)
+struct Point { s32 x, y, z; };                              // 16.16
+struct Poly { s32 n[3]; u16 v[4]; };                        // the normal (16.16) and four point numbers
+struct Material {                                           // SGL's attribute (12 bytes)
+    u8 flag, sort;                                          // plane rule (single / dual); sort mode, bit 3 the light
+    u16 texno, pmod, colour, gouraud, dir;                  // texture number; CMDPMOD; CMDCOLR; Gouraud table; direction
+    bool dual() const { return flag != 0; }
+    bool lit() const { return (sort & 8) != 0; }
+};
+struct Mesh {
+    u64 key = 0;                                            // the content key (points, polygons, attributes)
+    std::vector<Point> points;
+    std::vector<Poly> polys;
+    std::vector<Material> mats;                             // one per polygon
+};
+struct MeshRef {
+    u32 points = 0, polys = 0, attrs = 0;                   // the object data's Saturn addresses
+    u16 npoints = 0, npolys = 0;
+    u64 key = 0;                                            // the content key (0: not readable)
+    // the platform's mesh cache owns it: it stays alive while any scene frame that names it does (sgltap.cpp frees a
+    // mesh only after every frame made since it left the cache has been let go)
+    const Mesh *mesh = nullptr;
+};
+
+enum Kind : u8 {
+    OBJECT = 1,                                             // type 20: object data + model-view matrix
+    SPRITE = 2,                                             // types 24 / 28: a sprite the master projected
+    PRIM2D = 3,                                             // type 40: the master's ready VDP1 commands (screen space)
+    OTHER = 4,                                              // any other command that left records (none seen)
+};
+
+struct Entry {
+    u32 seq = 0;                                            // submission order in the frame (the sort's tie-break)
+    u8 kind = 0, type = 0;                                  // Kind; the stream type (type word & 124)
+    u8 group = 0;                                           // SGL's bucket group (0; 1 after type 56's switch)
+    u8 depth_shift = 0;                                     // the depth key's shift in force (GBR+173, type 52)
+    u32 cmd = 0;                                            // the command's address in the stream
+    u32 submitter = 0;                                      // the game function that submitted it (not 1ST's)
+    u32 rec_first = 0, rec_count = 0;                       // its records in SceneFrame::recs, in the slave's push order
+    MeshRef mesh;                                           // OBJECT
+    s32 modelview[12] = {};                                 // OBJECT: the 3x4 matrix as submitted (16.16, rows)
+    s32 light[3] = {};                                      // OBJECT: the light in force (type 36, through the camera)
+    s32 focal = 0;                                          // the projection's focal in force (type 12)
+    u32 words[9] = {};                                      // SPRITE: the command's words; PRIM2D: the record pointer
+                                                            // and count (words[1], words[2])
+};
+
+// the frame state: what the slave adds to the list besides the entries' records, and the projection and light
+struct FrameState {
+    Rec head[3] = {};                                       // VDP1 0x25C00000: SGL's system clip, the user clip and the
+                                                            // local coordinates as type 4 left them
+    bool backdrop = false;                                  // 1ST's backdrop sprite first (GBR+0xB0 bit 7)
+    Rec backdrop_cmd = {};
+    bool mid = false;                                       // a second bucket group: its clip and local commands
+    Rec mid_cmd[2] = {};                                    // (GBR+0x300, GBR+0x32C) before its records
+    u32 dma_table = 0;                                      // SGL's SCU DMA table this frame's list went into
+    s32 focal = 0, depth_offset = 0;                        // the projection at the frame's end (GBR+108, +104)
+    u8 depth_shift = 0;                                     // (GBR+173)
+    s32 light[3] = {};                                      // (GBR+88..96)
+    s32 window[2] = {};                                     // the screen window (GBR+140, +156)
+};
+
+struct SceneFrame {
+    u32 serial = 0;                                         // frames closed since the start (type 4s)
+    u32 vblank = 0, logic_frame = 0;                        // where it closed: the V-blank count, the game's counter
+    FrameState st;
+    std::vector<Entry> entries;                             // in submission order
+    std::vector<Rec> recs;                                  // every entry's records
+    u32 commands = 0, by_type[18] = {};                     // the stream's commands this frame, by type / 4
+    void clear() {
+        serial = vblank = logic_frame = 0;
+        st = FrameState();
+        entries.clear();
+        recs.clear();
+        commands = 0;
+        for (u32 &n : by_type) n = 0;
+    }
+};
+
+}  // namespace scene

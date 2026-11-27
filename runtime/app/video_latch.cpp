@@ -11,10 +11,13 @@
 //   of FCM and FCT set (manual change; SGL writes FBCR = 3 at the V-blank-out before the V-blank-in that changes, 2 at
 //   the others, at its 30 frames a second). So the game's command list, sent by SGL's DMA at the V-blank-out, is drawn
 //   from the next V-blank-in and shown from the change after that, as on the Saturn.
+// - the SGL-level scene list (p0/src/sgltap.cpp, when the tap is on): the frame whose list SGL's DMA last put in VDP1
+//   VRAM, taken with each VRAM copy, so it goes on screen with the list it was made from.
 // SF3PC_VDP1_LOG=FILE logs VDP1's register writes and the changes (frame, line, what).
 #include "app.h"
 #include "sat.h"
 #include "frontend.h"
+#include "sgltap.h"
 #include <SDL3/SDL.h>
 #include <cstdio>
 #include <cstdlib>
@@ -51,6 +54,7 @@ namespace {
 struct V1Copy {
     std::vector<u8> vram;
     vdpref::Vdp1Regs regs;
+    std::shared_ptr<const scene::SceneFrame> scene;     // the scene list the list in vram came from (the SGL tap)
 };
 
 V1Copy g_drawing, g_shown;          // the list VDP1 draws now; the one the buffer on screen was drawn from
@@ -73,6 +77,7 @@ void capture(V1Copy &c)
     memcpy(c.vram.data(), sat_ptr(0x25C00000), 0x80000);
     c.regs.tvmr = rd16(0x25D00000); c.regs.fbcr = rd16(0x25D00002); c.regs.ptmr = rd16(0x25D00004);
     c.regs.ewdr = rd16(0x25D00006); c.regs.ewlr = rd16(0x25D00008); c.regs.ewrr = rd16(0x25D0000A);
+    c.scene = g_sgltap_on ? sgltap_vram_frame() : nullptr;
 }
 
 void on_vdp1_write(u32 off, u16 v)
@@ -119,6 +124,7 @@ void on_vblank_in(u32 frame)
     vdpref::VdpSnapshot &s = o->snap;
     s.vdp1_vram = g_shown.vram;
     s.v1 = g_shown.regs;
+    o->scene = g_shown.scene;
     s.vdp2_vram.assign(sat_ptr(0x25E00000), sat_ptr(0x25E00000) + 0x80000);
     s.cram.assign(sat_ptr(0x25F00000), sat_ptr(0x25F00000) + 0x1000);
     s.vdp2_regs.assign(sat_ptr(0x25F80000), sat_ptr(0x25F80000) + 0x200);

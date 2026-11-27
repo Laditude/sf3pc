@@ -90,7 +90,11 @@ later, Q2, Q4).
   sprite layer VDP2 composes as now. The spike: every VDP1 command of 17 field, battle and combat-with-effect frames
   traces to the stream but SGL's system clip and 1ST's backdrop; every polygon re-projects from the capture within one
   dot; the capture costs about 22 us a frame. Item 6 (the slave's C) gives the exact back end its own arithmetic
-  (gate E1); the rest proceeds without it.
+  (gate E1); the rest proceeds without it. **Built (SG1, SG2, 27 Nov):** the tap (`p0/src/sgltap.cpp`: watches on the
+  dispatcher's loop, the records attributed per command, the mesh cache, the frame tied to SGL's list DMA) and the
+  exact back end (`runtime/video/scene`), behind `[video] scene_list` (default off); gate E0 (the list from the scene
+  list equal to VDP1's at every drawing start) runs in the nightly's quick runs; about 20-40 us a frame
+  (SGL_PATH.md section 9).
 - **Framebuffer access by the CPU** is served from a 1x shadow at any internal resolution: the game always sees
   Saturn-sized data. The game's only reads (1ST's frame-buffer copy, which X007 uses to park 96 KB of work RAM across
   a combat scene, and the two buffers' tag words) are of dots VDP1 never draws or erases, so the shadow is VDP1's two

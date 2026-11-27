@@ -74,6 +74,18 @@ V-blank-out before a change and 2 at the other, so at 30 frames a second the buf
 DMA puts the next command list into VRAM at that V-blank-out, it is drawn from the next V-blank-in and shown from the
 change after that, as on the Saturn. VDP2 (VRAM, colour RAM, registers) is taken at each V-blank-in.
 
+**The 3D from the scene list** (`[video] scene_list = 1`, `--scene-list 0|1`; default 0 until the owner decides;
+`docs/SGL_PATH.md` SG1, SG2). The platform's SGL tap (`p0/src/sgltap.cpp`) builds each frame's scene list from the
+command stream 1ST's builders write for SGL's slave, beside the original slave. When SGL's DMA puts a frame's list into
+VDP1 VRAM, that frame is the one in VRAM; the latch takes it with its VRAM copy (`V1Copy::scene`), so it reaches the
+window in `FrameOut::scene` with the VDP1 copy it belongs to and that V-blank's VDP2. With the setting on, the exact
+back end (`runtime/video/scene/scene_exact.h`) makes the VDP1 list again from the scene list (the original slave's
+records per entry, in the frame end's order, with the clip, local and backdrop commands), checks it against the
+latched list and draws it with the existing renderer: the same picture. A frame without a scene list (the boot's
+first frames) or whose list differs is drawn from VDP1's memory and counted (the log's last lines). `--scene-check FILE`
+(test): every new frame drawn is also rendered at 1x from the VDP1 path and from the exact back end on the GPU, and
+from the exact back end by the CPU reference, and the frame buffers and pictures compared dot for dot.
+
 ## Running
 
     sf3pc64 DISC.cue                                   the window; settings sf3pc.ini, pad input.ini (next to the program)
@@ -81,8 +93,9 @@ change after that, as on the Saturn. VDP2 (VRAM, colour RAM, registers) is taken
 
 Options: `--config FILE`, `--input-map FILE`, `--scale 1-8`, `--vsync 0|1`, `--pacing 0|1`,
 `--mode windowed|borderless|fullscreen`, `--size WxH`, `--driver direct3d12|vulkan`, `--shots DIR`,
-`--shot-at N[,N-M...]`, `--frame-log FILE`, `--virtual-pad FILE`, `--no-save`; the platform's `--input FILE`
-(scripted pad), `--frames N`, `--rng-seed SEED[@ADDR]`, `--cpu-budget N`, `--quick-enemy-turns 0|1`.
+`--shot-at N[,N-M...]`, `--frame-log FILE`, `--virtual-pad FILE`, `--no-save`, `--scene-list 0|1`,
+`--scene-check FILE`; the platform's `--input FILE` (scripted pad), `--frames N`, `--rng-seed SEED[@ADDR]`,
+`--cpu-budget N`, `--quick-enemy-turns 0|1`, `--sgl-check FILE` (gate E0 and the tap's cost, `p0/src/sgltap.cpp`).
 
 **The CPU budget** (`[run] cpu_budget` in sf3pc.ini, `--cpu-budget N` over it; `docs/PC_NATIVE.md` 17): the game's
 counted work at 1/N, 1 to 16. The default in play is 4 (the owner's answer, `CPU_BUDGET_PLAY` in `p0/src/main.cpp`; an

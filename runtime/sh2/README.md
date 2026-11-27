@@ -45,6 +45,7 @@ slave.r[15] = ...; slave.pc = 0x060157E4; slave.stop_pc = 0x06015824;
 slave.run(budget);                            // RETURNED, BUDGET, SLEEP, ILLEGAL or HALTED
 u32 r0 = slave.call(addr, args, 2);           // sh2emu.py's call(): R4-R7, PR = MAGIC_RET, registers restored
 mem.set_hook(addr, fn, ctx, 1 << cpu_id);     // HLE: fn runs instead, then PC = PR (sh2emu.py's stubs)
+mem.set_watch(addr, fn, ctx, 1 << cpu_id);    // an observer: fn runs, then the instruction (step counted)
 slave.interrupt(level, vector);               // at a boundary: pushes SR and PC, SR.I = level, PC from VBR
 ```
 

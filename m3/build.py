@@ -405,6 +405,7 @@ def link(a, out, env, g, t0, info, nopt, nunits=None):
     plat = [os.path.join(REPO, 'p0', 'src', f) for f in sorted(os.listdir(os.path.join(REPO, 'p0', 'src')))
             if f.endswith('.cpp') and f != 'memmap.cpp'] + [os.path.join(HERE, 'src', 'memmap.cpp'),
                                                             os.path.join(sh2, 'sh2.cpp'),
+                                                            os.path.join(REPO, 'runtime', 'video', 'scene', 'scene_exact.cpp'),
                                                             os.path.join(out, 'units_reg.cpp'), os.path.join(out, 'opts.cpp')]
     plat += [os.path.join(aud, 'sound.cpp'), os.path.join(aud, 'audio_out.cpp'), os.path.join(aud, 'scsp', 'scsp.cpp'),
              os.path.join(aud, 'scsp', 'scsp_dsp.cpp'), os.path.join(aud, 'drv', 'drv_native.cpp')]
