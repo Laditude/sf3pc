@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="sf3-token" content="{{TOKEN}}">
+<title>{{TITLE}}</title>
+<link rel="icon" href="/static/img/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/css/builder.css">
+<link rel="stylesheet" href="/app/setup.css">
+<script>
+  /* the theme before the first paint: auto (the system's), light or dark; ?theme= wins (screenshots) */
+  (function () {
+    var t = 'auto';
+    try { t = localStorage.getItem('sf3b.theme') || 'auto'; } catch (e) {}
+    var m = /[?&]theme=(light|dark)/.exec(location.search); if (m) t = m[1];
+    if (t !== 'auto') document.documentElement.setAttribute('data-theme', t);
+  })();
+</script>
+</head>
+<body>
+<header class="appbar">
+  <div class="brand">
+    <img src="/static/img/icon.svg" alt="" width="26" height="26">
+    <span class="brand-name" data-t="ui.nav.brand"></span><span class="brand-sub" data-t="ui.nav.brand_sub"></span>
+  </div>
+  <div class="appbar-end">
+    <button class="icon-btn" id="theme-btn" type="button" data-t-title="ui.nav.theme"></button>
+  </div>
+</header>
+<main id="views">
+  <section class="view view-build" id="view-setup"></section>
+</main>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+<script type="module" src="/app/app.js"></script>
+</body>
+</html>

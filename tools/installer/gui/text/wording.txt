@@ -1,0 +1,120 @@
+msg.busy	Setup is busy with something else.
+msg.dialog.all_files	All files
+msg.dialog.disc_images	Disc images
+msg.dialog.no_dialog	The folder dialog could not be shown. Type the path instead.
+msg.gb	{n} GB
+msg.mb	{n} MB
+msg.no_cue_files	No disc images (.cue files) found there.
+msg.no_program	The game program (sf3pc64.exe) was not found next to setup.
+msg.server_answered	Setup's server answered {status}.
+msg.server_gone	Setup's server is not answering. Close this window and start setup again.
+ui.common.browse	Browse…
+ui.discs.add_file	Add one disc image…
+ui.discs.folder_label	Folder with your disc images
+ui.discs.folder_placeholder	For example D:\\Games\\Saturn
+ui.discs.found	What setup recognised
+ui.discs.look	Look for discs
+ui.discs.looking	Reading your disc images… {n} looked at so far.
+ui.discs.none_yet	Nothing yet. Choose the folder above.
+ui.discs.not_a_game_disc	not a Shining Force III disc
+ui.discs.other_files	{n} other disc images were looked at and are not Shining Force III discs
+ui.discs.other_version	Recognised, not used
+ui.discs.pick_file_title	Choose a disc image
+ui.discs.pick_title	Choose the folder with your disc images
+ui.discs.recognised	Recognised
+ui.discs.translation_image	Translation image {version}
+ui.discs.unknown_dump	Not a dump setup has seen
+ui.discs.use_this_disc	Install from {name}
+ui.discs.waits	Recognised, not installable yet
+ui.discs.waits_help	Only Scenario 3 can be installed so far. The other discs are listed so you can see they were recognised; they join the install when their support is finished.
+ui.discs.where	Where are your discs?
+ui.discs.where_help	Point setup at the folder that holds your Shining Force III disc images (the .cue files). It looks in that folder and the folders inside it, and your discs are only read, never changed.
+ui.nav.brand	SF3PC
+ui.nav.brand_sub	 Setup
+ui.nav.theme	Colours: as your system, light or dark
+ui.nav.title	SF3PC Setup
+ui.play.close	Close setup
+ui.play.closed	Setup has closed. You can close this window.
+ui.play.default_not_set	This is not your default install. Start it from the button below.
+ui.play.default_set	This is now the install the game starts from.
+ui.play.installed	{slots} installed: {files} files, {size}.
+ui.play.play	Play Shining Force III
+ui.play.ready	Shining Force III is ready
+ui.play.saves_imported	Saves imported: {n}.
+ui.play.show_folder	Show the install folder
+ui.play.started	The game is starting in its own window.
+ui.run.cancelled	The install was stopped.
+ui.run.details	Show the details
+ui.run.done	The install is finished
+ui.run.failed_head	Setup could not finish.
+ui.run.files	Copying {slots} into the install folder
+ui.run.files_of	{done} of {total} files
+ui.run.identify	Checking your discs
+ui.run.record	Checking every file and writing the install record
+ui.run.retry	Try again
+ui.run.retry_help	Trying again carries on where it stopped: files already copied are kept.
+ui.run.saves	Importing your saves
+ui.run.saves_problem	The game is installed, but the saves were not all imported:
+ui.run.stopped	The install stopped
+ui.run.working	Installing…
+ui.saves.add_files	Add save files…
+ui.saves.add_folder	Add a folder…
+ui.saves.add_typed	Add
+ui.saves.also	Another file brings this name first
+ui.saves.ask_legend	A save called {name} already exists
+ui.saves.bring	Bring your saves (optional)
+ui.saves.bring_help	If you have saves from an emulator or a Saturn backup (Mednafen or Beetle .bkr and .bcr files, SSF or Yabause backup images), setup can copy them into the game's save folder. Your own files are only read.
+ui.saves.checking	Looking at your saves…
+ui.saves.clear	Clear
+ui.saves.col_do	What to do
+ui.saves.col_from	From
+ui.saves.col_name	Save
+ui.saves.col_what	What it holds
+ui.saves.dev_cartridge	memory cartridge
+ui.saves.dev_internal	internal memory
+ui.saves.folder	Save folder
+ui.saves.folder_help	Where the game keeps its saves. The usual folder is already filled in.
+ui.saves.folder_label	Save folder
+ui.saves.folder_pick_title	Choose the save folder
+ui.saves.keep	Keep the one I have
+ui.saves.new	New
+ui.saves.pick_files_title	Choose save files
+ui.saves.pick_folder_title	Choose a folder of saves
+ui.saves.plan_failed	The saves could not be read.
+ui.saves.problem	{file}: could not be imported as it is.
+ui.saves.replace	Replace it (the old one is kept as .bak)
+ui.saves.same	Already there, the same
+ui.saves.skip_help	Nothing chosen: no saves will be imported. You can skip this page.
+ui.saves.summary	{total} saves found: {fresh} new, {same} already there and the same, {differ} with a name that is already used.
+ui.saves.typed_label	A save file or folder, typed or pasted
+ui.saves.typed_placeholder	Or paste the path of a save file or a folder here
+ui.slot.PD	Premium Disc
+ui.slot.S1	Scenario 1
+ui.slot.S2	Scenario 2
+ui.slot.S3	Scenario 3
+ui.steps.count	Step {step} of {steps}
+ui.steps.discs	Discs
+ui.steps.install	Install
+ui.steps.next	Next →
+ui.steps.play	Play
+ui.steps.previous	← Previous
+ui.steps.saves	Saves
+ui.steps.step_label	Step {step} of {steps}: {label}
+ui.steps.steps	Steps
+ui.steps.title_discs	Your discs
+ui.steps.title_install	Installing
+ui.steps.title_play	Ready to play
+ui.steps.title_saves	Your saves
+ui.steps.title_where	Where to install
+ui.steps.where	Location
+ui.where.default	Default install
+ui.where.default_help	Normally this install becomes the one the game starts from. Setup leaves a small note (install.json in the SF3PC folder of your user data) naming it.
+ui.where.folder	Install folder
+ui.where.folder_help	Setup copies {slots} from your disc into this folder, so the game can run without the disc. It is the only place setup writes to, apart from your saves and the default-install note below.
+ui.where.folder_label	Install folder
+ui.where.needs	The install needs
+ui.where.not_default	Don't make this my default install
+ui.where.not_enough	There is not enough free space on that drive. Choose another folder.
+ui.where.of_free	of {free} free on this drive
+ui.where.pick_title	Choose where to install
+ui.where.size_help	The size is the size of the discs you ticked. Other scenarios will add theirs when they can be installed.

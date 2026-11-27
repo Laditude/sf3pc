@@ -24,7 +24,7 @@ Nothing is listed by hand. What goes in is what a real install opened:
    user site, no PYTHONPATH, no registry), the launcher sf3install.cmd, NOTICE.txt (the package's LICENSE.txt) and
    MANIFEST.txt (every file's size and SHA-1) are written.
 
-Bundle layout:   python/  installer/  sf3sync_src/<export name>/ (SF3SYNC_ROOT's files)  sf3install.cmd  NOTICE.txt  MANIFEST.txt
+Bundle layout:   python/  installer/  sf3sync_src/<export name>/ (SF3SYNC_ROOT's files)  sf3install.cmd  sf3pc-setup.cmd (the window)  NOTICE.txt  MANIFEST.txt
 """
 import os, sys, json, shutil, hashlib, argparse, zipfile
 
@@ -169,6 +169,11 @@ def build(a):
     with open(os.path.join(out, 'sf3install.cmd'), 'w', newline='\r\n') as f:
         f.write('@echo off\nset "SF3SYNC_ROOT=%~dp0' + PIPE.rstrip('/').replace('/', '\\') + '"\n'
                 '"%~dp0python\\python.exe" -I -B "%~dp0installer\\sf3install.py" %*\n')
+    if 'installer/gui/server.py' in files:
+        # the window (installer/gui): the same environment as sf3install.cmd; arguments (--program, --discs ...) are the server's
+        with open(os.path.join(out, 'sf3pc-setup.cmd'), 'w', newline='\r\n') as f:
+            f.write('@echo off\nset "SF3SYNC_ROOT=%~dp0' + PIPE.rstrip('/').replace('/', '\\') + '"\n'
+                    '"%~dp0python\\python.exe" -I -B "%~dp0installer\\gui\\server.py" %*\n')
     rows = []
     for root, _, names in os.walk(out):
         for n in sorted(names):

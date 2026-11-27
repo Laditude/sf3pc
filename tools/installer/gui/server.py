@@ -1,0 +1,420 @@
+"""The installer's window (docs/INSTALL.md "The window"): a short wizard in the SF3Sync builder's technology and look.
+
+    python -I tools/installer/gui/server.py [--no-open] [--port N] [--program EXE] [--discs DIR] [--install DIR]
+                                            [--saves DIR] [--pointer FILE|none] [--export SF3SYNC_ROOT]
+    python -I tools/installer/gui/server.py check        wording keys used but missing from text/wording.xlsx, and unused ones
+
+A small local server (Python's http.server, 127.0.0.1 only) and a page of HTML, CSS and JS, opened in an app-mode
+browser window (Edge's --app) or the default browser. The page asks the server for everything; the server does no
+installing: every step is a run of tools/installer/sf3install.py (identify, install, saves import) whose output it
+passes on. What it adds is the window's own business: the folder dialogs, the free space, starting the game.
+
+The look is the builder's: its stylesheet, icon and two small scripts (dom.js, wording.js) are served from the shared
+pipeline's tree (SF3SYNC_ROOT/tools/builder/static, read only; /static/...), so the look stays in one place. The wizard's
+own script and the few styles it adds are in gui/static (/app/...). All text is in gui/text/wording.xlsx (the builder's
+file format: sheet "Wording", Key | Where | Text | Notes; wording.txt is its readable mirror).
+"""
+import os, sys, re, json, time, base64, socket, shutil, secrets, threading, subprocess, webbrowser, urllib.parse
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+INSTALLER = os.path.dirname(HERE)
+SF3INSTALL = os.path.join(INSTALLER, 'sf3install.py')
+STATIC = os.path.join(HERE, 'static')
+TEXT = os.path.join(HERE, 'text')
+# the builder's files the page reuses (nothing else of its tree is served)
+SHARED = ('css/builder.css', 'img/icon.svg', 'js/dom.js', 'js/wording.js')
+READY_SLOTS = ['S3']          # the scenarios the installer can install now; S1, S2 and PD join when the banks' layout is settled
+CFG = {}
+TOKEN = secrets.token_hex(16)
+LOCK = threading.RLock()
+
+
+# ------------------------------------------------------------------ wording (the builder's file format)
+
+def _col(ref):
+    n = 0
+    for c in re.match(r'[A-Z]+', ref).group(0): n = n * 26 + ord(c) - 64
+    return n - 1
+
+
+def read_xlsx(path):
+    """[(key, where, text, notes)] of the Wording sheet, standard library only (the bundle's python has no openpyxl)"""
+    import zipfile
+    import xml.etree.ElementTree as ET
+    ns = {'m': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
+    z = zipfile.ZipFile(path)
+    try:
+        shared = []
+        if 'xl/sharedStrings.xml' in z.namelist():
+            for si in ET.fromstring(z.read('xl/sharedStrings.xml')).findall('m:si', ns):
+                shared.append(''.join(t.text or '' for t in si.iter('{%s}t' % ns['m'])))
+        rows = []
+        for row in ET.fromstring(z.read('xl/worksheets/sheet1.xml')).iter('{%s}row' % ns['m']):
+            if int(row.get('r', '0')) < 2: continue
+            cells = [None] * 4
+            for c in row.findall('m:c', ns):
+                i = _col(c.get('r'))
+                if i > 3: continue
+                v = c.find('m:v', ns)
+                if c.get('t') == 'inlineStr': val = ''.join(x.text or '' for x in c.iter('{%s}t' % ns['m']))
+                elif v is None: val = None
+                elif c.get('t') == 's': val = shared[int(v.text)]
+                else: val = v.text
+                cells[i] = val
+            if cells[0] is None or not str(cells[0]).strip(): continue
+            rows.append(tuple(('' if x is None else x.replace('\r\n', '\n')) for x in cells))
+        return rows
+    finally:
+        z.close()
+
+
+def wording():
+    """{key: text}; the sheet, read again when its time changes"""
+    p = os.path.join(TEXT, 'wording.xlsx')
+    sig = (os.path.getmtime(p), os.path.getsize(p))
+    if CFG.get('wsig') != sig:
+        CFG['wsig'], CFG['wmap'] = sig, {r[0].strip(): r[2] for r in read_xlsx(p)}
+    return CFG['wmap']
+
+
+def t(key, **kw):
+    s = wording().get(key, key)
+    for k, v in kw.items(): s = s.replace('{' + k + '}', str(v))
+    return s
+
+
+# ------------------------------------------------------------------ the folder dialogs
+
+PICK_PS = r'''
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Windows.Forms
+[System.Windows.Forms.Application]::EnableVisualStyles()
+$o = New-Object System.Windows.Forms.Form
+$o.TopMost = $true; $o.ShowInTaskbar = $false; $o.StartPosition = 'CenterScreen'; $o.Size = New-Object System.Drawing.Size(1, 1)
+$o.Opacity = 0; $o.Show(); $o.Activate()
+$kind = $env:SF3_PICK_KIND; $start = $env:SF3_PICK_START
+if ($kind -eq 'folder') {
+  $d = New-Object System.Windows.Forms.FolderBrowserDialog
+  $d.Description = $env:SF3_PICK_TITLE; $d.ShowNewFolderButton = $true
+  if ($start -and (Test-Path -LiteralPath $start)) { $d.SelectedPath = $start }
+  if ($d.ShowDialog($o) -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }
+} else {
+  $d = New-Object System.Windows.Forms.OpenFileDialog
+  $d.Title = $env:SF3_PICK_TITLE; $d.Filter = $env:SF3_PICK_FILTER; $d.Multiselect = ($kind -eq 'files')
+  if ($start -and (Test-Path -LiteralPath $start)) { $d.InitialDirectory = $(if (Test-Path -LiteralPath $start -PathType Leaf) { Split-Path -Parent $start } else { $start }) }
+  if ($d.ShowDialog($o) -eq 'OK') { [Console]::Out.Write(($d.FileNames -join "`n")) }
+}
+$o.Close()
+'''
+
+
+def pick(kind, start='', title=''):
+    """the paths the player chose ([] if cancelled). Windows' own dialogs through PowerShell (Windows PowerShell 5.1 is
+    on every Windows 10 and 11), because the bundled python has no tkinter and no ctypes."""
+    flt = {'disc': t('msg.dialog.disc_images') + '|*.cue;*.iso;*.bin;*.img|' + t('msg.dialog.all_files') + '|*.*',
+           'files': t('msg.dialog.all_files') + '|*.*'}.get(kind, t('msg.dialog.all_files') + '|*.*')
+    env = dict(os.environ, SF3_PICK_KIND='files' if kind == 'files' else ('folder' if kind == 'folder' else 'file'),
+               SF3_PICK_START=start or '', SF3_PICK_TITLE=title or '', SF3_PICK_FILTER=flt)
+    enc = base64.b64encode(PICK_PS.encode('utf-16-le')).decode()
+    exe = shutil.which('powershell') or 'powershell.exe'
+    with LOCK:
+        r = subprocess.run([exe, '-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', enc],
+                           capture_output=True, env=env, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    if r.returncode != 0:
+        raise RuntimeError(t('msg.dialog.no_dialog') + ' ' + r.stderr.decode('utf-8', 'replace')[-200:])
+    return [os.path.normpath(x) for x in r.stdout.decode('utf-8', 'replace').split('\n') if x.strip()]
+
+
+# ------------------------------------------------------------------ jobs: a run of sf3install.py
+
+class Job:
+    def __init__(self, kind, args, env=None):
+        self.id = secrets.token_hex(4)
+        self.kind, self.args = kind, args
+        self.lines, self.discs, self.saves, self.problems = [], [], [], []
+        self.progress, self.step, self.rc, self.status = None, None, None, 'running'
+        self.t0 = time.time()
+        self.proc = subprocess.Popen([sys.executable, '-I', '-B', SF3INSTALL] + args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     env=dict(os.environ, **(env or {}), PYTHONIOENCODING='utf-8'), cwd=INSTALLER,
+                                     creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        for raw in self.proc.stdout:
+            line = raw.decode('utf-8', 'replace').rstrip('\r\n')
+            with LOCK:
+                try:
+                    if line.startswith('@disc '): self.discs.append(json.loads(line[6:]))
+                    elif line.startswith('@save '): self.saves.append(json.loads(line[6:]))
+                    elif line.startswith('@saveproblem '): self.problems.append(json.loads(line[13:]))
+                    elif line.startswith('@progress '):
+                        _, step, d, n = line.split()
+                        self.progress = dict(step=step, done=int(d), total=int(n))
+                    else:
+                        self.lines.append(line)
+                        m = re.match(r'^(identify|files:\w+|pipeline:\w+|banks|record):$', line)
+                        if m: self.step = m.group(1)
+                except (ValueError, json.JSONDecodeError):
+                    self.lines.append(line)
+        self.rc = self.proc.wait()
+        with LOCK:
+            if self.status == 'running': self.status = 'done' if self.rc in (0,) else 'failed'
+
+    def cancel(self):
+        with LOCK:
+            if self.status == 'running':
+                self.status = 'cancelled'
+                self.proc.terminate()
+
+    def view(self, since=0):
+        with LOCK:
+            return dict(id=self.id, kind=self.kind, status=self.status, rc=self.rc, step=self.step, progress=self.progress,
+                        elapsed=int(time.time() - self.t0), n=len(self.lines), lines=self.lines[since:], discs=list(self.discs),
+                        saves=list(self.saves), problems=list(self.problems))
+
+
+JOB = [None]
+
+
+def start_job(kind, args, env=None):
+    with LOCK:
+        if JOB[0] and JOB[0].status == 'running': raise RuntimeError(t('msg.busy'))
+        JOB[0] = Job(kind, args, env)
+        return JOB[0]
+
+
+# ------------------------------------------------------------------ what the page asks
+
+def default_saves():
+    return os.path.join(os.environ.get('APPDATA') or os.path.expanduser('~'), 'SF3Sync', 'SF3PC', 'saves')
+
+
+def default_install():
+    return os.path.join(os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'), 'SF3PC')
+
+
+def program():
+    for c in (CFG.get('program'), os.environ.get('SF3PC_PROGRAM'), os.path.join(INSTALLER, 'sf3pc64.exe'),
+              os.path.join(os.path.dirname(INSTALLER), 'sf3pc64.exe')):
+        if c and os.path.isfile(c): return os.path.abspath(c)
+    return shutil.which('sf3pc64')
+
+
+def state():
+    return dict(ready_slots=READY_SLOTS, program=program(),
+                defaults=dict(discs=CFG.get('discs') or '', install=CFG.get('install') or default_install(),
+                              saves=CFG.get('saves') or default_saves(), pointer=CFG.get('pointer')),
+                default_saves=default_saves())
+
+
+def find_cues(folder, depth=2):
+    out = []
+    base = os.path.abspath(folder)
+    for root, dirs, files in os.walk(base):
+        if root[len(base):].count(os.sep) >= depth: dirs[:] = []
+        dirs.sort()
+        out += [os.path.join(root, f) for f in sorted(files) if f.lower().endswith('.cue')]
+    return out
+
+
+def free_space(path):
+    p = os.path.abspath(path)
+    while p and not os.path.exists(p):
+        q = os.path.dirname(p)
+        if q == p: break
+        p = q
+    return shutil.disk_usage(p).free, p
+
+
+def api(path, body, query):
+    if path == '/api/wording': return wording()
+    if path == '/api/state': return state()
+    if path == '/api/ping':
+        CFG['ping'] = time.time()
+        return {}
+    if path == '/api/pick':
+        return dict(paths=pick(body.get('kind', 'folder'), body.get('start', ''), body.get('title', '')))
+    if path == '/api/scan':
+        cues = [body['file']] if body.get('file') else find_cues(body['folder'])
+        if not cues: return dict(started=False, count=0)
+        j = start_job('identify', ['identify'] + cues)
+        return dict(started=True, count=len(cues), job=j.id)
+    if path == '/api/space':
+        free, on = free_space(body['path'])
+        return dict(free=free, on=on)
+    if path == '/api/install':
+        args = ['install', body['folder'], '--progress'] + [x for s, p in body['discs'].items() for x in ('--disc', f'{s}={p}')]
+        ptr = body.get('pointer') or CFG.get('pointer')
+        if body.get('no_default'): args += ['--pointer', 'none']
+        elif ptr: args += ['--pointer', ptr]
+        return dict(job=start_job('install', args).id)
+    if path == '/api/saves':
+        exe = program()
+        if not exe: raise RuntimeError(t('msg.no_program'))
+        base = ['saves', 'import'] + body['paths'] + ['--program', exe, '--saves', body['saves']]
+        if body['action'] == 'plan': args = base + ['--plan']
+        else: args = base + (['--replace-names'] + body['replace'] if body.get('replace') else [])
+        return dict(job=start_job('saves-' + body['action'], args).id)
+    if path == '/api/job':
+        j = JOB[0]
+        return j.view(int(query.get('since', ['0'])[0])) if j else dict(status='none')
+    if path == '/api/cancel':
+        if JOB[0]: JOB[0].cancel()
+        return {}
+    if path == '/api/reveal':
+        p = body['path']
+        if os.path.isdir(p): os.startfile(p)
+        return {}
+    if path == '/api/play':
+        exe = program()
+        if not exe: raise RuntimeError(t('msg.no_program'))
+        args = [exe]
+        if body.get('pointer'): args += ['--install-pointer', body['pointer']]
+        elif body.get('use_default_pointer'): pass
+        else: args += [body['folder']]
+        if body.get('saves') and os.path.normcase(body['saves']) != os.path.normcase(default_saves()): args += ['--saves', body['saves']]
+        subprocess.Popen(args, cwd=os.path.dirname(exe))
+        return dict(started=args)
+    if path == '/api/quit':
+        threading.Timer(0.3, CFG['server'].shutdown).start()      # (a normal exit: the bundle's trace records the modules at exit)
+        return {}
+    raise KeyError(path)
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = 'SF3PCSetup'
+
+    def log_message(self, *a): pass
+
+    def _send(self, code, data, ctype='application/json'):
+        b = data if isinstance(data, bytes) else json.dumps(data).encode('utf-8')
+        self.send_response(code)
+        self.send_header('Content-Type', ctype + ('; charset=utf-8' if ctype.startswith('text') or 'json' in ctype or 'javascript' in ctype else ''))
+        self.send_header('Content-Length', str(len(b)))
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        self.wfile.write(b)
+
+    def _host_ok(self):
+        h = (self.headers.get('Host') or '').split(':')[0]
+        return h in ('127.0.0.1', 'localhost')
+
+    def do_GET(self):
+        if not self._host_ok(): return self._send(403, {'error': 'host'})
+        u = urllib.parse.urlparse(self.path)
+        p = u.path
+        try:
+            if p == '/':
+                html = open(os.path.join(STATIC, 'index.html'), encoding='utf-8').read()
+                return self._send(200, html.replace('{{TOKEN}}', TOKEN).replace('{{TITLE}}', t('ui.nav.title')).encode('utf-8'), 'text/html')
+            if p.startswith('/api/'):
+                return self._send(200, api(p, {}, urllib.parse.parse_qs(u.query)))
+            for pre, root, allow in (('/static/', os.path.join(os.environ['SF3SYNC_ROOT'], 'tools', 'builder', 'static'), SHARED),
+                                     ('/app/', STATIC, None)):
+                if p.startswith(pre):
+                    rel = p[len(pre):]
+                    if '..' in rel or (allow and rel not in allow): return self._send(404, {'error': 'not found'})
+                    f = os.path.join(root, *rel.split('/'))
+                    if not os.path.isfile(f): return self._send(404, {'error': 'not found'})
+                    ct = {'.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml'}.get(os.path.splitext(f)[1], 'application/octet-stream')
+                    return self._send(200, open(f, 'rb').read(), ct)
+            return self._send(404, {'error': 'not found'})
+        except Exception as ex:
+            return self._send(500, {'error': str(ex)})
+
+    def do_POST(self):
+        if not self._host_ok() or self.headers.get('X-SF3-Token') != TOKEN: return self._send(403, {'error': 'token'})
+        n = int(self.headers.get('Content-Length') or 0)
+        try:
+            body = json.loads(self.rfile.read(n) or b'{}')
+            return self._send(200, api(urllib.parse.urlparse(self.path).path, body, {}))
+        except RuntimeError as ex:
+            return self._send(409, {'error': str(ex)})
+        except Exception as ex:
+            return self._send(500, {'error': f'{type(ex).__name__}: {ex}'})
+
+
+# ------------------------------------------------------------------ opening the window
+
+def find_app_browser():
+    import glob
+    for env in ('PROGRAMFILES(X86)', 'PROGRAMFILES'):             # (Edge's newer layout: EdgeCore\<version>\msedge.exe, newest last)
+        base = os.environ.get(env)
+        found = sorted(glob.glob(os.path.join(base or '', 'Microsoft', 'EdgeCore', '*', 'msedge.exe')))
+        if found: return found[-1]
+    for env in ('PROGRAMFILES(X86)', 'PROGRAMFILES', 'LOCALAPPDATA'):
+        base = os.environ.get(env)
+        if not base: continue
+        for rel in ('Microsoft\\Edge\\Application\\msedge.exe', 'Google\\Chrome\\Application\\chrome.exe'):
+            p = os.path.join(base, rel)
+            if os.path.isfile(p): return p
+    return None
+
+
+def open_window(url):
+    b = find_app_browser()
+    if b:
+        subprocess.Popen([b, f'--app={url}', '--window-size=1120,780'])
+        return True
+    webbrowser.open(url)
+    return False
+
+
+def check():
+    """keys the code uses and the file lacks, keys nothing uses"""
+    have = set(wording())
+    used = set()
+    for f in [os.path.join(STATIC, 'app.js'), os.path.abspath(__file__)]:
+        used |= set(re.findall(r"""\bt\(\s*['"]([a-z0-9_.]+)['"]""", open(f, encoding='utf-8').read()))
+    used |= set(re.findall(r'data-t(?:-[a-z-]+)?="([a-z0-9_.]+)"', open(os.path.join(STATIC, 'index.html'), encoding='utf-8').read()))
+    used.add('ui.nav.title')
+    # keys the page builds from a name (t('ui.slot.' + slot)): listed here so the check knows them
+    names = ('discs', 'where', 'saves', 'install', 'play')
+    used |= {f'ui.slot.{x}' for x in ('S1', 'S2', 'S3', 'PD')} | {f'ui.steps.{x}' for x in names} | {f'ui.steps.title_{x}' for x in names}
+    used |= {'ui.saves.keep', 'ui.saves.replace', 'ui.saves.dev_internal', 'ui.saves.dev_cartridge'}
+    used -= {'ui.saves.', 'ui.slot.', 'ui.steps.', 'ui.steps.title_', 'ui.saves.dev_'}
+    print('missing from the file:', sorted(used - have) or 'none')
+    print('in the file, not used:', sorted(have - used) or 'none')
+    return 1 if used - have else 0
+
+
+def main():
+    import argparse
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('cmd', nargs='?', choices=['check'])
+    ap.add_argument('--no-open', action='store_true', help='start the server only (the address is printed)')
+    ap.add_argument('--port', type=int, default=0)
+    ap.add_argument('--program', help='sf3pc64.exe (else SF3PC_PROGRAM, else beside the installer)')
+    ap.add_argument('--discs', help="the folder the first page starts with")
+    ap.add_argument('--install', help='the install folder the second page starts with')
+    ap.add_argument('--saves', help="the PC's save folder the import goes to (default: the program's own)")
+    ap.add_argument('--pointer', help="where the install pointer goes: a file (else SF3PC_INSTALL_POINTER, else the user's APPDATA)")
+    ap.add_argument('--export', help='SF3SYNC_ROOT: the shared pipeline tree (the builder\'s stylesheet and the installer\'s identification)')
+    a = ap.parse_args()
+    if a.export: os.environ['SF3SYNC_ROOT'] = os.path.abspath(a.export)
+    if not os.path.isfile(os.path.join(os.environ.get('SF3SYNC_ROOT', ''), 'tools', 'builder', 'static', 'css', 'builder.css')):
+        raise SystemExit('SF3SYNC_ROOT must name the SF3Sync tree (tools/builder/static/css/builder.css): a checkout or an export')
+    if a.cmd == 'check': sys.exit(check())
+    CFG.update(program=a.program, discs=a.discs, install=a.install, saves=a.saves, pointer=a.pointer or os.environ.get('SF3PC_INSTALL_POINTER'))
+    srv = ThreadingHTTPServer(('127.0.0.1', a.port), Handler)
+    CFG['server'] = srv
+    url = f'http://127.0.0.1:{srv.server_address[1]}/'
+    print('SF3PC setup:', url, flush=True)
+    if not a.no_open:
+        open_window(url)
+        # the window closed (no page asking for a while) and nothing running: the server goes too
+        def watch():
+            while True:
+                time.sleep(5)
+                if CFG.get('ping') and time.time() - CFG['ping'] > 25 and not (JOB[0] and JOB[0].status == 'running'):
+                    CFG['server'].shutdown(); return
+        threading.Thread(target=watch, daemon=True).start()
+    try: srv.serve_forever()
+    except KeyboardInterrupt: pass
+
+
+if __name__ == '__main__':
+    main()

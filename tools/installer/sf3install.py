@@ -46,6 +46,7 @@ import discid, folderdisc
 RECORD = 'sf3pc_install.json'
 FORMAT = 'sf3pc-install 1'
 SLOTS = ('S3', 'S1', 'S2', 'PD')
+PROGRESS = False                  # --progress: '@progress STEP DONE TOTAL' lines, for a window that shows a bar (tools/installer/gui)
 
 
 class Stop(Exception):
@@ -235,6 +236,8 @@ def step_files(folder, rec, slot, stop_after):
             if stop_after and written >= stop_after:
                 raise Stop(f'{slot}: stopped after writing {written} files (--stop-after-files)')
         files[e['name']] = dict(size=e['size'], sha1=s, crc32=zlib.crc32(b), lba=e['lba'], id=e['dirindex'])
+        if PROGRESS and len(files) % 20 == 0: say(f'@progress files:{slot} {len(files)} {len(data_ent)}')
+    if PROGRESS: say(f'@progress files:{slot} {len(files)} {len(data_ent)}')
     sysb = i.sector(0, first)
     write_file(os.path.join(dest, '_disc', 'system.bin'), sysb)
     audio = []
@@ -426,6 +429,8 @@ def write_pointer(folder, rec, arg=None):
 
 
 def install(a):
+    global PROGRESS
+    PROGRESS = bool(getattr(a, 'progress', False))
     folder = os.path.abspath(a.folder)
     os.makedirs(folder, exist_ok=True)
     discs = dict(x.split('=', 1) for x in a.disc)
@@ -562,6 +567,24 @@ def upgrade(a):
     return rc
 
 
+def identify_cmd(a):
+    """what each image is, one '@disc {json}' line per image (the window's list; discid.py's own text is for people):
+    the header's verdict, the known entry, the size of its tracks"""
+    for p in a.images:
+        try:
+            r = discid.identify(p)
+        except (SystemExit, Exception) as ex:
+            say('@disc ' + json.dumps(dict(path=os.path.abspath(p), error=str(ex))))
+            continue
+        h = r['header']
+        say('@disc ' + json.dumps(dict(
+            path=r['path'], state=h.get('state'), message=h.get('message'), slot=h.get('slot'), product=h.get('product'),
+            version=h.get('version'), title=h.get('title'), translated=h.get('translated'),
+            translation_version=h.get('translation_version'), known=r.get('known'), name=r.get('known_name'), how=r.get('how'),
+            use=r.get('use'), bytes=sum(t['size'] for t in r['tracks']), files=r.get('file_count'))))
+    return 0
+
+
 def saves_program(arg):
     """the PC program the saves go through: --program, SF3PC_PROGRAM, sf3pc64.exe beside the installer (a bundle's folder or
     the one above it), else on PATH"""
@@ -578,6 +601,16 @@ def saves_import(a):
     the kind of an image is read from its content, not its name; docs/SAVES.md): per file, what it holds and what was
     imported; a folder in PATH is searched for files. Nothing in PATH is written."""
     exe = saves_program(a.program)
+    if getattr(a, 'plan', False): return saves_plan(a, exe)
+    for n in getattr(a, 'replace_names', None) or []:
+        # a choice to replace one save: the one in the folder is kept as NAME.sf3sav.bak and the import then writes the
+        # new one (the program's own rule, a save whose name is in the folder is kept, does the rest)
+        if not a.saves: raise SystemExit('saves import --replace-names: needs --saves DIR')
+        dev, _, name = n.partition('/')
+        old = os.path.join(a.saves, dev, name + '.sf3sav')
+        if os.path.isfile(old):
+            os.replace(old, old + '.bak')
+            say(f'  replacing {n}: the old one is kept as {name}.sf3sav.bak')
     files = []
     for p in a.paths:
         if os.path.isdir(p):
@@ -609,6 +642,59 @@ def saves_import(a):
     say(f'saves import: {len(seen)} distinct file(s) of {len(files)}, {ok} read without a problem, {imported} save(s) imported'
         + (f'; with a problem (named above: no room, unreadable): {", ".join(os.path.basename(b) for b in bad)}' if bad else ''))
     return 2 if bad else 0
+
+
+def saves_sources(paths):
+    files = []
+    for p in paths:
+        if os.path.isdir(p):
+            for root, dirs, names in os.walk(p):
+                dirs.sort()
+                files += [os.path.join(root, n) for n in sorted(names) if not n.lower().endswith(('.txt', '.md', '.json'))]
+        elif os.path.isfile(p): files.append(p)
+        else: raise SystemExit(f'saves import: {p}: not found')
+    return files
+
+
+def saves_plan(a, exe):
+    """what an import of PATH... would do, without touching --saves: each file is imported into a scratch folder by the
+    program's own import and the result compared with --saves. One '@save {json}' line per save: source file, device,
+    name, size, date, comment, and `state`: new, same (the folder's save has the same bytes), differs (a save of that name
+    is in the folder: the import keeps it unless it is named in --replace-names), also (an earlier file of this import
+    already brings that name: the first one is kept)"""
+    import tempfile, re
+    if not a.saves: raise SystemExit('saves import --plan: needs --saves DIR')
+    files = saves_sources(a.paths)
+    seen, taken, n = {}, set(), 0
+    for f in files:
+        h = sha1_file(f)
+        if h in seen: continue
+        seen[h] = f
+        with tempfile.TemporaryDirectory(prefix='sf3pc_plan_') as tmp:
+            r = subprocess.run([exe, '--saves', tmp, '--import-saves', f] + (['--to', a.to] if a.to else []),
+                               capture_output=True, text=True, encoding='utf-8', errors='replace')
+            info = {}
+            for line in (r.stdout + r.stderr).splitlines():
+                m = re.match(r'\s+(\S+)\s+(\d+) bytes\s+(\d+) blocks\s+(\S+ \S+)\s+"(.*)"', line)
+                if m: info[m.group(1)] = dict(date=m.group(4), comment=m.group(5).strip())
+            got = 0
+            for dev in sorted(os.listdir(tmp)) if os.path.isdir(tmp) else []:
+                for fn in sorted(os.listdir(os.path.join(tmp, dev))):
+                    if not fn.endswith('.sf3sav'): continue
+                    name, new = fn[:-7], os.path.join(tmp, dev, fn)
+                    old = os.path.join(a.saves, dev, fn)
+                    if f'{dev}/{name}' in taken: st = 'also'
+                    elif not os.path.isfile(old): st = 'new'
+                    elif sha1_file(old) == sha1_file(new): st = 'same'
+                    else: st = 'differs'
+                    taken.add(f'{dev}/{name}')
+                    got += 1
+                    say('@save ' + json.dumps(dict(source=f, file=os.path.basename(f), device=dev, name=name, id=f'{dev}/{name}',
+                                                  size=os.path.getsize(new), state=st, **info.get(name, {}))))
+            if r.returncode != 0 or not got:
+                say('@saveproblem ' + json.dumps(dict(source=f, file=os.path.basename(f), why=(r.stdout + r.stderr).strip()[-300:] or 'nothing found')))
+    say(f'saves plan: {len(seen)} distinct file(s)')
+    return 0
 
 
 def verify(a):
@@ -681,6 +767,7 @@ def main():
     p.add_argument('--pipeline', action='store_true', help='run the shared pipeline\'s preparation (S1, S2, PD ports, tables)')
     p.add_argument('--build', help='a program build folder (m3/build.py): record the units each file holds')
     p.add_argument('--stop-after-files', type=int, default=0, help=argparse.SUPPRESS)
+    p.add_argument('--progress', action='store_true', help="'@progress STEP DONE TOTAL' lines (for the window's bar)")
     p.add_argument('--pointer', help="where the install pointer goes (S3 installs): a file, or none; else SF3PC_INSTALL_POINTER, else the user's APPDATA SF3Sync/SF3PC/install.json")
     p.set_defaults(fn=install)
     p = sub.add_parser('upgrade', help='re-run only the steps whose inputs changed')
@@ -696,7 +783,12 @@ def main():
     p.add_argument('--program', help='sf3pc64.exe')
     p.add_argument('--to', choices=('internal', 'cartridge'))
     p.add_argument('--replace', action='store_true')
+    p.add_argument('--plan', action='store_true', help="say what would be imported and which saves of the folder it meets (@save lines), import nothing")
+    p.add_argument('--replace-names', nargs='*', default=[], metavar='DEVICE/NAME', help="replace these saves of the folder (the old ones kept as .bak), keep the others")
     p.set_defaults(fn=saves_import)
+    p = sub.add_parser('identify', help="what each image is: one '@disc {json}' line each")
+    p.add_argument('images', nargs='+')
+    p.set_defaults(fn=identify_cmd)
     p = sub.add_parser('verify')
     p.add_argument('folder')
     p.add_argument('--deep', action='store_true')

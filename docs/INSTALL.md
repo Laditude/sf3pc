@@ -269,3 +269,60 @@ need `-B` on those steps (SF3Sync's `jobs`/launch code) or a cache folder: an op
 - *Expat notice.* `build --expat FILE` appends Expat's licence (MIT; pyexpat) to NOTICE.txt under its own heading. The file is
   CPython tag v3.14.2 `Modules/expat/COPYING` (1,144 bytes, SHA-256 122f2c27...9534), fetched once with the owner's approval
   to `Work/sf3pc/downloads/cpython-3.14.2-expat/COPYING`; it is not in the repository, `build` reads it.
+
+## The window (27 Nov 2026, branch `installer-gui`)
+
+The owner's decision (DECISIONS.md, round 5): a short wizard in the SF3Sync builder's style, for S3 now, the other scenarios
+added when their banks are settled. Code: `tools/installer/gui/` (`server.py`, `static/`, `text/`); report
+`Work/sf3pc/gui_report.md`.
+
+    python -I tools/installer/gui/server.py [--no-open] [--port N] [--program EXE] [--discs DIR] [--install DIR] [--saves DIR] [--pointer FILE|none]
+    sf3pc-setup.cmd      (the bundle's launcher: the same, with SF3SYNC_ROOT set)
+    python -I tools/installer/gui/server.py check        (the wording file against the code)
+
+**Technology, as the builder's:** a local server (`http.server`, 127.0.0.1, a random port, a per-run token on every POST and a
+Host check) and a page of HTML, CSS and JS (ES modules). `server.py` opens it in an Edge or Chrome app-mode window
+(`--app=URL`; found under `EdgeCore\<version>` or `Program Files`) else the default browser, and ends when the window has been
+closed for 25 s with nothing running (or by "Close setup"). `--no-open` starts the server only (tests: the address is printed).
+
+**Reused from the builder, read from SF3SYNC_ROOT and never copied into SF3PC** (`/static/...`, an allow-list of four files):
+`tools/builder/static/css/builder.css` (the whole look: app bar, wizard header and footer, gold headings, panels, badges,
+meters, callouts, light and dark themes), `img/icon.svg`, `js/dom.js` (`h`, `icon`, `toast`) and `js/wording.js` (the
+wording loader, which asks `/api/wording`). The wizard's own script (`static/app.js`) and 60 lines of added styles
+(`static/setup.css`) are SF3PC's. The bundle carries those four files because the trace run served them.
+
+**Wording:** `gui/text/wording.xlsx`, the builder's format (sheet "Wording", Key | Where | Text | Notes), `wording.txt` its
+sorted mirror for readable diffs. The server reads the xlsx with the standard library (the bundle has no openpyxl) and the page
+fetches it through `/api/wording`; `server.py check` lists keys the code uses that the file lacks and the reverse. (Differences
+from the builder: no `wording.py` import, so the window does not depend on the builder's private functions; the file is the
+window's own.)
+
+**Pages:** 1 *Your discs* (a folder, or one image; `sf3install.py identify` per image: header and hash recognition, ticks
+for what installs; S3 only for now: `READY_SLOTS` in `server.py` is the one place that grows). 2 *Where to install* (the
+folder, the size of the ticked discs against the drive's free space, and the "Don't make this my default install" tick, which
+passes `--pointer none`). 3 *Your saves* (optional: files or folders of emulator or Saturn saves, `saves import --plan` shows
+each save as new, the same, or a clash; a clash asks, default keep, replace keeps the old as `.bak`). 4 *Installing* (`install
+--progress`, then `saves import --replace-names ...`; stages and a bar from `@progress` lines, the engine's own lines under
+"Show the details", its last lines and a Try again button on a failure: the install resumes). 5 *Ready to play* (what was
+done, Play: the program started with `--install-pointer FILE` when the pointer was written, else with the install folder).
+
+**Engine additions** (`sf3install.py`; nothing else of the engine changed): `identify IMAGE...` (one `@disc {json}` line
+each); `install --progress` (`@progress STEP DONE TOTAL` every 20 files); `saves import --plan` (each save the files hold,
+imported by the program into a scratch folder and compared with `--saves`: `@save {json}` lines with `state` new, same,
+differs or also) and `saves import --replace-names DEVICE/NAME...` (the named saves of the folder are renamed `.sf3sav.bak`, so
+the program's own rule, a name already there is kept, imports the new ones; the other clashes keep the old). The window drives
+only these and `install`; it holds no install logic.
+
+**Folder and file dialogs without tkinter:** the embeddable Python has none (and `_ctypes` is not in the bundle). `server.py`
+runs Windows PowerShell 5.1 (on every Windows 10 and 11) with an inline script (`-EncodedCommand`) that shows
+`System.Windows.Forms.FolderBrowserDialog` or `OpenFileDialog` on top of a hidden topmost owner window and writes the chosen
+paths to stdout. Every path box can also be typed or pasted into. (The folder dialog is Windows' older tree style; the modern
+Explorer-style one needs a COM interface declaration through `Add-Type`, a later polish.)
+
+**Bundle:** `bundle.py build` writes `sf3pc-setup.cmd` next to `sf3install.cmd` when the trace holds the window's server. The
+trace is a run of the window's server under the tracer's python (`bundle.py tracer`), so `_socket`, `select` and the other
+modules `http.server` needs are in the bundle because they were imported. The game program (`sf3pc64.exe`, SDL3.dll) is not in
+the bundle: `--program`, `SF3PC_PROGRAM`, or beside the installer folder, as for `saves import`.
+
+**Later:** the pages are plain forms with big targets, a tick, a path, a button, so a controller-first launcher (P9, Steam
+Deck) can follow: the same server and API, another front.

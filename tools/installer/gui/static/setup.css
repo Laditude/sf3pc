@@ -1,0 +1,34 @@
+/* The installer window's few additions to the builder's stylesheet (/static/css/builder.css, which carries the look). */
+.view-build .wiz-one { max-width: 860px; }
+.view-build .wiz-pages { overflow: auto; }
+.wiz-one .row { display: flex; gap: 8px; align-items: center; margin: 6px 0 10px; }
+.wiz-one .row > .input { flex: 1; min-width: 0; }
+.row-note { margin: 0 0 12px; }
+.disc-list { display: grid; gap: 8px; margin-top: 4px; }
+.disc-pick { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); cursor: pointer; }
+.disc-pick.on { border-color: var(--gold-line); background: var(--gold-soft); }
+.disc-pick.off { cursor: default; opacity: .75; }
+.disc-pick input { margin-top: 3px; width: 18px; height: 18px; }
+.disc-main { display: grid; gap: 1px; min-width: 0; }
+.disc-name { font-weight: 600; }
+.disc-sub { color: var(--text-3); font-size: 12.5px; overflow-wrap: anywhere; }
+.other-discs { margin-top: 6px; color: var(--text-3); font-size: 13px; }
+.other-discs ul { margin: 4px 0 0; padding-left: 18px; }
+.bad-text { color: var(--bad); }
+.paths { margin: 0 0 10px; padding-left: 18px; }
+.save-table { max-height: 300px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+fieldset.ask { border: 0; margin: 0; padding: 0; display: grid; gap: 2px; }
+.stages { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 10px; }
+.stage { display: flex; gap: 10px; align-items: flex-start; color: var(--text-3); }
+.stage.done { color: var(--text); } .stage.done .i { color: var(--ok); }
+.stage.active { color: var(--text); font-weight: 600; }
+.stage.bad .i { color: var(--bad); }
+.stage-main { flex: 1; min-width: 0; }
+.stage .spinner { margin-top: 3px; }
+.stage .meter { margin-top: 4px; font-weight: 400; }
+.run-details { margin-top: 14px; }
+.run-log { height: 220px; resize: vertical; margin-top: 6px; border: 1px solid var(--border); border-radius: 8px; }
+.errtext { white-space: pre-wrap; font: 12px/1.5 var(--mono); margin: 6px 0; }
+.play-big { max-width: 360px; margin: 6px 0 10px; }
+.view-build .sum-block { background: var(--surface); }
+.wiz-title:focus, .wiz-title:focus-visible { box-shadow: none; }
