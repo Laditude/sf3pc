@@ -156,9 +156,9 @@ entry points and campaign block at PC addresses, the install's ids as variables)
 runtime switches (BANK_BATTLES stays compile-time: the campaign block's layout), and residency follows the file each
 load reads. From one install folder the program boots to the Campaign select; Scenario 3 plays its opening and battle
 1, Scenario 1 its opening and battle 1 (by a forced move), Scenario 2 its opening and battle 1, each to the battle's
-end with no fault; against Beetle on the builder's image of the same export, S3 and S1 are equal from power-on through
-the Campaign select into the battle, then the AI's draws drift. The owner's original S1 save continues from Scenario
-1's Continue. Open: the PD (not on the all-in-one, no Campaign select entry starts it: the owner's question),
+end with no fault; against Beetle on the builder's image of the same export, all three are equal from power-on through
+the Campaign select into the battle, then the AI's draws drift. The owner's original S1, S2 and S3 saves continue from
+their scenario's Continue. Open: the PD (not on the all-in-one, no Campaign select entry starts it: the owner's question),
 BANK_BATTLES at run time, the S1/S2 Bestiaries in play.
 
 P7, groundwork (27 Nov 2026, `Work/sf3pc/p7_report.md`, [INSTALL.md](INSTALL.md), `PC_NATIVE.md` §20; P7 proper

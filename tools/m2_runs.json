@@ -923,9 +923,10 @@
    "beetle_disc": "{work}/sf3pc/p6banks/inst2/pipeline/banks/SF3Sync Definitive.cue",
    "image": "{work}/sf3pc/p6banks/image_layout",
    "quick": false,
-   "beetle": false,
+   "beetle": true,
    "timeout_s": 3600,
-   "until_required": true
+   "until_required": true,
+   "seed": "5CDB20BD,4F194EB6@0602BBB4"
   },
   {
    "name": "p6b_s1_save",
