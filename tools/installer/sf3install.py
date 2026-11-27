@@ -1,7 +1,7 @@
 """The installer's prototype (P7, docs/INSTALL.md): the player's discs into an install folder the PC runs from.
 
     python -I tools/installer/sf3install.py install FOLDER --disc S3=IMAGE [--disc S1=IMAGE ...] [--translation PATCHES] [--linked SLOT=IMAGE ...]
-                                            [--pipeline] [--no-banks] [--build BUILD_DIR] [--per-user] [--program EXE]
+                                            [--pipeline] [--no-banks] [--layouts DIR] [--build BUILD_DIR] [--per-user] [--program EXE]
                                             [--import-saves PATH ...] [--saves DIR]
     python -I tools/installer/sf3install.py verify FOLDER [--deep]
 
@@ -36,7 +36,9 @@ when run again with the same arguments, and a damaged file is written again:
    A step that fails is recorded as failed with the reason and the install goes on (exit code 2); run again to retry.
 4. banks      (--pipeline; S3, S1 and S2 linked and pipeline:ports done; not with --no-banks) the scenario banks: SF3Sync's
               bank tools (the builder's all-in-one Definitive, from the install's discs and pipeline folder, into
-              FOLDER/pipeline/banks), laid out as FOLDER/banks: a directory per bank (the root S3's, S1, S2), each file
+              FOLDER/pipeline/banks; its data-only build, no SH-2 compiler, with the layout record the bundle carries in
+              sf3sync_src/layouts or a --layouts DIR holds, else its normal build where the compiler is, else the step
+              stops and says why), laid out as FOLDER/banks: a directory per bank (the root S3's, S1, S2), each file
               once, the C the builder compiled for a Saturn layout replaced by the files the generic program's units
               stand for, layout.txt (SF3PC-DISC 2) with the units, ids and switches the program takes
               (tools/installer/banks.py, docs/INSTALL.md "The banks"); the program run on FOLDER starts there (the
@@ -650,8 +652,10 @@ def step_banks(folder, rec, discs):
     root = discid.sf3sync_root()
     with open(os.path.join(folder, 'logs', 'banks.log'), 'a', encoding='utf-8') as log:
         try:
-            cue, recp = banks.run_builder(folder, discs, root, say, log, step_sig(rec, 'banks'), progress)
+            cue, recp, how = banks.run_builder(folder, discs, root, say, log, step_sig(rec, 'banks'), progress,
+                                               rec.get('pipeline', {}).get('decomp_sha1'), LAYOUT_DIRS)
             rec['banks'] = banks.compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress)
+            rec['banks']['build'] = {k: v for k, v in how.items() if k not in ('switches', 'looked_in')}
             banks_translated(folder, rec)
         except (RuntimeError, OSError, KeyError) as ex:
             raise StepFailed(f'{type(ex).__name__}: {ex} (logs/banks.log)')
@@ -680,6 +684,7 @@ def banks_translated(folder, rec):
 
 
 BANKS_NOT = 'the scenario banks need the S3, S1 and S2 discs, --pipeline and pipeline:ports done'
+LAYOUT_DIRS = []                   # --layouts: more folders of layout records (banks.py; the bundle's sf3sync_src/layouts/ always)
 
 
 # ---- step 5: the record -------------------------------------------------------------------------------------------
@@ -821,6 +826,7 @@ def place_program(folder, kind, exe_arg):
 def install(a):
     global PROGRESS
     PROGRESS = bool(getattr(a, 'progress', False))
+    LAYOUT_DIRS[:] = [os.path.abspath(d) for d in (getattr(a, 'layouts', None) or [])]
     folder = os.path.abspath(a.folder)
     os.makedirs(folder, exist_ok=True)
     discs = dict(x.split('=', 1) for x in a.disc)
@@ -1014,7 +1020,8 @@ def upgrade(a):
                       program=getattr(a, 'program', None), folder=folder, disc=[f'{s}={p}' for s, p in here.items()], translation=tpath,
                       pipeline=had_pipeline, build=build if build and os.path.isdir(build) else None,
                       stop_after_files=0, pointer='none', linked=[f'{s}={p}' for s, p in linked.items()],
-                      no_banks='banks' not in redo and (steps.get('banks') or {}).get('state') != 'done')
+                      no_banks='banks' not in redo and (steps.get('banks') or {}).get('state') != 'done',
+                      layouts=getattr(a, 'layouts', None) or [])
     rc = install(ns)
     if rc == 0: say(f'upgrade: redone {", ".join(redo) or "nothing"}; kept {", ".join(same) or "nothing"}; record again')
     return rc
@@ -1243,6 +1250,8 @@ def main():
                    'and the scenario banks')
     p.add_argument('--no-banks', action='store_true', help='with --pipeline: leave the scenario banks out (the bank tools take '
                    'about an hour the first time)')
+    p.add_argument('--layouts', action='append', default=[], metavar='DIR', help="a folder of layout records for the banks "
+                   "step's data-only build (besides the bundle's sf3sync_src/layouts; docs/INSTALL.md 'The banks')")
     p.add_argument('--build', help='a program build folder (m3/build.py): record the units each file holds (and take its unit table)')
     p.add_argument('--units', help="the unit table (units.py export; default tools/installer/units_table.json): the units a translated release's files change")
     p.add_argument('--stop-after-files', type=int, default=0, help=argparse.SUPPRESS)
@@ -1260,6 +1269,7 @@ def main():
     p.add_argument('--disc', action='append', default=[], help="SLOT=IMAGE: another image than the record's")
     p.add_argument('--translation')
     p.add_argument('--linked', action='append', default=[], help="SLOT=IMAGE: another linked translation image than the record's")
+    p.add_argument('--layouts', action='append', default=[], metavar='DIR', help='a folder of layout records (as install)')
     p.set_defaults(fn=upgrade)
     p = sub.add_parser('saves')
     ss = p.add_subparsers(dest='saves_cmd', required=True)

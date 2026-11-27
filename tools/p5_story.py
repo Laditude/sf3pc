@@ -336,9 +336,11 @@ class Story:
 
     def campsel_open(self):
         """the Campaign select's list is up (SF3Sync emu/campsel_nav.py list_open: S3's Gabriel's room, the overlay's
-        entry stub at 0x06078000, X003's windows of the list's three sizes open)"""
+        entry stub at 0x06078000, X003's windows of the list's three sizes open). An install whose banks come from the
+        builder's data-only build (docs/INSTALL.md "Without the SH-2 compiler") has zeros for the overlay's code (the
+        program runs its own C of it), so its first word is 0 there"""
         h = self.h
-        if self.scene() not in ((1, 1), (0, 1)) or h.r32(0x06078000) != 0xD001402B: return False
+        if self.scene() not in ((1, 1), (0, 1)) or h.r32(0x06078000) not in (0xD001402B, 0): return False
         pool = h.r32(0x0603AF7C)
         ok = lambda w, v: v == w or pool <= v < pool + 255 * 48
         sizes = {(h.r16(WINDOWS + 56 * k + 8), h.r16(WINDOWS + 56 * k + 10)) for k in range(12)

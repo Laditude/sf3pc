@@ -25,14 +25,35 @@ directories out again as the install's files:
 
 The directories' records are the image's with each extent's place and size written again; the system sectors hold
 every directory and the path tables; the audio track is the S3 folder's.
+
+How the builder runs (28 Nov 2026, SF3Sync request 37, `bdata`): a player's machine has no SH-2 compiler, and the install
+throws the compiled code away anyway (the program's units are the code). So the step runs the builder's DATA-ONLY build
+(`build.py definitive --data-only --layout RECORD`: every compile replaced by a stand-in, every data file byte for byte
+a normal build's, except S1's VOICE.DAT, which stays whole: the pair S1's original scene files address) whenever a
+LAYOUT RECORD for the build is at hand. A record is where a normal build laid the code out (the engine modules', the
+layer's and the overlays' link maps: addresses and names of SF3Sync's own code, no game data), made by a normal build
+with `--record-layout`; it holds for one template, one switch list and one decomp/ (named so:
+`layout-<template>-<switches' SHA-1>-<decomp SHA-1>.json.gz`, both SHA-1s cut to 12; the decomp SHA-1 is the export's as
+the installer works it out, `sf3install.decomp_sha1`: the record's own `decomp_sha1` is the builder's copy's, which also
+holds the layer's generated banks_map.h, so bundle.py checks it against the export when it ships a record). The installer
+bundle carries the records for its export in `sf3sync_src/layouts/` (bundle.py); `--layouts DIR` adds a folder. With no
+matching record,
+the normal build runs where the SH-2 compiler is (SF3Sync's tools/decomp/hybrid.py: SF3_SH2_TOOLCHAIN, else its fixed
+folder), and writes its own record beside the image; with neither, the step stops and says so.
 """
-import os, re, sys, json, zlib, struct, hashlib, subprocess, time
+import os, re, sys, gzip, json, zlib, struct, hashlib, subprocess, time
 
 CODE_NAME = re.compile(r'^(?:_S[12]|_PD)?(1ST|X\d{3})\.BIN$')     # an engine module, or a scenario's own build of one
 ITEM_REMAP = {**{0x1D0 + k: 0x12C + k for k in range(12)}, **{0x1E0 + k: 0x138 + k for k in range(6)}}   # banks_build.py
 SCENE_BASE = 0x0605E000
 MODULE_BASE = {'X007': 0x06054500, 'X013': 0x06080000}            # (the modules the bank step puts code in)
-PC_FIXED = {'CONFIG_PAGE', 'BANK_BATTLES', 'SPLIT_BATTLE'}       # compile-time in the generic program (rt_hand.json)
+PC_FIXED = {'CONFIG_PAGE'}         # compile-time in the generic program (m3/tools/rt_hand.json "fixed"; BANK_BATTLES runtime since bdata)
+# runtime in the program but left out of an install's switches (the builder's recipe turns it on for every engine stage):
+# SPLIT_BATTLE. Its save block names the record's home by save_unified.h's SU_CONT_REC, which the runtime-switch transform
+# leaves 0 (the #if arm defines it inside a nested `#ifdef SPLIT_REC_ADDR`, the #else arm's `0` is kept after it), so with
+# the switch on a Continue writes to address 0 (found by bdata, 28 Nov 2026: p6b_s2_save's "write of 0x00000000" in su_cont).
+# The split battles only run in the Synchronology, which the install doesn't build
+PC_LEFT_OUT = {'SPLIT_BATTLE'}
 ID_FLAGS = ('BANK_FILE_S3', 'BANK_FILE_S1', 'BANK_FILE_S2', 'BANK_FILE_PD', 'CAMPSEL_FILE', 'SPEC_BLOCK_FILE',
             'MON_BANK_FILE', 'FILM_OPEN_N', 'FILM_OPEN_ID0', 'FILM_OPEN_ID1', 'FILM_OPEN_ID2', 'FILM_LOGO_N',
             'FILM_LOGO_ID0', 'FILM_LOGO_ID1', 'FILM_LOGO_ID2')
@@ -73,29 +94,171 @@ def built_image(out):
     return (cue, recp) if cue and os.path.isfile(recp) else (None, None)
 
 
-def run_builder(folder, discs, root, say, log, stamp=None, progress=None):
+# ---- data-only or normal: the layout record, the SH-2 compiler ----
+TEMPLATE = 'definitive'
+LAYOUTS = 'layouts'                # the bundle's folder of layout records: sf3sync_src/layouts/, beside the export's folder
+LAYOUT_TMP = 'layout_record.json.gz'
+# switches SF3Sync's data-only build can't make yet (its OPEN_ISSUES O160): a template with one of them needs the normal build
+DATA_ONLY_NOT = {'BATTLE_PREP': "the battle preparation screen (BATTLE_PREP) has no stand-in in SF3Sync's data-only build yet"}
+# the builder's plan as build.py makes it (template, its defaults, the --disc images over the settings' discs): its switches,
+# which name the layout record. Run by the export's own Python modules, read only (-B: no bytecode written)
+PLAN_PY = r'''
+import os, sys, json
+root, template, discs = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+sys.path.insert(0, os.path.join(root, 'tools', 'builder'))
+import app_paths, server
+s = app_paths.load_settings()
+s['discs'] = dict(s.get('discs') or {})
+s['discs'].update({k: os.path.abspath(v) for k, v in discs.items()})
+tm = server.get_catalog().items.get(template) or {}
+sel = {'template': template, 'enabled': list(dict.fromkeys(tm.get('defaults') or [])), 'disabled': []}
+plan = server.make_plan(sel, s)
+print('PLAN ' + json.dumps({'template': plan.get('template'), 'recipe': plan.get('recipe'), 'switches': list(plan.get('switches') or [])}))
+'''
+
+
+def switch_sig(switches):
+    return hashlib.sha1(','.join(sorted(switches)).encode()).hexdigest()[:12]
+
+
+def layout_name(template, switches, decomp_sha1):
+    """a layout record's file name: the template, its switch list's and the export's decomp/ SHA-1s (12 digits each; the
+    decomp one as sf3install.decomp_sha1 has it)"""
+    return f'layout-{template}-{switch_sig(switches)}-{(decomp_sha1 or "unknown")[:12]}.json.gz'
+
+
+def layout_info(path):
+    """a layout record's head (SF3Sync tools/decomp/dataonly.py): {format, switches, decomp_sha1 (the builder's copy's:
+    the export's decomp/ with the layer's banks_map.h), files (count)}, or None"""
+    try:
+        with (gzip.open if path.endswith('.gz') else open)(path, 'rt', encoding='utf-8') as f: r = json.load(f)
+    except (OSError, ValueError, EOFError):
+        return None
+    if not isinstance(r, dict) or 'switches' not in r or 'files' not in r: return None
+    return dict(format=r.get('format'), switches=list(r['switches']), decomp_sha1=r.get('decomp_sha1'), files=len(r['files']))
+
+
+def layout_dirs(root, extra=()):
+    """where layout records are looked for: the bundle's sf3sync_src/layouts/ (beside the export's folder), then EXTRA"""
+    out = [os.path.join(os.path.dirname(os.path.abspath(root)), LAYOUTS)] + [os.path.abspath(d) for d in extra if d]
+    return list(dict.fromkeys(out))
+
+
+def find_layout(dirs, template, switches, decomp_sha1):
+    """the layout record for TEMPLATE, SWITCHES (None: not known, then the only record of the template and decomp/) and
+    the export's DECOMP_SHA1 among DIRS' layout-*.json[.gz] files: the decomp by the name (the bundle's check, above), the
+    switch list by the record's contents -> (path, info) or (None, why)"""
+    cand, seen = [], 0
+    for d in dirs:
+        if not os.path.isdir(d): continue
+        for n in sorted(os.listdir(d)):
+            if not (n.startswith(f'layout-{template}-') and n.endswith(('.json.gz', '.json'))): continue
+            seen += 1
+            if not decomp_sha1 or not n.split('.')[0].endswith('-' + decomp_sha1[:12]): continue
+            info = layout_info(os.path.join(d, n))
+            if not info: continue
+            if switches is not None and sorted(info['switches']) != sorted(switches): continue
+            cand.append((os.path.join(d, n), info))
+    if switches is None and len(cand) > 1:
+        return None, f'{len(cand)} records for this decomp/ and the switch list unknown'
+    if cand: return cand[0]
+    return None, (f'none of the {seen} layout records there is for this template, switch list ({switch_sig(switches or [])}) '
+                  f'and decomp/ ({(decomp_sha1 or "?")[:12]})' if seen else 'no layout record there')
+
+
+def toolchain(root):
+    """the SH-2 compiler's folder a normal build compiles with (SF3Sync tools/decomp/hybrid.py `TC`: SF3_SH2_TOOLCHAIN, else
+    its fixed folder), or None when sh2eb-elf-gcc is not there"""
+    tc = os.environ.get('SF3_SH2_TOOLCHAIN')
+    if not tc:
+        try:
+            m = re.search(r"^TC\s*=\s*os\.environ\.get\(\s*'SF3_SH2_TOOLCHAIN'\s*\)\s*or\s*r?'([^']+)'",
+                          open(os.path.join(root, 'tools', 'decomp', 'hybrid.py'), encoding='utf-8', errors='replace').read(), re.M)
+            tc = m and m.group(1)
+        except OSError:
+            tc = None
+    if tc and any(os.path.isfile(os.path.join(tc, 'sh2eb-elf-gcc' + x)) for x in ('.exe', '')): return tc
+    return None
+
+
+def plan_switches(root, env, discs, template=TEMPLATE):
+    """the builder's switch list for TEMPLATE with DISCS (PLAN_PY in the builder's environment ENV) -> (list, None) or (None, why)"""
+    try:
+        r = subprocess.run([sys.executable, '-I', '-B', '-c', PLAN_PY, root, template, json.dumps(discs)], cwd=root, env=env,
+                           capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=300)
+    except (OSError, subprocess.SubprocessError) as ex:
+        return None, f'{type(ex).__name__}: {ex}'
+    line = next((ln for ln in r.stdout.splitlines() if ln.startswith('PLAN ')), None)
+    if r.returncode or not line:
+        return None, (r.stderr.strip().splitlines() or [f'exit {r.returncode}'])[-1]
+    p = json.loads(line[5:])
+    if p.get('template') != template: return None, f'the builder has no template {template}'
+    return p['switches'], None
+
+
+def choose_build(root, env, discs, decomp_sha1, extra_dirs=(), say=print):
+    """data-only or normal (the module's text) -> dict(mode 'data-only' | 'normal', layout (path), layout_sha1, switches,
+    toolchain, why); raises RuntimeError with a plain message when neither can run here"""
+    switches, why_plan = plan_switches(root, env, discs)
+    if switches is None: say(f"  the builder's plan: not read ({why_plan}): the layout record is matched by template and decomp/ only")
+    dirs = layout_dirs(root, extra_dirs)
+    lay, info = find_layout(dirs, TEMPLATE, switches, decomp_sha1)
+    tc = toolchain(root)
+    blocked = sorted({s.split('=')[0] for s in switches or []} & set(DATA_ONLY_NOT))
+    how = dict(switches=switches, switch_sig=switch_sig(switches) if switches is not None else None, toolchain=tc, looked_in=dirs)
+    if lay and not blocked:
+        return dict(how, mode='data-only', layout=lay, layout_sha1=sha1(open(lay, 'rb').read()),
+                    why=f'layout record {os.path.basename(lay)} ({info["files"]} files)')
+    no_lay = (f'the template turns on {", ".join(blocked)}: ' + '; '.join(DATA_ONLY_NOT[b] for b in blocked)) if blocked else \
+        f'{info} (looked in {", ".join(dirs)})'
+    if tc:
+        return dict(how, mode='normal', layout=None, layout_sha1=None, why=f'no data-only build: {no_lay}; the SH-2 compiler is at {tc}')
+    raise RuntimeError(
+        "the scenario banks can't be made on this computer: "
+        + (f"the build's switches include {', '.join(blocked)}, which the data-only build can't make yet, "
+           if blocked else
+           f"this installer has no layout record for the {TEMPLATE} template's switches and this SF3Sync version "
+           f"(decomp {(decomp_sha1 or '?')[:12]}; looked in {', '.join(dirs)}), ")
+        + "and the SH-2 compiler a full build needs is not here. Use the installer bundle made for this SF3Sync version (it "
+          "carries the layout record), or install Scenario 3 alone")
+
+
+def run_builder(folder, discs, root, say, log, stamp=None, progress=None, decomp_sha1=None, extra_layouts=()):
     """SF3Sync's builder, template `definitive` (the all-in-one: S3, S1, S2 and the layer), from the pipeline's discs (the
     linked translation images where given), its data folder FOLDER/pipeline (the from-disc preparation pipeline:ports
-    made), into FOLDER/pipeline/banks. An image there built from the same inputs (STAMP: the discs' content hashes, the
-    pipeline's tools and decomp) is kept. PROGRESS(step, done, total, text) (the window's stages) is told each of the builder's
-    stages as it starts: its own plain-English line, counted against BUILD_STAGES (about; it grows past it, never shows more
-    done than total). -> (the image's .cue, its record)"""
+    made: the same key, so the builder takes it as it is), into FOLDER/pipeline/banks. Data-only with a layout record,
+    else normal with the SH-2 compiler (choose_build; the module's text); a normal build also writes its layout record
+    beside the image (`--record-layout`: a bundle can carry it). An image there built from the same inputs (STAMP: the
+    discs' content hashes, the pipeline's tools and decomp, and how it was built) is kept. PROGRESS(step, done, total,
+    text) (the window's stages) is told each of the builder's stages as it starts: its own plain-English line, counted
+    against BUILD_STAGES (about; it grows past it, never shows more done than total). -> (the image's .cue, its record,
+    how: choose_build's dict with the run's facts)"""
     progress = progress or (lambda *a: None)
     out = os.path.join(folder, 'pipeline', 'banks')
     os.makedirs(out, exist_ok=True)
+    tmp = os.path.join(folder, 'pipeline', 'tmp')
+    os.makedirs(tmp, exist_ok=True)
+    env = dict(os.environ, SF3SYNC_BUILDER_DATA=os.path.join(folder, 'pipeline'), PYTHONDONTWRITEBYTECODE='1',
+               TMP=tmp, TEMP=tmp, TMPDIR=tmp)
+    if test_hook('banks') == 'fail':          # (the test hook: no plan or compiler needed, the failure comes at once)
+        how = dict(mode='normal', layout=None, layout_sha1=None, switches=None, why='test hook')
+    else:
+        how = choose_build(root, env, discs, decomp_sha1, extra_layouts, say)
+    say(f"  the builder's run: {how['mode']}: {how['why']}")
+    stamp = stamp and dict(stamp, build=how['mode'], layout_sha1=how['layout_sha1'])
     cue, recp = built_image(out)
     sp = os.path.join(out, STAMP)
     if stamp and cue and os.path.isfile(sp) and json.load(open(sp, encoding='utf-8')) == stamp:
         say(f'  the builder: {os.path.basename(cue)} from the same discs and pipeline: kept')
         progress('banks:build', BUILD_STAGES, BUILD_STAGES, 'kept from the same discs')
-        return cue, recp
+        return cue, recp, dict(how, kept=True)
     if os.path.isfile(sp): os.remove(sp)
-    tmp = os.path.join(folder, 'pipeline', 'tmp')
-    os.makedirs(tmp, exist_ok=True)
-    env = dict(os.environ, SF3SYNC_BUILDER_DATA=os.path.join(folder, 'pipeline'), PYTHONDONTWRITEBYTECODE='1',
-               TMP=tmp, TEMP=tmp, TMPDIR=tmp)
-    cmd = [sys.executable, '-I', '-B', os.path.join(root, 'tools', 'builder', 'build.py'), 'definitive', '--out', out,
+    for n in os.listdir(out):                 # (an earlier run's manifest or layout record: not this run's)
+        if n.endswith('.dataonly.json') or n.startswith('layout-') or n == LAYOUT_TMP: os.remove(os.path.join(out, n))
+    cmd = [sys.executable, '-I', '-B', os.path.join(root, 'tools', 'builder', 'build.py'), TEMPLATE, '--out', out,
            '--replace', '--force'] + [f'--disc={s}={discs[s]}' for s in ('S3', 'S1', 'S2', 'PD') if s in discs]
+    cmd += ['--data-only', '--layout', how['layout']] if how['mode'] == 'data-only' else \
+        ['--record-layout', os.path.join(out, LAYOUT_TMP)]
     say('  the builder: ' + ' '.join(os.path.basename(c) if k < 3 else c for k, c in enumerate(cmd)))
     t = time.time()
     stages = 0
@@ -116,12 +279,27 @@ def run_builder(folder, discs, root, say, log, stamp=None, progress=None):
             if m and not m.group(1).startswith(NOT_STAGES):
                 stages += 1
                 progress('banks:build', stages, max(BUILD_STAGES, stages + 1), m.group(1))
-    if p.returncode: raise RuntimeError(f'the builder stopped (exit {p.returncode}; logs/banks.log)')
+    if p.returncode:
+        raise RuntimeError(f'the builder stopped (exit {p.returncode}; {how["mode"]} build; logs/banks.log)')
     cue, recp = built_image(out)
     if not cue: raise RuntimeError('the builder ended without an image and its record')
+    how['seconds'] = round(time.time() - t)
+    if how['mode'] == 'data-only':
+        man = cue[:-4] + '.dataonly.json'
+        if not os.path.isfile(man): raise RuntimeError('the data-only build ended without its manifest (NAME.dataonly.json)')
+        m = json.load(open(man, encoding='utf-8'))
+        how.update(manifest=os.path.relpath(man, folder).replace('\\', '/'), code_files=len(m.get('code_files', {})),
+                   data_files=len(m.get('data_files', {})), known_differences=m.get('known_differences'))
+    else:
+        lt = os.path.join(out, LAYOUT_TMP)
+        info = layout_info(lt) if os.path.isfile(lt) else None
+        if info:                              # (the normal build's own layout record, named for what it holds)
+            name = layout_name(TEMPLATE, info['switches'], decomp_sha1)
+            os.replace(lt, os.path.join(out, name))
+            how.update(recorded_layout=os.path.relpath(os.path.join(out, name), folder).replace('\\', '/'))
     if stamp: json.dump(stamp, open(sp, 'w', encoding='utf-8'), indent=1)
-    say(f'  the builder: {os.path.basename(cue)} ({round(time.time() - t)} s)')
-    return cue, recp
+    say(f'  the builder: {os.path.basename(cue)} ({how["seconds"]} s, {how["mode"]})')
+    return cue, recp, how
 
 
 # ---- the image's directories -------------------------------------------------------------------------------------
@@ -438,18 +616,23 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
     write_file(os.path.join(bdir, '_disc', 'system.bin'), bytes(sysb))
     # the record's ids and switches
     ids = stage_ids(r)
-    sw = [s for s in r.get('switches', []) if s.split('=')[0] not in PC_FIXED]
+    out_ = PC_FIXED | PC_LEFT_OUT
+    sw = [s for s in r.get('switches', []) if s.split('=')[0] not in out_]
     # (the switches the recipe itself turns on for every engine stage, beside the template's: SCENARIO_BANKS,
     # CAMPAIGN_SELECT, FILM_PICK)
     have = {s.split('=')[0] for s in r.get('switches', [])}
+    all_ = list(r.get('switches', []))
     for st in ('new_opt/relinked', 'new_opt/modules_high'):
         for f in b['stages'].get(st, {}).get('flags', []):
             m = re.match(r'-DOPT_(\w+)=(\S+)$', f)
-            if m and m.group(1) not in have and m.group(1) not in PC_FIXED:
-                have.add(m.group(1)); sw.append(m.group(1) if m.group(2) == '1' else f'{m.group(1)}={m.group(2)}')
-    left = [s for s in r.get('switches', []) if s.split('=')[0] in PC_FIXED]
+            if m and m.group(1) not in have:
+                have.add(m.group(1)); all_.append(m.group(1) if m.group(2) == '1' else f'{m.group(1)}={m.group(2)}')
+                if m.group(1) not in out_: sw.append(all_[-1])
+    left = [s for s in all_ if s.split('=')[0] in PC_FIXED]
+    left_out = [s for s in all_ if s.split('=')[0] in PC_LEFT_OUT]
     write_file(os.path.join(bdir, 'switches.txt'), ('# the install\'s switches: the builder template\'s (' + r.get('template', '')
-               + '), less those the generic program keeps compile-time: ' + (', '.join(left) or 'none') + '\n'
+               + '), less those the generic program keeps compile-time: ' + (', '.join(left) or 'none')
+               + ('; left out: ' + ', '.join(left_out) + ' (tools/installer/banks.py PC_LEFT_OUT)' if left_out else '') + '\n'
                + '\n'.join(sw) + '\n').encode())
     lines = ['SF3PC-DISC 2', '# An install\'s banks (SF3PC docs/INSTALL.md "The banks"): written by tools/installer/banks.py; '
              'the program reads it (p0/src/cdfile.cpp)',
@@ -485,6 +668,6 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
     return dict(layout='banks/layout.txt', image=os.path.relpath(cue, folder).replace('\\', '/'),
                 builder_record=os.path.relpath(recp, folder).replace('\\', '/'), template=r.get('template'),
                 dirs={p or 'root': dict(entries=len(dirs[p]['recs']), lba=dir_at[p]) for p in names},
-                banks={'0': 'root', '1': 'S1', '2': 'S2'}, ids=ids, switches=sw, switches_compile_time=left,
+                banks={'0': 'root', '1': 'S1', '2': 'S2'}, ids=ids, switches=sw, switches_compile_time=left, switches_left_out=left_out,
                 files={f['key']: dict(src=f['src'], lba=f['lba'], size=f['size'], unit=f['unit']) for f in out.values()},
                 stats=stats)

@@ -2,6 +2,8 @@
 
     python -I tools/installer/bundle.py tracer  OUT_DIR  --embed UNPACKED
     python -I tools/installer/bundle.py build   OUT_DIR  --embed UNPACKED --export SF3SYNC_ROOT --trace LOG_DIR [--zip FILE] [--no-decomp | --whole-export]
+                                                [--record-layout --disc S3=IMAGE --disc S1=IMAGE --disc S2=IMAGE [--layout-work DIR]]
+                                                [--layout RECORD ...]
 
 UNPACKED is python.org's embeddable package (python-3.x.y-embed-amd64.zip) unpacked; it is only read. SF3SYNC_ROOT is the
 shared pipeline (SF3Sync's tree, a checkout or a read-only export); it is only read.
@@ -24,9 +26,22 @@ Nothing is listed by hand. What goes in is what a real install opened:
    user site, no PYTHONPATH, no registry), the launcher sf3install.cmd, NOTICE.txt (the package's LICENSE.txt) and
    MANIFEST.txt (every file's size and SHA-1) are written.
 
-Bundle layout:   python/  installer/  sf3sync_src/<export name>/ (SF3SYNC_ROOT's files)  sf3install.cmd  sf3pc-setup.cmd (the window)  NOTICE.txt  MANIFEST.txt
+The layout records (28 Nov 2026, SF3Sync request 37; docs/INSTALL.md "The banks"): the installer's banks step runs the
+builder's data-only build, which needs no SH-2 compiler, when the bundle carries a layout record for the template's switch
+list and the export's decomp/ (where a normal build laid the code out: link maps of SF3Sync's own code, no game data).
+`--record-layout` makes it here, on the build machine: one normal build of the `definitive` template with the compiler
+(the builder's own `--record-layout`), from the --disc images, in --layout-work (default OUT_DIR.layout_work; its own
+builder data folder, so no install or setting is touched). `--layout RECORD` ships a record made before (a normal banks
+step writes one beside its image: FOLDER/pipeline/banks/layout-*.json.gz). Each is checked against the export: the record's
+own decomp_sha1 is the builder's copy's decomp/ (the export's with the layer's generated include/banks_map.h, which the record
+holds), worked out again with SF3Sync's own recipes._tree_sig; it goes in as
+sf3sync_src/layouts/layout-<template>-<switches' SHA-1>-<the export's decomp SHA-1>.json.gz, the name the installer looks for.
+
+Bundle layout:   python/  installer/  sf3sync_src/<export name>/ (SF3SYNC_ROOT's files)  sf3sync_src/layouts/ (layout records)
+                 sf3install.cmd  sf3pc-setup.cmd (the window)  NOTICE.txt  MANIFEST.txt
 """
-import os, sys, json, shutil, hashlib, argparse, zipfile
+import os, sys, json, time, shutil, hashlib, argparse, zipfile, subprocess
+sys.dont_write_bytecode = True        # (the export's modules imported here, read only: no __pycache__ written into it)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -108,9 +123,92 @@ def under(files, root):
     return sorted(real[p] for p in files if p in real)
 
 
+def export_decomp_sha1(export):
+    """the export's decomp/ SHA-1 as the installer works it out (sf3install.decomp_sha1: SF3Sync's recipes._tree_sig)"""
+    os.environ['SF3SYNC_ROOT'] = export
+    if HERE not in sys.path: sys.path.insert(0, HERE)
+    import discid, sf3install
+    return sf3install.decomp_sha1(export, discid.sf3sync_import('recipes')[0])
+
+
+def make_layout(a, export):
+    """--record-layout: one normal build of the template with the SH-2 compiler, its layout record written by the builder
+    (build.py --record-layout) -> the record's path"""
+    if HERE not in sys.path: sys.path.insert(0, HERE)
+    import banks
+    tc = banks.toolchain(export)
+    if not tc: raise SystemExit("--record-layout: the SH-2 compiler is not here (SF3_SH2_TOOLCHAIN, or the folder SF3Sync's "
+                                'tools/decomp/hybrid.py names): a layout record needs one normal build')
+    discs = dict(d.split('=', 1) for d in a.disc)
+    miss = [s for s in ('S3', 'S1', 'S2') if s not in discs]
+    if miss: raise SystemExit(f'--record-layout needs --disc for {", ".join(miss)} (the all-in-one is built from S3, S1 and S2)')
+    work = os.path.abspath(a.layout_work or a.out.rstrip('\\/') + '.layout_work')
+    data, tmp, img = (os.path.join(work, n) for n in ('builder_data', 'tmp', 'image'))
+    for d in (data, tmp, img): os.makedirs(d, exist_ok=True)
+    rec = os.path.join(work, banks.LAYOUT_TMP)
+    if os.path.isfile(rec): os.remove(rec)
+    env = dict(os.environ, SF3SYNC_BUILDER_DATA=data, PYTHONDONTWRITEBYTECODE='1', TMP=tmp, TEMP=tmp, TMPDIR=tmp)
+    cmd = [sys.executable, '-I', '-B', os.path.join(export, 'tools', 'builder', 'build.py'), banks.TEMPLATE, '--out', img,
+           '--replace', '--force'] + [f'--disc={s}={os.path.abspath(p)}' for s, p in sorted(discs.items())] + ['--record-layout', rec]
+    log_path = os.path.join(work, 'build.log')
+    print(f'layout record: a normal {banks.TEMPLATE} build with the compiler at {tc} (log: {log_path})', flush=True)
+    t = time.time()
+    with open(log_path, 'w', encoding='utf-8') as log, \
+            subprocess.Popen(cmd, cwd=export, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             encoding='utf-8', errors='replace') as p:
+        for ln in p.stdout:
+            log.write(ln); log.flush()
+            if ' STE ' in ln or ' BAD ' in ln or ln.startswith(('done', 'failed', 'template', 'layout record')): print('  ' + ln.rstrip(), flush=True)
+    if p.returncode or not os.path.isfile(rec): raise SystemExit(f'--record-layout: the build stopped (exit {p.returncode}; {log_path})')
+    print(f'layout record: {rec} ({round(time.time() - t)} s)')
+    return rec
+
+
+def record_decomp_sha1(export, path, tmp):
+    """what a layout record of this export says its decomp/ is: SF3Sync's recipes._tree_sig over a copy of the export's
+    decomp/ with the record's layer/ALL/banks_map.h as include/banks_map.h (the builder's copy has that file: the layer step
+    writes it)"""
+    import gzip
+    with (gzip.open if path.endswith('.gz') else open)(path, 'rt', encoding='utf-8') as f: rec = json.load(f)
+    lm = rec['files'].get('layer/ALL/banks_map.h')
+    if lm is None: return None
+    d = os.path.join(tmp, 'decomp_check')
+    if os.path.isdir(d): shutil.rmtree(d)
+    shutil.copytree(os.path.join(export, 'decomp'), os.path.join(d, 'decomp'), ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+    with open(os.path.join(d, 'decomp', 'include', 'banks_map.h'), 'w', encoding='utf-8', newline='') as f: f.write(lm)
+    import discid
+    sig = discid.sf3sync_import('recipes')[0]._tree_sig(d, ('decomp',))
+    shutil.rmtree(d)
+    return sig
+
+
+def layouts_in(a, export, dsha):
+    """{bundle path: source} of the layout records: --record-layout's and --layout's, each checked against the export"""
+    if HERE not in sys.path: sys.path.insert(0, HERE)
+    import banks
+    srcs = ([make_layout(a, export)] if a.record_layout else []) + [os.path.abspath(p) for p in a.layout]
+    out = {}
+    tmp = os.path.abspath(a.layout_work or a.out.rstrip('\\/') + '.layout_work')
+    os.makedirs(tmp, exist_ok=True)
+    for p in srcs:
+        info = banks.layout_info(p)
+        if not info: raise SystemExit(f'{p}: not a layout record (SF3Sync tools/decomp/dataonly.py)')
+        mine = record_decomp_sha1(export, p, tmp)
+        if mine != info['decomp_sha1']:
+            raise SystemExit(f"{p}: made from another decomp/ than this export's (the record says {str(info['decomp_sha1'])[:12]}, this "
+                             f"export with the record's banks_map.h gives {str(mine)[:12]}): make it again from this export")
+        name = banks.layout_name(banks.TEMPLATE, info['switches'], dsha)
+        out['sf3sync_src/' + banks.LAYOUTS + '/' + name] = p
+        print(f'layout record {name}: {len(info["switches"])} switches, {info["files"]} files, {os.path.getsize(p):,} bytes')
+    return out
+
+
 def build(a):
     out = os.path.abspath(a.out)
     if os.path.exists(out) and os.listdir(out): raise SystemExit(f'{out} is not empty')
+    if (a.record_layout or a.layout) and a.no_decomp:
+        raise SystemExit('a layout record is for the banks step, which needs decomp/ (--whole-export): not with --no-decomp')
+    lays = layouts_in(a, os.path.abspath(a.export), export_decomp_sha1(os.path.abspath(a.export))) if (a.record_layout or a.layout) else {}
     opened, listed, modules = read_logs(a.trace)
     export, inst_dir = os.path.abspath(a.export), HERE
     if a.whole_export and a.no_decomp: raise SystemExit('--whole-export and --no-decomp exclude each other')
@@ -138,6 +236,7 @@ def build(a):
     for p in under(opened, inst_dir):
         files['installer/' + os.path.relpath(p, inst_dir).replace('\\', '/')] = p
     if 'installer/sf3install.py' not in files: raise SystemExit('the trace holds no installer run')
+    files.update(lays)
     keep, dropped = [], []
     for n in sorted(os.listdir(a.embed)):
         src = os.path.join(a.embed, n)
@@ -189,8 +288,9 @@ def build(a):
     rows.sort()
     text('MANIFEST.txt', ''.join(f'{sz:>10}  {sha}  {rel}\n' for rel, sz, sha in rows))
     tot = sum(r[1] for r in rows)
-    print(f'bundle {out}: {len(rows)} files, {tot:,} bytes; pipeline {sum(1 for k in files if k.startswith("sf3sync_src/"))} files, '
-          f'installer {sum(1 for k in files if k.startswith("installer/"))}; python kept {len(keep)}, dropped {", ".join(dropped) or "none"}')
+    print(f'bundle {out}: {len(rows)} files, {tot:,} bytes; pipeline {sum(1 for k in files if k.startswith(PIPE))} files, '
+          f'installer {sum(1 for k in files if k.startswith("installer/"))}, layout records {len(lays)}; python kept {len(keep)}, '
+          f'dropped {", ".join(dropped) or "none"}')
     ndirs = [p for p in listed if p.startswith(norm(export) + os.sep) and os.path.isdir(p)]
     print(f'directories the run listed under the pipeline: {len(ndirs)}')
     if a.zip:
@@ -208,6 +308,12 @@ def main():
     b.add_argument('--export', required=True); b.add_argument('--trace', required=True); b.add_argument('--zip'); b.add_argument('--no-decomp', action='store_true')
     b.add_argument('--whole-export', action='store_true', help='every file of the export (the banks step needs more than a trace lists), not the traced ones')
     b.add_argument('--expat', help='Expat\'s COPYING (CPython Modules/expat/COPYING), appended to NOTICE.txt')
+    b.add_argument('--record-layout', action='store_true', help="make the banks step's layout record: one normal build with the "
+                   'SH-2 compiler from the --disc images (the installer then needs no compiler)')
+    b.add_argument('--disc', action='append', default=[], metavar='SLOT=IMAGE', help="with --record-layout: S3, S1, S2 (as an install's pipeline gets them)")
+    b.add_argument('--layout-work', help="with --record-layout: the build's folder (default OUT_DIR.layout_work)")
+    b.add_argument('--layout', action='append', default=[], metavar='RECORD', help="a layout record made before (a normal banks step's "
+                   'FOLDER/pipeline/banks/layout-*.json.gz), shipped as it is')
     b.set_defaults(fn=build)
     a = ap.parse_args()
     a.fn(a)
