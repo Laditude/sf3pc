@@ -8,7 +8,7 @@ msg.mb	{n} MB
 msg.no_cue_files	No disc images (.cue files) found there.
 msg.no_program	The game program (sf3pc64.exe) was not found next to setup.
 msg.server_answered	Setup's server answered {status}.
-msg.server_gone	Setup's server is not answering. Close this window and start setup again.
+msg.server_gone	Setup's helper stopped. Close this window and start sf3pc-setup.cmd again: it carries on where it stopped.
 ui.common.browse	Browse…
 ui.common.english	English
 ui.common.file	File
@@ -110,24 +110,35 @@ ui.play.ready	Shining Force III is ready
 ui.play.saves_imported	Saves imported: {n}.
 ui.play.show_folder	Show the install folder
 ui.play.started	The game is starting in its own window.
+ui.resume.button	Carry on
+ui.resume.head	A setup that stopped is in this folder
+ui.resume.missing	These disc images are not where they were: {list}. Choose them again on the first page.
+ui.resume.text	{folder} holds an install that did not finish (stopped at: {steps}). Carry on keeps what is done and runs the rest, with the same discs.
+ui.run.attempt	Attempt {n}: trying again
 ui.run.build	Building the scenario banks: the game's code with Scenarios 1, 2 and 3 together
 ui.run.build_help	The longest step: it compiles the game's code and its scene files. The line below is what it is doing now.
+ui.run.builder_said	The builder said:
 ui.run.cancelled	The install was stopped.
+ui.run.cause_head	What stopped it
 ui.run.compose	Laying the banks out as the install's files
 ui.run.details	Show the details
 ui.run.done	The install is finished
+ui.run.earlier	Attempt {n} (earlier)
 ui.run.elapsed	Running for {time}.
 ui.run.failed_head	Setup could not finish.
 ui.run.files	Copying {slots} into the install folder
 ui.run.files_of	{done} of {total} files
+ui.run.gone_head	Setup's helper stopped
 ui.run.hm	{h} h {m} min
 ui.run.identify	Checking your discs
+ui.run.log_file	Log file:
 ui.run.long_help	This first install {time} Keep this window open; you can use the computer meanwhile.
 ui.run.m	{m} min
+ui.run.open_logs	Open the logs folder
 ui.run.ports	Reading Scenarios 1 and 2 from your discs and converting them
 ui.run.record	Checking every file and writing the install record
 ui.run.retry	Try again
-ui.run.retry_help	Trying again carries on where it stopped: files already copied are kept.
+ui.run.retry_help	Try again carries on where it stopped: what is done is kept, and the details below keep this attempt.
 ui.run.s	{s} s
 ui.run.saves	Importing your saves
 ui.run.saves_problem	The game is installed, but the saves were not all imported:
@@ -169,6 +180,7 @@ ui.slot.PD	Premium Disc
 ui.slot.S1	Scenario 1
 ui.slot.S2	Scenario 2
 ui.slot.S3	Scenario 3
+ui.steps.carry_on	Carry on
 ui.steps.count	Step {step} of {steps}
 ui.steps.discs	Discs
 ui.steps.install	Install

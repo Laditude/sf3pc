@@ -542,6 +542,26 @@ says 16, so "stage N of about 16", the total growing if it ever says more; `bank
 composition's files, every 100; `banks.compose`). The window shows one row per stage, the running row's bar with its text
 under it, and the elapsed time (the server's job `elapsed`); the engine's own lines stay under "Show the details".
 
+**A failed step (`failfix`, 27 Nov 2026; `Work/sf3pc/failfix_report.md`).** The owner's first full install failed in the banks step after
+1847 s (the builder's own "the items' text is 1600 bytes, X003's room 1568") and the window then said "Failed to fetch": the
+local server had ended. The old rule ended it 25 s after the page's last ping once no job was running; a hidden or minimised
+window's timers run about once a minute, so the ping was stale at the moment the long job ended. Now: any request counts as the
+page being there; the server ends after 15 min (`IDLE_S`; `SF3PC_IDLE_S` sets it for tests) with no request and nothing running,
+and after 12 h when the last job failed or was stopped (the window is waiting for "Try again"). The page pings again the moment
+it is shown. If the server is gone anyway, every page says so in one banner ("Setup's helper stopped. Close this window and start
+sf3pc-setup.cmd again: it carries on where it stopped."), never the browser's "Failed to fetch".
+*On a failure* the Install page shows the engine's own `failed:` lines, the builder's BAD line and the line before it (the engine
+prints them as `builder said:` lines, `banks.run_builder`), the log file's full path (`log file:` line, printed by `sf3install.run`)
+and an "Open the logs folder" button. *Try again* carries on in the same run: the engine resumes (steps done are kept), the stage list
+shows progress again, the details keep every attempt (a "----- Attempt n -----" line), and the earlier attempt's cause stays
+under "Attempt n (earlier)". *Restarting setup over a partly done folder:* `/api/existing` reads the folder's install record; when a
+step failed or never ended, page 1 (the default folder) and page 2 (the folder as typed) offer "Carry on": it fills the discs, the
+translation, the kind and the folder from the record and goes to the saves page, whose button then reads "Carry on" and resumes. A
+finished install is not offered. Starting an install over a partly done folder without using the button resumes as well (the
+engine's record). *Test hook* (never set in real use): `SF3PC_TEST_STEPS` is `ports=stub,banks=fail` (or `banks=stub`), or the path
+of a file holding that text, read at each run: `banks=fail` runs a stand-in builder that prints the real failure lines and exits 1;
+`stub` makes the step finish at once with a placeholder.
+
 **Engine additions** (`sf3install.py`; nothing else of the engine changed): `identify IMAGE...` (one `@disc {json}` line
 each); `install --progress` (`@progress STEP DONE TOTAL` every 20 files); `saves import --plan` (each save the files hold,
 imported by the program into a scratch folder and compared with `--saves`: `@save {json}` lines with `state` new, same,

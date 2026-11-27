@@ -46,6 +46,26 @@ BUILD_STAGES = 16                  # the stages the builder's Definitive run say
 NOT_STAGES = ('Disk space', 'Building SF3Sync', 'This compiles')      # (its opening lines: what it does, not a stage)-----------------------------------------------------------------------------------------
 STAMP = 'sf3pc_banks_stamp.json'
 
+def test_hook(step):
+    """the install's test hook (never set in real use): SF3PC_TEST_STEPS is "step=what,..." (ports=stub, banks=fail or stub), or the
+    path of a file holding that text, read each time (so a retry can change it). -> what, or None"""
+    v = os.environ.get('SF3PC_TEST_STEPS', '')
+    if v and os.path.isfile(v): v = open(v, encoding='utf-8').read()
+    for part in re.split(r'[,\s]+', v.strip()):
+        if part.startswith(step + '='): return part.split('=', 1)[1]
+    return None
+
+
+FAKE_BUILDER_FAIL = "\n".join([
+    "import sys",
+    "print('[ 1766.3]     1 files not built')",
+    "print('[ 1840.0] STE Writing Scenario 1 bank file and its own builds of the battle engine parts.')",
+    "print(\"[ 1847.2]     the items' text is 1600 bytes, X003's room 1568\")",
+    "print('[ 1847.2] BAD The build stopped while writing Scenario 1 bank files. The lines above say where.')",
+    "print('failed after 1847 s: ')",
+    "sys.exit(1)"])
+
+
 
 def built_image(out):
     cue = next((os.path.join(out, f) for f in os.listdir(out) if f.endswith('.cue')), None) if os.path.isdir(out) else None
@@ -80,11 +100,18 @@ def run_builder(folder, discs, root, say, log, stamp=None, progress=None):
     t = time.time()
     stages = 0
     progress('banks:build', 0, BUILD_STAGES, 'starting')
+    if test_hook('banks') == 'fail':          # (the test hook: the builder's real failure lines at once)
+        cmd = [sys.executable, '-I', '-B', '-c', FAKE_BUILDER_FAIL]
+    prev = ['']                               # (the last non-empty line before the one being read)
     with subprocess.Popen(cmd, cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                           encoding='utf-8', errors='replace') as p:
         for ln in p.stdout:
             log.write(ln); log.flush()
             if ' STE ' in ln or ' ERR ' in ln or ln.startswith(('done', 'failed', 'template')): say('   ', ln.rstrip())
+            if ' BAD ' in ln:                 # (the builder's cause, for the window: its BAD line and the line before it)
+                if prev[0]: say('    builder said:', prev[0])
+                say('    builder said:', ln.rstrip())
+            if ln.strip(): prev[0] = ln.rstrip()
             m = re.match(r'\s*\[\s*[\d.]+\]\s+STE (.*)', ln)
             if m and not m.group(1).startswith(NOT_STAGES):
                 stages += 1

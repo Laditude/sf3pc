@@ -8,10 +8,25 @@ import { t, applyStatic } from '/static/js/wording.js';
 const $ = id => document.getElementById(id);
 const TOKEN = document.querySelector('meta[name=sf3-token]').content;
 
+// the local server ended (nothing answers on its port): say so plainly, once, on every page; never the browser's "Failed to fetch"
+function markGone() {
+  if (S.gone) return;
+  S.gone = true;
+  $('views').prepend(h('div', { class: 'callout bad gone-banner', role: 'alert' }, icon('alert'),
+    h('div', null, t('msg.server_gone'))));
+  if (S.run) renderRun();
+}
+
 async function call(path, body) {
-  const r = await fetch(path, body === undefined ? { cache: 'no-store' } : {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SF3-Token': TOKEN }, body: JSON.stringify(body),
-  });
+  let r;
+  try {
+    r = await fetch(path, body === undefined ? { cache: 'no-store' } : {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SF3-Token': TOKEN }, body: JSON.stringify(body),
+    });
+  } catch (e) {                                       // (a network error: the server is not there)
+    markGone();
+    throw Object.assign(new Error(t('msg.server_gone')), { gone: true });
+  }
   let data = null;
   try { data = await r.json(); } catch (e) { /* empty */ }
   if (!r.ok) throw new Error((data && data.error) || t('msg.server_answered', { status: r.status }));
@@ -255,6 +270,43 @@ async function setPatch(path) {
   renderDiscs(); nav();
 }
 
+// ---------------------------------------------------------------- carry on (an install folder that stopped)
+
+// what the chosen folder already holds (its install record): offered as "Carry on" when its last run did not finish
+let existingTimer = null;
+async function checkExisting(folder) {
+  folder = clean(folder);
+  try { S.existing = folder ? await call('/api/existing', { folder }) : null; } catch (e) { S.existing = null; }
+  if (S.existing) S.existing.folder = folder;
+  if (S.onExisting) S.onExisting();
+}
+const stoppedAt = e => { const u = e.unfinished.filter(k => k !== 'record'); return (u.length ? u : e.unfinished).join(', '); };
+
+function resumeCallout() {
+  const e = S.existing;
+  if (!e || !e.found || !e.readable || !e.unfinished.length || S.started) return null;
+  const miss = e.missing || [];
+  return h('div', { class: 'callout warn resume-callout' }, icon('info'), h('div', null,
+    h('b', null, t('ui.resume.head')),
+    h('p', { class: 'small' }, t('ui.resume.text', { folder: e.folder, steps: stoppedAt(e) })),
+    miss.length ? h('p', { class: 'small bad-text' }, t('ui.resume.missing', { list: miss.map(base).join(', ') })) : null,
+    h('button', { class: 'btn btn-primary', type: 'button', disabled: !!miss.length, onclick: carryOn }, icon('refresh'), t('ui.resume.button'))));
+}
+
+// fills the discs, the folder and the kind from the record, then goes to the saves page, where the button says "Carry on"
+async function carryOn() {
+  const e = S.existing;
+  S.kind = e.kind; S.install = e.folder; S.installTouched = true; S.saveTouched = false; S.resume = true;
+  for (const s of SLOTS) { S.slot[s] = { path: '', link: '' }; S.skip[s] = false; }
+  for (const [s, p] of Object.entries(e.discs || {})) S.slot[s].path = p;
+  for (const [s, p] of Object.entries(e.linked || {})) if (p !== (e.discs || {})[s]) S.slot[s].link = p;
+  await Promise.all(SLOTS.flatMap(s => [S.slot[s].path, S.slot[s].link]).filter(Boolean).map(identify));
+  await queue;
+  if (e.translation) await setPatch(e.translation); else { S.patch = { path: '', info: null }; }
+  S.onExisting = null;
+  goStep(2);
+}
+
 function scanBox() {
   const inp = h('input', { class: 'input mono', type: 'text', spellcheck: false, value: S.discsFolder, placeholder: t('ui.discs.folder_placeholder'), 'aria-label': t('ui.discs.folder_label'),
     oninput: e => { S.discsFolder = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') findIn(S.discsFolder); } });
@@ -303,6 +355,7 @@ function renderDiscs() {
   clear(discBox,
     h('h3', { class: 'gold' }, t('ui.discs.your_discs')),
     h('p', { class: 'muted' }, t('ui.discs.intro')),
+    resumeCallout(),
     ticked().length ? planPanel() : h('p', { class: 'small muted' }, t('ui.discs.none_yet')),
     h('div', { class: 'grid-cards one' }, SLOTS.map(discCard), patchCard()),
     h('div', { class: 'section-title' }, h('h3', null, t('ui.discs.find_discs_in_a_folder'))),
@@ -314,6 +367,7 @@ function renderDiscs() {
 function pageDiscs(page) {
   discBox = h('section', { class: 'panel wiz-one', 'aria-labelledby': 'wiz-title', 'aria-live': 'polite' });
   page.append(h('div', { class: 'wiz-cols one-col' }, discBox));
+  S.onExisting = renderDiscs;
   renderDiscs();
 }
 
@@ -337,7 +391,9 @@ function pageWhere(page) {
       over ? h('div', { class: 'mnote bad-text' }, t('ui.where.not_enough')) : null);
     S.space_ok = !over; nav();
   }
-  const input = pathField(S.install, v => { S.install = v; S.installTouched = true; clearTimeout(S.sp); S.sp = setTimeout(space, 300); nav(); }, { label: t('ui.where.folder_label') });
+  const resumeBox = h('div');
+  S.onExisting = () => clear(resumeBox, resumeCallout());
+  const input = pathField(S.install, v => { S.install = v; S.installTouched = true; clearTimeout(S.sp); S.sp = setTimeout(() => { space(); checkExisting(v); }, 300); nav(); }, { label: t('ui.where.folder_label') });
   const portable = S.kind === 'portable';
   // the kind: portable (the default) or per user; the suggested folder follows the kind until the player has chosen one
   const kindBox = v => h('label', { class: 'check kind' },
@@ -349,6 +405,7 @@ function pageWhere(page) {
     h('span', null, h('b', null, t(v === 'portable' ? 'ui.where.kind_portable' : 'ui.where.kind_peruser')),
       h('span', { class: 'small muted block' }, t(v === 'portable' ? 'ui.where.kind_portable_help' : 'ui.where.kind_peruser_help'))));
   page.append(h('div', { class: 'wiz-cols one-col' }, h('section', { class: 'panel wiz-one', 'aria-labelledby': 'wiz-title' },
+    resumeBox,
     h('h3', { class: 'gold' }, t('ui.where.kind')),
     h('fieldset', { class: 'ask' }, h('legend', { class: 'sr' }, t('ui.where.kind')), kindBox('portable'), kindBox('per-user')),
     h('hr', { class: 'wiz-rule' }),
@@ -356,7 +413,7 @@ function pageWhere(page) {
     h('p', { class: 'muted' }, t('ui.where.folder_help', { slots: ticked().map(d => t('ui.slot.' + d.slot)).join(', ') })),
     h('p', { class: 'small muted' }, t(portable ? 'ui.where.folder_note_portable' : 'ui.where.folder_note_peruser')),
     h('div', { class: 'row' }, input,
-      h('button', { class: 'btn', type: 'button', onclick: async () => { const p = await browse('folder', S.install, t('ui.where.pick_title')); if (p[0]) { S.install = p[0]; S.installTouched = true; input.value = p[0]; space(); } } }, t('ui.common.browse'))),
+      h('button', { class: 'btn', type: 'button', onclick: async () => { const p = await browse('folder', S.install, t('ui.where.pick_title')); if (p[0]) { S.install = p[0]; S.installTouched = true; input.value = p[0]; space(); checkExisting(p[0]); } } }, t('ui.common.browse'))),
     meter,
     h('p', { class: 'small muted' }, banksMode() ? t('ui.where.size_help_all', { final: size(est().final), peak: size(est().peak) }) : t('ui.where.size_help_s3', { final: size(est().final) })),
     banksMode() ? h('p', { class: 'small muted' }, t('ui.plan.time_note', { time: t('ui.plan.time_all') })) : null,
@@ -366,6 +423,7 @@ function pageWhere(page) {
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: S.noDefault, onchange: e => { S.noDefault = e.target.checked; } }), t('ui.where.not_default'))]),
     note)));
   space();
+  S.onExisting();
 }
 
 // ---------------------------------------------------------------- saves
@@ -436,11 +494,31 @@ function pageSaves(page) {
 // ---------------------------------------------------------------- installing
 
 const clock = sec => sec >= 3600 ? t('ui.run.hm', { h: Math.floor(sec / 3600), m: Math.floor(sec % 3600 / 60) }) : sec >= 60 ? t('ui.run.m', { m: Math.floor(sec / 60) }) : t('ui.run.s', { s: sec });
+// What stopped a run, from the engine's own lines: its "failed:" lines, the builder's BAD line and the line before it ("builder said:"),
+// and the log file's full path ("log file:"). Nothing recognised (a crash): the last words.
+function causeOf(lines) {
+  const failed = lines.filter(l => /^\s*failed: /.test(l)).map(l => l.trim());
+  const said = lines.filter(l => /^\s*builder said: /.test(l)).map(l => l.replace(/^\s*builder said: /, '').replace(/^\[\s*[\d.]+\]\s*/, ''));
+  const lg = lines.map(l => /^\s*log file: (.+)$/.exec(l)).find(Boolean);
+  return { failed: failed.length || said.length ? failed : [lastWords(lines)], said, log: lg ? lg[1].trim() : '' };
+}
+const causeText = c => [...c.failed, ...(c.said.length ? [t('ui.run.builder_said'), ...c.said.map(s => '  ' + s)] : []), ...(c.log ? [t('ui.run.log_file') + ' ' + c.log] : [])].join('\n');
+const dirOf = p => p.replace(/[\\/][^\\/]*$/, '');
+
 async function runAll() {
   S.started = true;
-  S.run = { phase: 'install', lines: [], progress: null, step: null, error: null, rc: null, savesNote: '' };
+  const again = !!(S.run && S.run.phase === 'failed' && !S.run.gone);       // "Try again": the same run goes on (its details stay), the engine resumes
+  if (again) {
+    const R0 = S.run;
+    R0.history.push({ n: R0.attempt, cause: R0.cause });
+    R0.attempt++;
+    R0.lines.push('', '----- ' + t('ui.run.attempt', { n: R0.attempt }) + ' -----');
+    Object.assign(R0, { from: R0.lines.length, phase: 'install', cause: null, progress: null, step: null, rc: null, elapsed: 0 });
+  } else {
+    S.run = { phase: 'install', lines: [], from: 0, attempt: 1, history: [], cause: null, progress: null, step: null, rc: null, savesNote: '', gone: false };
+  }
   S.result = null;
-  goStep(3);
+  if (S.step !== 3) goStep(3); else { renderRun(); nav(); }
   const R = S.run;
   try {
     const discs = {};
@@ -449,7 +527,11 @@ async function runAll() {
     await call('/api/install', { folder: S.install, kind: S.kind, discs, linked: linkMap(), translation: patch, no_default: S.noDefault, pointer: S.st.defaults.pointer });
     const j = await watch(ls => { R.lines.push(...ls); renderRun(); }, j => { R.step = j.step; R.progress = j.progress; R.elapsed = j.elapsed; renderRun(); });
     R.rc = j.rc;
-    if (j.status !== 'done') { R.phase = 'failed'; R.error = j.status === 'cancelled' ? t('ui.run.cancelled') : lastWords(R.lines); renderRun(); nav(); return; }
+    if (j.status !== 'done') {
+      R.phase = 'failed';
+      R.cause = j.status === 'cancelled' ? { failed: [t('ui.run.cancelled')], said: [], log: '' } : causeOf(R.lines.slice(R.from));
+      renderRun(); nav(); return;
+    }
     const ptr = R.lines.map(l => /^pointer: (.+?) -> /.exec(l)).find(Boolean);
     const sum = R.lines.map(l => /^\s+(\d+) files, (\d+) MB/.exec(l)).find(Boolean);
     S.result = { folder: S.install, kind: S.kind, noProgram: R.lines.some(l => /^program: sf3pc64\.exe is not beside/.test(l)), pointer: ptr ? ptr[1] : null, files: sum ? +sum[1] : 0, mb: sum ? +sum[2] : 0, saves: null };
@@ -463,7 +545,7 @@ async function runAll() {
       if (k.status !== 'done') { R.savesNote = lastWords(R.lines); }
     }
     R.phase = 'done';
-  } catch (e) { R.phase = 'failed'; R.error = e.message; }
+  } catch (e) { R.phase = 'failed'; R.gone = !!e.gone; R.cause = { failed: [e.message], said: [], log: '' }; }
   renderRun(); nav();
 }
 const lastWords = lines => lines.filter(l => l.trim()).slice(-4).join('\n');
@@ -484,7 +566,7 @@ function renderRun() {
     : step === 'banks' ? (p && p.step === 'banks:files' ? 'compose' : 'build') : step;
   const failed = R.phase === 'failed';
   // the engine goes on to the record after a step failed ("failed: banks (run again to retry)"): the failed stage is that one
-  const failedStep = failed ? R.lines.map(l => /^failed: ([^,(]+)/.exec(l)).filter(Boolean).map(m => m[1].trim())[0] : null;
+  const failedStep = failed ? R.lines.slice(R.from).map(l => /^failed: ([^,(]+)/.exec(l)).filter(Boolean).map(m => m[1].trim())[0] : null;
   const at = order.indexOf(stageOf(failedStep || R.step));
   const st = id => { const i = order.indexOf(id); return R.phase === 'done' ? 'done' : failed && i === Math.max(at, 0) ? 'bad' : i < at ? 'done' : i === at ? 'active' : 'wait'; };
   // the bar of the stage that is running, from the engine's latest @progress line (its step names the stage)
@@ -508,17 +590,24 @@ function renderRun() {
   const stages = order.map(id => rows[id]());
   if (S.savePaths.length) stages.push(stageRow(t('ui.run.saves'), R.phase === 'saves' ? 'active' : R.phase === 'done' ? 'done' : 'wait'));
   const logBody = h('div', { class: 'log-body run-log', role: 'log' }, R.lines.map(l => h('div', { class: 'log-line k-out' }, l)));
-  const keep = runBox.querySelector('details');
+  const keep = runBox.querySelector('details.run-main');
   const was = keep ? keep.open : false;
   clear(runBox,
     h('h3', { class: 'gold' }, R.phase === 'done' ? t('ui.run.done') : failed ? t('ui.run.stopped') : t('ui.run.working')),
     R.phase === 'install' && banks ? h('p', { class: 'small muted' }, t('ui.run.long_help', { time: t('ui.plan.time_all') })) : null,
     R.elapsed ? h('p', { class: 'small muted' }, t('ui.run.elapsed', { time: clock(R.elapsed) })) : null,
     h('ol', { class: 'stages' }, stages),
-    failed ? h('div', { class: 'callout bad' }, icon('alert'), h('div', null, h('b', null, t('ui.run.failed_head')), h('pre', { class: 'errtext' }, R.error), h('p', { class: 'small' }, t('ui.run.retry_help')))) : null,
+    failed ? h('div', { class: 'callout bad' }, icon('alert'), h('div', null,
+      h('b', null, R.gone || S.gone ? t('ui.run.gone_head') : t('ui.run.failed_head')),
+      h('div', { class: 'small muted' }, t('ui.run.cause_head')),
+      h('pre', { class: 'errtext' }, causeText(R.cause)),
+      !R.gone && !S.gone ? h('div', { class: 'row' },
+        h('button', { class: 'btn', type: 'button', onclick: () => call('/api/reveal', { path: R.cause.log ? dirOf(R.cause.log) : S.install + '\\logs' }).catch(e => toast(e.message, 6000)) }, icon('folderOpen'), t('ui.run.open_logs'))) : null,
+      h('p', { class: 'small' }, R.gone || S.gone ? t('msg.server_gone') : t('ui.run.retry_help')))) : null,
+    ...(R.phase === 'done' ? [] : R.history).map(x => h('details', { class: 'run-details' }, h('summary', null, t('ui.run.earlier', { n: x.n })), h('pre', { class: 'errtext' }, causeText(x.cause)))),
     R.savesNote ? h('div', { class: 'callout warn' }, icon('alert'), h('div', null, t('ui.run.saves_problem'), h('pre', { class: 'errtext' }, R.savesNote))) : null,
-    failed ? h('button', { class: 'btn btn-primary', type: 'button', onclick: runAll }, icon('refresh'), t('ui.run.retry')) : null,
-    h('details', { class: 'run-details', open: was }, h('summary', null, t('ui.run.details')), logBody));
+    failed && !R.gone && !S.gone ? h('button', { class: 'btn btn-primary', type: 'button', onclick: runAll }, icon('refresh'), t('ui.run.retry')) : null,
+    h('details', { class: 'run-details run-main', open: was }, h('summary', null, t('ui.run.details')), logBody));
   logBody.scrollTop = logBody.scrollHeight;
 }
 function pageInstall(page) {
@@ -594,7 +683,7 @@ function nav() {
   const i = S.step;
   els.prev.hidden = i === 0 || i >= 3;
   els.next.hidden = i === 4;
-  els.next.textContent = i === 2 ? t('ui.steps.install') : t('ui.steps.next');
+  els.next.textContent = i === 2 ? S.resume ? t('ui.steps.carry_on') : t('ui.steps.install') : t('ui.steps.next');
   els.next.disabled =
     i === 0 ? !ticked().length || !!(S.scanRes && S.scanRes.busy) :
     i === 1 ? !S.install.trim() || S.space_ok === false :
@@ -624,8 +713,11 @@ async function boot() {
   try { S.st = await call('/api/state'); }
   catch (e) { clear($('view-setup'), h('div', { class: 'page' }, h('div', { class: 'callout bad' }, icon('alert'), h('div', null, t('msg.server_gone'))))); return; }
   S.discsFolder = S.st.defaults.discs; S.install = S.st.defaults.install; S.saveFolder = S.st.defaults.saves; S.kind = S.st.defaults.kind;
-  setInterval(() => { call('/api/ping').catch(() => {}); }, 5000);
+  const ping = () => call('/api/ping').catch(() => {});
+  setInterval(ping, 5000);
+  document.addEventListener('visibilitychange', ping);      // (a hidden window's timers are slowed: ping the moment it is shown)
   frame();
+  checkExisting(S.install);
   goStep(0);
   if (S.discsFolder) findIn(S.discsFolder);
 }

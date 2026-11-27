@@ -27,6 +27,11 @@ TEXT = os.path.join(HERE, 'text')
 SHARED = ('css/builder.css', 'img/icon.svg', 'js/dom.js', 'js/wording.js')
 READY_SLOTS = ['S1', 'S2', 'S3']   # the scenarios the installer can install: S3 alone, or S1, S2 and S3 together (the scenario banks); the PD joins when it is in the banks
 BANKS_SLOTS = ('S1', 'S2')         # ticking these runs the pipeline and the banks step (needs S3 too)
+# no request from the page for IDLE_S and nothing running: the window is gone, the server ends (SF3PC_IDLE_S is for tests)
+IDLE_S = int(os.environ.get('SF3PC_IDLE_S') or 900)
+KEEP_AFTER_FAILURE_S = 12 * 3600   # ... but after a failed or stopped job the window waits for "Try again": the server stays far longer
+# (a hidden or minimised window's timers run about once a minute, so the page's 5 s ping can be a minute old when a long job ends;
+# the earlier 25 s rule ended the server at that moment, and the page's next call said "Failed to fetch")
 CFG = {}
 TOKEN = secrets.token_hex(16)
 LOCK = threading.RLock()
@@ -251,6 +256,30 @@ def free_space(path):
     return shutil.disk_usage(p).free, p
 
 
+RECORD = 'sf3pc_install.json'      # (the install record sf3install.py writes into the folder)
+KNOWN_STEPS = ('identify', 'files:S1', 'files:S2', 'files:S3', 'files:PD', 'trv', 'pipeline:ports', 'pipeline:pd', 'banks', 'record')
+
+
+def existing(folder):
+    """what an install folder already holds, from its record: {found, kind, discs, linked, translation, steps, unfinished,
+    missing}. unfinished: the steps that failed or never ended (a record whose last run stopped), so the window can offer
+    "Carry on" instead of starting over; missing: the recorded disc images no longer where they were"""
+    p = os.path.join(os.path.normpath((folder or '').strip().strip('"') or '.'), RECORD)
+    if not folder or not os.path.isfile(p): return dict(found=False)
+    try:
+        rec = json.load(open(p, encoding='utf-8'))
+        steps = {k: (v or {}).get('state') for k, v in (rec.get('steps') or {}).items() if k in KNOWN_STEPS}
+    except (OSError, ValueError, AttributeError):
+        return dict(found=True, readable=False, unfinished=[], steps={})
+    unfinished = [k for k, v in steps.items() if v in ('failed', 'running')]
+    if steps.get('record') != 'done' and 'record' not in unfinished: unfinished.append('record')
+    discs, linked = rec.get('discs') or {}, rec.get('linked') or {}
+    tr = ((rec.get('sources') or {}).get('translation') or {}).get('path') or ''
+    why = {k: (v or {}).get('why', '') for k, v in (rec.get('steps') or {}).items() if (v or {}).get('state') == 'failed'}
+    return dict(found=True, readable=True, kind=rec.get('kind') or 'portable', discs=discs, linked=linked, translation=tr, steps=steps,
+                unfinished=unfinished, why=why, missing=[s for s, f in {**discs, **{'link ' + s: f for s, f in linked.items() if f not in discs.values()}}.items() if not os.path.isfile(f)])
+
+
 def api(path, body, query):
     if path == '/api/wording': return wording()
     if path == '/api/state': return state()
@@ -267,6 +296,8 @@ def api(path, body, query):
         return dict(started=True, count=len(cues), job=j.id)
     if path == '/api/patch':
         return patch_folder(body.get('path', ''))
+    if path == '/api/existing':
+        return existing(body.get('folder', ''))
     if path == '/api/space':
         free, on = free_space(body['path'])
         return dict(free=free, on=on)
@@ -337,12 +368,16 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b)
 
+    def _seen(self):
+        CFG['seen'] = time.time()           # (any request counts: the page's pings, its job polls, its clicks)
+
     def _host_ok(self):
         h = (self.headers.get('Host') or '').split(':')[0]
         return h in ('127.0.0.1', 'localhost')
 
     def do_GET(self):
         if not self._host_ok(): return self._send(403, {'error': 'host'})
+        self._seen()
         u = urllib.parse.urlparse(self.path)
         p = u.path
         try:
@@ -366,6 +401,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self._host_ok() or self.headers.get('X-SF3-Token') != TOKEN: return self._send(403, {'error': 'token'})
+        self._seen()
         n = int(self.headers.get('Content-Length') or 0)
         try:
             body = json.loads(self.rfile.read(n) or b'{}')
@@ -444,13 +480,17 @@ def main():
     CFG['server'] = srv
     url = f'http://127.0.0.1:{srv.server_address[1]}/'
     print('SF3PC setup:', url, flush=True)
-    if not a.no_open:
-        open_window(url)
-        # the window closed (no page asking for a while) and nothing running: the server goes too
+    if not a.no_open or os.environ.get('SF3PC_IDLE_S'):
+        if not a.no_open: open_window(url)
+        # the window closed (no request from the page for a long while) and nothing running: the server goes too. After a failed or
+        # stopped job the window is waiting for "Try again": the server stays (KEEP_AFTER_FAILURE_S)
         def watch():
             while True:
                 time.sleep(5)
-                if CFG.get('ping') and time.time() - CFG['ping'] > 25 and not (JOB[0] and JOB[0].status == 'running'):
+                j = JOB[0]
+                limit = KEEP_AFTER_FAILURE_S if j and j.status in ('failed', 'cancelled') else IDLE_S
+                if CFG.get('seen') and time.time() - CFG['seen'] > limit and not (j and j.status == 'running'):
+                    print(f'SF3PC setup: no page has asked for {limit} s and nothing is running: the helper ends', flush=True)
                     CFG['server'].shutdown(); return
         threading.Thread(target=watch, daemon=True).start()
     try: srv.serve_forever()

@@ -55,7 +55,7 @@ back as the program does (folderdisc.FolderDisc) and compares every sector with 
 raw sectors with their EDC/ECC), when the image is still where the record says.
 Test switches: --stop-after-files N (stop with exit code 3 after writing N files: an interrupted install).
 """
-import os, sys, json, time, zlib, shutil, hashlib, argparse, subprocess, platform
+import os, re, sys, json, time, zlib, shutil, hashlib, argparse, subprocess, platform
 
 # no bytecode anywhere: this process (the pipeline's modules it imports) and the child processes it starts, so a read-only
 # install location (a bundle under Program Files) is never written to. (A child started with -I ignores the environment;
@@ -515,12 +515,23 @@ def pipeline_log(folder):
     return open(os.path.join(folder, 'logs', 'pipeline.log'), 'a', encoding='utf-8')
 
 
+def banks_mod():
+    import banks
+    return banks
+
+
 def step_ports(folder, rec, discs):
     """the builder's own preparation from the discs (workdisc.prepare 'ALL': the S1 and S2 ports, the tables), into
     FOLDER/pipeline/from_disc/<key>"""
     pdir = pipeline_env(folder)
     tmp = os.path.join(pdir, 'tmp')
     os.makedirs(tmp, exist_ok=True)
+    if banks_mod().test_hook('ports') == 'stub':          # (the test hook: SF3PC_TEST_STEPS, never set in real use)
+        os.makedirs(os.path.join(pdir, 'from_disc', 'stub'), exist_ok=True)
+        with open(os.path.join(pdir, 'from_disc', 'stub', 'ports.txt'), 'w') as f: f.write('test stub' + chr(10))
+        rec.setdefault('pipeline_outputs', {})['from_disc'] = dict(folder='pipeline/from_disc/stub', key='stub', scenario='ALL', seconds=0)
+        say('  from the discs: test stub (SF3PC_TEST_STEPS)')
+        return
     workdisc, jobs, app_paths = discid.sf3sync_import('workdisc', 'jobs', 'app_paths')
     if os.path.normcase(os.path.abspath(app_paths.DATA_DIR)) != os.path.normcase(pdir):
         raise SystemExit(f'SF3Sync\'s builder data folder is {app_paths.DATA_DIR}, not {pdir}')
@@ -630,6 +641,12 @@ def step_banks(folder, rec, discs):
     import banks
     pipeline_env(folder)
     os.makedirs(os.path.join(folder, 'logs'), exist_ok=True)
+    if banks.test_hook('banks') == 'stub':                # (the test hook: SF3PC_TEST_STEPS, never set in real use)
+        os.makedirs(os.path.join(folder, 'banks'), exist_ok=True)
+        with open(os.path.join(folder, 'banks', 'layout.txt'), 'w') as f: f.write('test stub' + chr(10))
+        rec['banks'] = dict(stub=True)
+        say('  banks: test stub (SF3PC_TEST_STEPS)')
+        return
     root = discid.sf3sync_root()
     with open(os.path.join(folder, 'logs', 'banks.log'), 'a', encoding='utf-8') as log:
         try:
@@ -867,6 +884,8 @@ def install(a):
             steps[name] = dict(state='failed', ended=now(), why=str(ex))
             save_record(folder, rec)
             say(f'  failed: {ex}')
+            lg = re.search(r'\(logs/([\w.]+)\)', str(ex))          # (where to look: the window shows the log file's full path)
+            if lg: say(f'  log file: {os.path.join(folder, "logs", lg.group(1))}')
             return
         steps[name] = dict(state='done', ended=now(), seconds=round(time.time() - t, 1), inputs=step_sig(rec, name))
         if check_prefix:                   # (the step's files into the record now: a later stop keeps them checked)
