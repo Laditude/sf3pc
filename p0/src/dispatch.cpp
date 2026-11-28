@@ -249,6 +249,7 @@ void disp_init(void)
     g_units.resize(pc_units_n);
     std::map<int, std::vector<u8>> files;        // the disc's files the units name, read once each
     int eligible = 0, differ = 0;
+    int first_other = -1;                        // 1ST's row when the disc's 1ST.BIN has other bytes (an install row may cover it)
     for (int k = 0; k < pc_units_n; k++) {
         Unit &m = g_units[k];
         m.u = &pc_units[k];
@@ -280,13 +281,7 @@ void disp_init(void)
                 if (!m.eligible) differ++;
             }
         }
-        if (m.always && !m.eligible) {
-            if (pc_image_name[0])
-                fatal("1ST.BIN on this disc is not the one this program was built for (%s: m3/build.py --image)",
-                      pc_image_name);
-            fatal("1ST.BIN on this disc is not the one the build's C stands for (the original S3 V1.001; an image made by "
-                  "SF3Sync's builder needs a program built for it: m3/tools/image_units.py, m3/build.py --image)");
-        }
+        if (m.always && !m.eligible) first_other = k;        // (decided after the install's rows, below)
         eligible += m.eligible;
         if (m.u->gate_n)
             for (int i = 0; i < *m.u->gate_n; i++) {
@@ -341,6 +336,25 @@ void disp_init(void)
     }
     if (rows && getenv("SF3PC_DEBUG"))
         printf("sf3pc: the install's rows: %d (%d eligible)\n", rows, rows_ok);
+    // 1ST.BIN with other bytes than the C's original: an install whose record names it (a translated release's 1ST, its
+    // patcher's bytes inside functions the C replaces: tools/installer units_table.json) runs 1ST's C from that row,
+    // loaded before anything runs as 1ST always is; anything else is a disc this program wasn't built for
+    if (first_other >= 0) {
+        int row = -1;
+        for (size_t j = pc_units_n; j < g_units.size() && row < 0; j++)
+            if (g_units[j].u == g_units[first_other].u && g_units[j].eligible) row = (int)j;
+        if (row >= 0) {
+            g_units[first_other].always = false;
+            g_units[row].always = true;
+            fprintf(stderr, "sf3pc: 1ST.BIN is the install record's (other bytes than the original's): its C runs\n");
+        } else {
+            if (pc_image_name[0])
+                fatal("1ST.BIN on this disc is not the one this program was built for (%s: m3/build.py --image)",
+                      pc_image_name);
+            fatal("1ST.BIN on this disc is not the one the build's C stands for (the original S3 V1.001; an image made by "
+                  "SF3Sync's builder needs a program built for it: m3/tools/image_units.py, m3/build.py --image)");
+        }
+    }
     // (P6) the install's aliases reached from code the interpreter runs as well (kept.cpp)
     void kept_alias(u32 from, u32 to);
     for (auto &x : g_install_aliases) kept_alias(x.first, x.second);
