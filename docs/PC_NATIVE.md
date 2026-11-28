@@ -497,7 +497,9 @@ builds; M2 builds only P0's three modules, which need none of it.
   frame (X012's wander and magic records then sit exactly in their `room` arrays, as on the Saturn: checked in the IR).
 
 **The platform:** `p0/src/game_abi.cpp` (sf3_pc_sr_get/set over the scheduler's status register, sf3_pc_caller_r13 = 0,
-the one-frame wait's value, sf3_pc_trap reports and stops, the memory helpers); the build generates `sf3_opts.h` and
+the one-frame wait's value, sf3_pc_trap reports and stops, sf3_pc_wait_capped logs a graphical-only wait that gave
+up after SF3Sync's PC_WAIT_CAP_FRAMES (600; SF3Sync request 39, the owner's round 3 answer; the sites in
+Work/sf3pc/waits), the memory helpers); the build generates `sf3_opts.h` and
 `opts.cpp` from options.h (109 switches, each an `int` with options.h's or the preset's value, and a name table);
 `p0/src/dispatch.cpp` reads the build's unit registry (`units.h`, `units_reg.cpp`: dispatch table, PC functions,
 data, patches, disc file and place) and looks addresses up by an index; units whose file isn't on the opened disc are

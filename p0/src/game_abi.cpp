@@ -23,6 +23,18 @@ void sf3_pc_trap(u32 n) { fatal("trapa #%u in the game's C (the original's stop 
 // it did not expect (m3/tools/rt_transform.py; the id is a CRC-32 of the file and the function's name)
 void sf3_pc_rt_none(u32 id) { fatal("a combination of switch values the runtime transform did not expect (function 0x%08X)", id); }
 extern u32 pc_cyc_pending;
+// (SF3Sync request 39) a graphical-only wait gave up after PC_WAIT_CAP_FRAMES frames (the owner's round 3 answer: PC
+// give-ups only for waits shown graphical only; Work/sf3pc/waits). The site's name is a string in the game's data (a
+// Saturn address, as every game pointer): logged once per call (each capped wait calls once); the game carries on.
+void sf3_pc_wait_capped(u32 site)
+{
+    char nm[96];
+    u32 i = 0;
+    for (; i < sizeof nm - 1 && mem_mapped(site + i); i++)
+        if (!(nm[i] = (char)bus_rd8(site + i))) break;
+    nm[i] = 0;
+    fprintf(stderr, "sf3pc: a wait gave up (PC wait cap) at %s\n", i ? nm : "?");
+}
 }
 
 // a plain memory range (no register, inside one host buffer: the same MB word throughout)
