@@ -238,8 +238,10 @@ def run_builder(folder, discs, root, say, log, stamp=None, progress=None, decomp
     os.makedirs(out, exist_ok=True)
     tmp = os.path.join(folder, 'pipeline', 'tmp')
     os.makedirs(tmp, exist_ok=True)
+    # SF3_NO_DEV_DISCS: the builder takes only the discs the install passes, never a developer's disc list it finds on
+    # the machine (SF3Sync request 41, 3fbbaeb3; an older export ignores it)
     env = dict(os.environ, SF3SYNC_BUILDER_DATA=os.path.join(folder, 'pipeline'), PYTHONDONTWRITEBYTECODE='1',
-               TMP=tmp, TEMP=tmp, TMPDIR=tmp)
+               TMP=tmp, TEMP=tmp, TMPDIR=tmp, SF3_NO_DEV_DISCS='1')
     if test_hook('banks') == 'fail':          # (the test hook: no plan or compiler needed, the failure comes at once)
         how = dict(mode='normal', layout=None, layout_sha1=None, switches=None, why='test hook')
     else:
