@@ -1,17 +1,34 @@
 """What the installer (sf3install.py) and its window (gui/server.py) must agree on, in one place (no dependencies).
 
-- folder_problem: whether a folder may be installed into (the install deletes and rewrites files in it);
+- folder_problem / problem_parts: whether a folder may be installed into (the install deletes and rewrites files in it);
 - record_kind / DEFAULT_KIND: the kind (portable or per-user) of an install record, the one default for a record
-  from before portable installs, read by both.
+  from before portable installs, read by both;
+- KNOWN_STEPS: the step names a record may hold;
+- the run lock (FileLock, install_lock, lock_holder): one install at a time in a folder;
+- program_candidates: where the program (sf3pc64.exe) is looked for.
 """
-import os
+import os, time
 
 DEFAULT_KIND = 'per-user'      # a record with no `kind` is from before portable installs: the per-user layout
+KNOWN_STEPS = ('identify', 'files:S1', 'files:S2', 'files:S3', 'files:PD', 'trv', 'pipeline:ports', 'pipeline:pd', 'banks', 'record')
+LOCK = 'sf3pc_install.lock'    # in the install folder, held by the process that runs an install there
+MAX_FOLDER = 100               # the longest install folder (characters): the builder's deepest file is about 133 characters below it, and
+                               # Windows' limit for a path is 260 unless the machine allows long paths
 
 # what a folder may hold with no install record and still be an install folder: left by an install that stopped before
 # its record was saved, or the player's own files of the program (never a folder of anything else)
-OURS = ('sf3pc_install.json.part', 'portable.txt', 'sf3pc64.exe', 'sdl3.dll', 'sf3pc.ini', 'input.ini', 'input.default.ini',
+OURS = ('sf3pc_install.json.part', LOCK, 'portable.txt', 'sf3pc64.exe', 'sdl3.dll', 'sf3pc.ini', 'input.ini', 'input.default.ini',
         'saves', 'screenshots', 'logs', 'pipeline')
+
+# the refusals in English, for the command line; the window says the same from its own wording (gui/text/wording.xlsx: msg.folder_*)
+PROBLEM_TEXT = {
+    'msg.folder_is_drive': '{folder} is a whole drive: choose a folder of its own for the install (for example {example})',
+    'msg.folder_not_empty': '{folder} already holds other files ({others}) and no SF3PC install: choose an empty folder or a new one, '
+                            'so nothing of yours is mixed with the install or removed by it',
+    'msg.folder_too_long': '{folder} is too long a path ({n} characters; at most {max}): the install makes folders and files many levels '
+                           'below it, and Windows stops at about 260 characters. Choose a shorter folder, for example {example}',
+    'msg.running_here': 'An install is running in {folder} (process {pid}). Wait for it to end, or close it, then try again.',
+}
 
 
 def record_kind(rec):
@@ -24,17 +41,166 @@ def is_drive_root(folder):
     return rest.strip('\\/') == ''
 
 
-def folder_problem(folder, has_record):
-    """None when FOLDER may be installed into, else the reason in plain words: a drive root (the install would hash and
-    write into the whole drive), or a folder that holds other things and no install record (the install would mix
-    its files with them, and its clean-ups would not know what is whose)"""
+def problem_parts(folder, has_record):
+    """None when FOLDER may be installed into, else (wording key, {placeholders}): a drive root (the install would hash and
+    write into the whole drive), a path too long for the builder's deep folders, or a folder that holds other things and no
+    install record (the install would mix its files with them, and its clean-ups would not know what is whose)"""
     folder = os.path.abspath(folder)
     if is_drive_root(folder):
-        return (f'{folder} is a whole drive: choose a folder of its own for the install (for example '
-                f'{os.path.join(folder, "Shining Force III")})')
+        return 'msg.folder_is_drive', dict(folder=folder, example=os.path.join(folder, 'Shining Force III'))
+    if len(folder) > MAX_FOLDER:
+        return 'msg.folder_too_long', dict(folder=folder, n=len(folder), max=MAX_FOLDER,
+                                           example=os.path.join(os.path.splitdrive(folder)[0] + os.sep, 'Shining Force III'))
     if has_record or not os.path.isdir(folder): return None
     other = [n for n in sorted(os.listdir(folder)) if n.lower() not in OURS]
     if other:
-        return (f'{folder} already holds other files ({", ".join(other[:4])}{", ..." if len(other) > 4 else ""}) and no SF3PC '
-                f'install: choose an empty folder or a new one, so nothing of yours is mixed with the install or removed by it')
+        return 'msg.folder_not_empty', dict(folder=folder, others=', '.join(other[:4]) + (', ...' if len(other) > 4 else ''))
     return None
+
+
+def folder_problem(folder, has_record):
+    """problem_parts as one English sentence (the command line's), None when the folder is fine"""
+    p = problem_parts(folder, has_record)
+    return PROBLEM_TEXT[p[0]].format(**p[1]) if p else None
+
+
+def program_candidates(arg=None, here=None):
+    """the places the PC program is looked for, in order: ARG (--program), SF3PC_PROGRAM, then sf3pc64.exe in the installer's
+    folder, the folder above it and the one above that (a bundle's root, a checkout's)"""
+    here = here or os.path.dirname(os.path.abspath(__file__))
+    return [arg, os.environ.get('SF3PC_PROGRAM')] + [os.path.join(d, 'sf3pc64.exe') for d in (here, os.path.dirname(here), os.path.dirname(os.path.dirname(here)))]
+
+
+# ---- the run lock -------------------------------------------------------------------------------------------------
+# One byte of the lock file, far beyond its text (a byte another process locks can't be read by it, and the text, the holder's
+# process number, must stay readable), is locked for as long as the process lives: the system lets go when it ends, however
+# it ends, so a lock left by a process that is gone is simply free ("stale") and the next run takes it over.
+LOCK_AT = 1 << 16
+
+
+class Busy(Exception):
+    def __init__(self, pid): self.pid = pid
+
+
+def _lock_fd(fd):
+    """lock the lock byte of FD without waiting: False when another handle holds it"""
+    os.lseek(fd, LOCK_AT, 0)
+    try:
+        import msvcrt
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+    except ImportError:
+        import fcntl
+        try: fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB, 1, LOCK_AT)
+        except OSError: return False
+    except OSError:
+        return False
+    return True
+
+
+def _unlock_fd(fd):
+    try:
+        os.lseek(fd, LOCK_AT, 0)
+        try:
+            import msvcrt
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        except ImportError:
+            import fcntl
+            fcntl.lockf(fd, fcntl.LOCK_UN, 1, LOCK_AT)
+    except OSError:
+        pass
+
+
+def _pid_in(path):
+    try:
+        with open(path, 'rb') as f:
+            return int(f.read(16).strip() or 0) or None
+    except (OSError, ValueError):
+        return None
+
+
+class FileLock:
+    """an exclusive lock on PATH for this process (acquire raises Busy(pid of the holder) when another holds it)"""
+    def __init__(self, path):
+        self.path, self.fd = path, None
+
+    def acquire(self):
+        os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
+        fd = os.open(self.path, os.O_RDWR | os.O_CREAT | getattr(os, 'O_BINARY', 0))
+        if not _lock_fd(fd):
+            os.close(fd)
+            raise Busy(_pid_in(self.path))
+        self.fd = fd
+        os.lseek(fd, 0, 0)
+        os.write(fd, f'{os.getpid():>10}\n'.encode())        # (fixed width: it overwrites whatever a stale holder left)
+        return self
+
+    def release(self):
+        if self.fd is None: return
+        _unlock_fd(self.fd)
+        os.close(self.fd)
+        self.fd = None
+        try: os.remove(self.path)
+        except OSError: pass                                  # (another run has just taken it: leave the file to it)
+
+    def __enter__(self): return self.acquire()
+
+    def __exit__(self, *a): self.release()
+
+
+def lock_holder(path):
+    """the process number (or 0 when it can't be read) of whoever holds the lock at PATH, None when it is free or missing.
+    A lock file whose holder is gone is free: nothing is shown for it"""
+    if not os.path.isfile(path): return None
+    try:
+        fd = os.open(path, os.O_RDWR | getattr(os, 'O_BINARY', 0))
+    except OSError:
+        return 0
+    try:
+        if _lock_fd(fd):
+            _unlock_fd(fd)
+            return None
+        return _pid_in(path) or 0
+    finally:
+        os.close(fd)
+
+
+_HELD = {}
+
+
+class install_lock:
+    """the run lock of an install folder, for the length of a run. Held again by the same process (upgrade runs install) it is
+    kept, not taken twice. Raises Busy when another process holds it"""
+    def __init__(self, folder):
+        self.key = os.path.normcase(os.path.abspath(folder))
+        self.path = os.path.join(os.path.abspath(folder), LOCK)
+        self.mine = None
+
+    def __enter__(self):
+        if self.key in _HELD:
+            _HELD[self.key][1] += 1
+        else:
+            _HELD[self.key] = [FileLock(self.path).acquire(), 1]
+        return self
+
+    def __exit__(self, *a):
+        h = _HELD[self.key]
+        h[1] -= 1
+        if h[1] == 0:
+            del _HELD[self.key]
+            h[0].release()
+
+
+def clean_stale_scratch(folder, prefix):
+    """remove the scratch folders PREFIX* a killed run left in FOLDER (each holds a lock file its run keeps for as long as it
+    lives, so one that is still in use is left alone). -> the names removed"""
+    import shutil
+    gone = []
+    try: names = sorted(os.listdir(folder))
+    except OSError: return gone
+    for n in names:
+        d = os.path.join(folder, n)
+        if not (n.startswith(prefix) and os.path.isdir(d)): continue
+        if lock_holder(os.path.join(d, LOCK)) is not None: continue
+        shutil.rmtree(d, ignore_errors=True)
+        if not os.path.isdir(d): gone.append(n)
+    return gone

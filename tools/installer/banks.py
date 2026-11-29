@@ -452,7 +452,7 @@ def bank_code(work):
     return out
 
 
-def scene_link(d, scen, root, film_end_on):
+def scene_link(d, root):
     """the data banks_build.py's link step changes in a scenario's scene file (link_scenes, end_table_link), on the
     file's original layout: the treasure rows' scenario items to the registry's ids; S1's ending clip table (without
     FILM_END_S1 its first pair -1). SF3X's cartridge words stay: the program names the layer by them (pc_layer aliases)"""
@@ -556,7 +556,7 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
         elif e and e['stage'].split('/')[-1] in ('S1', 'S2') and name in orig.get(e['stage'].split('/')[-1], {}):
             scen = e['stage'].split('/')[-1]
             x1 = orig[scen][name]
-            d = scene_link(open(os.path.join(fd, 'decomp_build', scen, 'originals', x1), 'rb').read(), scen, root, film_end_s1)
+            d = scene_link(open(os.path.join(fd, 'decomp_build', scen, 'originals', x1), 'rb').read(), root)
             if scen == 'S1' and x1 == 'X1ENDING.BIN' and not film_end_s1:
                 t = end_table_off(d, root)
                 if not t: raise RuntimeError('S1 X1ENDING: no clip table')

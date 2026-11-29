@@ -15,7 +15,7 @@ Two layers, the first SF3Sync's own:
 
 SF3SYNC_ROOT names the SF3Sync tree (a checkout or a read-only export); nothing is written there.
 """
-import os, sys, json, struct, hashlib, argparse
+import os, sys, json, struct, hashlib, argparse, locale
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -47,13 +47,23 @@ def sha1_file(path):
     return h.hexdigest()
 
 
+def read_cue(path):
+    """a .cue's lines: UTF-8 (with or without a byte order mark), else the system's code page (a cue written by an older
+    program names its files in it), else Windows-1252; never an error for a character"""
+    raw = open(path, 'rb').read()
+    for enc in ('utf-8-sig', locale.getpreferredencoding(False), 'cp1252'):
+        try: return raw.decode(enc).splitlines()
+        except (UnicodeDecodeError, LookupError): pass
+    return raw.decode('utf-8', 'replace').splitlines()
+
+
 def tracks_of(path):
     """[(track number, mode, file)] of a .cue, one entry per image file (its first track: the `tracks` hashed are the
     files, the cue's own tracks are sf3install.cue_tracks'), else the image"""
     if not path.lower().endswith('.cue'):
         return [(1, 'MODE1', os.path.abspath(path))]
     base, out, cur = os.path.dirname(os.path.abspath(path)), [], None
-    for ln in open(path, encoding='utf-8', errors='replace'):
+    for ln in read_cue(path):
         w = ln.strip().split()
         if not w: continue
         if w[0] == 'FILE':
@@ -63,6 +73,15 @@ def tracks_of(path):
             out.append((int(w[1]), w[2], cur))
             cur = None
     return out
+
+
+def missing_in_cue(path):
+    """the files a .cue names that are not there, as plain words ('' when all are)"""
+    gone = [os.path.basename(f) for _, _, f in tracks_of(path) if not os.path.isfile(f)]
+    if not gone: return ''
+    return (f'{os.path.basename(path)} names {", ".join(chr(34) + g + chr(34) for g in gone)}, which '
+            f'{"is" if len(gone) == 1 else "are"} not in {os.path.dirname(os.path.abspath(path))}: keep the image files beside the .cue '
+            f'(and under the names it gives)')
 
 
 def content(track1):
@@ -104,6 +123,8 @@ def identify(path, cache=None, with_files=False):
     (discs,) = sf3sync_import('discs')
     path = os.path.abspath(path)
     tr = tracks_of(path)
+    if path.lower().endswith('.cue') and (why := missing_in_cue(path)):
+        return dict(path=path, stamp=[None], header=dict(state='missing', message=why, slot=None), tracks=[], content_sha1=None, known=None, how=None)
     stamp = [[os.path.getsize(f), int(os.path.getmtime(f))] if os.path.isfile(f) else None for _, _, f in tr]
     old = (cache or {}).get(path)
     if old and old.get('stamp') == stamp and (old.get('files') or not with_files):

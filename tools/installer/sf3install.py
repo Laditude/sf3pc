@@ -280,12 +280,13 @@ def cue_tracks(path):
                 raise SystemExit(f'{path}: this file holds more than the data track (the audio tracks too): choose the .cue '
                                  f'that goes with it, not the .bin')
         return [dict(n=1, mode='MODE1/2352' if ss == 2352 else 'MODE1/2048', file=path, ss=ss, base=0, start=0, index1=0, end=n)]
+    if why := discid.missing_in_cue(path): raise SystemExit(why)
     msf = lambda t: (lambda m, s_, f: (m * 60 + s_) * 75 + f)(*(int(x) for x in t.split(':')))
     base_dir, out, base, cur_file = os.path.dirname(path), [], 0, None
     fss = {}                                           # file -> sector size (from its first track; an audio file is 2352)
 
     def size_of(f): return os.path.getsize(f) // fss.get(f, 2352)
-    for ln in open(path, encoding='utf-8', errors='replace'):
+    for ln in discid.read_cue(path):
         w = ln.strip().split()
         if not w: continue
         if w[0] == 'FILE':
@@ -305,6 +306,30 @@ def cue_tracks(path):
         nxt = out[k + 1] if k + 1 < len(out) else None
         t['end'] = nxt['start'] if nxt and nxt['file'] == t['file'] else t['base'] + size_of(t['file'])
     return out
+
+
+def check_cover(slot, img, data_ent, nsect, first, of=''):
+    """sectors of the data track that no file covers must be empty (the layout keeps only the system sectors and files)"""
+    cover = bytearray(nsect)
+    for e in data_ent:
+        cover[e['lba']:e['lba'] + (e['size'] + 2047) // 2048] = b'\x01' * ((e['size'] + 2047) // 2048)
+    for k in range(first, nsect):
+        if not cover[k] and any(img.sector(k)):
+            raise SystemExit(f'{slot}: sector {k}{of} holds data no file names; this layout writer keeps only files')
+
+
+def write_unless_same(p, b, sha=None):
+    """B as the file P, unless it is there with these bytes (SHA: B's SHA-1 when known). -> True when written"""
+    if os.path.isfile(p) and os.path.getsize(p) == len(b) and sha1_file(p) == (sha or sha1_bytes(b)): return False
+    write_file(p, b)
+    return True
+
+
+def track_bytes(t):
+    """an audio track's sectors from its file: its start to its end"""
+    with open(t['file'], 'rb') as f:
+        f.seek((t['start'] - t['base']) * 2352)
+        return f.read((t['end'] - t['start']) * 2352)
 
 
 def classify_diff(slot, name, unit_files):
@@ -342,12 +367,7 @@ def step_files_linked(folder, rec, slot, stop_after):
     if first != first_o or names_l != set(eo):
         raise SystemExit(f'{slot}: the linked image is not this original\'s translation: its files and system sectors are not the same set '
                          f'(only in the original: {sorted(set(eo) - names_l)[:5]}; only in the translation: {sorted(names_l - set(eo))[:5]})')
-    cover = bytearray(nsect)
-    for e in data_ent:
-        cover[e['lba']:e['lba'] + (e['size'] + 2047) // 2048] = b'\x01' * ((e['size'] + 2047) // 2048)
-    for k in range(first, nsect):
-        if not cover[k] and any(il.sector(k)):
-            raise SystemExit(f'{slot}: sector {k} of the linked image holds data no file names; this layout writer keeps only files')
+    check_cover(slot, il, data_ent, nsect, first, ' of the linked image')
     unit_files = {u['file'] for u in UNITS['rows'] if u['disc'] == slot}
     if slot == 'S3' and not unit_files:
         raise SystemExit(f'{slot}: no unit table (units_table.json): which files are code cannot be told')
@@ -371,14 +391,12 @@ def step_files_linked(folder, rec, slot, stop_after):
             else:
                 taken[e['name']] = dict(kind=kind, size=len(bl), sha1=sha1_bytes(bl), orig_size=len(bo))
         s = sha1_bytes(b)
-        p = os.path.join(dest, e['name'])
-        if os.path.isfile(p) and os.path.getsize(p) == len(b) and sha1_file(p) == s:
-            kept += 1
-        else:
-            write_file(p, b)
+        if write_unless_same(os.path.join(dest, e['name']), b, s):
             written += 1
             if stop_after and written >= stop_after:
                 raise Stop(f'{slot}: stopped after writing {written} files (--stop-after-files)')
+        else:
+            kept += 1
         files[e['name']] = dict(size=e['size'], sha1=s, crc32=zlib.crc32(b), lba=e['lba'], id=e['dirindex'])
         if PROGRESS and len(files) % 20 == 0: say(f'@progress files:{slot} {len(files)} {len(data_ent)}')
     if PROGRESS: say(f'@progress files:{slot} {len(files)} {len(data_ent)}')
@@ -389,19 +407,14 @@ def step_files_linked(folder, rec, slot, stop_after):
     audio = []
     if len(tl) != len(to): raise SystemExit(f'{slot}: the original has {len(to) - 1} audio tracks, the linked image {len(tl) - 1}: not guessed; this is for the owner')
 
-    def trk(tt):
-        with open(tt['file'], 'rb') as f:
-            f.seek((tt['start'] - tt['base']) * 2352)
-            return f.read((tt['end'] - tt['start']) * 2352)
     # the audio tracks are the original's (the translation's holds a 300-sector filler where the original's track 2 is audio),
     # placed after the data track the linked image's layout ends
     at, pos = [], nsect
     for t0 in to[1:]:
         if t0['mode'] != 'AUDIO': raise SystemExit(f'{slot}: track {t0["n"]} is {t0["mode"]} (only audio tracks after the first)')
-        b = trk(t0)
+        b = track_bytes(t0)
         name = f'_disc/track{t0["n"]:02d}.bin'
-        p = os.path.join(dest, name)
-        if not (os.path.isfile(p) and os.path.getsize(p) == len(b) and sha1_file(p) == sha1_bytes(b)): write_file(p, b)
+        write_unless_same(os.path.join(dest, name), b)
         audio.append((t0['n'], pos, pos + t0['index1'] - t0['start'], name))
         at.append(dict(track=t0['n'], file_lba=pos, index1=pos + t0['index1'] - t0['start'], sha1=sha1_bytes(b)))
         pos += t0['end'] - t0['start']
@@ -453,26 +466,18 @@ def step_files(folder, rec, slot, stop_after):
     dest = os.path.join(folder, slot)
     data_ent = [e for e in entries if e['lba'] + (e['size'] + 2047) // 2048 <= nsect]
     first = min(e['lba'] for e in data_ent)
-    # sectors of the data track that no file covers must be empty (the layout keeps only the system sectors and files)
-    cover = bytearray(nsect)
-    for e in data_ent:
-        cover[e['lba']:e['lba'] + (e['size'] + 2047) // 2048] = b'\x01' * ((e['size'] + 2047) // 2048)
-    for s in range(first, nsect):
-        if not cover[s] and any(i.sector(s)):
-            raise SystemExit(f'{slot}: sector {s} holds data no file names; this layout writer keeps only files')
+    check_cover(slot, i, data_ent, nsect, first)
     files, written, kept = {}, 0, 0
     for e in sorted(data_ent, key=lambda e: e['lba']):
         if '/' in e['name']: raise SystemExit(f'{slot}: {e["name"]}: a subdirectory (the PC reads the root directory only)')
         b = i.read(e['lba'], e['size'])
         s = sha1_bytes(b)
-        p = os.path.join(dest, e['name'])
-        if os.path.isfile(p) and os.path.getsize(p) == len(b) and sha1_file(p) == s:
-            kept += 1
-        else:
-            write_file(p, b)
+        if write_unless_same(os.path.join(dest, e['name']), b, s):
             written += 1
             if stop_after and written >= stop_after:
                 raise Stop(f'{slot}: stopped after writing {written} files (--stop-after-files)')
+        else:
+            kept += 1
         files[e['name']] = dict(size=e['size'], sha1=s, crc32=zlib.crc32(b), lba=e['lba'], id=e['dirindex'])
         if PROGRESS and len(files) % 20 == 0: say(f'@progress files:{slot} {len(files)} {len(data_ent)}')
     if PROGRESS: say(f'@progress files:{slot} {len(files)} {len(data_ent)}')
@@ -482,12 +487,7 @@ def step_files(folder, rec, slot, stop_after):
     for t in tracks[1:]:
         if t['mode'] != 'AUDIO': raise SystemExit(f'{slot}: track {t["n"]} is {t["mode"]} (only audio tracks after the first)')
         name = f'_disc/track{t["n"]:02d}.bin'
-        with open(t['file'], 'rb') as f:                 # (the track's sectors from its file: its start to its end)
-            f.seek((t['start'] - t['base']) * 2352)
-            b = f.read((t['end'] - t['start']) * 2352)
-        p = os.path.join(dest, name)
-        if not (os.path.isfile(p) and os.path.getsize(p) == len(b) and sha1_file(p) == sha1_bytes(b)):
-            write_file(p, b)
+        write_unless_same(os.path.join(dest, name), track_bytes(t))
         audio.append((t['n'], t['start'], t['index1'], name))
     leadout = tracks[-1]['end']
     # a translated release: the units whose bytes the patcher changed run the program's C all the same (a UNIT row with the
@@ -742,7 +742,7 @@ def hash_tree(folder):
         for n in sorted(names):
             p = os.path.join(root, n)
             rel = os.path.relpath(p, folder).replace('\\', '/')
-            if rel == RECORD or rel.endswith('.part') or rel.startswith(PLAYER_DIRS + ('pipeline/tmp/',)) or rel in PLAYER_FILES: continue
+            if rel in (RECORD, shared.LOCK) or rel.endswith('.part') or rel.startswith(PLAYER_DIRS + ('pipeline/tmp/',)) or rel in PLAYER_FILES: continue
             if rel.startswith('pipeline/from_disc/') and '.tmp' in rel.split('/')[2]: continue    # (a running prepare's)
             files[rel] = dict(size=os.path.getsize(p), sha1=sha1_file(p))
     return files
@@ -814,9 +814,21 @@ def pointer_path(arg=None):
     return os.path.join(os.environ.get('APPDATA') or os.path.expanduser('~'), 'SF3Sync', 'SF3PC', 'install.json')
 
 
-def write_pointer(folder, rec, arg=None):
-    """the pointer the program starts from when it is given no disc (S3 for now: the campaign select comes later)"""
+def write_pointer(folder, rec, arg=None, again=False):
+    """the pointer the program starts from when it is given no disc (S3 for now: the campaign select comes later). Written
+    when this install has not written it yet, or when it still names this install or nothing; an install the player chose as the
+    default since (the pointer names another folder) stays the default when this one is run again (a Try again), unless AGAIN
+    (--set-default) asks for this one"""
     p = pointer_path(arg)
+    if not again and rec.get('pointer_written') == p and os.path.isfile(p):
+        try:
+            with open(p, encoding='utf-8') as f: now_at = json.load(f).get('install')
+        except (OSError, ValueError, AttributeError):
+            now_at = None
+        if now_at and os.path.normcase(os.path.abspath(now_at)) != os.path.normcase(os.path.abspath(folder)):
+            say(f'pointer: {p} names {now_at} now (chosen after this install): left as it is; --set-default makes this install the default again')
+            return
+    rec['pointer_written'] = p
     os.makedirs(os.path.dirname(p), exist_ok=True)
     d = dict(format=1, install=folder, record=RECORD, scenarios=sorted(rec.get('scenarios', {})), written=now(),
              installer_commit=rec.get('installer', {}).get('sf3pc_commit'))
@@ -920,7 +932,40 @@ def drop_unplanned(folder, rec, discs_all, pdiscs_all, pipeline):
         if not planned: drop_step(folder, rec, name, STEP_OUTPUTS[name], why)
 
 
+def locked(folder, fn, *args):
+    """FN under the folder's run lock (one install at a time in a folder: two would share the record's .part file and run the
+    builder into the same folder); another run's lock is a plain refusal"""
+    try:
+        with shared.install_lock(folder):
+            return fn(*args)
+    except shared.Busy as ex:
+        raise SystemExit(shared.PROBLEM_TEXT['msg.running_here'].format(folder=folder, pid=ex.pid or '?'))
+
+
+def same_discs(rec, discs_all, linked_all, ident):
+    """the run's images are the record's: the same slots, and each image's content as recorded (the same disc at another place,
+    another drive letter, is the same disc; an image that is not here keeps its recorded path and hashes). A record with no
+    hashes for an image compares by path"""
+    if set(rec.get('discs') or {}) != set(discs_all) or set(rec.get('linked') or {}) != set(linked_all): return False
+    src = rec.get('sources') or {}
+    for key, old_paths, new_paths in (('', rec.get('discs') or {}, discs_all), ('linked:', rec.get('linked') or {}, linked_all)):
+        for s_, p_ in new_paths.items():
+            was, now_ = (src.get(key + s_) or {}).get('content_sha1'), (ident.get(p_) or {}).get('content_sha1')
+            if was and now_: same = was == now_
+            else: same = os.path.normcase(old_paths.get(s_) or '') == os.path.normcase(p_)
+            if not same: return False
+    return True
+
+
 def install(a):
+    folder = os.path.abspath(a.folder)
+    problem = shared.folder_problem(folder, os.path.isfile(os.path.join(folder, RECORD)))
+    if problem: raise SystemExit(problem)
+    os.makedirs(folder, exist_ok=True)
+    return locked(folder, install_run, a)
+
+
+def install_run(a):
     global PROGRESS
     PROGRESS = bool(getattr(a, 'progress', False))
     LAYOUT_DIRS[:] = [os.path.abspath(d) for d in (getattr(a, 'layouts', None) or [])]
@@ -928,9 +973,6 @@ def install(a):
         import banks
         banks.ALLOW_NORMAL_BUILD = True
     folder = os.path.abspath(a.folder)
-    problem = shared.folder_problem(folder, os.path.isfile(os.path.join(folder, RECORD)))
-    if problem: raise SystemExit(problem)
-    os.makedirs(folder, exist_ok=True)
     discs = dict(x.split('=', 1) for x in a.disc)
     for s in discs:
         if s not in SLOTS: raise SystemExit(f'--disc {s}=...: the slots are {", ".join(SLOTS)}')
@@ -947,6 +989,7 @@ def install(a):
     rec = old_rec or dict(format=FORMAT, created=now(), steps={}, files={})
     kind = install_kind(a, old_rec)
     rec['kind'] = kind
+    rec['no_banks'] = bool(getattr(a, 'no_banks', False))
     say(f'install kind: {kind}' + (' (everything stays in the folder; no pointer in the user data)' if kind == 'portable' else ''))
     # a translation image given as the disc (no original for the slot) is the pipeline's text input as well: --linked implied
     # (an explicit --linked for that slot, another translation image, stays the pipeline's)
@@ -960,6 +1003,12 @@ def install(a):
         say(f'  failed: {os_error_text(ex, folder)}')
         return 2
     for s in translated: linked.setdefault(s, discs[s])
+    try:
+        for p in linked.values():
+            if p not in ident: ident[p] = discid.identify(p, cache=cache)
+    except OSError as ex:
+        say(f'  failed: {os_error_text(ex, folder)}')
+        return 2
     all_translated = sorted(set(translated) | (set(rec.get('translated_release') or []) & set(absent)))
     rec['translated_release'] = all_translated
     discs_all, linked_all = {**discs, **absent}, {**linked, **absent_linked}
@@ -974,16 +1023,18 @@ def install(a):
     for s_ in set(rec.get('take_linked', [])) ^ set(take): (rec.get('steps') or {}).pop(f'files:{s_}', None)    # (installed the other way before)
     rec['take_linked'] = take
     UNITS['rows'], UNITS['sha1'], UNITS['src'] = unit_table.load(getattr(a, 'units', None), getattr(a, 'build', None))
-    if rec.get('discs') and (rec['discs'] != discs_all or (rec.get('linked') or {}) != linked_all):
+    if rec.get('discs') and not same_discs(rec, discs_all, linked_all, ident):
         say(f'note: other discs than the record\'s ({rec["discs"]}): the steps run again for them')
         drop_unplanned(folder, rec, discs_all, pdiscs_all, a.pipeline)
         rec['steps'] = {}
+    elif rec.get('discs') and (rec['discs'] != discs_all or (rec.get('linked') or {}) != linked_all):
+        say('note: the same discs at other places than the record\'s: nothing is redone for that')
     rec['discs'] = discs_all
     rec['linked'] = linked_all
     rec['installer'] = dict(sf3pc_commit=git_head(REPO), python=platform.python_version(), executable=sys.executable)
     rec['pipeline'] = pipeline_identity()
     steps = rec.setdefault('steps', {})
-    known = {'identify', 'pipeline:ports', 'pipeline:pd', 'banks', 'trv', 'record'} | {f'files:{s}' for s in SLOTS}
+    known = set(shared.KNOWN_STEPS)
     for k in [k for k in steps if k not in known]: del steps[k]          # (an earlier installer's step names)
 
     def run(name, fn, check_prefix=None, always=False):
@@ -1111,7 +1162,8 @@ def install(a):
         if kind == 'portable':
             say('pointer: none (a portable install is found beside its program)')
         elif 'S3' in discs and steps.get('files:S3', {}).get('state') == 'done' and getattr(a, 'pointer', None) != 'none':
-            write_pointer(folder, rec, getattr(a, 'pointer', None))
+            write_pointer(folder, rec, getattr(a, 'pointer', None), getattr(a, 'set_default', False))
+            save_record(folder, rec)
         imp = getattr(a, 'import_saves', None) or []
         if imp:
             exe = own_exe if own_exe and os.path.isfile(own_exe) else find_program(getattr(a, 'program', None))
@@ -1145,8 +1197,12 @@ def upgrade(a):
     """re-run only the steps whose inputs changed (the discs' content hashes; the pipeline's tools and decomp SHA-1s) and
     keep the rest (their files are still checked by hash, as an install run again does), then the record again"""
     folder = os.path.abspath(a.folder)
+    if not os.path.isfile(os.path.join(folder, RECORD)): raise SystemExit(f'{folder}: no {RECORD}')
+    return locked(folder, upgrade_run, a, folder)
+
+
+def upgrade_run(a, folder):
     rec = load_record(folder)
-    if not rec: raise SystemExit(f'{folder}: no {RECORD}')
     pipeline_env(folder)
     discs = dict(rec.get('discs', {}))
     for x in a.disc:
@@ -1183,6 +1239,9 @@ def upgrade(a):
     for n, why in redo.items(): say(f'{n}: again: ' + '; '.join(why))
     for n in same: say(f'{n}: inputs unchanged: kept (its files checked by hash)')
     if not redo and rec['pipeline'] == old_pipe: say('nothing changed: only the record is checked again')
+    # the banks are left out only as asked: by this run, or by the install being upgraded (its record says so; a record from before
+    # that says "--no-banks" in the waiting step's reason). A banks step that failed is tried again, its reason is not turned into "waiting"
+    no_banks = bool(getattr(a, 'no_banks', False)) or bool(rec['no_banks'] if 'no_banks' in rec else '--no-banks' in (steps.get('banks') or {}).get('why', ''))
     had_pipeline = any(k.startswith('pipeline:') for k in steps)       # (before the redone steps go: an install with the pipeline keeps it)
     for n in redo: del steps[n]
     steps['identify'] = dict(state='done', ended=now(), inputs=step_sig(rec, 'identify'))
@@ -1195,7 +1254,7 @@ def upgrade(a):
                       program=getattr(a, 'program', None), folder=folder, disc=[f'{s}={p}' for s, p in here.items()], translation=tpath,
                       pipeline=had_pipeline, build=build if build and os.path.isdir(build) else None,
                       stop_after_files=0, pointer='none', linked=[f'{s}={p}' for s, p in linked.items()],
-                      no_banks='banks' not in redo and (steps.get('banks') or {}).get('state') != 'done',
+                      no_banks=no_banks, set_default=False,
                       layouts=getattr(a, 'layouts', None) or [])
     rc = install(ns)
     if rc == 0: say(f'upgrade: redone {", ".join(redo) or "nothing"}; kept {", ".join(same) or "nothing"}; record again')
@@ -1223,8 +1282,7 @@ def identify_cmd(a):
 def find_program(arg=None):
     """the PC program: --program, SF3PC_PROGRAM, sf3pc64.exe beside the installer (a bundle's folder or the one above it),
     else on PATH; None when not found"""
-    cands = [arg, os.environ.get('SF3PC_PROGRAM')] + [os.path.join(d, 'sf3pc64.exe') for d in (HERE, os.path.dirname(HERE), REPO)]
-    for c in cands:
+    for c in shared.program_candidates(arg, HERE):
         if c and os.path.isfile(c): return os.path.abspath(c)
     return shutil.which('sf3pc64')
 
@@ -1234,6 +1292,9 @@ def saves_program(arg):
     w = find_program(arg)
     if w: return w
     raise SystemExit('saves import: the program (sf3pc64.exe) is not found: name it with --program or SF3PC_PROGRAM')
+
+
+SCRATCH_PREFIX = '.sf3pc_import_'
 
 
 def backup_name(path):
@@ -1287,7 +1348,9 @@ def saves_import(a):
     scratch = None
     if names:
         os.makedirs(a.saves, exist_ok=True)
-        scratch = tempfile.mkdtemp(prefix='.sf3pc_import_', dir=a.saves)       # (the same drive as the folder: a move, not a copy)
+        for n in shared.clean_stale_scratch(a.saves, SCRATCH_PREFIX): say(f'  removed what a stopped import left in the save folder: {n}')
+        scratch = tempfile.mkdtemp(prefix=SCRATCH_PREFIX, dir=a.saves)       # (the same drive as the folder: a move, not a copy)
+        held = shared.FileLock(os.path.join(scratch, shared.LOCK)).acquire()  # (held while this import lives: a later run knows the folder is stale)
     target = scratch or a.saves
     base = [exe] + (['--saves', target] if target else []) + (['--replace'] if a.replace and not names else [])
     say(f'saves import: {len(files)} file(s) through {exe}' + (f' into {a.saves}' if a.saves else ' into the program\'s own save folder'))
@@ -1314,7 +1377,9 @@ def saves_import(a):
             n_new, n_rep, n_kept = merge_saves(scratch, a.saves, names)
             say(f'saves import: {n_new} new, {n_rep} replaced (the old ones kept), {n_kept} left as they were')
     finally:
-        if scratch: shutil.rmtree(scratch, ignore_errors=True)
+        if scratch:
+            held.release()
+            shutil.rmtree(scratch, ignore_errors=True)
     say(f'saves import: {len(seen)} distinct file(s) of {len(files)}, {ok} read without a problem, {imported} save(s) imported'
         + (f'; with a problem (named above: no room, unreadable): {", ".join(os.path.basename(b) for b in bad)}' if bad else ''))
     return 2 if bad else 0
@@ -1472,6 +1537,7 @@ def main():
     p.add_argument('--stop-after-files', type=int, default=0, help=argparse.SUPPRESS)
     p.add_argument('--progress', action='store_true', help="'@progress STEP DONE TOTAL' lines (for the window's bar)")
     p.add_argument('--pointer', help="where the install pointer goes (per-user S3 installs only; a portable install has none): a file, or none; else SF3PC_INSTALL_POINTER, else the user's APPDATA SF3Sync/SF3PC/install.json")
+    p.add_argument('--set-default', action='store_true', help="write the install pointer even when it names another install since (a plain run again leaves it)")
     p.add_argument('--per-user', action='store_true', help="the per-user layout (the program's own folder, the pointer and the saves in the user's APPDATA) instead of the default portable one")
     p.add_argument('--portable', action='store_true', help="a portable install (the default for a new install; also turns a per-user folder into one)")
     p.add_argument('--program', help='sf3pc64.exe, copied with its SDL3.dll into a portable install (else SF3PC_PROGRAM, else beside the installer)')
@@ -1485,6 +1551,7 @@ def main():
     p.add_argument('--translation')
     p.add_argument('--linked', action='append', default=[], help="SLOT=IMAGE: another linked translation image than the record's")
     p.add_argument('--layouts', action='append', default=[], metavar='DIR', help='a folder of layout records (as install)')
+    p.add_argument('--no-banks', action='store_true', help='leave the scenario banks out (an install made with --no-banks keeps them out)')
     p.set_defaults(fn=upgrade)
     p = sub.add_parser('saves')
     ss = p.add_subparsers(dest='saves_cmd', required=True)
