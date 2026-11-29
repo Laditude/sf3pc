@@ -60,8 +60,7 @@ _spec.loader.exec_module(pc_layer)
 _spec = importlib.util.spec_from_file_location('build_drv', os.path.join(REPO, 'runtime', 'audio', 'drv', 'build_drv.py'))
 build_drv = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(build_drv)
-CC64 = os.path.join(p0.LLVM, 'x86_64-w64-mingw32-clang.exe')
-CXX64 = os.path.join(p0.LLVM, 'x86_64-w64-mingw32-clang++.exe')
+CC64, CXX64 = p0.CC64, p0.CXX64          # (lists: the program and its target arguments; p0/targets.py)
 UNITS_DIR = os.path.join(p0.WORK, 'pc_p1', 'units')
 BOOT = ['s3_1st', 's3_x001', 's3_x002']
 DATA_REGION = 0x18000000                   # the PC data region (C-defined data of the units), outside the SH-2's space
@@ -365,7 +364,7 @@ def main():
         rc, txt = run(cmd, env=env)
         if rc: return name, None, 'rewrite', first_error(txt), ''
         stats = txt.strip()
-        rc, txt = run([CC64, '-O0' if a.debug else '-O2', *g, '-Wno-everything', '-c', m3, '-o', o], env=env)
+        rc, txt = run([*CC64, '-O0' if a.debug else '-O2', *g, '-Wno-everything', '-c', m3, '-o', o], env=env)
         if rc: return name, None, 'x86-64 compile', first_error(txt), stats
         return name, o, 'object', None, stats
 
@@ -490,11 +489,11 @@ def link(a, out, env, g, t0, info, nopt, nunits=None):
         if f in fe:
             o = os.path.join(out, 'obj', 'fe_' + os.path.basename(f)[:-4] + '.o')
             if f.startswith(vid) and os.path.exists(o) and os.path.getmtime(o) > vid_t and not g: return o
-            cmd = [CXX64, '-O2', *g, '-std=c++17', '-Wall', '-Wextra', '-Wno-unused-parameter', '-Wno-unused-function',
+            cmd = [*CXX64, '-O2', *g, '-std=c++17', '-Wall', '-Wextra', '-Wno-unused-parameter', '-Wno-unused-function',
                    '-I', os.path.join(REPO, 'p0', 'src'), '-I', sdl_inc, '-I', gen, '-c', f, '-o', o]
         else:
             o = os.path.join(out, 'obj', 'plat_' + os.path.basename(f)[:-4] + '.o')
-            cmd = [CXX64, '-O2', *g, '-std=c++17', '-Wall', '-Wno-unused-function', '-DSF3PC_FRONTEND', *vflags,
+            cmd = [*CXX64, '-O2', *g, '-std=c++17', '-Wall', '-Wno-unused-function', '-DSF3PC_FRONTEND', *vflags,
                    '-I', os.path.join(REPO, 'p0', 'src'), '-I', sh2, '-I', aud, '-I', os.path.join(aud, 'scsp'),
                    '-I', os.path.join(aud, 'drv'), '-I', sdl_inc, '-c', f, '-o', o]
         rc, txt = run(cmd, env=env)
@@ -511,12 +510,12 @@ def link(a, out, env, g, t0, info, nopt, nunits=None):
     # the sound driver's C (P8: the transformed copy's, its FIX_SND switches the runtime flags, for the original driver)
     dobjs = build_drv.build(os.path.join(out, 'drv'), jobs=a.jobs, debug=a.debug, env=env, sound=sound,
                             rt=(os.path.join(out, 'rt'), os.path.join(out, 'sf3_opts.h')) if rt_on else None)
-    exe = os.path.join(out, 'sf3pc64.exe')
+    exe = os.path.join(out, 'sf3pc64' + p0.EXE)
     rsp = os.path.join(out, 'link.rsp')
-    rc, txt = run([CXX64, '-o', exe, '@' + rsp, *pobjs, *dobjs, *g, os.path.join(gpub.SDL, 'lib', 'libSDL3.dll.a'),
-                   '-static', '-Wl,--dynamicbase', '-Wl,--high-entropy-va'], env=env)
+    rc, txt = run([*CXX64, '-o', exe, '@' + rsp, *pobjs, *dobjs, *g, os.path.join(gpub.SDL, p0.T['sdl_implib']),
+                   *p0.T['link_flags']], env=env)
     if rc: raise SystemExit('link failed:\n' + txt[-4000:])
-    shutil.copy2(os.path.join(gpub.SDL, 'bin', 'SDL3.dll'), out)
+    shutil.copy2(os.path.join(gpub.SDL, p0.T['sdl_runtime']), out)
     if info is not None:
         info.update(seconds_link=round(time.time() - t3), seconds=round(time.time() - t0))
         json.dump(info, open(os.path.join(out, 'build_info.json'), 'w', encoding='utf-8'), indent=1)
