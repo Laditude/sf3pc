@@ -48,12 +48,15 @@ ITEM_REMAP = {**{0x1D0 + k: 0x12C + k for k in range(12)}, **{0x1E0 + k: 0x138 +
 SCENE_BASE = 0x0605E000
 MODULE_BASE = {'X007': 0x06054500, 'X013': 0x06080000}            # (the modules the bank step puts code in)
 PC_FIXED = {'CONFIG_PAGE'}         # compile-time in the generic program (m3/tools/rt_hand.json "fixed"; BANK_BATTLES runtime since bdata)
-# runtime in the program but left out of an install's switches (the builder's recipe turns it on for every engine stage):
-# SPLIT_BATTLE. Its save block names the record's home by save_unified.h's SU_CONT_REC, which the runtime-switch transform
-# leaves 0 (the #if arm defines it inside a nested `#ifdef SPLIT_REC_ADDR`, the #else arm's `0` is kept after it), so with
-# the switch on a Continue writes to address 0 (found by bdata, 28 Nov 2026: p6b_s2_save's "write of 0x00000000" in su_cont).
-# The split battles only run in the Synchronology, which the install doesn't build
-PC_LEFT_OUT = {'SPLIT_BATTLE'}
+# runtime in the program but left out of an install's switches: none now. SPLIT_BATTLE (the builder's recipe turns it on for
+# every engine stage) was left out from bdata (28 Nov 2026: p6b_s2_save's "write of 0x00000000" in su_cont at the Continue)
+# to splitrec (29 Nov 2026): save_unified.h's SU_CONT_REC came out 0 in the transformed C, because the transform's macro
+# merge kept the #else arm's `#define SU_CONT_REC 0` unconditional after the #if arm's nested `#ifdef SPLIT_REC_ADDR`
+# definitions. The merge now renames an arm's definitions in a nested conditional on the builder's defines and picks them
+# at run time (m3/tools/rt_transform.py nested_arms): SU_CONT_REC is SPLIT_REC_ADDR (0x1CF00000, m3/tools/pc_layer.py) with
+# the switch on, 0 with it off, so the switch goes into switches.txt as on the builder's image (a program built before
+# splitrec still has the 0: such a program and an install with SPLIT_BATTLE on don't go together)
+PC_LEFT_OUT = set()
 ID_FLAGS = ('BANK_FILE_S3', 'BANK_FILE_S1', 'BANK_FILE_S2', 'BANK_FILE_PD', 'CAMPSEL_FILE', 'SPEC_BLOCK_FILE',
             'MON_BANK_FILE', 'FILM_OPEN_N', 'FILM_OPEN_ID0', 'FILM_OPEN_ID1', 'FILM_OPEN_ID2', 'FILM_LOGO_N',
             'FILM_LOGO_ID0', 'FILM_LOGO_ID1', 'FILM_LOGO_ID2')

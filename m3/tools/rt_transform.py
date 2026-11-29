@@ -15,7 +15,9 @@ Per site (rt_model.py finds them: a conditional naming a switch, or a macro deri
   call by the conditions' runtime values.
 - **Macro definitions under a switch**: one definition that picks by the condition at run time (`(C ? (a) : (b))`; a
   statement block `{ if (C) a else b }`; a redefinition after `#undef`: the new body or the old); a macro defined only
-  under the switch is always defined (its users are under the switch) and `defined(M)` of it is the condition.
+  under the switch is always defined (its users are under the switch) and `defined(M)` of it is the condition. An arm's
+  definitions inside a conditional of its own on the builder's defines (`#ifdef SPLIT_REC_ADDR`) are renamed per arm and
+  the merge picks that name (`nested_arms`).
 - **File-scope definitions under a switch** (functions, data, includes): always compiled. An ORIG() function under a
   switch is gated: its dispatch entry is used only while its condition holds (`ORIG_G(addr, gate)`, ir_m3's
   @pc_gate_<unit>), so with the switch off the address runs what it ran before (the other arm, another unit, the
@@ -586,6 +588,7 @@ class FileT:
             by_name.setdefault(d[1], []).append((k, d))
         for n in undefs:
             if n not in by_name: raise NotRuntime(f'#undef {n} under a switch without a new definition')
+        renames = self.nested_arms(g, by_name, undefs)          # ([(line, text)]: nested definitions renamed)
         # the functions each arm defines (this group's own arms)
         fn_arms = collections.defaultdict(list)
         for fi, fn in enumerate(self.s.funcs):
@@ -654,12 +657,16 @@ class FileT:
                 merged[name] = f'#define {name}{pd} {fallback}'      # (attributes: the same code on PC)
             else:
                 raise NotRuntime(f'{name}: a {"/".join(sorted(kinds))} macro with a value per arm')
+        for i, t in renames: self.out[i] = t
         # nested switch groups are processed on their own; this group's directives go, the arms stay
         for k, a in enumerate(g.arms): self.set_line(a[2], '')
         self.set_line(g.end, '')
         for name, text in merged.items():
             first = True
-            for k, d in sorted((k, d) for k, d in by_name[name]):
+            for k, d in sorted(by_name[name], key=lambda x: x[0]):
+                if d[5] == 'nested':                        # (an arm's nested conditional: the merge after it)
+                    if first: self.pre[d[0]].append(text); first = False
+                    continue
                 if first: self.set_line(d[0], text); first = False
                 else: self.set_line(d[0], '')
             if name in undefs:
@@ -688,6 +695,47 @@ class FileT:
         self.site(g, 'runtime', 'always compiled' + ('; ORIG/DATA_AT gated' if gated else '')
                   + ('; macros merged' if merged else '') + ('; a function per arm' if any(len(v) > 1 for v in names.values()) else ''),
                   'file')
+
+    def nested_arms(self, g, by_name, undefs):
+        """a macro an arm of g defines inside a conditional of its own on the builder's defines, and another arm defines
+        too (save_unified.h: `#if OPT_SPLIT_BATTLE` / `#ifdef SPLIT_REC_ADDR` / `#define SU_CONT_REC SPLIT_REC_ADDR` /
+        `#else` / `#define SU_CONT_REC 0x060C6D4C` / `#endif` / `#else` / `#define SU_CONT_REC 0`): the nested conditional
+        stays the preprocessor's, its definitions are renamed NAME__rta<arm>, and the arm's body in the merge is that name
+        (by_name gets an entry for the arm, placed after the nested conditional; the renames are returned, written by file_arms once its merge holds). Before (splitrec, 29 Nov 2026) the merge
+        took only g's own definitions, so the other arm's stayed unconditional after the nested ones and won: SU_CONT_REC
+        was 0 whatever the switch, and with SPLIT_BATTLE on a Continue wrote the record's state byte to address 0. A form
+        the rename can't take (a nested conditional of a switch, one without an #else, an arm's definition at its top level
+        and in a nested conditional, two levels down, an #undef) stops the merge: the group is compile-time"""
+        nested = collections.defaultdict(list)            # name -> [(arm, definition)]: in a conditional inside an arm
+        renames, add = [], []                             # (written by file_arms once its merge holds)
+        for d in self.s.defines:
+            if g in d[4] and d[4][-1] is not g: nested[d[1]].append((self.arm_of(g, d[0]), d))
+        for name, lst in nested.items():
+            own = {k for k, _ in by_name.get(name, [])}
+            if len(own | {k for k, _ in lst}) < 2: continue        # (one arm's only: the preprocessor's, as before)
+            bad = f'{name}: defined in a nested conditional of an arm and in another arm, '
+            if name in undefs: raise NotRuntime(bad + 'with an #undef')
+            for k in sorted({k for k, _ in lst}):
+                ds = [d for kk, d in lst if kk == k]
+                if k is None or k in own: raise NotRuntime(bad + 'and at the arm\'s top level')
+                h = ds[0][4][ds[0][4].index(g) + 1]
+                if h.parent is not g or any(d[4][-1] is not h for d in ds):
+                    raise NotRuntime(bad + 'more than one conditional down')
+                if h.switch: raise NotRuntime(bad + 'the nested conditional names a switch')
+                if h.arms[-1][0] != 'else' or len(ds) != len(h.arms) or {self.arm_of(h, d[0]) for d in ds} != set(range(len(h.arms))):
+                    raise NotRuntime(bad + 'not once in every arm of the nested conditional')
+                if any(x[1] == 'undef' and x[2].split()[:1] == [name] and h.line < x[0] < h.end for x in g.directives):
+                    raise NotRuntime(bad + 'with an #undef in the nested conditional')
+                params = {d[2] for d in ds}
+                if len(params) != 1 or '...' in (ds[0][2] or ''): raise NotRuntime(bad + 'other parameters')
+                alias = f'{name}__rta{k}'
+                for d in ds:
+                    ln = re.sub(r'^(\s*#\s*define\s+)%s\b' % re.escape(name), lambda m: m.group(1) + alias, self.out[d[0]], count=1)
+                    if ln == self.out[d[0]]: raise NotRuntime(bad + 'a definition the rename can\'t find')
+                    renames.append((d[0], ln))
+                add.append((name, k, (h.end + 1, name, ds[0][2], alias + (ds[0][2] or ''), ds[0][4][:-1], 'nested', None)))
+        for name, k, d in add: by_name.setdefault(name, []).append((k, d))
+        return renames
 
     def gate_rt(self, g, k):
         """arm k of g taken, as a runtime C condition"""

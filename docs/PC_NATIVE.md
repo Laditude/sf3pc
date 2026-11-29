@@ -1417,7 +1417,7 @@ generic program runs it: no program per image any more for S1 and S2.
   the record (`SPLIT_REC_ADDR`) and the second waiting place (`SPLIT_TMP_ADDR`) are PC ranges, 0x1CF00000 and 0x1CF01000,
   because the Saturn's homes (X039's reserved tail 0x060C6D4C, the slave stack's depth 0x06001000) belong to the relinked
   layout, while the PC runs X039 in the original layout whose code and data cover 0x060C6D4C. The save carries the record
-  (su_cont, `SU_CONT_REC` = `SPLIT_REC_ADDR`); the second place is not saved (as on the Saturn). (split2, 27 Nov 2026) X007's `x007_sheets_load` is written
+  (su_cont, `SU_CONT_REC` = `SPLIT_REC_ADDR`; the transform left it 0 until `splitrec`, §21.1); the second place is not saved (as on the Saturn). (split2, 27 Nov 2026) X007's `x007_sheets_load` is written
   per combination (an `#if OPT_SCENARIO_BANKS / #else` that ends inside an if-else chain). BANK_BATTLES stayed
   compile-time here (the campaign block had the switch inside its structure) until SF3Sync's request 36 (§21.1).
 - *The overlays at their bases.* The Campaign select's `cs_main` and the Bestiary's `bst_main` are in their units'
@@ -1488,15 +1488,22 @@ tests `OPT(BANK_BATTLES)` (0: `story_switch_old`, the game bytes and flags 0x400
 0x380-0xFFF and at 2 the rounds), `BANK_S3_RULES` / `BANK_S3_PD_RULES` read the flag, and `BANK_CAMPAIGN_VERSION` is
 `1 + OPT(BANK_BATTLES)` (a save made in another mode is not read). So `m3/tools/rt_hand.json` "fixed" keeps only
 CONFIG_PAGE, and `tools/installer/banks.py` no longer leaves BANK_BATTLES out of an install's `switches.txt`.
-- *SPLIT_BATTLE stays out of an install's switches* (`banks.py` PC_LEFT_OUT, as before under PC_FIXED). The builder's recipe
+- *SPLIT_BATTLE stayed out of an install's switches until `splitrec`* (`banks.py` PC_LEFT_OUT, as before under PC_FIXED). The builder's recipe
   turns it on for every engine stage, so with only BANK_BATTLES taken off the list it came into `switches.txt` too, and
   `p6b_s2_save` logged "write of 0x00000000 (unmapped)" at the Continue (frame 2,053) in `su_cont` (X039 0x060C2DF4). The
   cause is the transform's macro merge: save_unified.h defines `SU_CONT_REC` in the `#if OPT_SPLIT_BATTLE` arm inside a
   nested `#ifdef SPLIT_REC_ADDR` and as `0` in the `#else` arm; the merge only takes a group's own definitions, so the
   `#else` arm's `#define SU_CONT_REC 0` stays unconditional after the nested one and wins (the pattern §21 notes for
   banks.h). With the switch on, a Continue writes the record's state byte to address 0 and a save copies 1,600 bytes from
-  it. Left for a follow-up: the merge taking definitions in nested builder-define groups of an arm (or a hand entry); then
-  SPLIT_BATTLE can join the install's switches, as on the builder's image.
+  it. **Fixed** (branch `splitrec`, 29 Nov 2026): `FileT.nested_arms` in rt_transform.py takes an arm's definitions inside a
+  nested conditional on the builder's defines when another arm defines the same macro: the nested group stays the
+  preprocessor's, its definitions are renamed `NAME__rta<arm>` and the merge picks that name, so the transformed
+  save_unified.h has `SU_CONT_REC__rta0` (SPLIT_REC_ADDR, else 0x060C6D4C) and
+  `#define SU_CONT_REC ((OPT_SPLIT_BATTLE) ? (SU_CONT_REC__rta0) : (0))`: 0x1CF00000 on PC with the switch on, 0 with it
+  off. Forms the rename can't take (a nested switch conditional, no `#else`, a definition at the arm's top level too, two
+  levels down, an `#undef`) make the group compile-time instead of letting the last definition win. On export 940e0803
+  the transformed copy differs from before only in save_unified.h (sites and gates the same). PC_LEFT_OUT is empty:
+  SPLIT_BATTLE is in an install's `switches.txt`, as on the builder's image. Play checks on the rebuilt program (the three P6 runs, test install): with SPLIT_BATTLE on, p6b_s1_battle1 (until at frame 37,385), p6b_s2_save (2,655) and p6b_s3_battle1 (37,626) all pass with no UNMAPPED line (before the fix the old program with it on stopped p6b_s2_save at "UNMAPPED: write of 0x00000000", frame 2,053); with it off, the same three pass at the same frames.
 - *The transform* (`m3/tools/rt_transform.py`). SF3Sync's PC arms come first in a chain (`#ifdef PLATFORM_PC` /
   `#elif OPT_BANK_BATTLES` / `#else`). `constant()` looked at every arm, so the chain counted as runtime: bank_enter was
   written per combination, and its dead variants (PLATFORM_PC "off") called the Saturn arm's `story_switch`, which the PC
