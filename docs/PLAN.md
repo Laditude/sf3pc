@@ -10,7 +10,10 @@ Effort in "sessions" (one focused working session); the ranges are rough, about 
   content is made ready.
 - v1 enhancements: internal resolution 1-8x, output scaling and filters with a CRT shader, mesh as transparency,
   optional texture filtering. The rest after v1.
-- Frame rate: 30 default; 60 and 120 optional, walk speed and gameplay unchanged; after v1.
+- Frame rate: 30 default; 60 and 120 optional, walk speed and gameplay unchanged; v2.
+- Versions (the owner, 29 Nov; DECISIONS.md): v1 as above plus wide ids if the main session's switches land in time;
+  v2 the SGL path's enhanced graphics (SG3-SG8), the sound driver's timing option (c), macOS, higher-precision Gouraud,
+  options menu concept C; v3 AI-upscaled films and replacement music, the Godot presentation or rework.
 - Start: any groundwork that does not need the Saturn foundations starts now; the rest waits for them.
 - The Definitive template with the Synchronology and the bug fixes on by default is v1's first template (Q15). (Earlier
   "after v1"; moved into v1 on 29 Nov: the builder already puts the Synchronology into the banks and the Campaign
