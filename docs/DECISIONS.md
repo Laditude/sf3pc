@@ -271,3 +271,19 @@ Edition"" So the window suggests `Shining Force III Definitive Edition` next to 
 
 **Shortcuts for a portable install** ((a) an optional desktop / Start menu shortcut tick box later, off by default).
 "a)"
+
+## 29 Nov 2026, scope (in chat)
+
+**Priority.** "Avoiding redundant effort in regards to the decomp work is priority. I don't need any more builds at the
+moment, I can test once more is developed on the main decomp, keep working towards v1 and confirm the scope/plan for
+v2." So: no new installers for the owner until the decomp has moved on; the builder's checks are asked of the main
+session (request 43), not re-implemented. "No worries about keeping saves from older PC versions."
+
+**Scope.** "Wide ids in v1 if possible, scope otherwise confirmed."
+- v1: S1, S2, S3 and the PD on S3's engine; Windows, then Linux and Steam Deck (spike, Proton as the fallback); the
+  Definitive template with the Synchronology and bug fixes on by default (Q15); the installer; the mod manager, profiles
+  and the options menu (concept B); wide ids if the main session's PLATFORM_PC switches land in time.
+- v2: the SGL path's enhanced graphics (HD texture packs by content, enhanced 3D with painter's order by default,
+  limits lifted, widescreen Hor+, 60/120 fps by interpolation); the sound driver's timing option (c); macOS;
+  higher-precision Gouraud; options menu concept C if wanted; wide ids if they miss v1.
+- v3: AI-upscaled films and replacement music; the Godot presentation or rework.
