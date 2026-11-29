@@ -242,6 +242,23 @@ def choose_build(root, env, discs, decomp_sha1, extra_dirs=(), say=print):
           "carries the layout record), or install Scenario 3 alone")
 
 
+def read_stamp(path):
+    """the stamp, or None when there is none or it can't be read (empty or cut short by a full disk or a kill: no stamp)"""
+    try:
+        with open(path, encoding='utf-8') as f: return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def write_stamp(path, stamp):
+    """the stamp by a .part file renamed when whole (an interrupted write never leaves a short stamp under the name)"""
+    with open(path + '.part', 'w', encoding='utf-8') as f:
+        json.dump(stamp, f, indent=1)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(path + '.part', path)
+
+
 def run_builder(folder, discs, root, say, log, stamp=None, progress=None, decomp_sha1=None, extra_layouts=()):
     """SF3Sync's builder, template `definitive` (the all-in-one: S3, S1, S2 and the layer), from the pipeline's discs (the
     linked translation images where given), its data folder FOLDER/pipeline (the from-disc preparation pipeline:ports
@@ -269,18 +286,18 @@ def run_builder(folder, discs, root, say, log, stamp=None, progress=None, decomp
     stamp = stamp and dict(stamp, build=how['mode'], layout_sha1=how['layout_sha1'])
     cue, recp = built_image(out)
     sp = os.path.join(out, STAMP)
-    if stamp and cue and os.path.isfile(sp) and json.load(open(sp, encoding='utf-8')) == stamp:
+    if stamp and cue and read_stamp(sp) == stamp:
         say(f'  the builder: {os.path.basename(cue)} from the same discs and pipeline: kept')
         progress('banks:build', BUILD_STAGES, BUILD_STAGES, 'kept from the same discs')
         return cue, recp, dict(how, kept=True)
     if os.path.isfile(sp): os.remove(sp)
     for n in os.listdir(out):                 # (an earlier run's manifest or layout record: not this run's)
         if n.endswith('.dataonly.json') or n.startswith('layout-') or n == LAYOUT_TMP: os.remove(os.path.join(out, n))
-    cmd = [sys.executable, '-I', '-B', os.path.join(root, 'tools', 'builder', 'build.py'), TEMPLATE, '--out', out,
+    cmd = [sys.executable, '-I', '-B', '-X', 'utf8', os.path.join(root, 'tools', 'builder', 'build.py'), TEMPLATE, '--out', out,
            '--replace', '--force'] + [f'--disc={s}={discs[s]}' for s in ('S3', 'S1', 'S2', 'PD') if s in discs]
     cmd += ['--data-only', '--layout', how['layout']] if how['mode'] == 'data-only' else \
         ['--record-layout', os.path.join(out, LAYOUT_TMP)]
-    say('  the builder: ' + ' '.join(os.path.basename(c) if k < 3 else c for k, c in enumerate(cmd)))
+    say('  the builder: ' + ' '.join(os.path.basename(c) if k < 5 else c for k, c in enumerate(cmd)))
     t = time.time()
     stages = 0
     progress('banks:build', 0, BUILD_STAGES, 'starting')
@@ -318,7 +335,7 @@ def run_builder(folder, discs, root, say, log, stamp=None, progress=None, decomp
             name = layout_name(TEMPLATE, info['switches'], decomp_sha1)
             os.replace(lt, os.path.join(out, name))
             how.update(recorded_layout=os.path.relpath(os.path.join(out, name), folder).replace('\\', '/'))
-    if stamp: json.dump(stamp, open(sp, 'w', encoding='utf-8'), indent=1)
+    if stamp: write_stamp(sp, stamp)
     say(f'  the builder: {os.path.basename(cue)} ({how["seconds"]} s, {how["mode"]})')
     return cue, recp, how
 

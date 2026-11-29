@@ -57,7 +57,7 @@ back as the program does (folderdisc.FolderDisc) and compares every sector with 
 raw sectors with their EDC/ECC), when the image is still where the record says.
 Test switches: --stop-after-files N (stop with exit code 3 after writing N files: an interrupted install).
 """
-import os, re, sys, json, time, zlib, shutil, hashlib, argparse, subprocess, platform
+import os, re, sys, json, time, zlib, shutil, struct, hashlib, argparse, subprocess, platform, tempfile
 
 # no bytecode anywhere: this process (the pipeline's modules it imports) and the child processes it starts, so a read-only
 # install location (a bundle under Program Files) is never written to. (A child started with -I ignores the environment;
@@ -65,11 +65,10 @@ import os, re, sys, json, time, zlib, shutil, hashlib, argparse, subprocess, pla
 sys.dont_write_bytecode = True
 os.environ['PYTHONDONTWRITEBYTECODE'] = '1'
 
-sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
-import discid, folderdisc, units as unit_table
+import discid, folderdisc, shared, units as unit_table
 
 RECORD = 'sf3pc_install.json'
 FORMAT = 'sf3pc-install 1'
@@ -101,6 +100,28 @@ def now():
 
 def say(*a):
     print(*a, flush=True)
+
+
+def say_json(**kv):
+    """'@json {...}' (ASCII only): a value the window reads back exactly, whatever characters a path holds; the plain line
+    beside it is for people"""
+    say('@json ' + json.dumps(kv))
+
+
+def os_error_text(ex, folder):
+    """an OSError (a full disk, a drive taken away) as a sentence a player can act on"""
+    import errno
+    fn = ex.filename or ex.filename2
+    drive = os.path.splitdrive(os.path.abspath(folder))[0] or folder
+    if ex.errno in (errno.ENOSPC, getattr(errno, 'EDQUOT', -1)):
+        return f'not enough space on {drive}: free some space and run the install again (it goes on where it stopped)'
+    if isinstance(ex, PermissionError):
+        return (f'{fn or "a file"}: Windows would not let the installer use it ({ex.strerror}): close any program that has it '
+                f'open (SF3PC too), then try again')
+    if fn and os.path.normcase(os.path.abspath(str(fn))).startswith(os.path.normcase(os.path.abspath(folder))):
+        return f"can't write {fn}: {ex.strerror}; is the drive still there, and not full or read-only?"
+    if fn: return f"can't read {fn}: {ex.strerror}; was the drive removed, or the file moved?"
+    return f'{type(ex).__name__}: {ex}'
 
 
 def progress(step, done, total, text=''):
@@ -189,8 +210,9 @@ def is_patched(r):
     return bool(r['header'].get('translated')) or r.get('use') == 'translation'
 
 
-def step_identify(rec, discs, translation, linked=None):
+def step_identify(rec, discs, translation, linked=None, pre=None):
     cache = {s['path']: s for s in rec.get('sources', {}).values() if isinstance(s, dict) and s.get('path')}
+    cache.update(pre or {})                  # (what this run identified a moment ago: not hashed twice)
     out = {}
     for slot, path in discs.items():
         r = discid.identify(path, cache=cache)
@@ -232,24 +254,47 @@ def step_identify(rec, discs, translation, linked=None):
 
 
 # ---- step 2: a disc's files ---------------------------------------------------------------------------------------
+SYNC = b'\x00' + b'\xff' * 10 + b'\x00'
+BIN_MORE = 300                    # a bare image with more sectors than its volume says, by this much, holds audio as well
+
+
+def data_sector_size(path):
+    """a data track file's sector size, as iso.Iso takes it: 2352 (a raw image starts with the sync pattern), else 2048"""
+    with open(path, 'rb') as f:
+        return 2352 if f.read(12) == SYNC else 2048
+
+
 def cue_tracks(path):
-    """the tracks of a .cue (a file per track, or several tracks in one file): [dict(n, mode, file, base: the file's
-    first LBA, start: the track's first LBA in the image (INDEX 00, else INDEX 01), index1: INDEX 01's LBA, end: the
-    next track's start in the same file, else the file's end)]; a plain image: one data track"""
+    """the tracks of a .cue (a file per track, or several tracks in one file): [dict(n, mode, file, ss: the file's sector
+    size, base: the file's first LBA, start: the track's first LBA in the image (INDEX 00, else INDEX 01), index1: INDEX 01's
+    LBA, end: the next track's start in the same file, else the file's end)]; a plain image: one data track. The sector
+    size is the file's (2,048 for a cooked .iso, 2,352 for a raw image), never assumed."""
     if not path.lower().endswith('.cue'):
-        n = os.path.getsize(path) // 2352
-        return [dict(n=1, mode='MODE1/2352', file=path, base=0, start=0, index1=0, end=n)]
+        ss = data_sector_size(path)
+        n = os.path.getsize(path) // ss
+        if ss == 2352 and n > 17:
+            with open(path, 'rb') as f:
+                f.seek(16 * 2352 + 16)
+                pvd = f.read(2048)
+            if pvd[1:6] == b'CD001' and n > struct.unpack('<I', pvd[80:84])[0] + BIN_MORE:
+                raise SystemExit(f'{path}: this file holds more than the data track (the audio tracks too): choose the .cue '
+                                 f'that goes with it, not the .bin')
+        return [dict(n=1, mode='MODE1/2352' if ss == 2352 else 'MODE1/2048', file=path, ss=ss, base=0, start=0, index1=0, end=n)]
     msf = lambda t: (lambda m, s_, f: (m * 60 + s_) * 75 + f)(*(int(x) for x in t.split(':')))
     base_dir, out, base, cur_file = os.path.dirname(path), [], 0, None
+    fss = {}                                           # file -> sector size (from its first track; an audio file is 2352)
+
+    def size_of(f): return os.path.getsize(f) // fss.get(f, 2352)
     for ln in open(path, encoding='utf-8', errors='replace'):
         w = ln.strip().split()
         if not w: continue
         if w[0] == 'FILE':
-            if cur_file: base += os.path.getsize(cur_file) // 2352
+            if cur_file: base += size_of(cur_file)
             q = ln.split('"')
             cur_file = os.path.join(base_dir, q[1] if len(q) >= 3 else w[1])
         elif w[0] == 'TRACK':
-            out.append(dict(n=int(w[1]), mode=w[2], file=cur_file, base=base, start=None, index1=None, end=None))
+            if cur_file not in fss: fss[cur_file] = 2352 if w[2] == 'AUDIO' else data_sector_size(cur_file)
+            out.append(dict(n=int(w[1]), mode=w[2], file=cur_file, ss=fss[cur_file], base=base, start=None, index1=None, end=None))
         elif w[0] == 'INDEX' and out:
             if w[1] == '00': out[-1]['start'] = base + msf(w[2])
             elif w[1] == '01': out[-1]['index1'] = base + msf(w[2])
@@ -258,7 +303,7 @@ def cue_tracks(path):
     for k, t in enumerate(out):
         if t['start'] is None: t['start'] = t['index1']
         nxt = out[k + 1] if k + 1 < len(out) else None
-        t['end'] = nxt['start'] if nxt and nxt['file'] == t['file'] else t['base'] + os.path.getsize(t['file']) // 2352
+        t['end'] = nxt['start'] if nxt and nxt['file'] == t['file'] else t['base'] + size_of(t['file'])
     return out
 
 
@@ -394,6 +439,9 @@ def step_files(folder, rec, slot, stop_after):
     if slot in rec.get('take_linked', []) and ('linked:' + slot) in rec['sources']:
         return step_files_linked(folder, rec, slot, stop_after)
     src = rec['sources'][slot]
+    if src.get('translated_release') and slot == 'S3' and not UNITS['rows']:          # (as step_files_linked: stop)
+        raise SystemExit(f'{slot}: no unit table (units_table.json): which files of the translated release are code the program '
+                         f'runs as its own C cannot be told, and the translation patcher\'s code would run')
     (iso,) = discid.sf3sync_import('iso')
     tracks = cue_tracks(src['path'])
     t1 = tracks[0]
@@ -461,8 +509,7 @@ def step_files(folder, rec, slot, stop_after):
         else:
             say(f"  {slot}: translated release: {len(prow)} of the program's {n_units} units hold other bytes than the ones its C "
                 f"stands for ({', '.join(r['unit'] for r in prow) or 'none'}): they run as C (C, translated release), the layout "
-                f"names the translated file's own CRC" + (f"; {len(short)} units its files hold too little of" if short else '') +
-                ('' if UNITS['rows'] else ": NO unit table (units_table.json): the program would run those units' bytes in the interpreter"))
+                f"names the translated file's own CRC" + (f"; {len(short)} units its files hold too little of" if short else ''))
     stages = {'orig': {'flags': []}}
     pipe = rec['pipeline']
     rec.setdefault('scenarios', {})[slot] = dict(
@@ -564,7 +611,7 @@ def step_pd(folder, rec, discs):
     env = dict(SF3_DISCS=json.dumps({s: discs[s] for s in ('S3', 'PD')}), PYTHONDONTWRITEBYTECODE='1', TMP=tmp, TEMP=tmp)
     with pipeline_log(folder) as log:
         rc = EchoJob(jobs, 'install', log).run(
-            [sys.executable, '-I', '-B', os.path.join(discid.sf3sync_root(), 'tools', 'port', 'port_pd.py'), w],
+            [sys.executable, '-I', '-B', '-X', 'utf8', os.path.join(discid.sf3sync_root(), 'tools', 'port', 'port_pd.py'), w],
             cwd=discid.sf3sync_root(), env=env)
     if rc: raise StepFailed(f'the PD\'s port stopped (exit {rc}; logs/pipeline.log)')
     rec.setdefault('pipeline_outputs', {})['pd'] = dict(folder='pipeline/pd', seconds=round(time.time() - t),
@@ -633,7 +680,7 @@ def step_trv(folder, rec):
         say(f'  {s}: {len(got)} of {len(values)} sites read from the translated image, {len(diff)} differ from the originals'
             + (': ' + ', '.join(f'{k}={v}' for k, v in sorted(diff.items())) if diff else ''))
     for n in os.listdir(out_dir):                      # (a file of a scenario no longer linked)
-        if n.startswith('trv_') and n.endswith('.json') and n[4:-5] not in srcs: os.remove(os.path.join(out_dir, n))
+        if n.startswith('trv_') and n.endswith('.json') and n[4:-5] in SLOTS and n[4:-5] not in srcs: os.remove(os.path.join(out_dir, n))
     rec['translation_values'] = dict(reader='tools/builder/transl_values.py', reader_sha1=trv_tools_sha(), scenarios=info)
 
 
@@ -657,7 +704,7 @@ def step_banks(folder, rec, discs):
             rec['banks'] = banks.compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress)
             rec['banks']['build'] = {k: v for k, v in how.items() if k not in ('switches', 'looked_in')}
             banks_translated(folder, rec)
-        except (RuntimeError, OSError, KeyError) as ex:
+        except (RuntimeError, OSError, KeyError, ValueError) as ex:
             raise StepFailed(f'{type(ex).__name__}: {ex} (logs/banks.log)')
     for s in ('S1', 'S2'):
         if s in rec.get('scenarios', {}): rec['scenarios'][s]['state'] = 'runs: its bank (banks/, the Campaign select)'
@@ -778,6 +825,7 @@ def write_pointer(folder, rec, arg=None):
         f.write('\n')
     os.replace(p + '.part', p)
     say(f'pointer: {p} -> {folder}')
+    say_json(pointer=p, install=folder)
 
 
 def install_kind(a, rec):
@@ -785,14 +833,19 @@ def install_kind(a, rec):
     portable installs) per-user; a new install is portable"""
     if getattr(a, 'per_user', False): return 'per-user'
     if getattr(a, 'portable', False): return 'portable'
-    if rec: return rec.get('kind') or 'per-user'
+    if rec: return shared.record_kind(rec)
     return 'portable'
 
 
 def copy_atomic(src, dst):
     if os.path.isfile(dst) and sha1_file(src) == sha1_file(dst): return False
     shutil.copy2(src, dst + '.part')
-    os.replace(dst + '.part', dst)
+    try:
+        os.replace(dst + '.part', dst)
+    except PermissionError:                      # (the program is running from this folder: Windows will not replace it)
+        try: os.remove(dst + '.part')
+        except OSError: pass
+        raise StepFailed(f'{os.path.basename(dst)} in {os.path.dirname(dst)} is in use: close SF3PC and try again')
     return True
 
 
@@ -823,6 +876,50 @@ def place_program(folder, kind, exe_arg):
     return os.path.join(folder, PROGRAM_FILES[0])
 
 
+def need_images(discs, slots):
+    """a pipeline step reads these images: each must be there (an `upgrade` with one away keeps its recorded steps, but a step
+    that has to run again cannot)"""
+    for s in slots:
+        p = discs.get(s)
+        if not p or not all(os.path.isfile(f) for _, _, f in discid.tracks_of(p)):
+            raise StepFailed(f'the {s} image is not there ({p}): put it back (or name the new place) and run again')
+
+
+# what each step makes, under the folder (for the steps a changed disc set no longer plans)
+STEP_OUTPUTS = {'pipeline:ports': ('pipeline/from_disc',), 'pipeline:pd': ('pipeline/pd',), 'banks': ('banks', 'pipeline/banks')}
+
+
+def drop_step(folder, rec, name, dirs, why):
+    """the outputs and record entries of a step that is no longer planned: its directories (the install's own: a slot's
+    folder, banks, the pipeline's from_disc, pd and banks), its files in the record, its step and scenario entries"""
+    gone = False
+    for d in dirs:
+        p = os.path.join(folder, *d.split('/'))
+        if os.path.isdir(p):
+            shutil.rmtree(p)
+            gone = True
+    for k in [k for k in rec.get('files', {}) if any(k.startswith(d + '/') for d in dirs)]: del rec['files'][k]
+    (rec.get('steps') or {}).pop(name, None)
+    if name.startswith('files:'): (rec.get('scenarios') or {}).pop(name[6:], None)
+    if name == 'banks': rec.pop('banks', None)
+    if name == 'pipeline:ports': (rec.get('pipeline_outputs') or {}).pop('from_disc', None)
+    if name == 'pipeline:pd': (rec.get('pipeline_outputs') or {}).pop('pd', None)
+    if gone: say(f'{name}: removed ({why})')
+
+
+def drop_unplanned(folder, rec, discs_all, pdiscs_all, pipeline):
+    """the disc set changed: what an earlier, bigger install made for steps this run no longer plans is removed, so the program
+    does not start from the old banks or a dropped scenario's folder"""
+    why = 'no longer in the disc set'
+    for s in SLOTS:
+        if s not in discs_all: drop_step(folder, rec, f'files:{s}', (s,), why)
+    ports = pipeline and all(s in pdiscs_all for s in ('S3', 'S1', 'S2'))
+    pd = pipeline and all(s in pdiscs_all for s in ('S3', 'PD'))
+    banks = pipeline and all(s in discs_all for s in ('S3', 'S1', 'S2'))
+    for name, planned in (('pipeline:ports', ports), ('pipeline:pd', pd), ('banks', banks)):
+        if not planned: drop_step(folder, rec, name, STEP_OUTPUTS[name], why)
+
+
 def install(a):
     global PROGRESS
     PROGRESS = bool(getattr(a, 'progress', False))
@@ -831,6 +928,8 @@ def install(a):
         import banks
         banks.ALLOW_NORMAL_BUILD = True
     folder = os.path.abspath(a.folder)
+    problem = shared.folder_problem(folder, os.path.isfile(os.path.join(folder, RECORD)))
+    if problem: raise SystemExit(problem)
     os.makedirs(folder, exist_ok=True)
     discs = dict(x.split('=', 1) for x in a.disc)
     for s in discs:
@@ -840,93 +939,158 @@ def install(a):
     for s in linked:
         if s not in SLOTS: raise SystemExit(f'--linked {s}=...: the slots are {", ".join(SLOTS)}')
     linked = {s: os.path.abspath(p) for s, p in linked.items()}
+    # images the record names that are not here (an `upgrade` with a drive away): their recorded hashes and steps stand
+    absent = dict(getattr(a, 'absent_discs', None) or {})
+    absent_linked = dict(getattr(a, 'absent_linked', None) or {})
     pipeline_env(folder)
-    rec = load_record(folder) or dict(format=FORMAT, created=now(), steps={}, files={})
-    kind = install_kind(a, load_record(folder))
+    old_rec = load_record(folder)
+    rec = old_rec or dict(format=FORMAT, created=now(), steps={}, files={})
+    kind = install_kind(a, old_rec)
     rec['kind'] = kind
     say(f'install kind: {kind}' + (' (everything stays in the folder; no pointer in the user data)' if kind == 'portable' else ''))
-    own_exe = place_program(folder, kind, getattr(a, 'program', None))
     # a translation image given as the disc (no original for the slot) is the pipeline's text input as well: --linked implied
     # (an explicit --linked for that slot, another translation image, stays the pipeline's)
     cache = {s['path']: s for s in rec.get('sources', {}).values() if isinstance(s, dict) and s.get('path')}
-    translated = []
-    for s, p in discs.items():
-        r = discid.identify(p, cache=cache)
-        if r['header'].get('state') == 'ok' and r['header'].get('slot') == s and is_patched(r): translated.append(s)
+    translated, ident = [], {}
+    try:
+        for s, p in discs.items():
+            r = ident[p] = discid.identify(p, cache=cache)
+            if r['header'].get('state') == 'ok' and r['header'].get('slot') == s and is_patched(r): translated.append(s)
+    except OSError as ex:
+        say(f'  failed: {os_error_text(ex, folder)}')
+        return 2
     for s in translated: linked.setdefault(s, discs[s])
-    rec['translated_release'] = sorted(translated)
-    pdiscs = {**discs, **linked}                # (the pipeline's input: the linked translation image for its text, else the original)
+    all_translated = sorted(set(translated) | (set(rec.get('translated_release') or []) & set(absent)))
+    rec['translated_release'] = all_translated
+    discs_all, linked_all = {**discs, **absent}, {**linked, **absent_linked}
+    pdiscs_all = {**discs_all, **linked_all}    # (the pipeline's input: the linked translation image for its text, else the original)
 
     def piped(s_):                              # (the pipeline's steps run for this scenario)
-        return bool(a.pipeline) and ((s_ in ('S3', 'S1', 'S2') and all(x in pdiscs for x in ('S3', 'S1', 'S2')))
-                                     or (s_ in ('S3', 'PD') and all(x in pdiscs for x in ('S3', 'PD'))))
+        return bool(a.pipeline) and ((s_ in ('S3', 'S1', 'S2') and all(x in pdiscs_all for x in ('S3', 'S1', 'S2')))
+                                     or (s_ in ('S3', 'PD') and all(x in pdiscs_all for x in ('S3', 'PD'))))
     # an original with the translation linked and no pipeline run for its scenario: the files step takes the translation's
     # text and art from the linked image (a pipeline run is what puts them into a banks install)
-    take = sorted(s_ for s_ in discs if s_ in linked and s_ not in translated and not piped(s_))
+    take = sorted(s_ for s_ in discs_all if s_ in linked_all and s_ not in all_translated and not piped(s_))
     for s_ in set(rec.get('take_linked', [])) ^ set(take): (rec.get('steps') or {}).pop(f'files:{s_}', None)    # (installed the other way before)
     rec['take_linked'] = take
     UNITS['rows'], UNITS['sha1'], UNITS['src'] = unit_table.load(getattr(a, 'units', None), getattr(a, 'build', None))
-    if rec.get('discs') and (rec['discs'] != discs or (rec.get('linked') or {}) != linked):
+    if rec.get('discs') and (rec['discs'] != discs_all or (rec.get('linked') or {}) != linked_all):
         say(f'note: other discs than the record\'s ({rec["discs"]}): the steps run again for them')
+        drop_unplanned(folder, rec, discs_all, pdiscs_all, a.pipeline)
         rec['steps'] = {}
-    rec['discs'] = discs
-    rec['linked'] = linked
+    rec['discs'] = discs_all
+    rec['linked'] = linked_all
     rec['installer'] = dict(sf3pc_commit=git_head(REPO), python=platform.python_version(), executable=sys.executable)
     rec['pipeline'] = pipeline_identity()
     steps = rec.setdefault('steps', {})
     known = {'identify', 'pipeline:ports', 'pipeline:pd', 'banks', 'trv', 'record'} | {f'files:{s}' for s in SLOTS}
     for k in [k for k in steps if k not in known]: del steps[k]          # (an earlier installer's step names)
 
-    def run(name, fn, check_prefix=None):
+    def run(name, fn, check_prefix=None, always=False):
+        """one step: kept when the record calls it done, its inputs are the same and its files check; else run. A step that
+        fails (its own reason, a full disk, a drive taken away, anything unexpected) is recorded as failed with the reason in
+        words: False. SystemExit (a disc that is not what it must be) is recorded as failed too, then goes on up."""
         st = steps.get(name, {})
-        if st.get('state') == 'done' and st.get('inputs') is not None and name != 'identify':
+        if not always and st.get('state') == 'done' and st.get('inputs') is not None:
             changed = sig_diff(st['inputs'], step_sig(rec, name))      # (as upgrade: a setup with newer tools or decomp redoes
             if changed:                                                 #  what they make, e.g. "Carry on" with a newer bundle)
                 say(f'{name}: done before, but its inputs changed: again (' + '; '.join(changed) + ')')
                 st = steps[name] = {}
-        if st.get('state') == 'done' and (check_prefix is None or outputs_ok(folder, rec, check_prefix)):
+        if not always and st.get('state') == 'done' and (check_prefix is None or outputs_ok(folder, rec, check_prefix)):
             say(f'{name}: done before' + (', its files checked by hash' if check_prefix else '') + ': kept')
-            return
-        if st.get('state') == 'done': say(f'{name}: done before, but its files are not the record\'s: again')
+            return True
+        if st.get('state') == 'done' and not always: say(f'{name}: done before, but its files are not the record\'s: again')
         say(f'{name}:')
         steps[name] = dict(state='running', started=now())
         save_record(folder, rec)
         t = time.time()
+        why = None
         try:
             fn()
+        except Stop:
+            raise
         except StepFailed as ex:
-            steps[name] = dict(state='failed', ended=now(), why=str(ex))
+            why = str(ex)
+        except OSError as ex:
+            why = os_error_text(ex, folder)
+        except SystemExit as ex:
+            steps[name] = dict(state='failed', ended=now(), why=str(ex.code))
             save_record(folder, rec)
-            say(f'  failed: {ex}')
-            lg = re.search(r'\(logs/([\w.]+)\)', str(ex))          # (where to look: the window shows the log file's full path)
-            if lg: say(f'  log file: {os.path.join(folder, "logs", lg.group(1))}')
-            return
+            raise
+        except Exception as ex:
+            why = f'{type(ex).__name__}: {ex}'
+        if why is not None:
+            steps[name] = dict(state='failed', ended=now(), why=why)
+            save_record(folder, rec)
+            say(f'  failed: {why}')
+            lg = re.search(r'\(logs/([\w.]+)\)', why)          # (where to look: the window shows the log file's full path)
+            if lg:
+                say(f'  log file: {os.path.join(folder, "logs", lg.group(1))}')
+                say_json(log_file=os.path.join(folder, 'logs', lg.group(1)))
+            return False
         steps[name] = dict(state='done', ended=now(), seconds=round(time.time() - t, 1), inputs=step_sig(rec, name))
         if check_prefix:                   # (the step's files into the record now: a later stop keeps them checked)
             for rel, f in hash_tree(os.path.join(folder, check_prefix)).items():
                 rec['files'][check_prefix + rel] = f
         save_record(folder, rec)
+        return True
+
+    def identify_all():
+        old = dict(rec.get('sources') or {})
+        step_identify(rec, discs, a.translation, linked, pre=ident)
+        for s in absent:                                  # (an image that is not here keeps what the record knew of it)
+            for k in (s, 'linked:' + s):
+                if k in old: rec['sources'][k] = old[k]
+        for s in absent_linked:
+            if 'linked:' + s in old: rec['sources']['linked:' + s] = old['linked:' + s]
+
+    def ports_step():
+        need_images(pdiscs_all, ('S3', 'S1', 'S2'))
+        step_ports(folder, rec, pdiscs_all)
+
+    def pd_step():
+        need_images(pdiscs_all, ('S3', 'PD'))
+        step_pd(folder, rec, pdiscs_all)
+
+    def banks_step():
+        need_images(pdiscs_all, ('S3', 'S1', 'S2'))
+        step_banks(folder, rec, pdiscs_all)
 
     try:
-        run('identify', lambda: step_identify(rec, discs, a.translation, linked))
+        # the images are identified every run (the stamp cache keeps it cheap): a translation image patched again in place is
+        # then another input to every step that reads it, and the steps below are compared with what the images are now
+        if not run('identify', identify_all, always=True): return 2
+        try:
+            own_exe = place_program(folder, kind, getattr(a, 'program', None))     # (after identify: nothing is placed for a disc that is refused)
+        except StepFailed as ex:
+            say(f'  failed: {ex}')
+            return 2
+        except OSError as ex:
+            say(f'  failed: {os_error_text(ex, folder)}')
+            return 2
         for s in SLOTS:
             if s in discs: run(f'files:{s}', lambda s=s: step_files(folder, rec, s, a.stop_after_files), f'{s}/')
         if trv_sources(rec):                  # (the translation's engine values: a small file per scenario with a translated image)
             run('trv', lambda: step_trv(folder, rec), TRV_DIR + '/')
         else:
-            if steps.pop('trv', None) or os.path.isdir(os.path.join(folder, TRV_DIR)):
-                shutil.rmtree(os.path.join(folder, TRV_DIR), ignore_errors=True)
-                for k in [k for k in rec.get('files', {}) if k.startswith(TRV_DIR + '/')]: del rec['files'][k]
+            gone = [k for k in rec.get('files', {}) if k.startswith(TRV_DIR + '/trv_') and k.endswith('.json')]
+            if steps.pop('trv', None) or gone:       # (only the files the record lists: the folder may hold the player's own)
+                for k in gone:
+                    try: os.remove(os.path.join(folder, *k.split('/')))
+                    except OSError: pass
+                    del rec['files'][k]
+                try: os.rmdir(os.path.join(folder, TRV_DIR))
+                except OSError: pass
             rec.pop('translation_values', None)
             say("trv: no translated image linked: the originals' engine values")
         if a.pipeline:
-            if all(s in pdiscs for s in ('S3', 'S1', 'S2')):
-                run('pipeline:ports', lambda: step_ports(folder, rec, pdiscs), 'pipeline/from_disc/')
-            if all(s in pdiscs for s in ('S3', 'PD')):
-                run('pipeline:pd', lambda: step_pd(folder, rec, pdiscs), 'pipeline/pd/')
+            if all(s in pdiscs_all for s in ('S3', 'S1', 'S2')):
+                run('pipeline:ports', ports_step, 'pipeline/from_disc/')
+            if all(s in pdiscs_all for s in ('S3', 'PD')):
+                run('pipeline:pd', pd_step, 'pipeline/pd/')
         if a.pipeline and not getattr(a, 'no_banks', False) and steps.get('pipeline:ports', {}).get('state') == 'done' \
-                and all(s in discs for s in ('S3', 'S1', 'S2')):
-            run('banks', lambda: step_banks(folder, rec, pdiscs), 'banks/')
+                and all(s in discs_all for s in ('S3', 'S1', 'S2')):
+            run('banks', banks_step, 'banks/')
         elif steps.get('banks', {}).get('state') != 'done':
             steps['banks'] = dict(state='waiting', why=BANKS_NOT + (' (--no-banks)' if getattr(a, 'no_banks', False) else ''))
             say(f'banks: not run: {steps["banks"]["why"]}')
@@ -1001,7 +1165,8 @@ def upgrade(a):
     for x in a.linked:
         s, p = x.split('=', 1)
         linked[s] = os.path.abspath(p)
-    linked = {s: p for s, p in linked.items() if os.path.isfile(p)}
+    absent_linked = {s: p for s, p in linked.items() if not (os.path.isfile(p) and all(os.path.isfile(f) for _, _, f in discid.tracks_of(p)))}
+    linked = {s: p for s, p in linked.items() if s not in absent_linked}
     step_identify(rec, here, tpath, linked)
     for k, v in kept_sources.items():
         if k not in rec['sources'] and k != 'translation': rec['sources'][k] = v
@@ -1024,7 +1189,9 @@ def upgrade(a):
     save_record(folder, rec)
     build = ((rec.get('scenarios', {}).get('S3') or {}).get('units') or {}).get('build')
     import argparse as ap
-    ns = ap.Namespace(kind=None, per_user=rec.get('kind') == 'per-user' or not rec.get('kind'), portable=rec.get('kind') == 'portable',
+    kind = shared.record_kind(rec)
+    ns = ap.Namespace(kind=None, per_user=kind == 'per-user', portable=kind == 'portable',
+                      absent_discs={s: p for s, p in discs.items() if s not in here}, absent_linked=absent_linked,
                       program=getattr(a, 'program', None), folder=folder, disc=[f'{s}={p}' for s, p in here.items()], translation=tpath,
                       pipeline=had_pipeline, build=build if build and os.path.isdir(build) else None,
                       stop_after_files=0, pointer='none', linked=[f'{s}={p}' for s, p in linked.items()],
@@ -1069,49 +1236,85 @@ def saves_program(arg):
     raise SystemExit('saves import: the program (sf3pc64.exe) is not found: name it with --program or SF3PC_PROGRAM')
 
 
+def backup_name(path):
+    """NAME.sf3sav -> NAME.<date>.sf3sav.bak, a name nothing has yet (a backup is never overwritten)"""
+    stem = path[:-len('.sf3sav')] if path.endswith('.sf3sav') else path
+    stamp = time.strftime('%Y%m%d-%H%M%S')
+    cand, k = f'{stem}.{stamp}.sf3sav.bak', 1
+    while os.path.exists(cand):
+        k += 1
+        cand = f'{stem}.{stamp}-{k}.sf3sav.bak'
+    return cand
+
+
+def merge_saves(scratch, dest, names):
+    """what an import brought into SCRATCH goes into DEST: a save the folder lacks is moved in; one it has with other bytes
+    is replaced only when its device/name is in NAMES, the old one kept as NAME.<date>.sf3sav.bak (never over an earlier
+    backup); every other save of the folder stays. Done only when the import has ended, so a failed or killed import changes
+    nothing. -> (new, replaced, kept)"""
+    new = replaced = kept = 0
+    for dev in sorted(os.listdir(scratch)):
+        sd = os.path.join(scratch, dev)
+        if not os.path.isdir(sd): continue
+        for fn in sorted(os.listdir(sd)):
+            src, dst = os.path.join(sd, fn), os.path.join(dest, dev, fn)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            if not os.path.exists(dst):
+                os.replace(src, dst)
+                new += 1
+            elif fn.endswith('.sf3sav') and f'{dev}/{fn[:-7]}' in names and sha1_file(src) != sha1_file(dst):
+                bak = backup_name(dst)
+                os.replace(dst, bak)
+                os.replace(src, dst)
+                replaced += 1
+                say(f'  replacing {dev}/{fn[:-7]}: the old one is kept as {os.path.basename(bak)}')
+            else:
+                kept += 1
+    return new, replaced, kept
+
+
 def saves_import(a):
     """the player's emulator or Saturn saves into the PC's save folder, by the program's own import (p0/src/bkimage.cpp:
     the kind of an image is read from its content, not its name; docs/SAVES.md): per file, what it holds and what was
-    imported; a folder in PATH is searched for files. Nothing in PATH is written."""
+    imported; a folder in PATH is searched for files. Nothing in PATH is written. With --replace-names the import goes into
+    a scratch folder inside --saves first and only a finished import is merged in (merge_saves): the saves named are replaced
+    with their old ones kept under a name of their own."""
     exe = saves_program(a.program)
     if getattr(a, 'plan', False): return saves_plan(a, exe)
-    for n in getattr(a, 'replace_names', None) or []:
-        # a choice to replace one save: the one in the folder is kept as NAME.sf3sav.bak and the import then writes the
-        # new one (the program's own rule, a save whose name is in the folder is kept, does the rest)
-        if not a.saves: raise SystemExit('saves import --replace-names: needs --saves DIR')
-        dev, _, name = n.partition('/')
-        old = os.path.join(a.saves, dev, name + '.sf3sav')
-        if os.path.isfile(old):
-            os.replace(old, old + '.bak')
-            say(f'  replacing {n}: the old one is kept as {name}.sf3sav.bak')
-    files = []
-    for p in a.paths:
-        if os.path.isdir(p):
-            for root, dirs, names in os.walk(p):
-                dirs.sort()
-                files += [os.path.join(root, n) for n in sorted(names) if not n.lower().endswith(('.txt', '.md', '.json'))]
-        elif os.path.isfile(p): files.append(p)
-        else: raise SystemExit(f'saves import: {p}: not found')
-    base = [exe] + (['--saves', a.saves] if a.saves else []) + (['--replace'] if a.replace else [])
+    names = list(getattr(a, 'replace_names', None) or [])
+    if names and not a.saves: raise SystemExit('saves import --replace-names: needs --saves DIR')
+    files = saves_sources(a.paths)
+    scratch = None
+    if names:
+        os.makedirs(a.saves, exist_ok=True)
+        scratch = tempfile.mkdtemp(prefix='.sf3pc_import_', dir=a.saves)       # (the same drive as the folder: a move, not a copy)
+    target = scratch or a.saves
+    base = [exe] + (['--saves', target] if target else []) + (['--replace'] if a.replace and not names else [])
     say(f'saves import: {len(files)} file(s) through {exe}' + (f' into {a.saves}' if a.saves else ' into the program\'s own save folder'))
     ok, bad, imported, seen = 0, [], 0, {}
-    for f in files:
-        h = sha1_file(f)
-        if h in seen:                                  # (the same file twice, a copy of a backup: read once)
-            say(f'{os.path.basename(f)}: the same bytes as {seen[h]}: skipped')
-            continue
-        seen[h] = os.path.basename(f)
-        r = subprocess.run(base + ['--import-saves', f] + (['--to', a.to] if a.to else []), capture_output=True, text=True,
-                           encoding='utf-8', errors='replace')
-        out = (r.stdout + r.stderr).strip().splitlines()
-        say(f'{os.path.basename(f)}:')
-        for line in out: say('  ' + (line.split(': ', 1)[1] if line.startswith(f + ': ') else line))
-        if r.returncode == 0:
-            ok += 1
-            m = [l for l in out if l.startswith('sf3pc: ') and ' save(s) imported' in l]
-            if m: imported += int(m[0].split()[1])
-        else:
-            bad.append(f)
+    try:
+        for f in files:
+            h = sha1_file(f)
+            if h in seen:                                  # (the same file twice, a copy of a backup: read once)
+                say(f'{os.path.basename(f)}: the same bytes as {seen[h]}: skipped')
+                continue
+            seen[h] = os.path.basename(f)
+            r = subprocess.run(base + ['--import-saves', f] + (['--to', a.to] if a.to else []), capture_output=True, text=True,
+                               encoding='utf-8', errors='replace')
+            out = (r.stdout + r.stderr).strip().splitlines()
+            say(f'{os.path.basename(f)}:')
+            for line in out: say('  ' + (line.split(': ', 1)[1] if line.startswith(f + ': ') else line))
+            if r.returncode == 0:
+                ok += 1
+                m = [l for l in out if l.startswith('sf3pc: ') and ' save(s) imported' in l]
+                if m: imported += int(m[0].split()[1])
+            else:
+                bad.append(f)
+        if scratch:
+            n_new, n_rep, n_kept = merge_saves(scratch, a.saves, names)
+            say(f'saves import: {n_new} new, {n_rep} replaced (the old ones kept), {n_kept} left as they were')
+    finally:
+        if scratch: shutil.rmtree(scratch, ignore_errors=True)
     say(f'saves import: {len(seen)} distinct file(s) of {len(files)}, {ok} read without a problem, {imported} save(s) imported'
         + (f'; with a problem (named above: no room, unreadable): {", ".join(os.path.basename(b) for b in bad)}' if bad else ''))
     return 2 if bad else 0
@@ -1135,7 +1338,6 @@ def saves_plan(a, exe):
     name, size, date, comment, and `state`: new, same (the folder's save has the same bytes), differs (a save of that name
     is in the folder: the import keeps it unless it is named in --replace-names), also (an earlier file of this import
     already brings that name: the first one is kept)"""
-    import tempfile, re
     if not a.saves: raise SystemExit('saves import --plan: needs --saves DIR')
     files = saves_sources(a.paths)
     seen, taken, n = {}, set(), 0
@@ -1247,6 +1449,9 @@ def deep_check(dfolder, cue, slot, lt=None):
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):       # (a pipe's code page is the system's: a path with a character outside it must not crash a print)
+        try: stream.reconfigure(encoding='utf-8', errors='backslashreplace')
+        except (AttributeError, ValueError): pass
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     sub = ap.add_subparsers(dest='cmd', required=True)
     p = sub.add_parser('install')
