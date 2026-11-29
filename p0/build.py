@@ -24,14 +24,21 @@ ROOT = os.path.normpath(os.environ.get('SF3SYNC_ROOT', os.path.join(REPO, '..', 
 # SF3SYNC_ROOT's, which may be a worktree elsewhere (Work/tmp/<name>/wt); SF3_PROJECT overrides
 PROJECT = os.path.normpath(os.environ.get('SF3_PROJECT') or os.path.join(REPO, '..'))
 WORK = os.environ.get('SF3_WORK', os.path.join(PROJECT, 'Work'))
-LLVM = os.path.normpath(os.environ.get('SF3PC_LLVM', os.path.join(
-    PROJECT, 'Toolchain', 'llvm-mingw-20261117', 'llvm-mingw-20261117-ucrt-x86_64', 'bin')))
-CC = os.path.join(LLVM, 'i686-w64-mingw32-clang.exe')
-CXX = os.path.join(LLVM, 'i686-w64-mingw32-clang++.exe')
+import importlib.util
+_spec = importlib.util.spec_from_file_location('sf3pc_targets', os.path.join(HERE, 'targets.py'))
+targets = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(targets)
+T = targets.get(PROJECT)                     # the platform table's row (p0/targets.py; SF3PC_TARGET, default windows)
+LLVM = T['llvm']
+CC = os.path.join(LLVM, T['cc32']) if LLVM else T['cc32']
+CXX = os.path.join(LLVM, T['cxx32']) if LLVM else T['cxx32']
+CC64 = [os.path.join(LLVM, T['cc64']) if LLVM else T['cc64'], *T['back_args']]     # x86-64 compilers (+ their target arguments)
+CXX64 = [os.path.join(LLVM, T['cxx64']) if LLVM else T['cxx64'], *T['back_args']]
+EXE = T['exe']
 MODULES = [('1ST', '1st.c'), ('X001', 'x001.c'), ('X002', 'x002.c')]
 BASES = {'1ST': 0x06004000, 'X001': 0x060F6000, 'X002': 0x0602A000}
 GAME_CFLAGS = ['-O2', '-Xclang', '-disable-llvm-passes', '-fno-strict-aliasing', '-fwrapv', '-ffreestanding',
-               '-fno-builtin', '-Wno-everything']
+               '-fno-builtin', '-Wno-everything', *T['front_args']]
 # changes to the copies only (the sources stay as they are): (file, old, new, why)
 PREP = [('1st.c', '::: "memory", "pr");', '::: "memory");', 'the SH return register in a clobber list'),]
 
@@ -128,9 +135,8 @@ def main():
              '-c', f, '-o', o], env=env)
         objs.append(o)
     # 5. link
-    exe = os.path.join(out, 'sf3pc.exe')
-    run([CXX, '-o', exe, *objs, '-static', '-Wl,--image-base,0x10000000', '-Wl,--disable-dynamicbase',
-         '-Wl,--large-address-aware', '-Wl,--stack,0x10000', '-Wl,--heap,0x10000'], env=env)
+    exe = os.path.join(out, 'sf3pc' + EXE)
+    run([CXX, '-o', exe, *objs, *T['p0_link_flags']], env=env)
     open(os.path.join(out, 'ir_stats.txt'), 'w', encoding='utf-8', newline='\n').write('\n'.join(stats) + '\n')
     print('\n'.join(stats))
     print(exe)

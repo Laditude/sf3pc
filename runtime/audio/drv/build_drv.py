@@ -41,7 +41,7 @@ def _load(name, path):
 
 p0 = _load('p0build', os.path.join(REPO, 'p0', 'build.py'))
 ir = _load('ir_m3', os.path.join(REPO, 'm3', 'tools', 'ir_m3.py'))
-CC64 = os.path.join(p0.LLVM, 'x86_64-w64-mingw32-clang.exe')
+CC64 = p0.CC64                     # (a list: the program and its target arguments; p0/targets.py)
 
 # the driver's address space beyond the 68000's own (sound RAM 0x000000-0x07FFFF, the chip 0x100000-0x100FFF):
 # drv_native.h has the same numbers
@@ -169,7 +169,7 @@ def build(out, root=None, jobs=8, debug=False, env=None, sound=None, rt=None):
         m3 = os.path.join(out, 'll', name + '.m3.ll')
         open(m3, 'w', encoding='utf-8', newline='\n').write(text)
         o = os.path.join(out, 'obj', name + '.o')
-        run([CC64, '-O0' if debug else '-O2', *g, '-Wno-everything', '-c', m3, '-o', o], env)
+        run([*CC64, '-O0' if debug else '-O2', *g, '-Wno-everything', '-c', m3, '-o', o], env)
         return o, name + ': ' + ', '.join(f'{a} {b}' for a, b in sorted(stats.items()))
     with concurrent.futures.ThreadPoolExecutor(jobs) as ex:
         res = list(ex.map(back, enumerate(files)))
@@ -193,7 +193,7 @@ def build(out, root=None, jobs=8, debug=False, env=None, sound=None, rt=None):
     cpp = os.path.join(out, 'drv_reg.cpp')
     open(cpp, 'w', newline='\n').write('\n'.join(reg) + '\n')
     o = os.path.join(out, 'obj', 'drv_reg.o')
-    run([os.path.join(p0.LLVM, 'x86_64-w64-mingw32-clang++.exe'), '-O2', *g, '-std=c++17', '-I', HERE,
+    run([*p0.CXX64, '-O2', *g, '-std=c++17', '-I', HERE,
          '-I', os.path.join(REPO, 'p0', 'src'), '-c', cpp, '-o', o], env)
     json.dump({n: a for n, a in sorted(syms.items())}, open(os.path.join(out, 'drv_syms.json'), 'w'), indent=0)
     return objs + [o]

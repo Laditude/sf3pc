@@ -44,8 +44,13 @@ import os, re, sys, json, argparse, collections
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ir_data
 
-DL = 'e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128'
-TRIPLE = 'x86_64-w64-windows-gnu'
+import importlib.util
+_ts = importlib.util.spec_from_file_location('sf3pc_targets', os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'p0', 'targets.py'))
+_targets = importlib.util.module_from_spec(_ts)
+_ts.loader.exec_module(_targets)
+_T = _targets.TARGETS[_targets.name()]         # the platform table (p0/targets.py; SF3PC_TARGET, default windows)
+DL = _T['datalayout']
+TRIPLE = _T['triple']
 G = 'ptr addrspace(271)'                                   # a game pointer: a 32-bit Saturn address
 TYPES = ('i8', 'i16', 'i32', 'i64', 'ptr')
 NAME = r'%[\w.$-]+'

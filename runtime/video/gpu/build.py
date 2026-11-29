@@ -15,11 +15,15 @@ REPO = os.path.normpath(os.path.join(HERE, '..', '..', '..'))
 PROJECT = os.path.normpath(os.path.join(REPO, '..'))
 WORK = os.environ.get('SF3_WORK', os.path.join(PROJECT, 'Work'))
 TOOLS = os.path.join(PROJECT, 'Toolchain')
-LLVM = os.path.normpath(os.environ.get('SF3PC_LLVM', os.path.join(
-    TOOLS, 'llvm-mingw-20261117', 'llvm-mingw-20261117-ucrt-x86_64', 'bin')))
-CXX = os.path.join(LLVM, 'x86_64-w64-mingw32-clang++.exe')
-SDL = os.path.normpath(os.environ.get('SF3PC_SDL3', os.path.join(TOOLS, 'SDL3-3.4.20', 'SDL3-3.4.20', 'x86_64-w64-mingw32')))
-DXC = os.path.normpath(os.environ.get('SF3PC_DXC', os.path.join(TOOLS, 'dxc-1.9.2609', 'bin', 'x64', 'dxc.exe')))
+import importlib.util
+_spec = importlib.util.spec_from_file_location('sf3pc_targets', os.path.join(REPO, 'p0', 'targets.py'))
+_targets = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_targets)
+T = _targets.get(PROJECT)                      # the platform table's row (p0/targets.py; SF3PC_TARGET, default windows)
+LLVM = T['llvm']
+CXX = [os.path.join(LLVM, T['cxx64']) if LLVM else T['cxx64'], *T['back_args']]
+SDL = T['sdl']
+DXC = T['dxc']
 REF = os.path.normpath(os.path.join(HERE, '..', 'ref'))
 
 # (name, source, entry, profile, defines)
@@ -35,7 +39,7 @@ SHADERS = [
 ]
 COMMON = ['gpu_renderer.cpp', 'vdp1_setup.cpp', 'vdp2_setup.cpp']
 REF_SOURCES = ['vdp_snapshot.cpp', 'vdp1_ref.cpp', 'vdp2_ref.cpp', 'png_write.cpp']
-PROGRAMS = {'vdpgpu.exe': ['gpucmp.cpp'], 'vdpview.exe': ['viewer.cpp']}
+PROGRAMS = {'vdpgpu' + T['exe']: ['gpucmp.cpp'], 'vdpview' + T['exe']: ['viewer.cpp']}
 
 
 def compile_shaders(gen):
@@ -68,18 +72,18 @@ def main():
     compile_shaders(gen)
     flags = ['-std=c++17', '-Wall', '-Wextra', '-Wno-unused-parameter', '-I', os.path.join(SDL, 'include'), '-I', gen]
     flags += ['-g', '-O0'] if a.debug else ['-O2']
-    libs = ['-L', os.path.join(SDL, 'lib'), '-lSDL3', '-static-libstdc++', '-static-libgcc']
+    libs = T['gpu_libs']
     common = [os.path.join(HERE, s) for s in COMMON] + [os.path.join(REF, s) for s in REF_SOURCES]
     for exe, srcs in PROGRAMS.items():
         path = os.path.join(a.out, exe)
-        cmd = [CXX, *flags, *common, *[os.path.join(HERE, s) for s in srcs], '-o', path, *libs]
+        cmd = [*CXX, *flags, *common, *[os.path.join(HERE, s) for s in srcs], '-o', path, *libs]
         r = subprocess.run(cmd, capture_output=True, text=True)
         sys.stdout.write(r.stdout + r.stderr)
         if r.returncode: raise SystemExit(f'build of {exe} failed')
         print(path)
-    shutil.copy2(os.path.join(SDL, 'bin', 'SDL3.dll'), a.out)
+    shutil.copy2(os.path.join(SDL, T['sdl_runtime']), a.out)
     # llvm-mingw's C++ runtime, if the programs link to it dynamically
-    for dll in ('libc++.dll', 'libunwind.dll'):
+    for dll in T['runtime_dlls']:
         p = os.path.join(LLVM, dll)
         if os.path.exists(p): shutil.copy2(p, a.out)
 
