@@ -496,11 +496,11 @@ function pageSaves(page) {
 const clock = sec => sec >= 3600 ? t('ui.run.hm', { h: Math.floor(sec / 3600), m: Math.floor(sec % 3600 / 60) }) : sec >= 60 ? t('ui.run.m', { m: Math.floor(sec / 60) }) : t('ui.run.s', { s: sec });
 // What stopped a run, from the engine's own lines: its "failed:" lines, the builder's BAD line and the line before it ("builder said:"),
 // and the log file's full path ("log file:"). Nothing recognised (a crash): the last words.
-function causeOf(lines) {
+function causeOf(lines, facts) {
   const failed = lines.filter(l => /^\s*failed: /.test(l)).map(l => l.trim());
   const said = lines.filter(l => /^\s*builder said: /.test(l)).map(l => l.replace(/^\s*builder said: /, '').replace(/^\[\s*[\d.]+\]\s*/, ''));
-  const lg = lines.map(l => /^\s*log file: (.+)$/.exec(l)).find(Boolean);
-  return { failed: failed.length || said.length ? failed : [lastWords(lines)], said, log: lg ? lg[1].trim() : '' };
+  const lg = (facts || {}).log_file;                           // (an "@json" line: the path as it is, whatever characters it has)
+  return { failed: failed.length || said.length ? failed : [lastWords(lines)], said, log: lg || '' };
 }
 const causeText = c => [...c.failed, ...(c.said.length ? [t('ui.run.builder_said'), ...c.said.map(s => '  ' + s)] : []), ...(c.log ? [t('ui.run.log_file') + ' ' + c.log] : [])].join('\n');
 const dirOf = p => p.replace(/[\\/][^\\/]*$/, '');
@@ -529,12 +529,12 @@ async function runAll() {
     R.rc = j.rc;
     if (j.status !== 'done') {
       R.phase = 'failed';
-      R.cause = j.status === 'cancelled' ? { failed: [t('ui.run.cancelled')], said: [], log: '' } : causeOf(R.lines.slice(R.from));
+      R.cause = j.status === 'cancelled' ? { failed: [t('ui.run.cancelled')], said: [], log: '' } : causeOf(R.lines.slice(R.from), j.facts);
       renderRun(); nav(); return;
     }
-    const ptr = R.lines.map(l => /^pointer: (.+?) -> /.exec(l)).find(Boolean);
+    const ptr = (j.facts || {}).pointer;                        // (an "@json" line from the engine, not the text of the "pointer:" line)
     const sum = R.lines.map(l => /^\s+(\d+) files, (\d+) MB/.exec(l)).find(Boolean);
-    S.result = { folder: S.install, kind: S.kind, noProgram: R.lines.some(l => /^program: sf3pc64\.exe is not beside/.test(l)), pointer: ptr ? ptr[1] : null, files: sum ? +sum[1] : 0, mb: sum ? +sum[2] : 0, saves: null };
+    S.result = { folder: S.install, kind: S.kind, noProgram: R.lines.some(l => /^program: sf3pc64\.exe is not beside/.test(l)), pointer: ptr || null, files: sum ? +sum[1] : 0, mb: sum ? +sum[2] : 0, saves: null };
     if (S.savePaths.length) {
       R.phase = 'saves'; R.step = 'saves'; renderRun();
       const replace = Object.keys(S.choice).filter(k => S.choice[k] === 'replace');

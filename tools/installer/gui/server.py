@@ -20,6 +20,8 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 INSTALLER = os.path.dirname(HERE)
+sys.path.insert(0, INSTALLER)
+import shared                       # (what the window and sf3install.py must agree on: the folder check, the default kind)
 SF3INSTALL = os.path.join(INSTALLER, 'sf3install.py')
 STATIC = os.path.join(HERE, 'static')
 TEXT = os.path.join(HERE, 'text')
@@ -141,9 +143,10 @@ class Job:
         self.id = secrets.token_hex(4)
         self.kind, self.args = kind, args
         self.lines, self.discs, self.saves, self.problems = [], [], [], []
+        self.facts = {}                  # '@json {...}' lines: values with any characters in them (pointer, log_file), not read from the text
         self.progress, self.step, self.rc, self.status = None, None, None, 'running'
         self.t0 = time.time()
-        self.proc = subprocess.Popen([sys.executable, '-I', '-B', SF3INSTALL] + args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        self.proc = subprocess.Popen([sys.executable, '-I', '-B', '-X', 'utf8', SF3INSTALL] + args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                      env=dict(os.environ, **(env or {}), PYTHONIOENCODING='utf-8'), cwd=INSTALLER,
                                      creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         threading.Thread(target=self._read, daemon=True).start()
@@ -153,7 +156,8 @@ class Job:
             line = raw.decode('utf-8', 'replace').rstrip('\r\n')
             with LOCK:
                 try:
-                    if line.startswith('@disc '): self.discs.append(json.loads(line[6:]))
+                    if line.startswith('@json '): self.facts.update(json.loads(line[6:]))
+                    elif line.startswith('@disc '): self.discs.append(json.loads(line[6:]))
                     elif line.startswith('@save '): self.saves.append(json.loads(line[6:]))
                     elif line.startswith('@saveproblem '): self.problems.append(json.loads(line[13:]))
                     elif line.startswith('@progress '):
@@ -179,7 +183,7 @@ class Job:
         with LOCK:
             return dict(id=self.id, kind=self.kind, status=self.status, rc=self.rc, step=self.step, progress=self.progress,
                         elapsed=int(time.time() - self.t0), n=len(self.lines), lines=self.lines[since:], discs=list(self.discs),
-                        saves=list(self.saves), problems=list(self.problems))
+                        saves=list(self.saves), problems=list(self.problems), facts=dict(self.facts))
 
 
 JOB = [None]
@@ -276,7 +280,7 @@ def existing(folder):
     discs, linked = rec.get('discs') or {}, rec.get('linked') or {}
     tr = ((rec.get('sources') or {}).get('translation') or {}).get('path') or ''
     why = {k: (v or {}).get('why', '') for k, v in (rec.get('steps') or {}).items() if (v or {}).get('state') == 'failed'}
-    return dict(found=True, readable=True, kind=rec.get('kind') or 'portable', discs=discs, linked=linked, translation=tr, steps=steps,
+    return dict(found=True, readable=True, kind=shared.record_kind(rec), discs=discs, linked=linked, translation=tr, steps=steps,
                 unfinished=unfinished, why=why, missing=[s for s, f in {**discs, **{'link ' + s: f for s, f in linked.items() if f not in discs.values()}}.items() if not os.path.isfile(f)])
 
 
@@ -302,6 +306,8 @@ def api(path, body, query):
         free, on = free_space(body['path'])
         return dict(free=free, on=on)
     if path == '/api/install':
+        problem = shared.folder_problem(body['folder'], os.path.isfile(os.path.join(os.path.normpath(body['folder']), RECORD)))
+        if problem: raise RuntimeError(problem)
         if any(s in body['discs'] for s in BANKS_SLOTS) and not all(s in body['discs'] for s in ('S1', 'S2', 'S3')):
             raise RuntimeError(t('msg.banks_need_all'))
         portable = body.get('kind', 'portable') != 'per-user'
