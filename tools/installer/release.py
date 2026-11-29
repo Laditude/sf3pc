@@ -2,7 +2,7 @@
 
     python -I tools/installer/release.py EXPORT OUT [--layout RECORD | --disc S3=IMG --disc S1=IMG --disc S2=IMG]
                                          [--jobs 4] [--embed DIR] [--trace LOGDIR] [--expat COPYING] [--no-gate]
-                                         [--smoke --discs owner-us|owner-linked [--carry-on FOLDER] [--runs FILE] [--runs-jobs 2]]
+                                         [--setup BUNDLE] [--smoke --discs owner-us|owner-linked [--carry-on FOLDER] [--runs FILE] [--runs-jobs 2]]
 
 EXPORT is SF3Sync's tree (a checkout or a read-only export; only read). OUT gets:
     build/ units/        m3/build.py --out OUT/build --units-dir OUT/units --jobs N (SF3SYNC_ROOT = EXPORT)
@@ -161,6 +161,7 @@ def main():
     ap.add_argument('--disc', action='append', default=[], metavar='SLOT=IMAGE', help='to make the record: S3, S1, S2 (bundle.py --record-layout)')
     ap.add_argument('--jobs', type=int, default=4)
     ap.add_argument('--embed', default=EMBED); ap.add_argument('--trace', default=TRACE); ap.add_argument('--expat', default=EXPAT)
+    ap.add_argument('--setup', metavar='SF3PC-setup', help='use a bundle made before (no build, no bundling): with --smoke, to test it again')
     ap.add_argument('--no-gate', action='store_true', help='skip the CPU gate (bdata/gate.ps1)')
     ap.add_argument('--smoke', action='store_true'); ap.add_argument('--discs', choices=sorted(DISC_SETS), default='owner-us')
     ap.add_argument('--carry-on', metavar='FOLDER', help='smoke: install into a copy of this install instead of a fresh folder')
@@ -172,9 +173,13 @@ def main():
     os.makedirs(out, exist_ok=True)
     env = dict(os.environ, SF3SYNC_ROOT=a.export, PYTHONDONTWRITEBYTECODE='1')
     t0 = time.time()
-    step_build(a, out, env)
-    setup = step_bundle(a, out, env)
-    say(f'release built in {(time.time() - t0) / 60:.1f} min')
+    if a.setup:
+        setup = os.path.abspath(a.setup)
+        if not os.path.isfile(os.path.join(setup, 'sf3install.cmd')): raise SystemExit(f'{setup}: not a bundle (no sf3install.cmd)')
+    else:
+        step_build(a, out, env)
+        setup = step_bundle(a, out, env)
+        say(f'release built in {(time.time() - t0) / 60:.1f} min')
     if a.smoke:
         i, r = smoke(a, out, setup)
         print(f'SMOKE install: {"PASS" if i else "FAIL"}   play checks: {"PASS" if r else ("FAIL" if i else "not run")}   (details: {out}\\smoke)')
