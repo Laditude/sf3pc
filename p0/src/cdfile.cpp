@@ -54,9 +54,7 @@
 #include <string>
 #include <thread>
 #include <vector>
-#ifdef _WIN32
-#include <windows.h>
-#endif
+#include "plat.h"
 
 namespace {
 
@@ -257,9 +255,7 @@ const u8 *sector_ptr(ImgFile &f, u32 s)
 // copied, file by file
 void copier(void)
 {
-#ifdef _WIN32
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);   // the game's thread first
-#endif
+    plat_priority_below_normal();                                           // the game's thread first
     for (;;) {
         if (g_stop) return;
         u64 h = g_hint.load(std::memory_order_relaxed);

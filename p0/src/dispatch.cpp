@@ -49,9 +49,7 @@
 #include <map>
 #include <unordered_map>
 #include <vector>
-#ifdef _WIN32
-#include <io.h>
-#endif
+#include "plat.h"
 
 struct Unit {
     const PcUnit *u;
@@ -105,10 +103,9 @@ char g_fe_crash_dir[600];
 // cannot be written (the report then goes to the console as without a window).
 static bool fatal_log(const char *msg, char *path, size_t n)
 {
-#ifdef _WIN32
     time_t t = time(nullptr);
     struct tm lt;
-    localtime_s(&lt, &t);
+    plat_localtime(&t, &lt);
     snprintf(path, n, "%scrash_%04d%02d%02d-%02d%02d%02d.log", g_fe_crash_dir, lt.tm_year + 1900, lt.tm_mon + 1,
              lt.tm_mday, lt.tm_hour, lt.tm_min, lt.tm_sec);
     FILE *f = fopen(path, "w+");
@@ -118,19 +115,19 @@ static bool fatal_log(const char *msg, char *path, size_t n)
     fflush(f);
     fflush(stdout);
     fflush(stderr);
-    int o1 = _dup(1), o2 = _dup(2);
-    _dup2(_fileno(f), 1);
-    _dup2(_fileno(f), 2);
+    int o1 = plat_dup(1), o2 = plat_dup(2);
+    plat_dup2(plat_fileno(f), 1);
+    plat_dup2(plat_fileno(f), 2);
     fprintf(stderr, "sf3pc: %s\n", msg);
     trace_last(24);
     void run_report(void);                                 // sched.cpp
     run_report();
     fflush(stdout);
     fflush(stderr);
-    _dup2(o1, 1);
-    _dup2(o2, 2);
-    _close(o1);
-    _close(o2);
+    plat_dup2(o1, 1);
+    plat_dup2(o2, 2);
+    plat_close(o1);
+    plat_close(o2);
     rewind(f);                                             // the same report on the console
     char buf[4096];
     size_t k;
@@ -138,10 +135,6 @@ static bool fatal_log(const char *msg, char *path, size_t n)
     fclose(f);
     fflush(stderr);
     return true;
-#else
-    (void)msg; (void)path; (void)n;
-    return false;
-#endif
 }
 
 void fatal(const char *fmt, ...)

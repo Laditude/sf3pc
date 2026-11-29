@@ -33,6 +33,7 @@
 //
 // The BIOS isn't run: the CD block starts as the BIOS leaves it after the disc check (the disc authenticated, the
 // drive paused at the start of the data track, 2048-byte sectors, every filter and partition reset).
+#include "plat.h"
 #include "sat.h"
 #include <cstdio>
 #include <cstdlib>
@@ -342,7 +343,7 @@ bool film_stream(u32 fad)
     if (id < 0 || !disc_file_by_id(id, &lba, &size, name)) return false;
     size_t n = strlen(name);
     if (n > 2 && name[n - 2] == ';') n -= 2;                                // a version suffix
-    return n >= 4 && !_stricmp(name + n - 4, ".CPK");
+    return n >= 4 && !plat_stricmp(name + n - 4, ".CPK");
 }
 
 void play(u32 start, u32 end, bool file)

@@ -44,7 +44,7 @@
 #include <cstring>
 #include <sstream>
 #include <thread>
-#include <windows.h>
+#include "plat.h"
 
 using namespace app;
 using namespace vdpgpu;
@@ -95,7 +95,7 @@ void on_finish(const char *why)                     // game thread (sched.cpp's 
 {
     g_finish_why = why;
     g_ctl.parked = true;
-    for (;;) Sleep(1000);
+    for (;;) plat_sleep_ms(1000);
 }
 
 // A fatal stop with a window (dispatch.cpp's fatal, through g_fe_fatal): the report is already in the crash log; the
@@ -104,7 +104,7 @@ void on_finish(const char *why)                     // game thread (sched.cpp's 
 // take it within 3 s (stuck), the game's thread shows it itself, with no parent window.
 std::string g_fatal_text;
 std::atomic<bool> g_fatal_pending{false}, g_fatal_taken{false};
-DWORD g_main_tid;
+uint64_t g_main_tid;
 SDL_Window *g_win;
 
 [[noreturn]] void fatal_box(SDL_Window *parent)
@@ -121,12 +121,12 @@ void on_fatal(const char *msg, const char *log_path)
                    (*log_path ? std::string("A report was written to\n") + log_path
                               : std::string("The report could not be written to a file (it went to the console)."));
     printf("sf3pc: crash log %s\n", *log_path ? log_path : "(not written)");
-    if (GetCurrentThreadId() == g_main_tid) fatal_box(g_win);
+    if (plat_thread_id() == g_main_tid) fatal_box(g_win);
     g_ctl.parked = true;
     g_fatal_pending = true;
-    for (int i = 0; i < 300 && !g_fatal_taken; i++) Sleep(10);
+    for (int i = 0; i < 300 && !g_fatal_taken; i++) plat_sleep_ms(10);
     if (!g_fatal_taken) fatal_box(nullptr);
-    for (;;) Sleep(1000);
+    for (;;) plat_sleep_ms(1000);
 }
 
 // ---- the test pad ----
@@ -314,14 +314,9 @@ void app::thread_priority_raise(const char *who)
     const char *m = getenv("SF3PC_PRIORITY");
     std::string mode = m && *m ? m : "high";
     bool ok = true;
-    if (mode == "high") ok = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
-    else if (mode == "mmcss") {
-        HMODULE av = LoadLibraryA("avrt.dll");
-        using AvSet = HANDLE(WINAPI *)(LPCWSTR, LPDWORD);
-        AvSet set = av ? (AvSet)(void *)GetProcAddress(av, "AvSetMmThreadCharacteristicsW") : nullptr;
-        DWORD idx = 0;
-        ok = set && set(L"Games", &idx) != nullptr;
-    } else mode = "normal";
+    if (mode == "high") ok = plat_priority_high();
+    else if (mode == "mmcss") ok = plat_priority_mmcss();
+    else mode = "normal";
     printf("sf3pc: %s thread priority %s%s\n", who, mode.c_str(), ok ? "" : " (refused)");
 }
 
@@ -703,10 +698,10 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         if (pp) SDL_free(pp);
         snprintf(g_fe_crash_dir, sizeof g_fe_crash_dir, "%s", cd.c_str());
     }
-    g_main_tid = GetCurrentThreadId();
+    g_main_tid = plat_thread_id();
     g_win = win;
     g_fe_fatal = on_fatal;
-    HANDLE game = (HANDLE)start_game();
+    void *game = start_game();
     if (!game) { fprintf(stderr, "sf3pc: no game thread\n"); return 1; }
 
     SDL_GPUTexture *target = nullptr;
@@ -792,7 +787,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
             cur = f;
             redraw = rerender = true;
         } else if (finishing) quit = true;
-        if (WaitForSingleObject(game, 0) == WAIT_OBJECT_0 && !f) quit = true;
+        if (plat_thread_done(game) && !f) quit = true;
         if (!cur || (!redraw && !locked)) continue;
         redraw = false;
         // one frame: the renderer's passes into the target at the window's size, then onto the swapchain
@@ -886,8 +881,8 @@ int frontend_run(const char *disc, void *(*start_game)(void))
     g_ctl.quit = true;
     g_ctl.display_lock = false;
     latch_wake();
-    for (int i = 0; i < 200 && !g_ctl.parked && WaitForSingleObject(game, 0) != WAIT_OBJECT_0; i++) Sleep(10);
-    for (int i = 0; i < 500 && g_shots_busy > 0; i++) Sleep(10);      // screenshots still being written
+    for (int i = 0; i < 200 && !g_ctl.parked && !plat_thread_done(game); i++) plat_sleep_ms(10);
+    for (int i = 0; i < 500 && g_shots_busy > 0; i++) plat_sleep_ms(10);      // screenshots still being written
     if (g_set.save) save_settings(cfg, win);
     if (flog) fclose(flog);
     scene_report();

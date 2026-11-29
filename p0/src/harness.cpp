@@ -19,8 +19,7 @@
 #include <string>
 #include <set>
 #include <vector>
-#include <fcntl.h>
-#include <io.h>
+#include "plat.h"
 
 static std::set<u32> g_dump_frames;
 static std::string g_dump_prefix = "pc";
@@ -240,11 +239,11 @@ static void ranges_parse(const char *p, std::vector<std::pair<u32, u32>> &out)
 void harness_control(const char *log)
 {
     fflush(stdout);
-    int fd = _dup(1);
+    int fd = plat_dup(1);
     if (fd < 0) fatal("--control: no stdout to report on");
-    _setmode(fd, _O_BINARY);
-    _setmode(0, _O_BINARY);
-    g_ctl_out = _fdopen(fd, "wb");
+    plat_binary(fd);
+    plat_binary(0);
+    g_ctl_out = plat_fdopen(fd, "wb");
     if (!freopen(log, "w", stdout)) fatal("--control: cannot write %s", log);
     setvbuf(stdout, NULL, _IONBF, 0);
 }

@@ -58,7 +58,7 @@
 #include <ctime>
 #include <string>
 #include <vector>
-#include <windows.h>
+#include "plat.h"
 
 void sched_frames(u32 n, const char *vdp2_dir);
 void trace_last(int n);
@@ -100,15 +100,9 @@ std::string portable_dir(void)
     static bool done = false;
     if (done) return dir;
     done = true;
-    wchar_t w[MAX_PATH * 2];
-    DWORD n = GetModuleFileNameW(NULL, w, (DWORD)(sizeof w / sizeof w[0]));
-    if (!n || n >= sizeof w / sizeof w[0]) return dir;
-    while (n && w[n - 1] != L'\\' && w[n - 1] != L'/') n--;
-    std::wstring d(w, n);
-    if (GetFileAttributesW((d + L"portable.txt").c_str()) == INVALID_FILE_ATTRIBUTES) return dir;
-    char u[MAX_PATH * 6];
-    if (!WideCharToMultiByte(CP_UTF8, 0, d.c_str(), -1, u, sizeof u, NULL, NULL)) return dir;
-    dir = u;
+    std::string d = plat_exe_dir();
+    if (d.empty() || !plat_exists(d + "portable.txt")) return dir;
+    dir = d;
     return dir;
 }
 
@@ -116,15 +110,13 @@ std::string portable_dir(void)
 // 32-bit build has no SDL: the same place by hand)
 static std::string saves_default(void)
 {
-    if (!portable_dir().empty()) return portable_dir() + "saves\\";
+    if (!portable_dir().empty()) return portable_dir() + "saves" PLAT_SEP;
 #ifdef SF3PC_FRONTEND
     return frontend_saves_default();
 #else
-    const wchar_t *a = _wgetenv(L"APPDATA");
-    if (!a) return "saves/";
-    char u[MAX_PATH * 3];
-    if (!WideCharToMultiByte(CP_UTF8, 0, a, -1, u, sizeof u, NULL, NULL)) return "saves/";
-    return std::string(u) + "\\SF3Sync\\SF3PC\\saves\\";
+    std::string d = plat_user_data_dir();
+    if (d.empty()) return "saves/";
+    return d + "saves" PLAT_SEP;
 #endif
 }
 
@@ -138,11 +130,9 @@ static std::string install_pointer_path(const std::string &arg)
     if (!arg.empty()) return arg;
     const char *e = getenv("SF3PC_INSTALL_POINTER");
     if (e && *e) return e;
-    const wchar_t *a = _wgetenv(L"APPDATA");
-    if (!a) return "install.json";
-    char u[MAX_PATH * 3];
-    if (!WideCharToMultiByte(CP_UTF8, 0, a, -1, u, sizeof u, NULL, NULL)) return "install.json";
-    return std::string(u) + "\\SF3Sync\\SF3PC\\install.json";
+    std::string d = plat_user_data_dir();
+    if (d.empty()) return "install.json";
+    return d + "install.json";
 }
 
 static bool install_from_pointer(const std::string &arg, std::string &folder, std::string &why)
@@ -194,16 +184,13 @@ static int device_arg(const char *s)
 }
 
 // a fault in the game's C: where, which address it touched, and the calls that led there
-static LONG WINAPI on_fault(EXCEPTION_POINTERS *e)
+static void on_fault(const PlatFault &f)
 {
-    EXCEPTION_RECORD *r = e->ExceptionRecord;
-    fprintf(stderr, "sf3pc: exception %08lX at %p", (unsigned long)r->ExceptionCode, r->ExceptionAddress);
-    if (r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r->NumberParameters >= 2)
-        fprintf(stderr, " (%s 0x%08lX)", r->ExceptionInformation[0] ? "write" : "read", (unsigned long)r->ExceptionInformation[1]);
+    fprintf(stderr, "sf3pc: exception %08lX at %p", f.code, f.pc);
+    if (f.has_addr) fprintf(stderr, " (%s 0x%08lX)", f.write ? "write" : "read", f.addr);
     fprintf(stderr, "\n");
     trace_last(24);
     fflush(stderr);
-    return EXCEPTION_EXECUTE_HANDLER;
 }
 
 static void load_file(const char *name, u32 to)
@@ -219,7 +206,7 @@ static void load_file(const char *name, u32 to)
 }
 
 // 1ST's entry, then its main
-static DWORD WINAPI game_thread(void *)
+static void game_thread(void *)
 {
     pc_sr_set(0xF0);
     pc_gbr_set(0x060FFC00);
@@ -227,14 +214,13 @@ static DWORD WINAPI game_thread(void *)
     wr8(0x0600402C, 0);
     ((void (*)(void))pc_fn(img_fn(0x0601019C)))();
     printf("sf3pc: 1ST's main returned\n");
-    return 0;
 }
 
 // the game's thread in the 64-bit build: a thread of its own with a large stack (the game's C, the platform under it,
 // and kept code with the host calls it makes nest deeply)
 static void *start_game(void)
 {
-    return CreateThread(NULL, 32u << 20, game_thread, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+    return plat_thread_start(game_thread, NULL, 32u << 20);
 }
 
 // TEST HOOK: a test entry linked into the program (tests/pc_funcdiff) sets this; it answers -1 for a command line
@@ -245,7 +231,7 @@ int main(int argc, char **argv)
 {
     if (g_test_main) { int r = g_test_main(argc, argv); if (r >= 0) return r; }   // TEST HOOK
     setvbuf(stdout, NULL, _IONBF, 0);
-    SetUnhandledExceptionFilter(on_fault);
+    plat_fault_handler(on_fault);
     const char *disc = 0, *dump = "pc", *vdp2 = 0, *dump_at = 0, *logic_log = 0, *logic = "";
     u32 stop = 0, nth = 1, frames = 0;
     bool layout = false, headless = false, window = false, test_out = false;
@@ -439,9 +425,9 @@ int main(int argc, char **argv)
     // headless. M2 (32-bit) stays on its main thread: a pointer to one of its C's stack slots is a host address taken
     // as a Saturn one, so its stack must stay where P0 put it (64 KB, low)
 #if UINTPTR_MAX > 0xFFFFFFFFu
-    HANDLE t = (HANDLE)start_game();
+    void *t = start_game();
     if (!t) { fprintf(stderr, "sf3pc: no game thread\n"); return 1; }
-    WaitForSingleObject(t, INFINITE);
+    plat_thread_wait(t);
 #else
     (void)start_game;
     game_thread(NULL);
