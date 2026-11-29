@@ -2,7 +2,8 @@
 rt_transform.py): every file's scan (rt_cscan.py), which macros are derived from switches as each file sees them, and
 which conditionals are switch conditionals.
 
-A switch is an OPT_<NAME> that options.h (or a registry header) defines with `#ifndef OPT_X / #define OPT_X value`.
+A switch is an OPT_<NAME> that options.h (or a registry header) defines with `#ifndef OPT_X / #define OPT_X value`, or
+one of the builder's own defines the PC takes as a switch (BUILDER_SWITCHES: BANK_SYNC, read as OPT_BANK_SYNC).
 A derived macro is one whose definition names a switch or another derived macro, or that is defined inside a switch
 conditional. A file sees its own definitions, those of what it includes (transitively) and those of the .c files of
 its compile (a main file and the .c parts it includes). A macro's body is read where it is used (the preprocessor's
@@ -13,10 +14,38 @@ import rt_cscan as cs
 
 SKIP_DIRS = {'drv68k'}                 # the 68000 sound driver's C: runtime/audio/drv builds it (its FIX_SND switches)
 NOT_DERIVED = {'OPT'}                  # OPT(X): already the runtime flag under PLATFORM_PC (options.h)
+# (sync, 29 Nov 2026) the builder's own defines the generic program takes as runtime switches: SF3Sync's builder passes
+# them per build (-DBANK_SYNC=1: the all-in-one with the Synchronology, banks_build.py BANKS_SYNC), a header gives the
+# default (banks.h `#ifndef BANK_SYNC / #define BANK_SYNC 0`). The model reads each as OPT_<NAME> (the build's copy names it
+# so: rename()), so its sites follow sf3_opt_<NAME> as options.h's switches' do, `--opt NAME` sets it, and an install's
+# switches.txt names it as the others (tools/installer/banks.py takes it from the builder's stage flags)
+BUILDER_SWITCHES = ('BANK_SYNC',)
+
+
+def builder_defaults(root):
+    """{NAME: default} of BUILDER_SWITCHES the export's headers give (`#ifndef NAME / #define NAME v`); a name the
+    export doesn't have is left out (an older export: no switch)"""
+    out = {}
+    inc = os.path.join(root, 'decomp', 'include')
+    for f in sorted(os.listdir(inc)):
+        if not f.endswith('.h'): continue
+        t = open(os.path.join(inc, f), encoding='utf-8', errors='replace').read()
+        for n in BUILDER_SWITCHES:
+            m = re.search(r'^#ifndef %s[^\n]*\n(?:(?!#)[^\n]*\n)*?#define %s\s+(\S+)' % (n, n), t, re.M)
+            if m and n not in out: out[n] = int(m.group(1), 0)
+    return out
+
+
+def rename(text, names):
+    """the builder switches NAMES as OPT_<NAME> (whole words: OPT_BANK_SYNC and BANKS_SYNC stay)"""
+    for n in names:
+        if n in text: text = re.sub(r'\b%s\b' % n, 'OPT_' + n, text)
+    return text
 
 
 def switch_defaults(root):
-    """{NAME: default} of every switch: options.h's and the registry headers' `#ifndef OPT_X / #define OPT_X v`"""
+    """{NAME: default} of every switch: options.h's and the registry headers' `#ifndef OPT_X / #define OPT_X v`, and the
+    builder's defines taken as switches (BUILDER_SWITCHES)"""
     out = {}
     inc = os.path.join(root, 'decomp', 'include')
     for f in sorted(os.listdir(inc)):
@@ -25,6 +54,9 @@ def switch_defaults(root):
         # (the #ifndef's comment may run on over more lines before the #define: options.h's MENU_DIFFICULTY, 26 Nov 2026)
         for m in re.finditer(r'^#ifndef OPT_(\w+)[^\n]*\n(?:(?!#)[^\n]*\n)*?#define OPT_\1\s+(\S+)', t, re.M):
             out[m.group(1)] = int(m.group(2), 0)
+    for n, v in builder_defaults(root).items():
+        if n in out: raise SystemExit(f'rt_model: {n} is both an options.h switch and a builder define')
+        out[n] = v
     return out
 
 
@@ -64,7 +96,9 @@ class Model:
         self.defaults = {k: v for k, v in switch_defaults(root).items() if k not in self.fixed}
         self.optnames = {'OPT_' + n for n in self.defaults}
         self.files = files or c_files(root)
-        self.text = {f: open(f, encoding='utf-8', errors='replace').read() for f in self.files}
+        # (the builder's defines taken as switches read as OPT_<NAME>: BUILDER_SWITCHES; the transform writes this text)
+        self.builder = sorted(n for n in builder_defaults(root) if n not in self.fixed)
+        self.text = {f: rename(open(f, encoding='utf-8', errors='replace').read(), self.builder) for f in self.files}
         self._visibility()
         self.scans = {f: cs.FileScan(t) for f, t in self.text.items()}
         self.defs = collections.defaultdict(list)

@@ -23,9 +23,11 @@ Per site (rt_model.py finds them: a conditional naming a switch, or a macro deri
   @pc_gate_<unit>), so with the switch off the address runs what it ran before (the other arm, another unit, the
   original code). DATA_AT() bytes under a switch are gated the same way: written over a load only while the condition
   holds (class On load). A function defined in several arms is each arm's (`NAME__rt<k>`) behind one by its name.
-- **Conditions on the builder's own defines** (`-DBANK_SYNC`, `BANKS_SELF`...): a name no file defines is 0 (as the
+- **Conditions on the builder's own defines** (`-DBANK_ALL`, `BANKS_SELF`...): a name no file defines is 0 (as the
   preprocessor has it); a defined one is read through a helper the preprocessor sets at the site (RTV_/RTD_). A
-  conditional that depends on no switch once they are folded stays the preprocessor's.
+  conditional that depends on no switch once they are folded stays the preprocessor's. The builder's defines the PC
+  takes as switches (rt_model.py BUILDER_SWITCHES: BANK_SYNC, the Synchronology) are none of these: the model reads them
+  as OPT_<NAME>, so their sites are switch sites like options.h's.
 - **Everything else** stays compile-time: its condition is fixed to today's value with the switches written as
   numbers, and it is listed with the reason.
 
@@ -297,6 +299,11 @@ class FileT:
                 n = m.group(1) or m.group(2)
                 if self.is_switch(n) or n == 'PLATFORM_PC': return '1'
                 if n in self.defined_cond: return '(' + self.defined_cond[n] + ')'
+                # (sync, 29 Nov 2026) a macro another file's merge made always defined, as defined_rt reads it: x039.c's
+                # su_camp under `#ifdef SU_SYNC`, which save_unified.h defines under BANK_SYNC && SCENARIO_BANKS (without
+                # this, with BANK_SYNC runtime, the whole OPT_SAVE_UNIFIED block around it fell back to compile-time, off)
+                d = self.tr.defined_cond.get(n)
+                if d and d[1] in self.m.vis[self.f]: return '(' + d[0] + ')'
                 if self.known_undefined(n): return '0'
                 raise NotRuntime(f'a gate on defined({n})')
             c = DEFINED.sub(dfn, c)

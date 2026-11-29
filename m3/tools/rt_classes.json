@@ -16,6 +16,7 @@
   "SCENARIO_BANKS": ["New game", "DECISIONS", "a capacity extension: the campaign block in the save, the banks (runtime on PC since P6; banks.h's address blocks fixed at 1 in rt_hand.json)"],
   "BANK_BATTLES": ["New game", "derived", "the saved campaign block's mode (on PC one layout holds both field sets, SF3Sync request 36; BANK_CAMPAIGN_VERSION is 1 + the flag, so a save made in another mode is not read)"],
   "SPLIT_BATTLE": ["New game", "derived", "a battle's continuation record kept with the game (runtime on PC; X039's split block compiled in, its callers test the flag)"],
+  "BANK_SYNC": ["New game", "derived", "the Synchronology (SF3Sync's builder define, runtime on PC since sync, rt_model.BUILDER_SWITCHES): the campaign's mode and its switches, the campaign block in every save (su_camp), the scenes' line cuts and split battles"],
   "SAVE_KEEP_NAMES": ["New game", "derived", "the unified save's kept bytes (its layout)"],
   "SAVE_KEEP_SPECIALS": ["New game", "derived", "the unified save's kept bytes"],
   "SAVE_KEEP_TURNS_REGEN": ["New game", "derived", "the unified save's kept bytes"],

@@ -61,6 +61,9 @@ PC_FIXED = {'CONFIG_PAGE'}         # compile-time in the generic program (m3/too
 # the switch on, 0 with it off, so the switch goes into switches.txt as on the builder's image (a program built before
 # splitrec still has the 0: such a program and an install with SPLIT_BATTLE on don't go together)
 PC_LEFT_OUT = set()
+# the builder's own defines the generic program has as runtime switches (m3/tools/rt_model.py BUILDER_SWITCHES): taken from
+# the engine stages' flags like the recipe's OPT_ switches (sync, 29 Nov 2026: -DBANK_SYNC=1, the Synchronology)
+PC_BUILDER_SWITCHES = ('BANK_SYNC',)
 ID_FLAGS = ('BANK_FILE_S3', 'BANK_FILE_S1', 'BANK_FILE_S2', 'BANK_FILE_PD', 'CAMPSEL_FILE', 'SPEC_BLOCK_FILE',
             'MON_BANK_FILE', 'FILM_OPEN_N', 'FILM_OPEN_ID0', 'FILM_OPEN_ID1', 'FILM_OPEN_ID2', 'FILM_LOGO_N',
             'FILM_LOGO_ID0', 'FILM_LOGO_ID1', 'FILM_LOGO_ID2')
@@ -657,15 +660,15 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
     out_ = PC_FIXED | PC_LEFT_OUT
     sw = [s for s in r.get('switches', []) if s.split('=')[0] not in out_]
     # (the switches the recipe itself turns on for every engine stage, beside the template's: SCENARIO_BANKS,
-    # CAMPAIGN_SELECT, FILM_PICK)
+    # CAMPAIGN_SELECT, FILM_PICK; and the builder's own defines the program has as switches: BANK_SYNC)
     have = {s.split('=')[0] for s in r.get('switches', [])}
     all_ = list(r.get('switches', []))
     for st in ('new_opt/relinked', 'new_opt/modules_high'):
         for f in b['stages'].get(st, {}).get('flags', []):
-            m = re.match(r'-DOPT_(\w+)=(\S+)$', f)
-            if m and m.group(1) not in have:
-                have.add(m.group(1)); all_.append(m.group(1) if m.group(2) == '1' else f'{m.group(1)}={m.group(2)}')
-                if m.group(1) not in out_: sw.append(all_[-1])
+            m = re.match(r'-D(OPT_)?(\w+)=(\S+)$', f)
+            if m and (m.group(1) or m.group(2) in PC_BUILDER_SWITCHES) and m.group(2) not in have:
+                have.add(m.group(2)); all_.append(m.group(2) if m.group(3) == '1' else f'{m.group(2)}={m.group(3)}')
+                if m.group(2) not in out_: sw.append(all_[-1])
     left = [s for s in all_ if s.split('=')[0] in PC_FIXED]
     left_out = [s for s in all_ if s.split('=')[0] in PC_LEFT_OUT]
     write_file(os.path.join(bdir, 'switches.txt'), ('# the install\'s switches: the builder template\'s (' + r.get('template', '')

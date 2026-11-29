@@ -27,11 +27,13 @@ the room visits are SF3Sync's emu/npc_visit.py, imported read-only from SF3SYNC_
   logged as a forced move).
 Stops at the first scene of --until (after 600 frames there), at --frames, or when the program ends.
 
---disc INSTALL --campsel s1|s2|s3 (P6): the Definitive's start (an install's banks, docs/INSTALL.md "The banks"; on Beetle
-the builder's all-in-one image made from the same export): Start at the title until the Campaign select is up in S3's
-Gabriel's room, the cursor to the scenario's entry and A, then A through the room (the bank's own for S1 and S2), Begin
+--disc INSTALL --campsel s1|s2|s3|sync (P6): the Definitive's start (an install's banks, docs/INSTALL.md "The banks"; on
+Beetle the builder's all-in-one image made from the same export): Start at the title until the Campaign select is up in
+S3's Gabriel's room, the cursor to the scenario's entry and A, then A through the room (the bank's own for S1 and S2), Begin
 and the name entry to the scenario's new game (S3 0x2B, S1 38, S2 46: on the bank's scene table for S1 and S2); the
-story battles are the active scene table's rows with a battle (S1 and S2), S3's as before.
+story battles are the active scene table's rows with a battle (S1 and S2), S3's as before. `sync` (the Synchronology,
+SF3Sync's BANK_SYNC; the entry above Scenario 1, one UP): S3's room left and entered again, Begin and the name entry, and
+the cut's new game, S2's 46 on bank 2's table (S3's portal 0x1F4); with the switch off the same choice is S3's 0x2B.
 
 --disc CUE --standalone (P6): an image made by SF3Sync's builder (a Definitive Standalone S1 or S2; the PC program built
 for it, m3/build.py --image): the boot is Start at the scenario's own title (scene 2) and A through the file menu and
@@ -331,8 +333,11 @@ class Story:
             if left is not None and h.frame - left > 120: return True
         return False
 
-    CAMPSEL_DOWNS = {'s1': 0, 's2': 1, 's3': 2}          # DOWN presses from the first open bank entry (Scenario 1)
-    CAMPSEL_NEW = {'s1': 38, 's2': 46, 's3': 0x2B}         # the scenario's new game's first scene
+    # DOWN presses from the first open bank entry (Scenario 1), where the cursor starts (campsel.c); negative: UP presses
+    # (the Synchronology's entry is the list's first, above Scenario 1)
+    CAMPSEL_DOWNS = {'s1': 0, 's2': 1, 's3': 2, 'sync': -1}
+    CAMPSEL_NEW = {'s1': 38, 's2': 46, 's3': 0x2B, 'sync': 46}   # the new game's first scene (the cut's: S2's, bank 2)
+    CAMPSEL_BANK = {'s1': 1, 's2': 2, 's3': 0, 'sync': 2}        # the bank whose scene table the new game is on
 
     def campsel_open(self):
         """the Campaign select's list is up (SF3Sync emu/campsel_nav.py list_open: S3's Gabriel's room, the overlay's
@@ -369,8 +374,9 @@ class Story:
                 else:
                     k, r = divmod(f - f_list - 40, 16) if f - f_list >= 40 else (-1, 0)
                     b = set()
-                    if 0 <= k < self.CAMPSEL_DOWNS[route]: b = {'DOWN'} if r < 4 else set()
-                    elif k == self.CAMPSEL_DOWNS[route]:
+                    d = self.CAMPSEL_DOWNS[route]
+                    if 0 <= k < abs(d): b = {'DOWN' if d > 0 else 'UP'} if r < 4 else set()
+                    elif k == abs(d):
                         if r < 4: b = {'A'}
                         else: chosen = f; self.say(f'chose {route} (choice byte {h.read(0x060FC440, 1)[0]:#x})')
             else:
@@ -531,7 +537,7 @@ class Story:
         a, h = self.a, self.h
         if not self.boot():
             self.say('the boot did not reach the game'); return self.finish('boot')
-        bank = {'s1': 1, 's2': 2}.get(a.campsel or '', 0)
+        bank = self.CAMPSEL_BANK.get(a.campsel or '', 0)
         rows = scene_rows(h, a.disc, bank)
         battles = story_battles(rows, a.standalone or a.pd or bool(bank))
         later = {k: i for i, (k, fn, b) in enumerate(battles)}
@@ -979,8 +985,9 @@ def main():
     ap.add_argument('--new-game', action='store_true')
     ap.add_argument('--disc', default=DISC, help='the disc image (P6: an image made by the SF3Sync builder)')
     ap.add_argument('--standalone', action='store_true', help='a Definitive Standalone image: its own title and new game')
-    ap.add_argument('--campsel', choices=('s1', 's2', 's3'), help='(P6) the Definitive\'s start: the Campaign select\'s '
-                    'scenario (an install\'s banks on the PC; the builder\'s all-in-one image on Beetle)')
+    ap.add_argument('--campsel', choices=('s1', 's2', 's3', 'sync'), help='(P6) the Definitive\'s start: the Campaign '
+                    'select\'s scenario, or sync (the Synchronology: the cut\'s new game, S2\'s 46 on bank 2\'s table) (an '
+                    'install\'s banks on the PC; the builder\'s all-in-one image on Beetle)')
     ap.add_argument('--pd', action='store_true', help='the Definitive Standalone PD: Mode Select, the Special Battles with '
                     'the save (--save, an S3 file) as the party, Special Battle 1 (Story.boot_pd)')
     ap.add_argument('--seed', help='--rng-seed for the PC (lockstep from power-on with Beetle)')

@@ -249,7 +249,8 @@ def main():
         preset, opt_flags = {k: int(v) for k, v in image['switch_values'].items()}, []
     else:
         preset = preset_values(a.preset)
-        opt_flags = [f'-DOPT_{k}={v}' for k, v in sorted(preset.items())]
+        # (a builder define the generic program takes as a switch, rt_model.BUILDER_SWITCHES: BANK_SYNC, by its own name)
+        opt_flags = [f'-D{"" if k in rts.BUILDER_SWITCHES else "OPT_"}{k}={v}' for k, v in sorted(preset.items())]
         units_dir = (a.units_dir or UNITS_DIR) + ('_' + os.path.splitext(os.path.basename(a.preset))[0] if a.preset else '')
         man = gen_units(a.regen, units_dir, ' '.join(opt_flags))
     # (P8) the runtime-switch transform of the build's copy of the C: every switch site it can follow the runtime flags

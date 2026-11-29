@@ -14,7 +14,7 @@ disposition: runtime, with how, or compile-time, with why).
 import os, re, sys, json, argparse, collections
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rt_cscan as cs
-from rt_model import Model, switch_defaults, c_files, SKIP_DIRS, NOT_DERIVED  # noqa: F401 (m3/build.py uses them)
+from rt_model import Model, switch_defaults, c_files, SKIP_DIRS, NOT_DERIVED, BUILDER_SWITCHES  # noqa: F401 (m3/build.py uses them)
 
 
 def arm_props(lines):
