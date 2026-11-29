@@ -999,11 +999,25 @@ class FileT:
         switches and macros of them: both values)"""
         pure, sws, consts = [], set(), collections.defaultdict(set)
         for c in conds:
+            other = []
+
+            def dfn(m):
+                n = m.group(1) or m.group(2)
+                if self.is_switch(n) or n == 'PLATFORM_PC': return '1'
+                # (sync, 29 Nov 2026) a macro this file's or another file's merge made always defined: its condition, so
+                # each combination has its value (x032_list's `#ifdef SU_SYNC`, SU_SYNC defined under BANK_SYNC &&
+                # SCENARIO_BANKS). Any other name: both values. (Before, the placeholder for one, RTX, was itself
+                # expanded to 0 as a name no file defines, so the combinations with it true had no variant and stopped
+                # in sf3_pc_rt_none.)
+                if n in self.defined_cond: return '(' + self.defined_cond[n] + ')'
+                d = self.tr.defined_cond.get(n)
+                if d and d[1] in self.m.vis[self.f]: return '(' + d[0] + ')'
+                if self.known_undefined(n): return '0'
+                other.append(n)
+                return '0'
             try:
-                e = self.expand(re.sub(r'\bPLATFORM_PC\b', '1', DEFINED.sub(
-                    lambda m: '1' if self.is_switch(m.group(1) or m.group(2)) or (m.group(1) or m.group(2)) == 'PLATFORM_PC' else
-                    '0' if self.known_undefined(m.group(1) or m.group(2)) else 'RTX', c)))
-                ok = all(self.is_switch(t) for t in cs.idents(e))
+                e = self.expand(re.sub(r'\bPLATFORM_PC\b', '1', DEFINED.sub(dfn, c)))
+                ok = not other and all(self.is_switch(t) for t in cs.idents(e))
             except NotRuntime:
                 ok, e = False, ''
             pure.append(e if ok else None)
