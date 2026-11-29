@@ -580,10 +580,10 @@ step; "The banks" above); the PD is listed as recognised, not installable yet (i
     sf3pc-setup.cmd      (the bundle's launcher: the same, with SF3SYNC_ROOT set)
     python -I tools/installer/gui/server.py check        (the wording file against the code)
 
-**Technology, as the builder's:** a local server (`http.server`, 127.0.0.1, a random port, a per-run token on every POST and a
+**Technology, as the builder's:** a local server (`http.server`, 127.0.0.1, a random port, a per-run token on every `/api` call (GET included, except the wording) and a
 Host check) and a page of HTML, CSS and JS (ES modules). `server.py` opens it in an Edge or Chrome app-mode window
 (`--app=URL`; found under `EdgeCore\<version>` or `Program Files`) else the default browser, and ends when the window has been
-closed for 25 s with nothing running (or by "Close setup"). `--no-open` starts the server only (tests: the address is printed).
+closed for 15 minutes with nothing running (or by "Close setup"; refused while a job runs). `--no-open` starts the server only (tests: the address is printed).
 
 **Reused from the builder, read from SF3SYNC_ROOT and never copied into SF3PC** (`/static/...`, an allow-list of four files):
 `tools/builder/static/css/builder.css` (the whole look: app bar, wizard header and footer, gold headings, panels, badges,
@@ -734,3 +734,38 @@ checks. Run `release.py --help`; the time estimate in the window is 20 to 35 min
   the pointer and the log file reach the window as `@json {...}` lines (`job.facts`), not parsed from text.
 - *The kind* of a record with none is `per-user`, read by `shared.record_kind` in both the CLI and the window.
 - *The banks stamp* is written through `.part` and `os.replace`; one that cannot be read counts as none.
+
+**Window, locking and path fixes (29 Nov 2026, review findings 8-10, 12, 14, 18-24; checks: the same `test_installer.py`):**
+- *The window's local API* (`gui/server.py`). Only `/api/state`, `/api/wording`, `/api/job` and `/api/ping` answer a GET (a GET must change
+  nothing: any page in the player's browser can make it send one); everything else is a POST. Every `/api` call carries the per-run
+  token in `X-SF3-Token` (the page's `call()` sends it on a GET too), and a call without it is a 403 before anything else. The one
+  exception is `/api/wording`: the builder's own `wording.js` asks for it before it can know the token, and it is only the page's text.
+  Unknown POST paths are a 404. `/api/quit` refuses (409, `msg.quit_busy`) while a job runs: ending the server would break the job's
+  output pipe. There is no `/api/cancel`: the page never had a button for it, and it ended only `sf3install.py`, not the builder it had
+  started. `/app/` and `/static/` serve a file only after `safe_join`: no drive (`:`), no backslash, no `..`, and the real path stays under
+  the folder.
+- *One install at a time in a folder* (`shared.install_lock`). `install` and `upgrade` hold `sf3pc_install.lock` in the folder for the whole
+  run: one byte far beyond the file's text is locked (`msvcrt.locking`, `fcntl` elsewhere), the text is the process number. The system
+  lets the lock go when the process ends however it ends, so a lock file left by a killed run is stale and the next run takes it over.
+  A second run says "An install is running in FOLDER (process N)" (exit, nothing written). The window's `/api/existing` reports
+  `running` and the page shows "An install is running in this folder" instead of Carry on; `/api/install` refuses too. The lock file is
+  not in the record's files and counts as ours for the folder check.
+- *Cue files* are read as UTF-8 (with or without a byte order mark), else the system's code page, else Windows-1252
+  (`discid.read_cue`). A `.cue` that names a file that is not there stops in one sentence naming it (`discid.missing_in_cue`), in
+  `identify`, `cue_tracks` and so in the window's disc list.
+- *Long paths.* The install folder may be at most 100 characters (`shared.MAX_FOLDER`): the builder's deepest file sits about 133
+  characters below it and a Windows path stops at 260. The CLI and `/api/install` refuse longer folders, and the window says so while the
+  folder is typed (`/api/space` with `check`).
+- *`upgrade`* leaves the banks out only when asked (`--no-banks`, or the install's own record: `no_banks`, which `install` writes). A banks
+  step that failed is tried again and keeps its reason; it is no longer rewritten as "waiting (--no-banks)".
+- *Window details.* The install folder, the images, the translation and the saves paths are made absolute by the server before the engine
+  (which runs in the installer's folder) sees them. The folder dialogs have their own lock, so a dialog left open does not stall the job's
+  output or the page's polls. Images are identified once per run, the linked ones too; the same disc (the same content) at another path
+  (a new drive letter) keeps every step, only the recorded path changes.
+- *The pointer* is written by the install that made it; a run again (Try again) does not write it over a default the player chose since
+  (`--set-default` asks for it).
+- *Saves import.* A scratch folder a killed import left in the save folder is removed at the next import (each scratch folder holds a lock
+  file its run keeps; one still in use stays).
+- *Cleanups.* One `KNOWN_STEPS` and one program search (`shared.program_candidates`); the job's step follows `trv`; `scene_link` takes only what it
+  uses; `step_files` and `step_files_linked` share `check_cover`, `write_unless_same` and `track_bytes`; the window's folder refusals are
+  in `gui/text/wording.xlsx` (`msg.folder_*`).

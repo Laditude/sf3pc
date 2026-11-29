@@ -1,11 +1,13 @@
-"""Checks for the installer's data-safety and correctness findings (the review of 29 Nov 2026, findings 1-7, 11, 13, 15, 16, 17).
+"""Checks for the installer's findings (the review of 29 Nov 2026: round A 1-7, 11, 13, 15, 16, 17; round B 8-10, 12, 14, 18-24, and round A's two
+leftovers, as test 99).
 
     python -I tools/installer/tests/test_installer.py [--installer DIR] [--only N ...]
 
 --installer DIR is the tools/installer folder to test (default: the one this file is in), so the same file shows each finding
 on an older tree (FAIL: the bug) and on a fixed one (PASS). No disc data, no real install, nothing outside a scratch folder
 under the system's temp folder: the disc reading and the steps' files are stand-ins (the way the review's harness did it),
-the program's save import is a function that writes a save file.  Exit code: the number of FAILs.
+the program's save import is a function that writes a save file. Finding 8 starts the window's server (--no-open) and asks it over HTTP.
+Exit code: the number of FAILs.
 """
 import os, sys, io, json, shutil, errno, struct, tempfile, argparse, threading, subprocess, contextlib, importlib, time
 
@@ -449,8 +451,405 @@ def t17_unit_table(inst):
     check(17, 'step_files stops: "no unit table"', 'unit table' in said, said[:90])
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# round B: findings 8-10, 12, 14, 18-24 and the leftovers of round A
+def http(url, path, method='GET', token=None, body=None, timeout=10):
+    """(status, bytes) of one request to the window's server; a refused connection is (0, b'')"""
+    import urllib.request, urllib.error
+    req = urllib.request.Request(url.rstrip('/') + path, method=method, data=(json.dumps(body or {}).encode() if method == 'POST' else None))
+    if token: req.add_header('X-SF3-Token', token)
+    if method == 'POST': req.add_header('Content-Type', 'application/json')
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r: return r.status, r.read()
+    except urllib.error.HTTPError as ex:
+        return ex.code, ex.read()
+    except Exception:
+        return 0, b''
+
+
+def t8_api(inst):
+    """the window's server: GET only for state, wording, job and ping; the token on every call; /app/ stays inside its folder; no cancel"""
+    import re
+    root = os.environ.get('SF3SYNC_ROOT')
+    srv_py = os.path.join(os.path.abspath(inst), 'gui', 'server.py')
+    p = subprocess.Popen([sys.executable, '-I', '-B', srv_py, '--no-open', '--export', root], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                         env={k: v for k, v in os.environ.items() if not k.startswith('PYTHON')})
+    try:
+        line = p.stdout.readline()
+        m = re.search(r'(http://127\.0\.0\.1:\d+/)', line)
+        if not m:
+            check(8, 'the server starts', False, line.strip()[:100])
+            return
+        url = m.group(1)
+        st, page = http(url, '/')
+        tok = (re.search(rb'name="sf3-token" content="([0-9a-f]+)"', page) or [None, b''])[1].decode()
+        check(8, 'a normal page load works: / with its token, the builder\'s stylesheet, the page\'s script, the wording',
+              st == 200 and bool(tok) and http(url, '/static/css/builder.css')[0] == 200 and http(url, '/app/app.js')[0] == 200
+              and http(url, '/api/wording')[0] == 200, f'{st}')
+        s0 = http(url, '/api/state')[0]
+        check(8, 'GET /api/state without the token is refused (403)', s0 == 403, str(s0))
+        check(8, 'GET /api/state, /api/job and /api/ping with the token work', all(http(url, f'/api/{x}', token=tok)[0] == 200 for x in ('state', 'job', 'ping')))
+        c = http(url, '/api/cancel', token=tok)[0]
+        check(8, 'GET /api/cancel is not an answer, token or not', c not in (200, 0), str(c))
+        # (POST a call that does nothing harmful: the unknown /api/cancel must not exist any more)
+        c = http(url, '/api/cancel', 'POST', token=tok)[0]
+        check(10, 'there is no /api/cancel (nothing in the page asks for it; it ended only sf3install, not its children)', c == 404, str(c))
+        check(10, 'the page does not call /api/cancel', 'api/cancel' not in open(os.path.join(inst, 'gui', 'static', 'app.js'), encoding='utf-8').read())
+        for pth in ('/api/pick', '/api/reveal', '/api/play', '/api/install'):
+            if pth == '/api/pick': continue                  # (on a tree that answers it, it would open a dialog)
+            c = http(url, pth, token=tok)[0]
+            check(8, f'GET {pth} (with the token) is refused', c in (403, 404, 405), str(c))
+        q0 = http(url, '/api/quit')[0]
+        alive = http(url, '/api/state', token=tok)[0] == 200
+        check(8, 'GET /api/quit without the token is refused and the server goes on', q0 == 403 and alive, f'{q0}, alive={alive}')
+        q1 = http(url, '/api/quit', token=tok)[0]
+        alive = http(url, '/api/state', token=tok)[0] == 200
+        check(8, 'GET /api/quit even with the token is refused (a quit is a POST)', q1 in (403, 404, 405) and alive, f'{q1}, alive={alive}')
+        w = http(url, '/app/C:/Windows/win.ini')[0]
+        check(19, '/app/ will not serve a file by a drive path (C:/Windows/win.ini)', w == 404, str(w))
+        check(19, '/app/ will not serve a file by a backslash or .. path',
+              all(http(url, x)[0] in (404, 400, 403) for x in ('/app/..%5Cserver.py', '/app/../server.py', '/app/%5C%5CWindows%5Cwin.ini')))
+    finally:
+        p.kill()
+        p.wait()
+
+
+def t8_quit(inst):
+    """/api/quit refuses while a job runs"""
+    load(inst)
+    srv = importlib.import_module('server')
+    old = srv.JOB[0]
+    srv.JOB[0] = type('J', (), dict(status='running'))()
+    try:
+        srv.api('/api/quit', {}, {})
+        what = 'no refusal'
+    except RuntimeError: what = 'RuntimeError'
+    except Exception as ex: what = type(ex).__name__
+    finally:
+        srv.JOB[0] = old
+    check(8, 'a quit while a job runs is refused (RuntimeError, a 409 to the page)', what == 'RuntimeError', what)
+
+
+def t9_lock(inst):
+    """one install at a time in a folder: a lock file held by the running install; a stale one is taken over; the window says "running" """
+    m = load(inst)
+    stub(m)
+    sh = importlib.import_module('shared')
+    srv = importlib.import_module('server')
+    F = fresh('inst9')
+    os.makedirs(F)
+    code = ('import sys, time; sys.path.insert(0, sys.argv[1]); import shared; l = shared.install_lock(sys.argv[2]); l.__enter__(); '
+            'print("locked", flush=True); time.sleep(300)')
+    holder = subprocess.Popen([sys.executable, '-I', '-B', '-c', code, os.path.abspath(inst), F], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        got = holder.stdout.readline().strip()
+        check(9, '(set-up) another process holds the install\'s lock', got == 'locked', (holder.stderr.read() if got != 'locked' else '')[-120:])
+        ex = srv.existing(F)
+        check(9, 'the window\'s existing() says an install is running there, offers no Carry on', bool(ex.get('running')) and not ex.get('unfinished'), str(ex)[:100])
+        try: srv.api('/api/install', dict(folder=F, discs={'S3': img('S3.img')}), {}); said = ''
+        except RuntimeError as e: said = str(e)
+        except Exception as e: said = type(e).__name__
+        check(9, 'the window will not start an install there (a plain sentence)', 'running' in said, said[:80])
+        rc, out = install(m, F)
+        check(9, 'a second install in that folder is refused with "an install is running here"', 'running' in str(rc) and not os.path.exists(os.path.join(F, 'sf3pc_install.json')), str(rc)[:100])
+    finally:
+        holder.kill()
+        holder.wait()
+        holder.stdout.close()
+        holder.stderr.close()
+    time.sleep(0.2)
+    check(9, 'the holder is gone but its lock file stays: the lock is stale, not shown as running', os.path.exists(os.path.join(F, 'sf3pc_install.lock')) and not srv.existing(F).get('running'),
+          str(sorted(os.listdir(F))))
+    rc, out = install(m, F)
+    check(9, 'a stale lock is taken over: the install runs', rc == 0 and os.path.isfile(os.path.join(F, 'sf3pc_install.json')), f'{rc} {out[-100:]}')
+    check(9, 'the lock is released at the end (not running afterwards)', not srv.existing(F).get('running'))
+    rec = record(F)
+    check(9, 'the lock file is not in the record\'s files', 'sf3pc_install.lock' not in rec['files'])
+    G = fresh('inst9b')
+    os.makedirs(G)
+    open(os.path.join(G, 'sf3pc_install.lock'), 'w').write('99999999\n')
+    rc, out = install(m, G)
+    check(9, 'a lock file with a dead process number and no lock held is taken over too', rc == 0, f'{rc} {out[-80:]}')
+    H = fresh('inst9c')
+    os.makedirs(H)
+    open(os.path.join(H, 'sf3pc_install.lock'), 'w').write('1')
+    check(9, 'a folder with only a lock file counts as an install folder (not "other files")', sh.folder_problem(H, False) is None)
+
+
+def t12_cue(inst):
+    """a cue with a byte order mark, one in the code page with an accented name, one naming a missing file"""
+    m = load(inst)
+    n = 50
+    with open(os.path.join(SCRATCH, 'cuea.iso'), 'wb') as f: f.truncate(n * 2048)
+    with open(os.path.join(SCRATCH, 'Jos\u00e9.iso'), 'wb') as f: f.truncate(n * 2048)
+    body = 'FILE "%s" BINARY\r\n  TRACK 01 MODE1/2048\r\n    INDEX 01 00:00:00\r\n'
+    bom = os.path.join(SCRATCH, 'bom.cue')
+    open(bom, 'wb').write(b'\xef\xbb\xbf' + (body % 'cuea.iso').encode('utf-8'))
+    try:
+        t = m.cue_tracks(bom)
+        ok = len(t) == 1 and t[0]['end'] == n
+        what = 'ok'
+    except Exception as ex: ok, what = False, f'{type(ex).__name__}: {ex}'
+    check(12, 'a cue with a UTF-8 byte order mark reads', ok, what)
+    ansi = os.path.join(SCRATCH, 'ansi.cue')
+    open(ansi, 'wb').write((body % 'Jos\u00e9.iso').encode('cp1252'))
+    try:
+        t = m.cue_tracks(ansi)
+        ok = t[0]['file'].endswith('Jos\u00e9.iso') and t[0]['end'] == n
+        what = 'ok'
+    except Exception as ex: ok, what = False, f'{type(ex).__name__}: {ex}'
+    check(12, 'a cue in the code page with an accented file name finds the file', ok, what)
+    u8 = os.path.join(SCRATCH, 'u8.cue')
+    open(u8, 'wb').write((body % 'Jos\u00e9.iso').encode('utf-8'))
+    try: ok = m.cue_tracks(u8)[0]['file'].endswith('Jos\u00e9.iso')
+    except Exception as ex: ok = False
+    check(12, 'and one in UTF-8 does too', ok)
+    gone = os.path.join(SCRATCH, 'gone.cue')
+    open(gone, 'wb').write((body % 'nothere.iso').encode('utf-8'))
+    try:
+        m.cue_tracks(gone)
+        said = 'no stop'
+    except SystemExit as ex: said = str(ex)
+    except Exception as ex: said = f'{type(ex).__name__}: {ex}'
+    check(12, 'a cue naming a file that is not there stops in a plain message that names the file', 'nothere.iso' in said and 'not in' in said and 'Traceback' not in said, said[:100])
+    import discid
+    try:
+        r = discid.identify(gone)
+        said = (r['header'].get('message') or '') if r['header'].get('state') != 'ok' else 'ok'
+    except BaseException as ex: said = f'{type(ex).__name__}: {ex}'
+    check(12, 'identify says the same for it (what the window shows and the install quotes)', 'nothere.iso' in said and 'not in' in said, said[:100])
+
+
+def t14_long(inst):
+    """an install folder longer than 100 characters is refused, in the CLI and the window, in a plain sentence; 100 is fine"""
+    m = load(inst)
+    stub(m)
+    srv = importlib.import_module('server')
+    base = os.path.join(SCRATCH, 'long')
+    pad = lambda total: os.path.join(base, 'x' * (total - len(base) - 1))
+    long_ = pad(101)
+    ok_ = pad(100)
+    check(14, '(set-up) the paths are 101 and 100 characters', len(long_) == 101 and len(ok_) == 100)
+    rc, out = install(m, long_)
+    check(14, 'the CLI refuses 101 characters, says how long and what to do, and writes nothing', 'too long' in str(rc) and not os.path.exists(long_), str(rc)[:120])
+    try: srv.api('/api/install', dict(folder=long_, discs={'S3': img('S3.img')}), {}); said = ''
+    except RuntimeError as e: said = str(e)
+    except Exception as e: said = type(e).__name__
+    check(14, 'the window\'s install refuses it too', 'too long' in said, said[:100])
+    sp = srv.api('/api/space', dict(path=long_, check=True), {})
+    check(14, 'and its space check says so while the folder is typed (the page shows it before Install)', 'too long' in (sp.get('problem') or ''), str(sp)[:100])
+    rc, out = install(m, ok_)
+    check(14, '100 characters is accepted', rc == 0, f'{rc} {out[-80:]}')
+
+
+def t18_upgrade_banks(inst):
+    """upgrade keeps a failed banks step's reason (tries it again), and an install made with --no-banks stays without them"""
+    m = load(inst)
+    stub(m)
+    F = fresh('inst18')
+    calls = []
+
+    def bad(folder, rec, discs):
+        calls.append(1)
+        raise RuntimeError('the builder said no (test)')
+    m.step_banks = bad
+    rc, out = install(m, F, '--per-user', '--pointer', 'none', '--pipeline', discs=('S3', 'S1', 'S2'))
+    st = record(F)['steps'].get('banks', {})
+    check(18, '(set-up) the banks step failed with a reason', st.get('state') == 'failed' and 'no (test)' in st.get('why', ''), str(st)[:100])
+    rc, out = run_main(m, ['upgrade', F])
+    st = record(F)['steps'].get('banks', {})
+    check(18, 'upgrade tries it again and the step is failed with its reason (not "waiting (--no-banks)")',
+          st.get('state') == 'failed' and 'no (test)' in st.get('why', '') and len(calls) == 2, f'{st.get("state")}: {st.get("why", "")[:70]}; calls {len(calls)}')
+    G = fresh('inst18b')
+    n0 = len(calls)
+    install(m, G, '--per-user', '--pointer', 'none', '--pipeline', '--no-banks', discs=('S3', 'S1', 'S2'))
+    run_main(m, ['upgrade', G])
+    st = record(G)['steps'].get('banks', {})
+    check(18, 'an install made with --no-banks stays without the banks after an upgrade', len(calls) == n0 and st.get('state') == 'waiting', f'{st.get("state")}, calls {len(calls) - n0}')
+
+
+def t20_relative(inst):
+    """the window turns a relative folder and relative image paths into absolute ones before the engine (another folder) runs them"""
+    load(inst)
+    srv = importlib.import_module('server')
+    seen = {}
+
+    def fake(kind, args, env=None):
+        seen['args'] = args
+        return type('J', (), dict(id='x'))()
+    real = srv.start_job
+    srv.start_job = fake
+    cwd = os.getcwd()
+    try:
+        os.chdir(SCRATCH)
+        srv.api('/api/install', dict(folder='rel_inst', kind='per-user', discs={'S3': 'rel_disc.cue'}, linked={}), {})
+    finally:
+        os.chdir(cwd)
+        srv.start_job = real
+    a = seen.get('args') or []
+    check(20, 'the folder and the disc path reach the engine absolute', len(a) > 1 and os.path.isabs(a[1]) and any(v.startswith('S3=') and os.path.isabs(v[3:]) for v in a), str(a[:6]))
+
+
+def t21_dialog_lock(inst):
+    """a folder dialog that stays open does not hold the lock the job's output and the polls need"""
+    load(inst)
+    srv = importlib.import_module('server')
+    gate = threading.Event()
+    real = srv.subprocess.run
+
+    def dialog(*a, **k):
+        gate.wait(10)
+        return type('R', (), dict(returncode=0, stdout=b'', stderr=b''))()
+    srv.subprocess.run = dialog
+    th = threading.Thread(target=lambda: srv.pick('folder'), daemon=True)
+    th.start()
+    time.sleep(0.3)
+    got = []
+    t2 = threading.Thread(target=lambda: (got.append(srv.LOCK.acquire(timeout=1.5)), got[0] and srv.LOCK.release()), daemon=True)
+    t2.start()
+    t2.join(3)
+    free = bool(got and got[0])
+    gate.set()
+    th.join(3)
+    srv.subprocess.run = real
+    check(21, 'with a dialog open, the job lock can be taken (the output reader and /api/job are not stalled)', free)
+
+
+def t22_same_disc(inst):
+    """the same disc at another place (a new drive letter) keeps every step; images are identified once per run"""
+    m = load(inst)
+    stub(m)
+    import discid
+    n_ident = {}
+    real = discid.identify
+
+    def counted(path, cache=None, with_files=False):
+        path = os.path.abspath(path)
+        if cache and path in cache and cache[path].get('content_sha1') == CONTENT.get(os.path.basename(path).split('.')[0], 'c' + os.path.basename(path).split('.')[0]):
+            return cache[path]                                  # (the real one's stamp check: the file is as it was)
+        n_ident[path] = n_ident.get(path, 0) + 1
+        return real(path, cache, with_files)
+    discid.identify = counted
+    F = fresh('inst22')
+    install(m, F)
+    check(22, 'a fresh install identifies an image once', all(v == 1 for v in n_ident.values()) and n_ident, str(list(n_ident.values())))
+    before = COUNT.get('files', 0)
+    moved = os.path.join(SCRATCH, 'drive2', 'S3.img')
+    os.makedirs(os.path.dirname(moved), exist_ok=True)
+    open(moved, 'wb').close()
+    rc, out = run_main(m, ['install', F, '--disc', f'S3={moved}', '--per-user', '--pointer', 'none'])
+    r = record(F)
+    check(22, 'the same content at another path: no step runs again', COUNT.get('files', 0) == before, f'{COUNT.get("files", 0) - before} files steps ran')
+    check(22, 'and the record names the new place', r['discs'].get('S3') == os.path.abspath(moved) and r['sources']['S3']['path'] == os.path.abspath(moved))
+    CONTENT['S3'] = 'another disc entirely'
+    run_main(m, ['install', F, '--disc', f'S3={moved}', '--per-user', '--pointer', 'none'])
+    check(22, 'another content at the new place does run the files step', COUNT.get('files', 0) == before + 1)
+
+
+def t23_cleanups(inst):
+    """the dead and duplicated code of review nit 23 and INSTALL.md's server-end rule"""
+    import re
+    m = load(inst)
+    srv = importlib.import_module('server')
+    sh = importlib.import_module('shared')
+    import banks, inspect
+    check(23, 'KNOWN_STEPS lives in shared only (the window and the engine read one list)', not hasattr(srv, 'KNOWN_STEPS') and hasattr(sh, 'KNOWN_STEPS'))
+    code = open(os.path.join(inst, 'gui', 'server.py'), encoding='utf-8').read()
+    check(23, 'CFG["ping"] is not written (it was never read)', "CFG['ping']" not in code)
+
+    class Proc:
+        stdout = [b'files:S3:\r\n', b'trv:\r\n']
+        def wait(self): return 0
+    real = srv.subprocess.Popen
+    srv.subprocess.Popen = lambda *a, **k: Proc()
+    try:
+        j = srv.Job('install', ['install', 'x'])
+        for _ in range(100):
+            if j.status != 'running': break
+            time.sleep(0.05)
+    finally:
+        srv.subprocess.Popen = real
+    check(23, 'the job\'s step follows the trv step too', j.view()['step'] == 'trv', str(j.view()['step']))
+    check(23, 'banks.scene_link takes what it uses (d, root)', len(inspect.signature(banks.scene_link).parameters) == 2)
+    srv.CFG['program'] = None
+    c1 = [x for x in getattr(sh, 'program_candidates', lambda *a: [])(None, srv.INSTALLER) if x]
+    check(23, 'the program is looked for in one list (shared.program_candidates), by the engine and the window', bool(c1) and 'program_candidates' in inspect.getsource(m.find_program) and 'program_candidates' in inspect.getsource(srv.program))
+    doc = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(inst))), 'docs', 'INSTALL.md')
+    txt = open(doc, encoding='utf-8').read() if os.path.isfile(doc) else ''
+    check(23, 'INSTALL.md no longer says the server ends after 25 s of silence (the code: 15 minutes)', bool(txt) and not re.search(r'closed for 25 s', txt))
+
+
+def t24_pointer(inst):
+    """a run again does not make this install the default over one the player chose since; --set-default does"""
+    m = load(inst)
+    stub(m)
+    F = fresh('inst24')
+    ptr = os.path.join(SCRATCH, 'ptr24', 'install.json')
+    install(m, F, '--per-user', '--pointer', ptr)
+    first = json.load(open(ptr))
+    check(24, '(set-up) the first install wrote the pointer naming it', os.path.normcase(first.get('install', '')) == os.path.normcase(F), str(first)[:100])
+    json.dump(dict(first, install=r'D:\Games\Other SF3PC install'), open(ptr, 'w'))
+    install(m, F, '--per-user', '--pointer', ptr)
+    now_ = json.load(open(ptr)).get('install')
+    check(24, 'a Try again leaves the default the player chose since', now_ == r'D:\Games\Other SF3PC install', str(now_))
+    rc, out = install(m, F, '--per-user', '--pointer', ptr, '--set-default')
+    check(24, '--set-default makes this install the default again', os.path.normcase(json.load(open(ptr)).get('install', '')) == os.path.normcase(F), str(rc))
+
+
+def t25_leftovers(inst):
+    """round A's leftovers: the window's refusal text from its wording; a killed saves import's scratch folder is cleaned"""
+    m = load(inst)
+    srv = importlib.import_module('server')
+    sh = importlib.import_module('shared')
+    w = srv.wording()
+    keys = ('msg.folder_is_drive', 'msg.folder_not_empty', 'msg.folder_too_long')
+    check('L1', 'the wording file has the window\'s folder refusals', all(k in w for k in keys), str([k for k in keys if k not in w]))
+    mirror = open(os.path.join(inst, 'gui', 'text', 'wording.txt'), encoding='utf-8').read()
+    check('L1', 'and its wording.txt mirror has them', all(k + '\t' in mirror for k in keys))
+    A = fresh('instL1')
+    os.makedirs(A)
+    open(os.path.join(A, 'mine.txt'), 'w').write('x')
+    try: srv.api('/api/install', dict(folder=A, discs={}), {}); said = ''
+    except RuntimeError as e: said = str(e)
+    except Exception as e: said = type(e).__name__
+    check('L1', 'the refusal the window gives is the wording\'s text', said == srv.t('msg.folder_not_empty', folder=A, others='mine.txt') and 'mine.txt' in said, said[:100])
+    # a scratch folder a killed import left
+    saves = fresh('savesL2')
+    stale = os.path.join(saves, '.sf3pc_import_dead1')
+    os.makedirs(os.path.join(stale, 'internal'))
+    open(os.path.join(stale, 'internal', 'X.sf3sav'), 'wb').write(b'half')
+    live = os.path.join(saves, '.sf3pc_import_live1')
+    os.makedirs(live)
+    lk = None
+    if hasattr(sh, 'FileLock'):
+        lk = sh.FileLock(os.path.join(live, 'sf3pc_install.lock')).acquire()
+    src = os.path.join(SCRATCH, 'l2_backup.bkr')
+    open(src, 'wb').write(b'backup')
+
+    class CP:
+        returncode, stdout, stderr = 0, 'sf3pc: 0 save(s) imported', ''
+    real = m.subprocess.run
+    m.subprocess.run = lambda *a, **k: CP()
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            m.saves_import(type('A', (), dict(paths=[src], saves=saves, program=sys.executable, to=None, replace=False, plan=False, replace_names=['internal/X']))())
+    finally:
+        m.subprocess.run = real
+        if lk: lk.release()
+    check('L2', 'a scratch folder a killed import left is removed at the next import', not os.path.exists(stale), str(sorted(os.listdir(saves))))
+    check('L2', 'one whose import is still running is left alone', os.path.exists(live))
+
+
+def t8(inst):
+    """the window's local API: GET only for state, wording, job and ping; the token on every call; no cancel; quit refuses while a job runs; /app/ contained"""
+    t8_api(inst)
+    t8_quit(inst)
+
+
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
-         13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table}
+         13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
+         8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
+         23: t23_cleanups, 24: t24_pointer, 99: t25_leftovers}
 
 
 def main():
