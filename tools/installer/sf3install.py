@@ -37,8 +37,8 @@ when run again with the same arguments, and a damaged file is written again:
 4. banks      (--pipeline; S3, S1 and S2 linked and pipeline:ports done; not with --no-banks) the scenario banks: SF3Sync's
               bank tools (the builder's all-in-one Definitive, from the install's discs and pipeline folder, into
               FOLDER/pipeline/banks; its data-only build, no SH-2 compiler, with the layout record the bundle carries in
-              sf3sync_src/layouts or a --layouts DIR holds, else its normal build where the compiler is, else the step
-              stops and says why), laid out as FOLDER/banks: a directory per bank (the root S3's, S1, S2), each file
+              sf3sync_src/layouts or a --layouts DIR holds; with none the step stops (a normal build only with the developer's
+              --normal-build / SF3PC_ALLOW_NORMAL_BUILD=1, where the compiler is)), laid out as FOLDER/banks: a directory per bank (the root S3's, S1, S2), each file
               once, the C the builder compiled for a Saturn layout replaced by the files the generic program's units
               stand for, layout.txt (SF3PC-DISC 2) with the units, ids and switches the program takes
               (tools/installer/banks.py, docs/INSTALL.md "The banks"); the program run on FOLDER starts there (the
@@ -827,6 +827,9 @@ def install(a):
     global PROGRESS
     PROGRESS = bool(getattr(a, 'progress', False))
     LAYOUT_DIRS[:] = [os.path.abspath(d) for d in (getattr(a, 'layouts', None) or [])]
+    if getattr(a, 'normal_build', False):
+        import banks
+        banks.ALLOW_NORMAL_BUILD = True
     folder = os.path.abspath(a.folder)
     os.makedirs(folder, exist_ok=True)
     discs = dict(x.split('=', 1) for x in a.disc)
@@ -1257,6 +1260,8 @@ def main():
                    'about an hour the first time)')
     p.add_argument('--layouts', action='append', default=[], metavar='DIR', help="a folder of layout records for the banks "
                    "step's data-only build (besides the bundle's sf3sync_src/layouts; docs/INSTALL.md 'The banks')")
+    p.add_argument('--normal-build', action='store_true', help="DEVELOPERS ONLY: with no layout record, compile the banks the long way with the SH-2 compiler "
+                   "(known to drop bank bytes); else SF3PC_ALLOW_NORMAL_BUILD=1. Without it a missing record stops the step")
     p.add_argument('--build', help='a program build folder (m3/build.py): record the units each file holds (and take its unit table)')
     p.add_argument('--units', help="the unit table (units.py export; default tools/installer/units_table.json): the units a translated release's files change")
     p.add_argument('--stop-after-files', type=int, default=0, help=argparse.SUPPRESS)

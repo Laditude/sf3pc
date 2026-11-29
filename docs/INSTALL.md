@@ -372,8 +372,9 @@ runs that recipe once and lays the image's directories out again as the install'
    `FOLDER/pipeline` (so the from-disc preparation `pipeline:ports` made is reused: the same key, see below), its discs
    the pipeline's (the linked translation images where given, else the originals), into `FOLDER/pipeline/banks` (the
    image, its record `*.sf3sync.json`, the build's work folder). Its **data-only** build when a layout record matches,
-   no SH-2 compiler needed (below, "Without the SH-2 compiler"); else its normal build where the compiler is; else the
-   step stops with a plain message. An image there made from the same inputs (`sf3pc_banks_stamp.json`: the discs'
+   no SH-2 compiler needed (below, "Without the SH-2 compiler"); else the
+   step stops with a plain message (a player's install never takes the normal build: it is known to drop bank bytes; a developer opts in with
+   `install --normal-build` or `SF3PC_ALLOW_NORMAL_BUILD=1`). An image there made from the same inputs (`sf3pc_banks_stamp.json`: the discs'
    content hashes, the pipeline's tools and decomp SHA-1s, data-only or normal and the layout record's SHA-1) is kept.
 2. `FOLDER/banks`: every directory, name and id as the image has them, each file once:
 
@@ -615,7 +616,7 @@ install; S1 and S2 install only together with S3 (the banks), so they show "Need
 are linked, and each ready card has "Install this scenario" (unticking S1 or S2 unticks both, unticking S3 leaves nothing
 installable; so S3 alone with all three linked is one untick away). The PD is identified, never installed. A panel at the top says
 what the linked slots will do (size, time) before anything starts: all three about 3.3 GB when finished, up to 4.5 GB of free
-space while the builder works, the first install about 45 minutes to an hour (measured: 46 minutes with 4 workers); S3 alone
+space while the builder works, the first install about 20 to 35 minutes (measured, data-only: 20 to 32 minutes; 46 minutes before the data-only build); S3 alone
 about 0.45 GB, under a minute. The chosen paths live in the page's state (`S.slot`, `S.patch`), so going back to the page shows
 them as they were. Wording keys `ui.discs.*` and `ui.plan.*` (wording.xlsx and its mirror); `server.py check` is clean.
 2 *Where to install* (the
@@ -698,3 +699,8 @@ the ports work is done twice on a fresh install (about 7 minutes).
 
 **Later:** the pages are plain forms with big targets, a tick, a path, a button, so a controller-first launcher (P9, Steam
 Deck) can follow: the same server and API, another front.
+
+**Release script (29 Nov 2026):** `tools/installer/release.py EXPORT OUT [--layout RECORD | --disc S3=.. --disc S1=.. --disc S2=..] [--smoke --discs owner-us|owner-linked [--carry-on FOLDER]]`
+builds the program, makes or takes the layout record, bundles `OUT/SF3PC-setup` (overlaying the current installer over the
+bundled one, so the trace's installer paths don't matter) and, with `--smoke`, installs from a disc set and runs the play
+checks. Run `release.py --help`; the time estimate in the window is 20 to 35 minutes (measured data-only: 20 to 32).

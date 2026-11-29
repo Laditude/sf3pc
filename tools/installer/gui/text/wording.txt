@@ -94,7 +94,7 @@ ui.plan.linked	The English text for {slots} comes from the translation images li
 ui.plan.s3	Quick: about {final}, {time}
 ui.plan.s3_head	Scenario 3 only
 ui.plan.s3_tick	To install all three scenarios, link Scenario 1 and Scenario 2 as well.
-ui.plan.time_all	takes about 45 minutes to an hour on a fast computer, and longer on a slow one.
+ui.plan.time_all	takes about 20 to 35 minutes on a fast computer, and longer on a slow one.
 ui.plan.time_note	The first install {time} You can leave it running.
 ui.plan.time_s3	usually under a minute. Scenarios 1 and 2 can be added later by installing again with all three discs.
 ui.plan.translated	{slots}: installed from the translation's own disc image. Its English text is used; the translation patcher's code is not: the game's own code runs in its place.

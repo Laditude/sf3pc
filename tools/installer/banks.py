@@ -38,8 +38,12 @@ the installer works it out, `sf3install.decomp_sha1`: the record's own `decomp_s
 holds the layer's generated banks_map.h, so bundle.py checks it against the export when it ships a record). The installer
 bundle carries the records for its export in `sf3sync_src/layouts/` (bundle.py); `--layouts DIR` adds a folder. With no
 matching record,
-the normal build runs where the SH-2 compiler is (SF3Sync's tools/decomp/hybrid.py: SF3_SH2_TOOLCHAIN, else its fixed
-folder), and writes its own record beside the image; with neither, the step stops and says so.
+a PLAYER'S install stops with a plain message (this setup has no build plan for this code): the normal build compiles
+everything with the SH-2 compiler and is known to drop bank bytes (Work/sf3pc/bdata_report.md), so it runs only on a
+developer's explicit opt-in: `sf3install.py install --normal-build`, or SF3PC_ALLOW_NORMAL_BUILD=1 in the environment (set
+ALLOW_NORMAL_BUILD). It then runs where the SH-2 compiler is (SF3Sync's tools/decomp/hybrid.py: SF3_SH2_TOOLCHAIN, else its
+fixed folder) and writes its own record beside the image; with no compiler either, the step stops and says so.
+bundle.py --record-layout runs the builder itself and is not affected.
 """
 import os, re, sys, gzip, json, zlib, struct, hashlib, subprocess, time
 
@@ -199,6 +203,9 @@ def plan_switches(root, env, discs, template=TEMPLATE):
     return p['switches'], None
 
 
+ALLOW_NORMAL_BUILD = os.environ.get('SF3PC_ALLOW_NORMAL_BUILD', '') not in ('', '0')   # the developer's opt-in (install --normal-build)
+
+
 def choose_build(root, env, discs, decomp_sha1, extra_dirs=(), say=print):
     """data-only or normal (the module's text) -> dict(mode 'data-only' | 'normal', layout (path), layout_sha1, switches,
     toolchain, why); raises RuntimeError with a plain message when neither can run here"""
@@ -214,6 +221,15 @@ def choose_build(root, env, discs, decomp_sha1, extra_dirs=(), say=print):
                     why=f'layout record {os.path.basename(lay)} ({info["files"]} files)')
     no_lay = (f'the template turns on {", ".join(blocked)}: ' + '; '.join(DATA_ONLY_NOT[b] for b in blocked)) if blocked else \
         f'{info} (looked in {", ".join(dirs)})'
+    if not ALLOW_NORMAL_BUILD:
+        raise RuntimeError(
+            "this setup has no build plan for this code, so the scenario banks can't be made here: "
+            + (f"the build's switches include {', '.join(blocked)}, which the data-only build can't make yet. "
+               if blocked else
+               f"it carries no layout record for this SF3Sync version (decomp {(decomp_sha1 or '?')[:12]}). ")
+            + "Get the setup that matches this version of the game, or install Scenario 3 alone. "
+              "(Developers: install --normal-build or SF3PC_ALLOW_NORMAL_BUILD=1 compiles the banks the long way, "
+              "which is known to drop bytes.)")
     if tc:
         return dict(how, mode='normal', layout=None, layout_sha1=None, why=f'no data-only build: {no_lay}; the SH-2 compiler is at {tc}')
     raise RuntimeError(
