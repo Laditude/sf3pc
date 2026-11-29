@@ -704,3 +704,7 @@ Deck) can follow: the same server and API, another front.
 builds the program, makes or takes the layout record, bundles `OUT/SF3PC-setup` (overlaying the current installer over the
 bundled one, so the trace's installer paths don't matter) and, with `--smoke`, installs from a disc set and runs the play
 checks. Run `release.py --help`; the time estimate in the window is 20 to 35 minutes (measured data-only: 20 to 32).
+
+`--setup BUNDLE` reuses a bundle made before (no build, no bundling), to run the smoke again in a fresh OUT.
+
+**Known issue (29 Nov 2026):** `--smoke --discs owner-us` on SF3Sync export 940e0803 stops in the banks step (`X1BTL107.BIN 0605E814: 0x22f, 1 mov.w: not the S1 item site expected`): the builder's data-only path does not accept the original US S1 there, while the same discs pass the normal build. It is the builder's to fix (reported to SF3Sync as request 44), not the installer's; `owner-linked` is the smoke that passes meanwhile.
