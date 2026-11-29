@@ -37,6 +37,27 @@ the full table, commands and questions are in the project's Work folder (`Work/s
 Run the portable Windows folder with `--driver vulkan`; saves stay in the folder (portable.txt). The installer's file
 pickers do not work under Wine (no WinForms in its PowerShell): use a typed path, or install elsewhere and copy.
 
+
+## Prepared for the Linux phase (29 Nov 2026, Windows-checked only)
+Done now, with nothing installed or downloaded and the Windows program unchanged (same IR, same play-check frames):
+- **Platform layer.** `p0/src/plat.h` is the one list of what the program asks of the operating system; `plat_win.cpp`
+  is the Windows form (what the code called directly before), `plat_posix.cpp` a plain POSIX form. Behind it now: the
+  program's folder and `portable.txt` check, the per-user data folder (`%APPDATA%\SF3Sync\SF3PC\` / XDG) for the saves
+  default and `install.json`, the fault handler (`SetUnhandledExceptionFilter` / `sigaction`), the game's 32 MB thread
+  (`CreateThread` / pthreads), thread ids, waiting for the game's thread, `Sleep`, the raised and lowered thread
+  priorities (main.cpp, frontend.cpp, cdfile.cpp), the crash-log writer in dispatch.cpp (no longer Windows-only:
+  `localtime_s`, `_dup` and `_dup2` are `plat_*` calls), `_stricmp`, and harness.cpp's `_dup`/`_setmode`.
+- **Build table.** `p0/targets.py` holds, per target (`SF3PC_TARGET`, default `windows`), the compiler names, `.exe` and
+  library suffixes, link flags, SDL3 files, DXC, and the IR back end's triple and data layout. `p0/build.py`,
+  `m3/build.py`, `runtime/video/gpu/build.py`, `runtime/audio/drv/build_drv.py` and `m3/tools/ir_m3.py` read it. The
+  `linux` row is filled in from the spike and marked untested.
+- **Not compiled or run:** `plat_posix.cpp` and the `linux` row. Expect a few compile errors at the first Linux build.
+Left for the Linux phase: a Linux userland and SDL3, the first real build and link (including the missing pieces the
+spike listed: `tests/pc_funcdiff`'s `windows.h` use, `sgltap.cpp`'s `__rdtsc` on ARM), the POSIX fault report's
+instruction address and read/write (siginfo does not say; a ucontext read), thread priority under rtkit, the other
+build scripts (`runtime/sh2`, `runtime/scu_dsp`, `p0/tests`, which still name the mingw tools), `m3_census.py` and the
+tools that name `sf3pc64.exe`, and everything in `tools/installer` (another agent's).
+
 ## Open questions (owner)
 A Steam Deck or Linux PC to test on; permission to enable WSL2 and download SDL3 source and apt packages; whether the
 Linux installer can wait past v1; release shape (tar.gz, Flatpak or AppImage).
