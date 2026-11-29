@@ -12,7 +12,11 @@ Effort in "sessions" (one focused working session); the ranges are rough, about 
   optional texture filtering. The rest after v1.
 - Frame rate: 30 default; 60 and 120 optional, walk speed and gameplay unchanged; after v1.
 - Start: any groundwork that does not need the Saturn foundations starts now; the rest waits for them.
-- The Definitive and the Synchronology come after v1.
+- The Definitive template with the Synchronology and the bug fixes on by default is v1's first template (Q15). (Earlier
+  "after v1"; moved into v1 on 29 Nov: the builder already puts the Synchronology into the banks and the Campaign
+  select shows it, while the PC program left its code out.)
+- Work that duplicates the decomp or would be redone after it waits (the owner, 29 Nov): no new installers for the owner
+  until the decomp has moved on; the builder's own checks are asked of the main session, not re-implemented here.
 
 ## Phases
 
@@ -30,7 +34,7 @@ Effort in "sessions" (one focused working session); the ranges are rough, about 
 | P8 Mod manager | Runtime switches and the class table; profiles; catalog export; format 3 reader; plan view; data mods through the VFS; save mod record; SH-2 code mods | A profile with Definitive's switches plays; a data mod and a code mod load; a save refuses to load under a profile missing its save-affecting mod (see MOD_SYSTEM.md for the owner's softer rule) | 6-10 |
 | P9 Linux, Steam Deck, release | Native x86-64 Linux build (M3) or Proton, Steam Deck test, controller-first launcher, packaging, NOTICE files | v1 candidate on Windows and Steam Deck | 3-5 |
 | SGL path | The SGL-level 3D path ([SGL_PATH.md](SGL_PATH.md) section 8): SG1 stream tap and scene list, SG2 exact back end, SG3 textures and HD keys, SG4 enhanced 3D (perspective-correct, float, past VDP1's limits), SG5 exact consumer (item 6), SG6 limits lifted, SG7 widescreen, SG8 60/120 fps | SG1-SG4 need nothing from the Saturn side or from P6-P9 and can run beside them (recommended now, the owner's call); SG5 waits for item 6, SG6-SG8 for game C (PLATFORM_PC) and the owner's rules | 21-31 |
-| After v1 | macOS (the same M3 code); the SGL path's remaining phases if not done by then; replacement films and music (AI-upscaled films: v3, DECISIONS.md 27 Nov); Definitive and Synchronology; the sound driver's timing, option (c) (DECISIONS.md, round 2); Godot presentation or rework | | |
+| After v1 | macOS (the same M3 code); the SGL path's remaining phases if not done by then; replacement films and music (AI-upscaled films: v3, DECISIONS.md 27 Nov); the sound driver's timing, option (c) (DECISIONS.md, round 2); Godot presentation or rework | | |
 
 P1's status (26 Nov 2026, `PC_NATIVE.md` §11): the logic boot to the title's attract loop runs headless (the slave
 SH-2, the CD block under GFS, residency by file id, the hardware the boot uses); lockstep from power-on parts only at
