@@ -981,6 +981,24 @@
    "beetle": false,
    "timeout_s": 1800,
    "until_required": true
+  },
+  {
+   "name": "p6b_sync_newgame",
+   "what": "sync: the Synchronology from an install built with it (BANK_SYNC at run time, the install's switches.txt; the test install from export 940e0803): the Campaign select in S3's Gabriel's room, the Synchronology (one UP from Scenario 1, choice byte 0x30), the room again, Begin and the name entry, X002's new game to S3's portal 0x1F4 (scene 500.4) and the cut's new game: S2's 46.1 on bank 2's table (campaign mode 1, the cut)",
+   "story": [
+    "--disc",
+    "{work}/sf3pc/sync/inst",
+    "--campsel",
+    "sync",
+    "--frames",
+    "12000",
+    "--until",
+    "46"
+   ],
+   "quick": false,
+   "beetle": false,
+   "timeout_s": 1800,
+   "until_required": true
   }
  ]
 }

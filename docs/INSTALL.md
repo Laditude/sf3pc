@@ -394,10 +394,11 @@ runs that recipe once and lays the image's directories out again as the install'
    - `ID NAME VALUE`: the ids the builder passed its stages as -D flags (the bank files' 1187-1189, the Campaign select's
      1190, the specials block's 1200, the films' 200 / 1202 / 1203 and 429), which the generic program reads from its
      variables (`m3/tools/pc_layer.py`, PC_NATIVE.md 21);
-   - `OPTS switches.txt`: the template's switches (the record's), less those the generic program keeps compile-time
-     (CONFIG_PAGE; BANK_BATTLES is runtime since `bdata`), and SPLIT_BATTLE, which the recipe turns on for every engine
-     stage, left out (`banks.py` PC_LEFT_OUT: the transformed save code names the split record's home 0, so a Continue
-     would write to address 0; the split battles only run in the Synchronology); both listed in the file's head;
+   - `OPTS switches.txt`: the template's switches (the record's), the ones the recipe turns on for every engine stage
+     (SCENARIO_BANKS, CAMPAIGN_SELECT, FILM_PICK, SPLIT_BATTLE: in since `splitrec`) and the builder's own defines the
+     program has as switches (`banks.py` PC_BUILDER_SWITCHES: BANK_SYNC, the Synchronology, `-DBANK_SYNC=1` in the
+     stages' flags; since `sync`), less those the generic program keeps compile-time (CONFIG_PAGE; BANK_BATTLES is
+     runtime since `bdata`), listed in the file's head;
    - `UNIT unit lba offset size crc`: the unit each built file holds and the CRC-32 of its bytes there (the S1/S2 scene
      files by their port names, the modules with the bank step's data, the S3 modules);
    - `BLOCK name lba offset size`: an overlay's data block in its file (the Campaign select's `cs_block`, the

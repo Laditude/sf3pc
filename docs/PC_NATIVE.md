@@ -1405,8 +1405,9 @@ generic program runs it: no program per image any more for S1 and S2.
   discs' behaviour), set from the install's layout at the start (`ID` lines): BANK_FILE_S3/S1/S2/PD, CAMPSEL_FILE,
   SPEC_BLOCK_FILE, MON_BANK_FILE, FILM_OPEN_N/ID0-2, FILM_LOGO_N/ID0-2 (all in expressions only; banks.c's id array is a
   compound literal on PC, `pc_layer.PREP`). The build's own choices: BANK_ALL=1 (a directory per bank), BANK_DIR_HIGH=1
-  (GFS's table from 0x0020B800, 1,536 entries, as the all-in-one's 1ST), BANK_BUFFER_BYTES (banks_build's), BANK_SYNC
-  off (the Synchronology is not in the template's defaults). None of them does anything while SCENARIO_BANKS is off.
+  (GFS's table from 0x0020B800, 1,536 entries, as the all-in-one's 1ST), BANK_BUFFER_BYTES (banks_build's). None of
+  them does anything while SCENARIO_BANKS is off. (BANK_SYNC was off here, compiled as 0; since `sync` it is a runtime
+  switch that follows the install, §21.2.)
 - *Switches.* SCENARIO_BANKS and SPLIT_BATTLE are runtime switches now (rt_hand.json "fixed" kept BANK_BATTLES and
   CONFIG_PAGE; BANK_BATTLES is runtime too since `bdata`, §21.1). The transform's macro merge can't take banks.h's address blocks (a macro of the `#else` arm defined again
   after the `#if` arm's nested `#else`, which put SF3X's thunks over the layer's functions and `BANKSYM_* 0` over the
@@ -1558,6 +1559,62 @@ of the bank step's tables the normal composition misses: INSTALL.md).
   (0xD001402B at 0x06078000); a data-only install's `_CAMPSEL.BIN` has zeros for the code (the program runs its own C), so
   every run hung at the list (frame 1,130) until the check also took 0. The program itself was at the list as on the
   normal install.
+
+### 21.2 BANK_SYNC at run time: the Synchronology (29 Nov 2026, branch `sync`)
+
+Work files: `Work/sf3pc/sync/` (handover `Work/runs/agents/2026-11-29_sync_handover.md`). SF3Sync export 940e0803. The
+builder's Definitive template builds the Synchronology into an install's banks (banks.log: the Campaign select opens
+`synchronology`; S3's bank file has the portal 0x1F4 -> bank 2 scene 46 entry 1, the cut's new game, 6 switches out of
+S3, 35 shared flags), and its stages are compiled with `-DBANK_SYNC=1`. The generic program compiled BANK_SYNC as 0 (the
+transform folds a builder default, banks.h's `#ifndef BANK_SYNC / #define BANK_SYNC 0`, to its number, §19), so after the Campaign select's Synchronology entry (`CAMPSEL_ACT_SYNC`)
+X002's new game took S3's placeholder flow: a plain S3 game. Now BANK_SYNC follows the install like the other switches.
+
+- *No layout changes with it* (the blocker to rule out first): `BankCampaign` has `cut` in both arms under PLATFORM_PC
+  (request 36), `BankTransition`'s `after` and the bank file's fields are always there; no BANK_SYNC site is inside a
+  structure or a data initialiser. With it on, every save of the program gets the campaign block after the others
+  (save_unified.h `SU_CAMP_BLOCK`, 4 + sizeof(BankCampaign)), as SPLIT_BATTLE adds the continuation block: the file's
+  size is a runtime value on PC, and the readers find blocks by the file's own size. No SF3Sync request was needed.
+- *The model* (`m3/tools/rt_model.py` BUILDER_SWITCHES): the builder's own defines the PC takes as switches. The model
+  reads BANK_SYNC as `OPT_BANK_SYNC` (the build's copy is renamed, whole words), `switch_defaults()` gives it with banks.h's
+  default (0), so it is a switch like options.h's: `sf3_opt_BANK_SYNC`, `--opt BANK_SYNC=1`, its two `#ifndef` defaults
+  (banks.h, x022.c) `#define OPT_BANK_SYNC ((int)sf3_opt_BANK_SYNC)`. Its sites: banks.c's transitions and portals (`if`),
+  `bank_new_game` (written per combination: declarations under the switch), x002's new game (scene 0x1F4 for
+  CAMPSEL_ACT_SYNC) and load (the layer handed its campaign), banks.h's line-cut macros and sync_fall.h (merged:
+  `(C ? a : 0)`), save_unified.h's campaign block (`SU_CAMP_BYTES` merged, `SU_SYNC` always defined with
+  `defined(SU_SYNC)` its condition), x032's SF3SYNC files, x005/x022's skip (`FF_ON`), the S1/S2 scenes' cuts. 156 switches.
+- *Two transform fixes* the new sites needed (`m3/tools/rt_transform.py`): `gate_expr` reads `defined(M)` of a macro another
+  file's merge made always defined, as `defined_rt` does, so x039.c's `su_camp` (0x060C15A8, `#ifdef SU_SYNC`) is gated on
+  SAVE_UNIFIED && BANK_SYNC && SCENARIO_BANKS (without it the whole `#if OPT_SAVE_UNIFIED` block around it fell back to
+  compile-time, off); `reachable()` gives such a `defined(M)` its value per combination: its placeholder had been expanded
+  to 0 as a name no file defines, so `x032_list` (keyed on SAVE_UNIFIED and `defined(SU_SYNC)`) had no variant for
+  BANK_SYNC on and every run with it stopped at frame 70 in `sf3_pc_rt_none`. On export 940e0803 that second fix changes
+  x032.c alone (3 variants for 4 keys).
+- *The installer*: `tools/installer/banks.py` takes `-DBANK_SYNC=N` from the engine stages' flags like the recipe's OPT_
+  switches (`PC_BUILDER_SWITCHES`), so an install built with the Synchronology has `BANK_SYNC` in `switches.txt`.
+- *The runs*: `tools/p5_story.py --campsel sync` (one UP from Scenario 1, where the cursor starts: the list's first entry;
+  then the room again, Begin, the name entry, to 46 on bank 2's table).
+
+Proofs (the program built from the worktree on export 940e0803: 663 units, 156 switches; the test install a copy of
+`release_test/smoke_us`, whose `pipeline/banks` and `logs/banks.log` show the Synchronology built, its banks composed again
+by this `banks.py` from smoke_us's builder output: `switches.txt` now has BANK_SYNC and SPLIT_BATTLE, smoke_us's had
+neither (installed before `splitrec`); layout.txt and the files unchanged; the runs in `tools/m2_runs.json`'s form,
+`Work/sf3pc/sync/runs_sync.json`):
+
+| Run | BANK_SYNC on | BANK_SYNC off (the line taken out of switches.txt) |
+|---|---|---|
+| `p6b_sync_newgame` (`--campsel sync --until 46`) | **PASS**: the Campaign select at 1,124, the Synchronology chosen (choice byte 0x30), X002's new game at scene 500.4 (0x1F4, S3's table) at 2,592, the cut's new game **46.1 on bank 2's table (0x18001180) at 4,825**, on to 47.1 by itself; no fault. The layer's campaign block there (0x18000014 in this build): version 1, bank 2, **mode 1 (BANK_MODE_CUT)**, entered 0x04 | the same choice: X002's new game 43.4 (0x2B) on S3's table, S3's opening into battle 1 (4.1 at 24,809): the plain S3 game, as before; no fault |
+| `p6b_s1_battle1` | PASS, until at 37,385 (44.1) | PASS, 37,385 |
+| `p6b_s2_save` | PASS, until at 2,655 (54.1) | PASS, 2,655 |
+| `p6b_s3_battle1` | PASS, until at 37,626 (44.2) | PASS, 37,626 |
+
+The three P6 runs are at §21.1's frames either way, with no UNMAPPED line. Not run: a story through the cut (its content is
+still changing on the Saturn side), a save and Continue of a Synchronology game (SF3SYNC_nn files, su_camp's block).
+
+```
+SF3SYNC_ROOT=<export> python -I m3/build.py ...                     (BANK_SYNC a runtime switch: sf3_opt_BANK_SYNC)
+sf3pc64.exe INSTALL [--opt BANK_SYNC=0|1]                           (the install's switches.txt names it when built with it)
+python -I tools/p5_story.py OUT --exe sf3pc64.exe --disc INSTALL --campsel sync --until 46
+```
 
 ## 22. The translation's engine values (27 Nov 2026, branch `trv`)
 
