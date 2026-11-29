@@ -622,7 +622,7 @@ them as they were. Wording keys `ui.discs.*` and `ui.plan.*` (wording.xlsx and i
 2 *Where to install* (the
 folder, the size the plan needs (those estimates, not the discs' sizes) against the drive's free space, and the "Don't make this my default install" tick, which
 passes `--pointer none`). 3 *Your saves* (optional: files or folders of emulator or Saturn saves, `saves import --plan` shows
-each save as new, the same, or a clash; a clash asks, default keep, replace keeps the old as `.bak`). 4 *Installing* (`install
+each save as new, the same, or a clash; a clash asks, default keep, replace keeps the old as `NAME.<date>.sf3sav.bak`). 4 *Installing* (`install
 --progress` (with `--pipeline` when S1 and S2 are ticked), then `saves import --replace-names ...`; stages and a bar from
 `@progress` lines, the time the run has taken, the engine's own lines under
 "Show the details", its last lines and a Try again button on a failure: the install resumes). 5 *Ready to play* (what was
@@ -659,8 +659,9 @@ of a file holding that text, read at each run: `banks=fail` runs a stand-in buil
 **Engine additions** (`sf3install.py`; nothing else of the engine changed): `identify IMAGE...` (one `@disc {json}` line
 each); `install --progress` (`@progress STEP DONE TOTAL` every 20 files); `saves import --plan` (each save the files hold,
 imported by the program into a scratch folder and compared with `--saves`: `@save {json}` lines with `state` new, same,
-differs or also) and `saves import --replace-names DEVICE/NAME...` (the named saves of the folder are renamed `.sf3sav.bak`, so
-the program's own rule, a name already there is kept, imports the new ones; the other clashes keep the old). The window drives
+differs or also) and `saves import --replace-names DEVICE/NAME...` (the import goes into a scratch folder inside `--saves` first;
+only a finished import is merged in: each save named is replaced and the old one kept as `NAME.<date>.sf3sav.bak`, never over an
+earlier backup; the other clashes keep the old; a failed or killed import changes nothing). The window drives
 only these and `install`; it holds no install logic.
 
 **Folder and file dialogs without tkinter:** the embeddable Python has none (and `_ctypes` is not in the bundle). `server.py`
@@ -708,3 +709,27 @@ checks. Run `release.py --help`; the time estimate in the window is 20 to 35 min
 `--setup BUNDLE` reuses a bundle made before (no build, no bundling), to run the smoke again in a fresh OUT.
 
 **Known issue (29 Nov 2026):** `--smoke --discs owner-us` on SF3Sync export 940e0803 stops in the banks step (`X1BTL107.BIN 0605E814: 0x22f, 1 mov.w: not the S1 item site expected`): the builder's data-only path does not accept the original US S1 there, while the same discs pass the normal build. It is the builder's to fix (reported to SF3Sync as request 44), not the installer's; `owner-linked` is the smoke that passes meanwhile.
+
+**Data-safety fixes (29 Nov 2026, `Work/sf3pc/installer_review.md` findings 1-7, 11, 13, 15, 16, 17; checks:
+`tools/installer/tests/test_installer.py [--installer DIR]`, no disc data):**
+- *The folder.* `install` (and the window's `/api/install`) refuses a drive root, and a folder that holds other files and has no
+  install record (`shared.folder_problem`), before writing anything. It deletes only what its record lists: with no translated
+  image linked it removes the `translation\trv_<slot>.json` files the record names, not the folder (it may hold the player's own
+  patcher). Nothing is placed in the folder before the discs are identified.
+- *The images* are identified on every `install` / Try again / Carry on (the stamp cache keeps it cheap), then each step's inputs
+  are compared: a translation image patched again in place is a changed input.
+- *A changed disc set* (other images, a slot dropped, the pipeline left out): the outputs and record entries of the steps no longer
+  planned are removed first (`S1/`, `S2/`, `banks/`, `pipeline/banks`, `pipeline/from_disc`, `pipeline/pd`, the scenarios and
+  files in the record), so the program does not start from an older, bigger install.
+- *`upgrade` with an image away* passes the recorded images that are not there to `install` as unchanged (their sources, steps and
+  scenarios stay); a step that has to run again and needs that image fails with "put it back and run again".
+- *Sector sizes.* `cue_tracks` takes each data file's sector size from the file (sync pattern: 2,352, else 2,048) so a cooked `.iso`
+  keeps all its sectors; a bare `.bin` with more sectors than its volume holds (data and audio together) stops with "choose the .cue".
+- *Failures.* A step that raises an `OSError` (disk full, a drive taken away, a file in use) is recorded as failed with a sentence
+  ("not enough space on X:", "can't read ...: was the drive removed?"); a `SystemExit` inside a step is recorded failed, not left
+  `running`; any other unexpected error is a failed step too. A program that is running from the folder: "close SF3PC and try
+  again" (the program is placed after identify). A translated Scenario 3 with no unit table stops, as the linked form does.
+- *Text.* `sf3install.py` writes UTF-8 (`backslashreplace`) and the window starts it, and the PD port, and the builder, with `-X utf8`;
+  the pointer and the log file reach the window as `@json {...}` lines (`job.facts`), not parsed from text.
+- *The kind* of a record with none is `per-user`, read by `shared.record_kind` in both the CLI and the window.
+- *The banks stamp* is written through `.part` and `os.replace`; one that cannot be read counts as none.
