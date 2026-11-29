@@ -31,12 +31,20 @@ READY_SLOTS = ['S1', 'S2', 'S3']   # the scenarios the installer can install: S3
 BANKS_SLOTS = ('S1', 'S2')         # ticking these runs the pipeline and the banks step (needs S3 too)
 # no request from the page for IDLE_S and nothing running: the window is gone, the server ends (SF3PC_IDLE_S is for tests)
 IDLE_S = int(os.environ.get('SF3PC_IDLE_S') or 900)
-KEEP_AFTER_FAILURE_S = 12 * 3600   # ... but after a failed or stopped job the window waits for "Try again": the server stays far longer
+KEEP_AFTER_FAILURE_S = 12 * 3600   # ... but after a failed job the window waits for "Try again": the server stays far longer
 # (a hidden or minimised window's timers run about once a minute, so the page's 5 s ping can be a minute old when a long job ends;
 # the earlier 25 s rule ended the server at that moment, and the page's next call said "Failed to fetch")
 CFG = {}
 TOKEN = secrets.token_hex(16)
 LOCK = threading.RLock()
+PICK_LOCK = threading.Lock()       # (a folder dialog is open for as long as the player takes: it must not hold LOCK, which the job's output needs)
+# the calls the page may make. A GET must change nothing (any page in the player's browser can make the browser send one), so only
+# these four are allowed on GET; every /api call needs the token the page was given. The one exception: the builder's own wording.js
+# (shared, read only) asks /api/wording before it can know the token; it is the page's text, nothing else.
+GET_API = ('/api/state', '/api/wording', '/api/job', '/api/ping')
+NO_TOKEN = ('/api/wording',)
+POST_API = ('/api/pick', '/api/scan', '/api/patch', '/api/existing', '/api/space', '/api/install', '/api/saves', '/api/job',
+            '/api/reveal', '/api/play', '/api/quit') + GET_API
 
 
 # ------------------------------------------------------------------ wording (the builder's file format)
@@ -128,7 +136,7 @@ def pick(kind, start='', title=''):
                SF3_PICK_START=start or '', SF3_PICK_TITLE=title or '', SF3_PICK_FILTER=flt)
     enc = base64.b64encode(PICK_PS.encode('utf-16-le')).decode()
     exe = shutil.which('powershell') or 'powershell.exe'
-    with LOCK:
+    with PICK_LOCK:
         r = subprocess.run([exe, '-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', enc],
                            capture_output=True, env=env, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     if r.returncode != 0:
@@ -165,19 +173,13 @@ class Job:
                         self.progress = dict(step=step, done=int(d), total=int(n), text=text[0] if text else '')
                     else:
                         self.lines.append(line)
-                        m = re.match(r'^(identify|files:\w+|pipeline:\w+|banks|record):$', line)
+                        m = re.match(r'^(identify|files:\w+|trv|pipeline:\w+|banks|record):$', line)
                         if m: self.step = m.group(1)
                 except (ValueError, json.JSONDecodeError):
                     self.lines.append(line)
         self.rc = self.proc.wait()
         with LOCK:
             if self.status == 'running': self.status = 'done' if self.rc in (0,) else 'failed'
-
-    def cancel(self):
-        with LOCK:
-            if self.status == 'running':
-                self.status = 'cancelled'
-                self.proc.terminate()
 
     def view(self, since=0):
         with LOCK:
@@ -215,10 +217,14 @@ def default_portable():
 
 
 def program():
-    for c in (CFG.get('program'), os.environ.get('SF3PC_PROGRAM'), os.path.join(INSTALLER, 'sf3pc64.exe'),
-              os.path.join(os.path.dirname(INSTALLER), 'sf3pc64.exe')):
+    for c in shared.program_candidates(CFG.get('program'), INSTALLER):
         if c and os.path.isfile(c): return os.path.abspath(c)
     return shutil.which('sf3pc64')
+
+
+def absdir(path):
+    """a path as the page typed it, made absolute here: the engine runs in the installer's folder, not in this server's"""
+    return os.path.abspath(os.path.expanduser(str(path or '').strip().strip('"')))
 
 
 def state():
@@ -261,18 +267,22 @@ def free_space(path):
 
 
 RECORD = 'sf3pc_install.json'      # (the install record sf3install.py writes into the folder)
-KNOWN_STEPS = ('identify', 'files:S1', 'files:S2', 'files:S3', 'files:PD', 'trv', 'pipeline:ports', 'pipeline:pd', 'banks', 'record')
 
 
 def existing(folder):
     """what an install folder already holds, from its record: {found, kind, discs, linked, translation, steps, unfinished,
     missing}. unfinished: the steps that failed or never ended (a record whose last run stopped), so the window can offer
-    "Carry on" instead of starting over; missing: the recorded disc images no longer where they were"""
-    p = os.path.join(os.path.normpath((folder or '').strip().strip('"') or '.'), RECORD)
-    if not folder or not os.path.isfile(p): return dict(found=False)
+    "Carry on" instead of starting over; missing: the recorded disc images no longer where they were. running: another
+    process holds the folder's run lock (an install is running there: no Carry on, nothing else started)"""
+    if not (folder or '').strip().strip('"'): return dict(found=False)
+    folder = absdir(folder)
+    p = os.path.join(folder, RECORD)
+    pid = shared.lock_holder(os.path.join(folder, shared.LOCK))
+    if pid is not None: return dict(found=os.path.isfile(p), readable=True, running=True, pid=pid, unfinished=[], steps={})
+    if not os.path.isfile(p): return dict(found=False)
     try:
         rec = json.load(open(p, encoding='utf-8'))
-        steps = {k: (v or {}).get('state') for k, v in (rec.get('steps') or {}).items() if k in KNOWN_STEPS}
+        steps = {k: (v or {}).get('state') for k, v in (rec.get('steps') or {}).items() if k in shared.KNOWN_STEPS}
     except (OSError, ValueError, AttributeError):
         return dict(found=True, readable=False, unfinished=[], steps={})
     unfinished = [k for k, v in steps.items() if v in ('failed', 'running')]
@@ -287,14 +297,12 @@ def existing(folder):
 def api(path, body, query):
     if path == '/api/wording': return wording()
     if path == '/api/state': return state()
-    if path == '/api/ping':
-        CFG['ping'] = time.time()
-        return {}
+    if path == '/api/ping': return {}
     if path == '/api/pick':
         return dict(paths=pick(body.get('kind', 'folder'), body.get('start', ''), body.get('title', '')))
     if path == '/api/scan':
-        if body.get('file') and not os.path.isfile(body['file']): return dict(started=False, count=0, missing=True)      # (a typed path that is not a file)
-        cues = [body['file']] if body.get('file') else find_cues(body['folder'])
+        if body.get('file') and not os.path.isfile(absdir(body['file'])): return dict(started=False, count=0, missing=True)      # (a typed path that is not a file)
+        cues = [absdir(body['file'])] if body.get('file') else find_cues(absdir(body['folder']))
         if not cues: return dict(started=False, count=0)
         j = start_job('identify', ['identify'] + cues)
         return dict(started=True, count=len(cues), job=j.id)
@@ -303,21 +311,26 @@ def api(path, body, query):
     if path == '/api/existing':
         return existing(body.get('folder', ''))
     if path == '/api/space':
-        free, on = free_space(body['path'])
-        return dict(free=free, on=on)
+        where = absdir(body['path'])
+        free, on = free_space(where)
+        parts = shared.problem_parts(where, os.path.isfile(os.path.join(where, RECORD))) if body.get('check') else None
+        return dict(free=free, on=on, problem=t(parts[0], **parts[1]) if parts else '')
     if path == '/api/install':
-        problem = shared.folder_problem(body['folder'], os.path.isfile(os.path.join(os.path.normpath(body['folder']), RECORD)))
-        if problem: raise RuntimeError(problem)
+        folder = absdir(body['folder'])
+        parts = shared.problem_parts(folder, os.path.isfile(os.path.join(folder, RECORD)))
+        if parts: raise RuntimeError(t(parts[0], **parts[1]))
+        pid = shared.lock_holder(os.path.join(folder, shared.LOCK))
+        if pid is not None: raise RuntimeError(t('msg.running_here', folder=folder, pid=pid or '?'))
         if any(s in body['discs'] for s in BANKS_SLOTS) and not all(s in body['discs'] for s in ('S1', 'S2', 'S3')):
             raise RuntimeError(t('msg.banks_need_all'))
         portable = body.get('kind', 'portable') != 'per-user'
-        args = ['install', body['folder'], '--progress'] + (['--portable'] if portable else ['--per-user'])
+        args = ['install', folder, '--progress'] + (['--portable'] if portable else ['--per-user'])
         if program(): args += ['--program', program()]
-        args += [x for s, p in body['discs'].items() for x in ('--disc', f'{s}={p}')]
-        args += [x for s, p in (body.get('linked') or {}).items() for x in ('--linked', f'{s}={p}')]   # (translation images: the pipeline's text input, never installed)
-        if body.get('translation'): args += ['--translation', body['translation']]      # (the patcher's Patches folder, optional: recorded with the install)
+        args += [x for s, p in body['discs'].items() for x in ('--disc', f'{s}={absdir(p)}')]
+        args += [x for s, p in (body.get('linked') or {}).items() for x in ('--linked', f'{s}={absdir(p)}')]   # (translation images: the pipeline's text input, never installed)
+        if body.get('translation'): args += ['--translation', absdir(body['translation'])]      # (the patcher's Patches folder, optional: recorded with the install)
         if any(s in body['discs'] for s in BANKS_SLOTS): args += ['--pipeline']     # (the pipeline's steps and the banks step)
-        ptr = body.get('pointer') or CFG.get('pointer')
+        ptr = absdir(body['pointer']) if body.get('pointer') else CFG.get('pointer')
         if portable: pass                                             # (a portable install has no pointer)
         elif body.get('no_default'): args += ['--pointer', 'none']
         elif ptr: args += ['--pointer', ptr]
@@ -325,39 +338,48 @@ def api(path, body, query):
     if path == '/api/saves':
         exe = program()
         if not exe: raise RuntimeError(t('msg.no_program'))
-        base = ['saves', 'import'] + body['paths'] + ['--program', exe, '--saves', body['saves']]
+        base = ['saves', 'import'] + [absdir(x) for x in body['paths']] + ['--program', exe, '--saves', absdir(body['saves'])]
         if body['action'] == 'plan': args = base + ['--plan']
         else: args = base + (['--replace-names'] + body['replace'] if body.get('replace') else [])
         return dict(job=start_job('saves-' + body['action'], args).id)
     if path == '/api/job':
         j = JOB[0]
         return j.view(int(query.get('since', ['0'])[0])) if j else dict(status='none')
-    if path == '/api/cancel':
-        if JOB[0]: JOB[0].cancel()
-        return {}
     if path == '/api/reveal':
-        p = body['path']
+        p = absdir(body['path'])
         if os.path.isdir(p): os.startfile(p)
         return {}
     if path == '/api/play':
         exe = program()
-        own = os.path.join(body['folder'], 'sf3pc64.exe')
+        folder = absdir(body['folder'])
+        own = os.path.join(folder, 'sf3pc64.exe')
         if body.get('kind', 'portable') != 'per-user' and os.path.isfile(own):
             # a portable install: its own program, started with nothing else (it finds the folder, its saves and its settings)
-            args, usual, cwd = [own], os.path.join(body['folder'], 'saves'), body['folder']
+            args, usual, cwd = [own], os.path.join(folder, 'saves'), folder
         else:
             if not exe: raise RuntimeError(t('msg.no_program'))
             args, usual, cwd = [exe], default_saves(), os.path.dirname(exe)
             if body.get('pointer'): args += ['--install-pointer', body['pointer']]
             elif body.get('use_default_pointer'): pass
-            else: args += [body['folder']]
+            else: args += [folder]
         if body.get('saves') and os.path.normcase(os.path.abspath(body['saves'])) != os.path.normcase(os.path.abspath(usual)): args += ['--saves', body['saves']]
         subprocess.Popen(args, cwd=cwd)
         return dict(started=args)
     if path == '/api/quit':
+        with LOCK:
+            if JOB[0] and JOB[0].status == 'running': raise RuntimeError(t('msg.quit_busy'))
         threading.Timer(0.3, CFG['server'].shutdown).start()      # (a normal exit: the bundle's trace records the modules at exit)
         return {}
     raise KeyError(path)
+
+
+def safe_join(root, rel):
+    """the file ROOT/REL (REL as the page asked for it, with /), None when it is not inside ROOT: no drive, no backslash, no
+    leading slash, no .., and the real path (links followed) must stay under ROOT"""
+    if not rel or ':' in rel or '\\' in rel or rel.startswith('/') or '\0' in rel: return None
+    f, r = os.path.realpath(os.path.join(root, *rel.split('/'))), os.path.realpath(root)
+    try: return f if os.path.commonpath([f, r]) == r else None
+    except ValueError: return None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -381,6 +403,9 @@ class Handler(BaseHTTPRequestHandler):
         h = (self.headers.get('Host') or '').split(':')[0]
         return h in ('127.0.0.1', 'localhost')
 
+    def _token_ok(self):
+        return secrets.compare_digest((self.headers.get('X-SF3-Token') or '').encode('utf-8'), TOKEN.encode('utf-8'))
+
     def do_GET(self):
         if not self._host_ok(): return self._send(403, {'error': 'host'})
         self._seen()
@@ -391,14 +416,15 @@ class Handler(BaseHTTPRequestHandler):
                 html = open(os.path.join(STATIC, 'index.html'), encoding='utf-8').read()
                 return self._send(200, html.replace('{{TOKEN}}', TOKEN).replace('{{TITLE}}', t('ui.nav.title')).encode('utf-8'), 'text/html')
             if p.startswith('/api/'):
+                if p not in NO_TOKEN and not self._token_ok(): return self._send(403, {'error': 'token'})
+                if p not in GET_API: return self._send(405, {'error': 'not a GET'})
                 return self._send(200, api(p, {}, urllib.parse.parse_qs(u.query)))
             for pre, root, allow in (('/static/', os.path.join(os.environ['SF3SYNC_ROOT'], 'tools', 'builder', 'static'), SHARED),
                                      ('/app/', STATIC, None)):
                 if p.startswith(pre):
                     rel = p[len(pre):]
-                    if '..' in rel or (allow and rel not in allow): return self._send(404, {'error': 'not found'})
-                    f = os.path.join(root, *rel.split('/'))
-                    if not os.path.isfile(f): return self._send(404, {'error': 'not found'})
+                    f = safe_join(root, rel)
+                    if not f or (allow and rel not in allow) or not os.path.isfile(f): return self._send(404, {'error': 'not found'})
                     ct = {'.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml'}.get(os.path.splitext(f)[1], 'application/octet-stream')
                     return self._send(200, open(f, 'rb').read(), ct)
             return self._send(404, {'error': 'not found'})
@@ -406,12 +432,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(500, {'error': str(ex)})
 
     def do_POST(self):
-        if not self._host_ok() or self.headers.get('X-SF3-Token') != TOKEN: return self._send(403, {'error': 'token'})
+        if not self._host_ok() or not self._token_ok(): return self._send(403, {'error': 'token'})
         self._seen()
         n = int(self.headers.get('Content-Length') or 0)
         try:
             body = json.loads(self.rfile.read(n) or b'{}')
-            return self._send(200, api(urllib.parse.urlparse(self.path).path, body, {}))
+            path = urllib.parse.urlparse(self.path).path
+            if path not in POST_API: return self._send(404, {'error': 'not found'})
+            return self._send(200, api(path, body, {}))
         except RuntimeError as ex:
             return self._send(409, {'error': str(ex)})
         except Exception as ex:
@@ -457,6 +485,7 @@ def check():
     used |= {f'ui.slot.{x}' for x in ('S1', 'S2', 'S3', 'PD')} | {f'ui.steps.{x}' for x in names} | {f'ui.steps.title_{x}' for x in names}
     used |= {f'ui.where.{x}' for x in ('kind_portable', 'kind_peruser', 'kind_portable_help', 'kind_peruser_help', 'folder_note_portable', 'folder_note_peruser')}
     used |= {f'ui.discs.expect_{x}' for x in ('s1', 's2', 's3', 'pd')} | {'ui.discs.use_banks', 'ui.discs.use_s3', 'ui.discs.patch_none'}
+    used |= {'msg.folder_is_drive', 'msg.folder_not_empty', 'msg.folder_too_long', 'msg.running_here'}     # (t(parts[0], ...) from shared.problem_parts)
     used |= {'ui.saves.keep', 'ui.saves.replace', 'ui.saves.dev_internal', 'ui.saves.dev_cartridge'}
     used -= {'ui.saves.', 'ui.slot.', 'ui.steps.', 'ui.steps.title_', 'ui.saves.dev_'}
     print('missing from the file:', sorted(used - have) or 'none')
@@ -494,7 +523,7 @@ def main():
             while True:
                 time.sleep(5)
                 j = JOB[0]
-                limit = KEEP_AFTER_FAILURE_S if j and j.status in ('failed', 'cancelled') else IDLE_S
+                limit = KEEP_AFTER_FAILURE_S if j and j.status == 'failed' else IDLE_S
                 if CFG.get('seen') and time.time() - CFG['seen'] > limit and not (j and j.status == 'running'):
                     print(f'SF3PC setup: no page has asked for {limit} s and nothing is running: the helper ends', flush=True)
                     CFG['server'].shutdown(); return

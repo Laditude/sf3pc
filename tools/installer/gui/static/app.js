@@ -20,7 +20,7 @@ function markGone() {
 async function call(path, body) {
   let r;
   try {
-    r = await fetch(path, body === undefined ? { cache: 'no-store' } : {
+    r = await fetch(path, body === undefined ? { cache: 'no-store', headers: { 'X-SF3-Token': TOKEN } } : {      // (every call carries the token, a GET too)
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SF3-Token': TOKEN }, body: JSON.stringify(body),
     });
   } catch (e) {                                       // (a network error: the server is not there)
@@ -284,6 +284,8 @@ const stoppedAt = e => { const u = e.unfinished.filter(k => k !== 'record'); ret
 
 function resumeCallout() {
   const e = S.existing;
+  if (e && e.running && !S.started) return h('div', { class: 'callout warn resume-callout' }, icon('info'), h('div', null,
+    h('b', null, t('ui.resume.running_head')), h('p', { class: 'small' }, t('ui.resume.running', { folder: e.folder }))));
   if (!e || !e.found || !e.readable || !e.unfinished.length || S.started) return null;
   const miss = e.missing || [];
   return h('div', { class: 'callout warn resume-callout' }, icon('info'), h('div', null,
@@ -383,13 +385,15 @@ function pageWhere(page) {
   const note = h('div', { class: 'help' });
   async function space() {
     const n = need();
-    try { S.free = (await call('/api/space', { path: S.install || '.' })).free; } catch (e) { S.free = null; }
+    let problem = '';
+    try { const r = await call('/api/space', { path: S.install || '.', check: !!S.install.trim() }); S.free = r.free; problem = r.problem || ''; } catch (e) { S.free = null; }
     const over = S.free !== null && n > S.free;
     meter.className = 'meter' + (over ? ' over' : '');
     clear(meter, h('div', { class: 'mtop' }, h('span', null, t('ui.where.needs')), h('span', { class: 'mval' }, h('b', null, size(n)), S.free !== null ? ' ' + t('ui.where.of_free', { free: size(S.free) }) : '')),
       h('div', { class: 'bar' }, h('span', { style: { width: S.free ? Math.min(100, n * 100 / S.free) + '%' : '0%' } })),
-      over ? h('div', { class: 'mnote bad-text' }, t('ui.where.not_enough')) : null);
-    S.space_ok = !over; nav();
+      over ? h('div', { class: 'mnote bad-text' }, t('ui.where.not_enough')) : null,
+      problem ? h('div', { class: 'mnote bad-text' }, problem) : null);        // (a drive root, a folder of other things, a path too long: the server's words)
+    S.space_ok = !over && !problem; nav();
   }
   const resumeBox = h('div');
   S.onExisting = () => clear(resumeBox, resumeCallout());
@@ -529,7 +533,7 @@ async function runAll() {
     R.rc = j.rc;
     if (j.status !== 'done') {
       R.phase = 'failed';
-      R.cause = j.status === 'cancelled' ? { failed: [t('ui.run.cancelled')], said: [], log: '' } : causeOf(R.lines.slice(R.from), j.facts);
+      R.cause = causeOf(R.lines.slice(R.from), j.facts);
       renderRun(); nav(); return;
     }
     const ptr = (j.facts || {}).pointer;                        // (an "@json" line from the engine, not the text of the "pointer:" line)
@@ -562,7 +566,7 @@ function renderRun() {
   const banks = banksMode();
   const order = ['identify', 'files', ...(banks ? ['ports', 'build', 'compose'] : []), 'record'];
   const p = R.progress;
-  const stageOf = step => step === null || step === undefined ? 'identify' : step.startsWith('files') ? 'files' : step === 'pipeline:ports' ? 'ports'
+  const stageOf = step => step === null || step === undefined ? 'identify' : step.startsWith('files') || step === 'trv' ? 'files' : step === 'pipeline:ports' ? 'ports'
     : step === 'banks' ? (p && p.step === 'banks:files' ? 'compose' : 'build') : step;
   const failed = R.phase === 'failed';
   // the engine goes on to the record after a step failed ("failed: banks (run again to retry)"): the failed stage is that one
@@ -638,7 +642,7 @@ function pageDone(page) {
     } }, icon('play'), t('ui.play.play')),
     played,
     h('div', { class: 'row-note' }, h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => call('/api/reveal', { path: r.folder }) }, icon('folderOpen'), t('ui.play.show_folder')),
-      h('button', { class: 'btn btn-ghost', type: 'button', onclick: async () => { try { await call('/api/quit', {}); } catch (e) { /* gone already */ } played.hidden = false; played.textContent = t('ui.play.closed'); window.close(); } }, t('ui.play.close'))))));
+      h('button', { class: 'btn btn-ghost', type: 'button', onclick: async () => { try { await call('/api/quit', {}); } catch (e) { if (!e.gone) { toast(e.message, 6000); return; } /* gone already */ } played.hidden = false; played.textContent = t('ui.play.closed'); window.close(); } }, t('ui.play.close'))))));
 }
 
 // ---------------------------------------------------------------- the frame

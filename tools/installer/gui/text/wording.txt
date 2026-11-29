@@ -3,10 +3,15 @@ msg.busy	Setup is busy with something else.
 msg.dialog.all_files	All files
 msg.dialog.disc_images	Disc images
 msg.dialog.no_dialog	The folder dialog could not be shown. Type the path instead.
+msg.folder_is_drive	{folder} is a whole drive: choose a folder of its own for the install (for example {example})
+msg.folder_not_empty	{folder} already holds other files ({others}) and no SF3PC install: choose an empty folder or a new one, so nothing of yours is mixed with the install or removed by it
+msg.folder_too_long	{folder} is too long a path ({n} characters; at most {max}): the install makes folders and files many levels below it, and Windows stops at about 260 characters. Choose a shorter folder, for example {example}
 msg.gb	{n} GB
 msg.mb	{n} MB
 msg.no_cue_files	No disc images (.cue files) found there.
 msg.no_program	The game program (sf3pc64.exe) was not found next to setup.
+msg.quit_busy	Setup is still working. Closing it now would stop the install: wait until it has finished.
+msg.running_here	An install is running in {folder} (process {pid}). Wait for it to end, or close it, then try again.
 msg.server_answered	Setup's server answered {status}.
 msg.server_gone	Setup's helper stopped. Close this window and start sf3pc-setup.cmd again: it carries on where it stopped.
 ui.common.browse	Browse…
@@ -113,12 +118,13 @@ ui.play.started	The game is starting in its own window.
 ui.resume.button	Carry on
 ui.resume.head	A setup that stopped is in this folder
 ui.resume.missing	These disc images are not where they were: {list}. Choose them again on the first page.
+ui.resume.running	{folder} is being installed into right now, by a setup that is still working (its window may have been closed). Wait for it to finish, then open setup again; starting a second install in the same folder is not possible.
+ui.resume.running_head	An install is running in this folder
 ui.resume.text	{folder} holds an install that did not finish (stopped at: {steps}). Carry on keeps what is done and runs the rest, with the same discs.
 ui.run.attempt	Attempt {n}: trying again
 ui.run.build	Building the scenario banks: the game's code with Scenarios 1, 2 and 3 together
 ui.run.build_help	The longest step: it compiles the game's code and its scene files. The line below is what it is doing now.
 ui.run.builder_said	The builder said:
-ui.run.cancelled	The install was stopped.
 ui.run.cause_head	What stopped it
 ui.run.compose	Laying the banks out as the install's files
 ui.run.details	Show the details
