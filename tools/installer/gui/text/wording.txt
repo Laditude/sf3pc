@@ -219,5 +219,8 @@ ui.where.not_default	Don't make this my default install
 ui.where.not_enough	There is not enough free space on that drive. Choose another folder.
 ui.where.of_free	of {free} free on this drive
 ui.where.pick_title	Choose where to install
+ui.where.shortcut	Shortcuts
+ui.where.shortcut_box	Add shortcuts to the Desktop and the Start menu
+ui.where.shortcut_help	Optional. Setup makes a shortcut to sf3pc64.exe in the install folder, which starts the game from that folder. If you move or delete the folder, the shortcuts stop working and can be deleted by hand.
 ui.where.size_help_all	About {final} when the install is finished, and up to {peak} of free space while it is being made. The install needs the Scenarios 1, 2 and 3 discs together.
 ui.where.size_help_s3	About {final}. Scenarios 1 and 2 add about 2.9 GB more when you install them with it.

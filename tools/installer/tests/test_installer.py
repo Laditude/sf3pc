@@ -845,11 +845,76 @@ def t8(inst):
     t8_api(inst)
     t8_quit(inst)
 
+def lnk_of(path):
+    """(TargetPath, WorkingDirectory) of a .lnk, read back through the Windows shell"""
+    ps = "$l=(New-Object -ComObject WScript.Shell).CreateShortcut($env:LNK); [Console]::Out.Write($l.TargetPath + '|' + $l.WorkingDirectory)"
+    r = subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-Command', ps], capture_output=True, text=True,
+                       env=dict(os.environ, LNK=path), timeout=120)
+    return tuple(r.stdout.strip().split('|', 1)) if r.returncode == 0 and '|' in r.stdout else (None, None)
+
+
+def t26_shortcut(inst):
+    """the optional shortcuts (--shortcut desktop,startmenu): .lnk files to the install's program, only when asked, only in the folders given"""
+    m = load(inst)
+    base = os.environ.get('SF3PC_SHORTCUT_TEST_DIR', r'P:\Projects\Modding - SF3 Project\Work\sf3pc\shortcut')    # (never the real Desktop or Start menu)
+    run = os.path.join(base, 'run_' + str(os.getpid()))
+    shutil.rmtree(run, ignore_errors=True)
+    desk, menu, F = os.path.join(run, 'desktop'), os.path.join(run, 'startmenu'), os.path.join(run, 'install')
+    os.makedirs(F)
+    for k in ('SF3PC_SHORTCUT_DESKTOP', 'SF3PC_SHORTCUT_STARTMENU'): os.environ.pop(k, None)
+    rc, out = run_main(m, ['shortcut', F, 'desktop', '--shortcut-desktop-dir', desk])
+    check(26, 'no program in the folder: no shortcut, exit 2, and it says why', rc == 2 and not os.path.exists(desk) and 'no sf3pc64.exe' in out, out[-120:])
+    exe = os.path.join(F, 'sf3pc64.exe')
+    open(exe, 'wb').write(b'MZ')
+    rc, out = run_main(m, ['shortcut', F, 'desktop,startmenu', '--shortcut-desktop-dir', desk, '--shortcut-startmenu-dir', menu])
+    ld, lm = os.path.join(desk, m.SHORTCUT_NAME), os.path.join(menu, m.SHORTCUT_NAME)
+    check(26, 'both shortcuts are made in the folders given', rc == 0 and os.path.isfile(ld) and os.path.isfile(lm), out[-200:])
+    check(26, "the desktop one targets the install's program with the install folder as its working directory",
+          lnk_of(ld) == (exe, F), str(lnk_of(ld)))
+    check(26, 'the Start menu one does too', lnk_of(lm) == (exe, F), str(lnk_of(lm)))
+    shutil.rmtree(desk); shutil.rmtree(menu)
+    rc, out = run_main(m, ['shortcut', F, 'startmenu', '--shortcut-startmenu-dir', menu])
+    check(26, 'one place only: the other folder is left alone', os.path.isfile(lm) and not os.path.exists(desk))
+    rc, out = run_main(m, ['shortcut', F, 'desktop,taskbar', '--shortcut-desktop-dir', desk])
+    check(26, 'an unknown place is refused before anything is made', rc not in (0, None) and not os.path.exists(desk), str(rc))
+    # the environment variables name the folders when no argument does (how the tests keep off the real ones)
+    os.environ['SF3PC_SHORTCUT_DESKTOP'] = desk
+    try: rc, out = run_main(m, ['shortcut', F, 'desktop'])
+    finally: os.environ.pop('SF3PC_SHORTCUT_DESKTOP', None)
+    check(26, 'SF3PC_SHORTCUT_DESKTOP names the folder when no argument does', rc == 0 and os.path.isfile(ld), out[-200:])
+    # an install: none by default, the shortcut with --shortcut (the disc reading stood in for)
+    stub(m, find_program=True)
+    prog = os.path.join(run, 'prog', 'sf3pc64.exe')
+    os.makedirs(os.path.dirname(prog)); open(prog, 'wb').write(b'MZ')
+    shutil.rmtree(desk); shutil.rmtree(menu)
+    os.environ['SF3PC_SHORTCUT_DESKTOP'], os.environ['SF3PC_SHORTCUT_STARTMENU'] = desk, menu
+    try:
+        I1 = os.path.join(run, 'inst_plain')
+        install(m, I1, '--portable', '--program', prog)
+        check(26, 'an install without --shortcut makes none', not os.path.exists(desk) and not os.path.exists(menu))
+        I2 = os.path.join(run, 'inst_lnk')
+        rc, out = install(m, I2, '--portable', '--program', prog, '--shortcut', 'desktop,startmenu')
+        check(26, 'an install with --shortcut makes both, to its own program', rc == 0 and lnk_of(ld) == (os.path.join(I2, 'sf3pc64.exe'), I2)
+              and os.path.isfile(lm), out[-200:])
+    finally:
+        for k in ('SF3PC_SHORTCUT_DESKTOP', 'SF3PC_SHORTCUT_STARTMENU'): os.environ.pop(k, None)
+    # the window: the tick box is off by default, the server passes it only when ticked, the wording is in the file and its mirror
+    gui = os.path.join(inst, 'gui')
+    js = open(os.path.join(gui, 'static', 'app.js'), encoding='utf-8').read()
+    check(26, "the window's tick box starts unticked and sits on the portable install page", 'shortcut: false' in js and "id: 'shortcut-box'" in js)
+    srv = open(os.path.join(gui, 'server.py'), encoding='utf-8').read()
+    check(26, 'the server adds --shortcut only for a portable install whose box was ticked', "portable and body.get('shortcut')" in srv)
+    w = importlib.import_module('server').wording()
+    keys = ('ui.where.shortcut', 'ui.where.shortcut_box', 'ui.where.shortcut_help')
+    mirror = open(os.path.join(gui, 'text', 'wording.txt'), encoding='utf-8').read()
+    check(26, 'its wording is in wording.xlsx and the mirror', all(k in w and k + '	' in mirror for k in keys))
+    shutil.rmtree(run, ignore_errors=True)
+
 
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
-         23: t23_cleanups, 24: t24_pointer, 99: t25_leftovers}
+         23: t23_cleanups, 24: t24_pointer, 26: t26_shortcut, 99: t25_leftovers}
 
 
 def main():

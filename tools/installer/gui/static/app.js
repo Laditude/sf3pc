@@ -46,7 +46,7 @@ const S = {
   st: null, step: 0, maxStep: 0, started: false,
   discsFolder: '', slot: mkSlots(), skip: {}, ident: new Map(), scanRes: null, patch: { path: '', info: null },      // (the paths the player linked, what each is, the folder search)
   install: '', noDefault: false, free: null,
-  kind: 'portable', installTouched: false, saveTouched: false,      // (portable by default: the folder next to the setup; the saves follow the install)
+  kind: 'portable', shortcut: false, installTouched: false, saveTouched: false,      // (portable by default: the folder next to the setup; the saves follow the install)
   savePaths: [], saveFolder: '', plan: null, planning: false, planNote: '', choice: {},
   run: null, result: null,
 };
@@ -421,6 +421,10 @@ function pageWhere(page) {
     meter,
     h('p', { class: 'small muted' }, banksMode() ? t('ui.where.size_help_all', { final: size(est().final), peak: size(est().peak) }) : t('ui.where.size_help_s3', { final: size(est().final) })),
     banksMode() ? h('p', { class: 'small muted' }, t('ui.plan.time_note', { time: t('ui.plan.time_all') })) : null,
+    ...(portable ? [h('hr', { class: 'wiz-rule' }),
+      h('h3', { class: 'gold' }, t('ui.where.shortcut')),
+      h('label', { class: 'check kind' }, h('input', { type: 'checkbox', id: 'shortcut-box', checked: S.shortcut, onchange: e => { S.shortcut = e.target.checked; } }),
+        h('span', null, h('b', null, t('ui.where.shortcut_box')), h('span', { class: 'small muted block' }, t('ui.where.shortcut_help'))))] : []),
     ...(portable ? [] : [h('hr', { class: 'wiz-rule' }),
       h('h3', { class: 'gold' }, t('ui.where.default')),
       h('p', { class: 'muted' }, t('ui.where.default_help')),
@@ -528,7 +532,7 @@ async function runAll() {
     const discs = {};
     for (const d of ticked()) discs[d.slot] = d.path;
     const patch = S.patch.info && S.patch.info.state === 'ok' ? S.patch.info.path : '';
-    await call('/api/install', { folder: S.install, kind: S.kind, discs, linked: linkMap(), translation: patch, no_default: S.noDefault, pointer: S.st.defaults.pointer });
+    await call('/api/install', { folder: S.install, kind: S.kind, discs, linked: linkMap(), translation: patch, no_default: S.noDefault, shortcut: S.kind === 'portable' && S.shortcut, pointer: S.st.defaults.pointer });
     const j = await watch(ls => { R.lines.push(...ls); renderRun(); }, j => { R.step = j.step; R.progress = j.progress; R.elapsed = j.elapsed; renderRun(); });
     R.rc = j.rc;
     if (j.status !== 'done') {

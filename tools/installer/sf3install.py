@@ -957,6 +957,66 @@ def same_discs(rec, discs_all, linked_all, ident):
     return True
 
 
+SHORTCUT_NAME = 'Shining Force III (SF3PC).lnk'
+SHORTCUT_PS = r"""
+$ErrorActionPreference = 'Stop'
+$w = New-Object -ComObject WScript.Shell
+$l = $w.CreateShortcut($env:SF3_LNK)
+$l.TargetPath = $env:SF3_TARGET
+$l.WorkingDirectory = $env:SF3_WORKDIR
+$l.Description = 'Shining Force III (SF3PC)'
+$l.IconLocation = $env:SF3_TARGET + ',0'
+$l.Save()
+"""
+SHORTCUT_PLACES = ('desktop', 'startmenu')
+
+
+def shortcut_dir(place, override=None):
+    """where a shortcut goes: OVERRIDE (--shortcut-desktop-dir / --shortcut-startmenu-dir), else SF3PC_SHORTCUT_DESKTOP /
+    SF3PC_SHORTCUT_STARTMENU (tests), else the user's own Desktop or Start menu Programs folder (asked of the shell)"""
+    env = os.environ.get('SF3PC_SHORTCUT_' + place.upper())
+    if override or env: return os.path.abspath(override or env)
+    folder = {'desktop': 'Desktop', 'startmenu': 'Programs'}[place]
+    r = subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-Command', f"[Environment]::GetFolderPath('{folder}')"],
+                       capture_output=True, text=True, timeout=60)
+    path = r.stdout.strip()
+    if r.returncode or not path: raise RuntimeError(f'the shell gave no {folder} folder')
+    return path
+
+
+def make_shortcuts(folder, places, desktop_dir=None, startmenu_dir=None):
+    """a .lnk to FOLDER/sf3pc64.exe (working directory: FOLDER) in each of PLACES ('desktop', 'startmenu', or a list of them),
+    made through the Windows shell (WScript.Shell). Returns the .lnk paths made; a problem is said, not raised (the install is
+    done: a shortcut is a convenience)"""
+    if isinstance(places, str): places = [x.strip() for x in places.split(',') if x.strip()]
+    bad = [x for x in places if x not in SHORTCUT_PLACES]
+    if bad: raise SystemExit(f'--shortcut: {", ".join(bad)} is not one of {", ".join(SHORTCUT_PLACES)}')
+    exe = os.path.join(os.path.abspath(folder), PROGRAM_FILES[0])
+    if not os.path.isfile(exe):
+        say(f'shortcut: there is no {PROGRAM_FILES[0]} in {folder}: copy it there with SDL3.dll, then run "shortcut" again')
+        return []
+    made = []
+    for place in places:
+        try:
+            d = shortcut_dir(place, {'desktop': desktop_dir, 'startmenu': startmenu_dir}[place])
+            os.makedirs(d, exist_ok=True)
+            lnk = os.path.join(d, SHORTCUT_NAME)
+            env = dict(os.environ, SF3_LNK=lnk, SF3_TARGET=exe, SF3_WORKDIR=os.path.dirname(exe))
+            r = subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', SHORTCUT_PS],
+                               capture_output=True, text=True, env=env, timeout=120)
+            if r.returncode or not os.path.isfile(lnk): raise RuntimeError((r.stderr or r.stdout).strip()[:200] or f'exit {r.returncode}')
+            say(f'shortcut: {lnk} -> {exe}')
+            made.append(lnk)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as ex:
+            say(f'shortcut: not made in the {place} folder: {ex}')
+    return made
+
+
+def shortcut_cmd(a):
+    made = make_shortcuts(a.folder, a.shortcut, a.shortcut_desktop_dir, a.shortcut_startmenu_dir)
+    return 0 if made else 2
+
+
 def install(a):
     folder = os.path.abspath(a.folder)
     problem = shared.folder_problem(folder, os.path.isfile(os.path.join(folder, RECORD)))
@@ -1164,6 +1224,8 @@ def install_run(a):
         elif 'S3' in discs and steps.get('files:S3', {}).get('state') == 'done' and getattr(a, 'pointer', None) != 'none':
             write_pointer(folder, rec, getattr(a, 'pointer', None), getattr(a, 'set_default', False))
             save_record(folder, rec)
+        if getattr(a, 'shortcut', None):                  # (--shortcut desktop,startmenu: off unless asked)
+            make_shortcuts(folder, a.shortcut, getattr(a, 'shortcut_desktop_dir', None), getattr(a, 'shortcut_startmenu_dir', None))
         imp = getattr(a, 'import_saves', None) or []
         if imp:
             exe = own_exe if own_exe and os.path.isfile(own_exe) else find_program(getattr(a, 'program', None))
@@ -1543,6 +1605,10 @@ def main():
     p.add_argument('--program', help='sf3pc64.exe, copied with its SDL3.dll into a portable install (else SF3PC_PROGRAM, else beside the installer)')
     p.add_argument('--import-saves', action='append', default=[], metavar='PATH', help="emulator or Saturn saves (files or folders) imported at the end into --saves, else a portable install's own saves folder")
     p.add_argument('--saves', help="the save folder --import-saves goes to (default: a portable install's FOLDER/saves; per-user: the program's own)")
+    p.add_argument('--shortcut', metavar='PLACES', help="make a shortcut (.lnk) to the install's sf3pc64.exe, its working directory the install folder: "
+                   "desktop, startmenu or desktop,startmenu (off by default; for a portable install, which holds its own program)")
+    p.add_argument('--shortcut-desktop-dir', help='where the desktop shortcut goes (default: your Desktop; else SF3PC_SHORTCUT_DESKTOP)')
+    p.add_argument('--shortcut-startmenu-dir', help='where the Start menu shortcut goes (default: your Start menu Programs folder; else SF3PC_SHORTCUT_STARTMENU)')
     p.set_defaults(fn=install)
     p = sub.add_parser('upgrade', help='re-run only the steps whose inputs changed (the install keeps its kind: portable or per-user)')
     p.add_argument('folder')
@@ -1553,6 +1619,11 @@ def main():
     p.add_argument('--layouts', action='append', default=[], metavar='DIR', help='a folder of layout records (as install)')
     p.add_argument('--no-banks', action='store_true', help='leave the scenario banks out (an install made with --no-banks keeps them out)')
     p.set_defaults(fn=upgrade)
+    p = sub.add_parser('shortcut', help="make shortcuts to an existing install's program (as install --shortcut)")
+    p.add_argument('folder')
+    p.add_argument('shortcut', metavar='PLACES', help='desktop, startmenu or desktop,startmenu')
+    p.add_argument('--shortcut-desktop-dir'); p.add_argument('--shortcut-startmenu-dir')
+    p.set_defaults(fn=shortcut_cmd)
     p = sub.add_parser('saves')
     ss = p.add_subparsers(dest='saves_cmd', required=True)
     p = ss.add_parser('import', help="emulator or Saturn saves into the PC's save folder")

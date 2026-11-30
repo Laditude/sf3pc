@@ -326,6 +326,7 @@ def api(path, body, query):
         portable = body.get('kind', 'portable') != 'per-user'
         args = ['install', folder, '--progress'] + (['--portable'] if portable else ['--per-user'])
         if program(): args += ['--program', program()]
+        if portable and body.get('shortcut'): args += ['--shortcut', 'desktop,startmenu']       # (off unless ticked; the engine makes both)
         args += [x for s, p in body['discs'].items() for x in ('--disc', f'{s}={absdir(p)}')]
         args += [x for s, p in (body.get('linked') or {}).items() for x in ('--linked', f'{s}={absdir(p)}')]   # (translation images: the pipeline's text input, never installed)
         if body.get('translation'): args += ['--translation', absdir(body['translation'])]      # (the patcher's Patches folder, optional: recorded with the install)

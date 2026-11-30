@@ -59,7 +59,7 @@ pipeline's `decomp/` (read only to hash it into the record) is 16.4 MB (3.5 MB z
 pipeline then ran with the bundle's python.exe and nothing else installed, with the same result as with an installed Python.
 
 Licence notes. What the release's **NOTICE** carries is the package's own `LICENSE.txt` as shipped (the bundle's
-`NOTICE.txt` is that file, unchanged; SHA-256 of the package zip `f05e28d161c6b15af64a7cb7f08b4a22b3a6b03eee71baee24ea557b3bdd5798`):
+`NOTICE.txt` is that file with an index and the added sections of [LICENSES.md](LICENSES.md) after it; SHA-256 of the package zip `f05e28d161c6b15af64a7cb7f08b4a22b3a6b03eee71baee24ea557b3bdd5798`):
 
 | Notice in the file | For |
 |---|---|

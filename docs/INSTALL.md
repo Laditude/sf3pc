@@ -340,6 +340,22 @@ per-user one. The Done page says a portable install keeps everything in its fold
 program (a per-user install: the program beside the setup, as before). Wording keys `ui.where.kind*`,
 `ui.where.folder_note_*`, `ui.play.portable`, `ui.play.program_missing` in `wording.xlsx` and its mirror.
 
+### Optional shortcuts (30 Nov 2026, branch `notice`; the owner's round 7 (a))
+
+Off by default. `sf3install.py install FOLDER ... --shortcut desktop,startmenu` (either word, or both) makes a `.lnk`
+named `Shining Force III (SF3PC).lnk` to `FOLDER\sf3pc64.exe`, its working directory `FOLDER`, through the Windows shell
+(`WScript.Shell` from PowerShell; `make_shortcuts` in sf3install.py). It is for a portable install, which holds its own
+program: with no `sf3pc64.exe` in the folder it says so and makes nothing. A problem making a `.lnk` is said, not raised
+(the install is already done). `sf3install.py shortcut FOLDER desktop,startmenu` does the same for an install made earlier.
+Where they go: the user's Desktop and Start menu Programs folder as the shell reports them, unless
+`--shortcut-desktop-dir` / `--shortcut-startmenu-dir` (or the environment variables `SF3PC_SHORTCUT_DESKTOP` /
+`SF3PC_SHORTCUT_STARTMENU`) name other folders; the tests always do (`Work/sf3pc/shortcut/`). Nothing is removed on an
+upgrade or a move of the folder: a shortcut left behind is the player's to delete (the window says so).
+
+The window: on the Location page of a portable install, a tick box "Add shortcuts to the Desktop and the Start menu",
+unticked at the start (`ui.where.shortcut*` in wording.xlsx and its mirror); ticked, `/api/install` passes
+`--shortcut desktop,startmenu`. A per-user install has no tick box.
+
 ## The program on an installed folder
 
 `sf3pc64 FOLDER` (a disc folder, or an install folder: its `banks/` when the banks step made one, else its `S3/`)
@@ -567,6 +583,7 @@ need `-B` on those steps (SF3Sync's `jobs`/launch code) or a cache folder: an op
 - *Expat notice.* `build --expat FILE` appends Expat's licence (MIT; pyexpat) to NOTICE.txt under its own heading. The file is
   CPython tag v3.14.2 `Modules/expat/COPYING` (1,144 bytes, SHA-256 122f2c27...9534), fetched once with the owner's approval
   to `Work/sf3pc/downloads/cpython-3.14.2-expat/COPYING`; it is not in the repository, `build` reads it.
+- *Other notices* (30 Nov 2026, [LICENSES.md](LICENSES.md)). `build --notice TITLE=FILE` (repeatable) appends a licence text the same way, under an index at the top of NOTICE.txt. `release.py` passes four from the toolchain folders: SDL3's, the MinGW-w64 runtime's (statically linked; its notice is required in a binary), LLVM's `LICENSE.TXT` (libc++, libunwind, compiler-rt) and zlib's. A missing file stops the release.
 
 ## The window (27 Nov 2026, branch `installer-gui`)
 
