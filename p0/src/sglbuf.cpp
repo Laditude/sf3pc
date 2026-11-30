@@ -42,6 +42,11 @@ const u32 W_DMA = 0x06021488, W_LISTS = 0x0602148C, W_REC = 0x06021490, W_VERT =
 const u32 ORIG[11] = {0x060FFC00, 0x06001E00, 0x060CC000, 0x060D0698, 0x060D0E98, 0x060EB628,
                       0x060ED628, 0x060EE228, 0x25A78000, 0x060FA000, 0x060F9DA8};
 const u32 ORIG_SZ_DMA = 0x4698, ORIG_SZ_REC = 0x1A790;
+// The polygon cap with --sgl-limits 1. Not 65,535: the polygon cap is the high half of GBR+136 (0x060FFC88), and the SLAVE runs with the same GBR
+// (0x060FFC00; measured, docs/SGL_PATH.md 9.9), so its 'facing away' counter (1st_sgl7.c:611) adds one to that very halfword for every dropped
+// polygon until the master writes the cap again. A cap of 65,535 wraps to 0 on the first culled polygon and every later polygon is dropped.
+// 32,767 leaves 32,768 culled polygons a frame; a frame holds at most 16,381 on VDP1 anyway.
+const u32 PC_CAP_POLYS_WIDE = 32767;
 const u32 CAP_POINTS_W = 0x06010150, CAP_POLYS_W = 0x06010152;   // 1ST's cap words (points, polygons: the low and high halves of GBR+136)
 const u32 VDP1_END = 0x05C80000;                 // VDP1 VRAM's end (physical address)
 
@@ -162,7 +167,7 @@ void sglbuf_apply(void)
         wr32(SZ_REC, PC_SGLB_REC_SIZE);
         g_moves++;
     }
-    sgl_cap_points = sgl_cap_polys = 0xFFFF;     // the buffers hold 65,536 records and points: the caps go to what GBR+136's two halves can hold
+    sgl_cap_points = 0xFFFF; sgl_cap_polys = PC_CAP_POLYS_WIDE;   // the buffers hold 65,536 records and points: the points cap is what its half holds; the polygon cap leaves room for the slave's counter (below)
     find_dsym();
     u32 nl = 128;
     if (g_nlists_at && sglnat_wants_native()) { nl = 256; wr32(g_nlists_at, 256); }
@@ -170,7 +175,7 @@ void sglbuf_apply(void)
         g_active = true;
         if (!g_registered) { g_registered = true; atexit(report); }
         printf("sf3pc: --sgl-limits: SGL's slave buffers moved to the PC extension region: DMA table 0x%08X (%u KB), lists 0x%08X (%u lists a window), "
-               "records 0x%08X (2 x %u), vertex records 0x%08X (%u points), shading 0x%08X, queue 0x%08X (%u KB)\n", PC_SGLB_DMA,
+               "records 0x%08X (2 x %u), vertex records 0x%08X (%u points; caps 65,535 points, 32,767 polygons), shading 0x%08X, queue 0x%08X (%u KB)\n", PC_SGLB_DMA,
                PC_SGLB_DMA_SIZE >> 10, PC_SGLB_LISTS, nl, PC_SGLB_REC, PC_SGLB_REC_SIZE / 2 / 36, PC_SGLB_VERT, PC_SGLB_VERT_SIZE / 16,
                PC_SGLB_SHADE, PC_SGLB_QUEUE, PC_SGLB_QUEUE_SIZE >> 10);
     }
