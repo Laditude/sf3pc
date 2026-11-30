@@ -17,7 +17,7 @@ every game pointer is a 32-bit Saturn address:
   (structure copies) become the platform's pc_memcpy / pc_memmove / pc_memset on Saturn addresses.
 - **Host values stay host:** stack slots the function never lets out (P0's rule: used only as the address of its own
   loads and stores) stay native allocas (64-bit host pointers, `ptr`); so do the return address, the host function
-  pc_fn gives, and the platform's variables the game C reads by name (`sf3_opt_<NAME>`, the switches; `sf3_pc_*`; `sf3_trv`, the translation's engine values).
+  pc_fn gives, and the platform's variables the game C reads by name (`sf3_opt_<NAME>`, the switches; `sf3_pc_*`; `sf3_trv`, the translation's engine values; `sgl_cap_points` / `sgl_cap_polys`, SGL's two caps, p0/src/sglbuf.cpp).
   Every other stack slot (an array, a structure, a local passed by pointer) needs a Saturn address: it gets a frame on
   the PC stack (pc_ssp, in Saturn address space) at the function's entry, freed before each return.
 - **Symbols used as addresses (P1).** Every symbol the C names gets a Saturn address: a function by its ORIG()
@@ -81,7 +81,7 @@ GLOBAL_DEF = re.compile(r'^@([\w.$-]+) = (?!external\b)((?:[\w()]+ )*?)(global|c
 GLOBAL_EXT = re.compile(r'^@([\w.$-]+) = external (?:[\w()]+ )*?(?:global|constant) ')
 DECLARE = re.compile(r'^declare [^@]*@([\w.$-]+)\(')
 # the platform's own: variables the game C reads by name (host memory, no byte swap), functions it calls by name
-HOST_VAR = re.compile(r'^(sf3_opt_\w+|sf3_pc_\w+|sf3_trv)$')
+HOST_VAR = re.compile(r'^(sf3_opt_\w+|sf3_pc_\w+|sf3_trv|sgl_cap_(?:points|polys))$')
 PLATFORM_FN = re.compile(r'^(pc_\w+|sf3_pc_\w+)$')
 VALUE_REF = re.compile(r'(?<![\w.$-])@([\w.$-]+)(?![\w.$-]|\()')     # a symbol as a value (not a callee)
 CALLEE = re.compile(r'(\bcall [^@]*?)@([\w.$-]+)\(')

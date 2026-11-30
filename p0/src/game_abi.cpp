@@ -18,6 +18,10 @@ extern "C" {
 u32 sf3_pc_sr_get(void) { return pc_sr_get(); }
 void sf3_pc_sr_set(u32 v) { pc_sr_set(v); }
 s32 sf3_pc_caller_r13 = 0;
+// (wide ids phase 1) SGL's two caps, PLATFORM_PC variables the game C reads (sf3.h; HOST_VAR in m3/tools/ir_m3.py): the platform sets them at
+// SSHON, before the first sgl_screen_init (sglbuf.cpp sglbuf_apply: the Saturn's words, or 65,535 with --sgl-limits 1)
+u32 sgl_cap_points = 0;
+u32 sgl_cap_polys = 0;
 void sf3_pc_trap(u32 n) { fatal("trapa #%u in the game's C (the original's stop for what must not happen)", n); }
 // (P8) a function the runtime-switch transform wrote once per combination of its switch conditions met a combination
 // it did not expect (m3/tools/rt_transform.py; the id is a CRC-32 of the file and the function's name)

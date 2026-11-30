@@ -31,6 +31,8 @@
 #include <cstdlib>
 #include <cstring>
 
+extern "C" u32 sgl_cap_points, sgl_cap_polys;   // game_abi.cpp (decomp/include/sf3.h)
+
 namespace {
 
 const u32 TABLE = 0x06021480;
@@ -40,6 +42,7 @@ const u32 W_DMA = 0x06021488, W_LISTS = 0x0602148C, W_REC = 0x06021490, W_VERT =
 const u32 ORIG[11] = {0x060FFC00, 0x06001E00, 0x060CC000, 0x060D0698, 0x060D0E98, 0x060EB628,
                       0x060ED628, 0x060EE228, 0x25A78000, 0x060FA000, 0x060F9DA8};
 const u32 ORIG_SZ_DMA = 0x4698, ORIG_SZ_REC = 0x1A790;
+const u32 CAP_POINTS_W = 0x06010150, CAP_POLYS_W = 0x06010152;   // 1ST's cap words (points, polygons: the low and high halves of GBR+136)
 const u32 VDP1_END = 0x05C80000;                 // VDP1 VRAM's end (physical address)
 
 int g_cl = -1;                                    // --sgl-limits on the command line (it wins over the ini)
@@ -48,6 +51,7 @@ bool g_active;                                    // the buffers are moved (this
 bool g_registered, g_logged_bad;
 u32 g_nlists_at;                                  // sgl_slv_nlists's address (the registry's dsyms)
 u64 g_applies, g_moves;
+bool g_caps_logged;
 // the DMA path's counters
 u64 g_dma_tables, g_dma_entries, g_dma_max_entries, g_dma_drop_entries, g_dma_drop_bytes, g_dma_tables_dropping;
 
@@ -89,6 +93,20 @@ void report(void)
     fflush(stdout);
 }
 
+// the two caps (game_abi.cpp's variables, the game C's PLATFORM_PC reads of what the Saturn reads at 0x06010150 / 0x06010152): the words as 1ST
+// holds them (--sgl-limits 0, or a table that is not verified), or the most a 16-bit half can hold (the buffers moved)
+void caps_from_words(void)
+{
+    sgl_cap_points = rd16(CAP_POINTS_W);
+    sgl_cap_polys = rd16(CAP_POLYS_W);
+    if (!g_caps_logged) {
+        g_caps_logged = true;
+        printf("sf3pc: SGL's caps from 1ST's words: %u points a mesh (0x%08X), %u polygons a frame (0x%08X)%s
+", sgl_cap_points, CAP_POINTS_W,
+               sgl_cap_polys, CAP_POLYS_W, sgl_cap_points && sgl_cap_polys ? "" : " (a zero cap: 1ST's words are not there yet?)");
+    }
+}
+
 void find_dsym(void)
 {
     if (g_nlists_at) return;
@@ -108,6 +126,7 @@ bool sglbuf_active(void) { return g_active; }
 // SSHON: move the buffers (once per 1ST load), with the table verified first
 void sglbuf_apply(void)
 {
+    caps_from_words();                           // (a table that is not verified, or the switch off: the Saturn's caps)
     if (!g_on) return;
     g_applies++;
     u32 w[11];
@@ -144,6 +163,7 @@ void sglbuf_apply(void)
         wr32(SZ_REC, PC_SGLB_REC_SIZE);
         g_moves++;
     }
+    sgl_cap_points = sgl_cap_polys = 0xFFFF;     // the buffers hold 65,536 records and points: the caps go to what GBR+136's two halves can hold
     find_dsym();
     u32 nl = 128;
     if (g_nlists_at && sglnat_wants_native()) { nl = 256; wr32(g_nlists_at, 256); }

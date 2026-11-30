@@ -15,7 +15,7 @@
 //   0x22800000-0x22FFFFFF  the platform's (SF3PC: slave buffers, host-list staging), 8 MB. Used so far (L7, sglbuf.cpp, only
 //                          with --sgl-limits 1; below, the PC_SGLB_ constants): SGL's slave buffers 0x22800000-0x22F8FFFF; free
 //                          from 0x22F90000 (448 KB) for the host-list staging
-//   0x23000000-0x24EFFFFF  the game C's PLATFORM_PC tables (the main session allocates), 31 MB
+//   0x23000000-0x24EFFFFF  the game C's PLATFORM_PC tables (the main session allocates), 31 MB: PC_IDX_* below
 //   0x24F00000-0x24FFFFFF  not memory: the ID MB. 0x24FFFFFF reads 0x5C, the other bytes read 0, writes are dropped.
 #pragma once
 #define PC_CART_AT          0x22400000u        // the cartridge (cache-through); cached 0x02400000
@@ -42,3 +42,32 @@
 #define PC_SGLB_REC_SIZE    0x00480000u        //   (the size word 0x06010158; the slave's go up from a half's base, the master's down from its top)
 #define PC_EXT_GAME_AT      0x23000000u
 #define PC_EXT_GAME_SIZE    0x01F00000u
+// The game part's index windows (wide ids, SF3Sync decomp/include/wide_ids.h; the main session names them, this file mirrors them: on a
+// difference theirs wins). One 1 MB window a kind, 8 sub-blocks of 128 KB (one u16 plane of 65,535 entries each); the region ends
+// where the ID MB starts. The platform's own use (PC_EXT_PLATFORM, the cartridge, the spare) lies below 0x23000000.
+#define PC_IDX_WINDOW       0x00100000u
+#define PC_IDX_SUB_SIZE     0x00020000u
+#define PC_IDX_ITEMS        0x23000000u
+#define PC_IDX_SPELLS       0x23100000u
+#define PC_IDX_CLASSES      0x23200000u
+#define PC_IDX_CHARS        0x23300000u
+#define PC_IDX_CHARS_FRIEND 0x23380000u            // the character window's second half (PC_IDX_CHARS + 0x80000), 523,776 bytes
+#define PC_IDX_CHARS_FRIEND_SIZE 523776u
+#define PC_IDX_BATTLES      0x23400000u
+#define PC_IDX_FACES        0x23500000u
+#define PC_IDX_SHOPS        0x23600000u
+#define PC_IDX_FREE_FIRST   0x23700000u            // 0x23700000-0x23FFFFFF: nine windows free for later kinds
+#define PC_IDX_SIZES_FIRST  0x24000000u            // 0x24000000-0x24EFFFFF: the PC-size tables (request 46, PC_SZ_*)
+#define PC_IDX_END          0x24F00000u            // first address past the region
+static_assert(PC_IDX_ITEMS == PC_EXT_GAME_AT, "the first window starts the game part");
+static_assert(PC_IDX_END == PC_EXT_GAME_AT + PC_EXT_GAME_SIZE, "the windows end where the game part ends");
+static_assert(PC_IDX_CHARS_FRIEND == PC_IDX_CHARS + 0x80000u && PC_IDX_CHARS_FRIEND + PC_IDX_CHARS_FRIEND_SIZE <= PC_IDX_CHARS + PC_IDX_WINDOW,
+              "the friend half lies inside the character window");
+static_assert(PC_IDX_FREE_FIRST == PC_IDX_SHOPS + PC_IDX_WINDOW && PC_IDX_SIZES_FIRST == PC_IDX_FREE_FIRST + 9 * PC_IDX_WINDOW &&
+              PC_IDX_END == PC_IDX_SIZES_FIRST + 15 * PC_IDX_WINDOW, "the windows are consecutive: 7 kinds, 9 free, 15 for the size tables");
+static_assert(PC_IDX_SUB_SIZE * 8 == PC_IDX_WINDOW, "8 sub-blocks fill a window");
+// every window lies inside the game part; the platform's own ranges (spare, SGL buffers, cartridge) end below it, the ID MB starts at its end
+static_assert(PC_IDX_ITEMS >= PC_EXT_GAME_AT && PC_IDX_END <= PC_EXT_GAME_AT + PC_EXT_GAME_SIZE, "windows inside the game part");
+static_assert(PC_EXT_SPARE_AT + PC_EXT_SPARE_SIZE <= PC_EXT_GAME_AT && PC_EXT_PLATFORM_AT + PC_EXT_PLATFORM_SIZE <= PC_EXT_GAME_AT &&
+              PC_CART_AT + PC_CART_SIZE <= PC_EXT_GAME_AT && PC_CART_ID_ADDR >= PC_IDX_END, "nothing the platform uses overlaps the windows");
+static_assert(PC_SGLB_REC + PC_SGLB_REC_SIZE <= PC_EXT_PLATFORM_AT + PC_EXT_PLATFORM_SIZE, "the SGL buffers stay in the platform's part");
