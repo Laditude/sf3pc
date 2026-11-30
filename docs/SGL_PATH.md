@@ -746,3 +746,66 @@ bytes are consecutive. `--sgl-tap-selftest` (SYNTHETIC) has the new cases.
 **Waits on the game side (requests 34/47).** With the Saturn's caps in force the records, the DMA table's use and the pixels are the
 Saturn's, so the new room is unused (high water marks below show it). A scene past 1,500 polygons, a mesh past 512 points and SG6's
 end check need the game's caps as PLATFORM_PC variables.
+
+### 9.7 SG3 second half: exact keys, host ids, the HD pack and the texture dump (sg3b, 30 Nov 2026)
+
+**What.** The keys of 9.2 are now exact and mean one picture; each texture has a host id; a pack of replacement PNGs can be
+loaded and looked up by key; `--tex-dump` writes a run's textures for pack makers. Nothing is drawn differently: the enhanced back
+end (SG4b) calls the lookup. Code: `runtime/video/scene/texkey.*`, `runtime/video/hd/` (`png`, `hdpack`, `texsvc`),
+`p0/src/texrep.cpp` and `upreg.*`; `scene_list.h` has the `TexHandle` (the design's TexRef). **Status of the numbers: see the
+handover; this section's measured figures are filled in from the runs.**
+
+**Exactness (item 1).** Options measured: (a) a whole-block compare of every texture block at each draw; (b) write tracking of
+VDP1 VRAM by page protection and a fault handler; (c) a diff of all of VDP1 VRAM against a shadow copy at each drawing start.
+(c) was chosen: it needs no fault handler, sees every writer (DMA, the game's CPU writes, CD transfers), is the same on any host,
+and its cost is fixed. `TexKeyer::begin_frame(n, vram)` compares the 512 KB in 256-byte chunks (SSE2) and stamps each changed chunk
+with the drawing start; a texel block is hashed again exactly when a chunk it covers has a stamp newer than its hash. Nothing
+else decides "same": the sampled compare is gone. Check mode (`--tex-report` sets it): a copy of each block as last hashed is
+kept and compared whole at every first use in a drawing start; a clean verdict with changed bytes counts as STALE.
+
+**Keys, version 2.** The palette part is now the colours as the sprite layer shows each dot (RGBA, `tex_resolve`), so a key is one
+picture whatever the VDP2 sprite type, colour RAM mode or colour offset (9.2 left this open). 4-bit look-up-table textures hash
+their 16 table words resolved too (before: raw words, which left the colours out). CMDPMOD's SPD and ECD bits (transparent dots
+drawn, end codes off) are in the key. A mode 5 (RGB) texture has no palette when the sprite layer shows an RGB dot as itself
+(SPCTL bit 5), else the resolved colour table. The key does not hold the address, CMDCOLR's number or the frame.
+
+**Host ids (item 2).** `hd::HostIds` (texsvc.h): key to id, from 1 in order of first sight, stable within a run (not between
+runs: a pack is by key). `scene::TexHandle` (scene_list.h): {vram, w, h, mode, variant, palette, key, host_id}; `SceneFrame::tex`
+(parallel to `recs`) and `backdrop_tex` hold them when a consumer fills them with `TexService::bind_frame`. The exact back end and
+the original slave never see them.
+
+**The pack format (item 3).** A folder:
+
+```
+manifest.txt
+<KEY>.png          one per manifest line; KEY = 16 hex digits, upper case (lower case is also found)
+```
+
+`manifest.txt` is text, one item a line, `#` starts a comment:
+
+```
+sf3pc-texpack 1        the pack format version (this loader reads 1)
+keys 2                 the key definition version (a pack for other keys is refused)
+<KEY> <w> <h> <scale>  per file: the original texture's size in dots, and how many times larger the PNG is (1-16)
+```
+
+The PNG is (w x scale) by (h x scale) pixels, 8-bit RGBA (or RGB, palette, grey: any non-interlaced PNG; a dot the game does not
+draw is alpha 0); a file of another size, or one that cannot be read, is skipped with a warning and the original is drawn. The back
+end draws it over the same quad with the original's texture coordinates. A key means one picture: texels, the colours shown, size,
+colour mode and the two draw bits, so a pack file never depends on where the game put the texture or on the sprite layer's type.
+How to make a pack: run `--tex-dump DIR` (below), edit or replace the PNGs, keep the names, and set `scale` (and the size) in the
+manifest for any file you made larger. Loading: `[video] hd_pack = <folder>` in sf3pc.ini, or `--hd-pack DIR` (the command line
+wins); default none.
+
+**The lookup API (what SG4b calls).** `hd::TexService` (runtime/video/hd/texsvc.h): `begin_frame(n, vram)` at the drawing start
+(the diff), `bind(cmd, vram, cram, cfg, handle)` or `bind_frame(frame, ...)` for the key and host id of each textured command, then
+`hd(handle)` (or `hd(key)`): the pack's `HdImage` {w, h, scale, rgba} or null (decoded on first use, LRU cache 256 MB). The
+frontend owns one service; texrep.cpp's `g_svc` is the instance today (`texrep_pack`, `texrep_dump`).
+
+**The dump (item 4).** `--tex-dump DIR` writes `DIR/<KEY>.png` for every texture keyed in the run (decoded, with its palette as
+the sprite layer shows it, scale 1) and `DIR/manifest.txt` in the format above. Test and authoring option; `m2_runs.py --tex-dump`
+puts it in `<run>/tex_dump`.
+
+**The PNG code.** No zlib is linked into the program (zlib-ng is only inside the installer's Python), so `png.cpp` has its own
+reader (inflate with dynamic, fixed and stored blocks; colour types 0, 2, 3, 4, 6; depths 1-16; the five row filters) and writer
+(one fixed-Huffman block with a short LZ77). Tested against Python's zlib both ways.
