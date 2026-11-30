@@ -553,3 +553,78 @@ The exact back end and the original slave never see host ids. Content added past
 the replacement over the same quad (the UV mapping stays the original's). *Open*: a texture whose texels the game writes by
 CPU is still keyed (the keyer reads VRAM), only its upload source is unknown; bank palettes depend on the sprite layer's
 type, which a pack tool must know.
+=======
+
+### 9.3 SG5 as built: the native slave (L5 `sg5`, 30 Nov 2026)
+
+Item 6's C (`decomp/s3/1st_sgl7.c`: the dispatcher 0x060157E4, the 18 handlers, type 20's pieces, type 4, sprites; PLATFORM_PC
+only) runs as the slave. Work files `Work/sf3pc/limits/sg5/`, handover `Work/runs/agents/2026-11-30_sg5_handover.md`.
+
+**What the build gives** (`m3/build.py`, `m3/tools/ir_m3.py`). The C is in the `s3_1st` unit and every ORIG() function of it is in
+its dispatch table (the handler table 0x06015854, the mode table 0x06016270 and type 48's callees reach it by address while
+1ST is resident). Two things were not reachable and are now: `sgl_slave_resume` has no ORIG() address and nothing takes its
+address, so it would be dropped; the unit's layout gives it a fixed PC address (ir_m3 `pcfn_at`, 0x1000F000 in this build).
+The variables `sgl_pc_record`, `sgl_pc_frame_end` and `sgl_slv_nlists` are C-defined data (PC data region); ir_m3 `--dsyms`
+writes their addresses and the registry carries them (`pc_dsyms`, units.h). No game C changed.
+
+**The switch** (`p0/src/sglnative.cpp`). `[video] sgl_native` (default 0), `--sgl-native 0|1` (the command line wins).
+At the first signal after a slave start the platform checks that the mailbox 0x06010010 names the dispatcher, that 1ST's C is
+resident (the disc's 1ST.BIN is the build's) and that all 18 table handlers have C; if so it calls `sgl_slave_main` there and
+`sgl_slave_resume` at every later signal, and the interpreter does not run that start (otherwise the interpreter runs, as
+before; the choice is per start). Two effects of the slave's own start code and idle loop, outside item 6's block, are
+done by the platform because gate E1 found them: the start code clears the mailbox word; the idle loop adds 2 to the idle
+count 0x0601583C at every signal after the first.
+- *Timing.* The slave takes no master time (as the interpreter's). While the C runs `g_slv_nat` is set: `pc_enter` (24 cycles),
+  loop ticks (4), memory accesses (4) and every other `sched_cycles` call add to the slave's own counter instead of the master's
+  clock (the master's pending count is saved and restored around the call, so the master's clock and budget remainder are
+  untouched); the trace ring, seed hooks and interrupt checks are skipped; the on-chip registers (division unit) are the
+  slave's (`g_onchip[1]`). The counted cycles go to the slave's FRT as the interpreter's instruction count does. Nothing reads
+  the slave's clock, so it has no effect on the game.
+- *Scene list.* The tap's watches on the dispatcher's loop are not used. Each of the 18 handler addresses gets a wrapper
+  (`disp_hle`, the original reached by `disp_unit_fn`) that tells the tap where a command starts and ends; the records come
+  from `sgl_pc_record` (the record's address, the command's, the polygon's number; copied as it goes into its list), the
+  frame end from `sgl_pc_frame_end`. With `--sgl-check` the tap also derives each command's records by the cursor's arithmetic
+  and compares: 0 differences in every run below. The hooks are installed only when the scene list or a check wants them.
+- `--sgl-capture` (the traced interpreter) is refused with the native slave.
+
+**Gate E1** (`--sgl-native-check FILE`; tools/m2_runs.py `--sgl-native-check`, with a 3x wall-clock allowance). The interpreter stays
+the slave. At each signal: a snapshot of everything the slave can write (work RAM-H 1 MB, VDP1 VRAM 512 KB, 1ST's C-defined data);
+the C runs on the real memory with its hooks collecting records and the DMA table; its result is copied out and the snapshot put
+back; then the interpreter runs; then the two results are compared word for word (4 copies of 1.6 MB a signal; no second copy
+of the slave's inputs to keep in step). The interpreter's own stack (0x1000 below and 0x100 above its SP, 0x06001E00) is not
+compared. The hooks' records and DMA tables are compared with what the interpreter left. A difference is logged with the frame,
+the signal, the types of the signal's commands, the place (GBR+offset, record number, DMA entry, VDP1) and both values. The
+master writes MINIT per command, so one V-blank has about 90 signals.
+
+| Run (m2_runs, 30 Nov) | Signals | Equal | Differ |
+|---|---|---|---|
+| town_destonia (11,500 V-blanks) | 276,876 | 276,876 | 0 |
+| selftest_cd_stall (44,000) | 1,645,113 | 1,645,113 | 0 |
+| opening_battle1_ai (to 41,895) | 1,888,778 | 1,888,778 | 0 |
+| battle_s13_4_ch3_02 (40,000) | 1,858,329 | 1,858,329 | 0 |
+| the three play checks (p6b_s1_battle1, to 37,385) | 2,383,622 | 2,383,622 | 0 |
+| p6b_s2_save (to 2,655) | 41,492 | 41,492 | 0 |
+| p6b_s3_battle1 (to 37,626) | 1,883,425 | 1,883,425 | 0 |
+| Total | 9,977,635 | 9,977,635 | 0 |
+
+The first E1 run differed in exactly two things, both outside the C's block and now done by the platform (above): the mailbox word
+at the first signal, and the idle count (+2 a signal). Everything else (the records, the DMA table, GBR+68, +168, +164, +166, +169,
++136, +52) was equal from the first run on.
+
+**Native mode against the interpreter.** `--sgl-native 1` with E0 (`--sgl-check`): the three play checks end at frames 37,385
+(p6b_s1_battle1), 2,655 (p6b_s2_save) and 37,626 (p6b_s3_battle1), as with the interpreter; E0 equal on every drawing start (18,020 /
+886 / 17,976, and one without a scene list each); the quick runs end at the same frames as the interpreter's (41,895, 11,499,
+39,279, 40,000) with the same E0 counts. The frame counts are the same because the slave takes no master time either way and its
+master-visible results are word for word the interpreter's, so there is nothing for a timing difference to come from. The
+slave's counted time differs in size only: the C's counted cycles (calls, accesses) are 2.7-2.9 times the interpreter's
+instruction count for the same work (town: 227,914 against 82,951 a V-blank with commands); it is charged to the slave's FRT only.
+
+**Cost** (host time of the slave's work per V-blank that had signals; rdtsc, on a machine shared with other jobs; both measured on
+the same signals in E1's runs): interpreter mean 969-1,076 us (p99 2.2-3.2 ms), native C mean 190-228 us (p99 0.47-0.78 ms): about
+4.7-5.1 times less. In native mode the play checks measure S1 184 us, S2 56 us, S3 191 us a V-blank. This is the slave's work
+only; with the scene list on the tap adds its 20-40 us.
+
+**Not covered / open.** The S1 and S2 *image* programs (`--image`, own relinked 1ST) were not rebuilt with this branch's
+registry, so E1 was not run on them (the three play checks cover banks 1-3 on S3's 1ST; the images keep the slave's block at
+the same addresses, and the dispatcher is taken through `img_fn`). A type-48 callee without C (a module that is not resident)
+would run as kept SH-2 code on the master's interpreter, charged to the slave's count; E1 saw none.

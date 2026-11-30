@@ -101,7 +101,7 @@ later, Q2, Q4).
   dispatcher's loop, the records attributed per command, the mesh cache, the frame tied to SGL's list DMA) and the
   exact back end (`runtime/video/scene`), behind `[video] scene_list` (default off); gate E0 (the list from the scene
   list equal to VDP1's at every drawing start) runs in the nightly's quick runs; about 20-40 us a frame
-  (SGL_PATH.md section 9).
+  (SGL_PATH.md section 9). **SG5 (30 Nov):** item 6's C runs as the slave behind `[video] sgl_native` (default off); gate E1 (`--sgl-native-check`) 0 differences in 9.98 M slave signals; the slave's host cost about 5 times lower.
 - **Framebuffer access by the CPU** is served from a 1x shadow at any internal resolution: the game always sees
   Saturn-sized data. The game's only reads (1ST's frame-buffer copy, which X007 uses to park 96 KB of work RAM across
   a combat scene, and the two buffers' tag words) are of dots VDP1 never draws or erases, so the shadow is VDP1's two
