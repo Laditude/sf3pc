@@ -924,3 +924,69 @@ key of a texture in a run finds its file. The play checks ran without the pack.
 **What SG4b must call.** One `hd::TexService` (the frontend's), `begin_frame` at each drawing start, `bind_frame` (or `bind`)
 for the handles, `hd(handle)` for the replacement and draw it over the same quad; the original is drawn when it returns null.
 
+
+### 9.8 SG4 back end, first half: float polygons in the GPU renderer (sg4b, 30 Nov 2026)
+
+The first enhanced picture. The float front end's polygons (9.6) are drawn by the GPU renderer's VDP1 path with sub-dot vertices at the internal
+resolution, keeping every VDP1 drawing rule and the draw order. **Switch**: sf3pc.ini `[video] sgl_enhanced = 0`, `--sgl-enhanced 0|1`
+(default 0; it needs the scene list and turns it on with a printed note). With 0 nothing changes: the exact path, the same pixels.
+
+**Design.** VDP1's sprite layer holds frame-buffer words that VDP2 reads, and half transparency, shadow and MSB-on read the dot below in
+list order, so the float polygons are not a separate blended pipeline: they are records of the same tile rasteriser.
+- `enh::build_list` (enhanced.cpp) makes the exact list's shape from `Frame::items` (head commands, backdrop, group 0, the second group's
+  clip and local commands, group 1, end command; `Frame::split` marks the groups). Exact records (2D, sprites) pass through. Each float
+  polygon is a **marker**: a copy of its slave record (found by place inside its object entry: the entry's records in push order against its
+  polygons; the counts are equal in every frame measured) with command type 12 (no VDP1 command), the original control word in bytes
+  0x0C-0x0D and the number of its `enh::FPoly` (fpoly.h: four float vertices, 1/w each) in bytes 0x1E-0x1F. The vertices are put in the
+  record's corner order (the slave's `k ^ lead`, picked against the record), so the record's flip bits, Gouraud table order and texture
+  run as VDP1 would. The list is the host command array the renderer already takes (9.1); `RenderOptions::fpolys` carries the polygons.
+- `vdp1_setup.cpp` turns a marker into a `K_FQUAD` record (gpu_shared.h; the same 32 words): vertices as float bits in the internal
+  resolution's index space (a 1x vertex v at `v * S + (S - 1) / 2`, the exact path's quad convention, local coordinates added), Gouraud
+  A|B and C|D packed into two words, 1/w in four (kept for the perspective-correct mapping), the clips and the Gouraud table read from VRAM
+  as for any command. Binning is the convex hull of the float vertices over 16x16 tiles in list order; tiles, shared memory and the
+  tile loop are unchanged. Attributes (CMDPMOD, CMDCOLR, texture, Gouraud table) come from the slave's record, so lit polygons are right
+  without the front end's own shading (a later phase); a polygon with no record partner (an entry whose counts differ; 0 seen) gets a
+  marker from the front end's attributes.
+- The tap's close hook is `enh::frame_close` (the E2 comparison and, with the switch, the front end); the window's thread takes the
+  frame by the scene frame's serial. The only line outside the renderer's files is that call in sgltap.cpp.
+
+**Rasterisation** (`shaders/vdp1_fquad.hlsli`, one thread per dot of the tile; the record's dots are all different so no atomics):
+- Coverage: the dot's centre in triangle A-B-C or A-C-D (a triangle sent as A-B-C-C is the first alone). Edge values are made in the edge's
+  canonical direction (lower end first) and negated for the other direction, so a shared edge gives its two neighbours the same value with
+  opposite sign: no gaps and no double hits; a dot exactly on an edge goes by the oriented direction (top-left).
+- Mapping: VDP1's line walk is the bilinear map from the A-D edge to the B-C edge, so a dot's (s, t) is the inverse of the bilinear map
+  (a quadratic in s; the root inside the unit square is taken). Texel = floor(s * w), floor(t * h), mirrored by the flip bits. Perspective-
+  correct mapping is a later switch: only (s, t) changes. Gouraud: the four corner values blended with (s, t), rounded to 5 bits.
+- Rules kept (the functions of vdp1_rules.hlsli / vdp1_common.hlsli): colour modes 0-5, SPD, ECD (end codes: the second end-code texel on
+  the dot's row, in drawing order, stops it), high-speed shrink (from the line's length at t), Gouraud on RGB dots, shadow, half luminance,
+  half transparency, MSB-on, mesh, system and user clipping, optional bilinear texture filter. Draw order = list order.
+
+**Checks.** Switch off: the GPU = CPU gate (`vdpgpu --pick-vram --pick-fb --pick-vram-split --pick-vram-cmd`, D3D12) 65 of 65 as before;
+play checks and quick runs, see the handover. The shader without markers is the old code path (the tile loop only branches on the record's kind).
+
+**E2's pixel report** (`--sgl-enhanced-check FILE`, window runs at 1x with the scene list: each drawn frame is rendered from the exact list and
+from the enhanced list, and the VDP1 frame buffers compared dot by dot; reported, not gated). A differing dot is classed, in this order:
+*fit* (within a dot of, or inside, a polygon with a vertex SGL's fit moved), *edge* (within one dot of any polygon's edge), *texture*
+(inside a textured polygon), *gouraud* (inside a shaded untextured one), *other*.
+
+| Run | Frames | Polygons | Dots that differ (frame buffer) | Fit | Edge | Texture | Gouraud | Other |
+|---|---|---|---|---|---|---|---|---|
+| town_destonia | 3,164 (2,821 with no difference: no 3D) | 83,283 | 10,873,754 | 5,360,899 | 1,769,163 | 3,741,861 | 0 | 1,831 |
+| battle_s13_4_ch3_02 | 9,731 (4,013 identical) | 1,696,338 | 121,809,627 | 13,521,822 | 36,132,557 | 71,355,025 | 521,192 | 279,031 |
+
+Every polygon found its record partner (0 without). Of the frames' dots (76,800 a frame) this is 4.5 % (town) and 16 % (battle). The big
+classes are the expected ones: a polygon's edge dots (the true quad is thinner than VDP1's edge lines, which draw every dot they touch), the
+texel a dot picks (VDP1 steps texel rows by its own rule from the polygon's first dot; the float map puts the texture between the true
+corners), and the fit polygons (SGL pulls off-screen vertices inside +-512, the float keeps them: big floors and walls at the screen's
+border). *Other* is 0.003 % (town) and 0.2 % (battle) of the differing dots; the samples are dots VDP1 draws that no float polygon
+covers (an opaque black dot against nothing: polygons thinner than a dot, which the line walk always draws and the coverage drops). Not
+chased further. The picture (after VDP2) differs in about as many dots as the frame buffer.
+
+**Timings** (D3D12, RTX 3060 Ti, a machine shared with other jobs; window runs at 4x, no pacing, `frames.csv` `frame_gpu_ms` = the frame's
+render from the window's list build to the fence, the marker list's build included): battle 13.4 median 1.39 ms exact, 2.15 ms enhanced
+(p95 1.91 / 3.37); town 0.94 / 0.94 (its frames hold few polygons). setup_ms (CPU) 0.235 -> 0.330 ms battle. The enhanced frame is the
+exact frame plus the list build and per-dot coverage work: cost scales with the polygon area in dots.
+
+**Next phase.** Perspective-correct mapping as a switch (1/w is in the record: only fq_uv changes), sg3b's HD textures through `TexService`
+(the marker's texture is already identified by the scene frame's handles), float Gouraud/lit shading (the front end's `lit`, `light_dot`)
+so the record dependence goes, and the near-plane/off-screen handling for very large polygons (float32 coverage is fine to about 1e5 dots).
