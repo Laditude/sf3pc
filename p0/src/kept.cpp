@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <utility>
 
 // m3/src/memmap.cpp: the PC stack (escaping slots of the C); M2 has none (its C uses the host stack: p0/src/memmap.cpp
 // keeps the variable at 0), so its kept code takes the Saturn master stack's area, which nothing else uses there
@@ -48,7 +49,7 @@ const u64 SLICE = 2048;
 struct Seen { u64 calls, steps; };
 std::map<u32, Seen> g_seen;
 
-const int NTHUNK = 512;
+const int NTHUNK = 4096;          // kept SH-2 entries that can be called (one host trampoline each; 512 until 30 Nov 2026)
 u32 g_thunk_addr[NTHUNK];
 int g_nthunk;
 std::map<u32, int> g_thunk_of;
@@ -139,8 +140,10 @@ template <int K> u32 thunk(u32 a, u32 b, u32 c, u32 d, u32 e, u32 f, u32 g, u32 
 }
 typedef u32 (*ThunkFn)(u32, u32, u32, u32, u32, u32, u32, u32);
 template <int... K> struct Thunks { static constexpr ThunkFn t[] = {thunk<K>...}; };
-template <int N, int... K> struct MakeThunks : MakeThunks<N - 1, N - 1, K...> {};
-template <int... K> struct MakeThunks<0, K...> : Thunks<K...> {};
+template <class S> struct ThunksOf;
+template <int... K> struct ThunksOf<std::integer_sequence<int, K...>> : Thunks<K...> {};
+// (a library sequence, not a recursion: 4,096 levels would pass the compiler's template depth)
+template <int N> struct MakeThunks : ThunksOf<std::make_integer_sequence<int, N>> {};
 
 } // namespace
 
@@ -220,6 +223,7 @@ u32 kept_call(u32 addr, u32 a, u32 b, u32 c, u32 d, u32 e, u32 f, u32 g, u32 h)
 
 void kept_report(FILE *f)
 {
+    if (g_nthunk) fprintf(f, "sf3pc: kept SH-2 entry trampolines used: %d of %d\n", g_nthunk, NTHUNK);
     if (g_seen.empty()) return;
     fprintf(f, "sf3pc: kept SH-2 code run by the interpreter (address: calls, instructions):");
     for (auto &e : g_seen) fprintf(f, " %08X: %llu, %llu;", e.first, (unsigned long long)e.second.calls,
