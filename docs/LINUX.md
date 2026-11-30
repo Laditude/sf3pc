@@ -58,6 +58,10 @@ instruction address and read/write (siginfo does not say; a ucontext read), thre
 build scripts (`runtime/sh2`, `runtime/scu_dsp`, `p0/tests`, which still name the mingw tools), `m3_census.py` and the
 tools that name `sf3pc64.exe`, and everything in `tools/installer` (another agent's).
 
-## Open questions (owner)
-A Steam Deck or Linux PC to test on; permission to enable WSL2 and download SDL3 source and apt packages; whether the
-Linux installer can wait past v1; release shape (tar.gz, Flatpak or AppImage).
+## The owner's answers (DECISIONS.md, 29-30 Nov 2026)
+- Linux is held for now ("Hold Linux for now, prepare the portable parts"); WSL2 and the downloads are approved for when
+  it resumes, at a time the owner picks (it needs an admin prompt and a reboot).
+- No Steam Deck or Linux PC to test on: the owner will find testers; locally only WSL2.
+- The Linux installer waits past v1: Linux / Deck players install on Windows (or the Windows installer under Proton with
+  a typed path) and copy the portable folder.
+- Release shape: a tar.gz with a launcher script (a portable folder, as on Windows).

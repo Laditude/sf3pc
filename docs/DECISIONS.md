@@ -287,3 +287,14 @@ session (request 43), not re-implemented. "No worries about keeping saves from o
   limits lifted, widescreen Hor+, 60/120 fps by interpolation); the sound driver's timing option (c); macOS;
   higher-precision Gouraud; options menu concept C if wanted; wide ids if they miss v1.
 - v3: AI-upscaled films and replacement music; the Godot presentation or rework.
+
+## 30 Nov 2026, round 8 (Linux / Steam Deck; Work/sf3pc/answers_8.md)
+
+**Test hardware.** "I have nothing to test on, will ask for testers though". So the Linux and Steam Deck builds are
+checked by testers the owner finds; locally only under WSL2, which is held for now (29 Nov: "Hold Linux for now, prepare
+the portable parts").
+
+**The Linux installer.** "a)": v1 on Linux / Steam Deck installs on Windows (or runs the Windows installer under Proton
+with a typed folder path) and copies the portable folder; a native Linux installer comes after v1.
+
+**The Linux release format.** "a)": a tar.gz with a launcher script, a portable folder as on Windows.
