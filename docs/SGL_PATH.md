@@ -553,7 +553,6 @@ The exact back end and the original slave never see host ids. Content added past
 the replacement over the same quad (the UV mapping stays the original's). *Open*: a texture whose texels the game writes by
 CPU is still keyed (the keyer reads VRAM), only its upload source is unknown; bank palettes depend on the sprite layer's
 type, which a pack tool must know.
-=======
 
 ### 9.3 SG5 as built: the native slave (L5 `sg5`, 30 Nov 2026)
 
