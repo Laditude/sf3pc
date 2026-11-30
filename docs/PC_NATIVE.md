@@ -1721,6 +1721,6 @@ mesh may have (1ST's word 0x06010150, 512 on the Saturn) and the polygons one fr
 platform data the game C reads, the reverse of `pc_dsyms` (which hands the platform an address of C data): `m3/tools/ir_m3.py`'s
 `HOST_VAR` names them with the `sf3_opt_*` and `sf3_pc_*` variables, so the lowering keeps a read as a host load and the name stays an
 external symbol; `p0/src/game_abi.cpp` defines them. `sglbuf_apply` (SSHON, before the first `sgl_screen_init`) sets them from the two
-words as 1ST holds them (`--sgl-limits 0`: the Saturn's caps, nothing hard-coded), and to 65,535 each when `--sgl-limits 1` moved the
-slave buffers (65,535 is what GBR+136's two 16-bit halves hold). See `docs/SGL_PATH.md` 9.9 for the checks.
+words as 1ST holds them (`--sgl-limits 0`: the Saturn's caps, nothing hard-coded), and to 65,535 points and 32,767 polygons when `--sgl-limits 1` moved the
+slave buffers (not 65,535 polygons: the slave's counter shares that halfword). See `docs/SGL_PATH.md` 9.10 for the checks.
 

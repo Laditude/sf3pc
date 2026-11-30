@@ -1071,3 +1071,36 @@ The build is sg4b's units relinked (`--relink`) with this branch's platform: the
 
 **Not done / next.** Float Gouraud from the normals and the light (the record dependence goes), widescreen, 60 fps; HD for exact-path
 sprites; Vulkan not run; the HD pool is emptied, not evicted by use, when full; no mipmaps for HD minification.
+
+### 9.10 SGL's two caps under `--sgl-limits` (wideids1, 30 Nov 2026)
+
+**What.** Since the game C of export 10b6a097 the caps (the points one mesh may have, the polygons one frame may hold) are two PC
+variables, `sgl_cap_points` and `sgl_cap_polys` (`decomp/include/sf3.h`; read in `1st_sgl5.c` sgl_screen_init and the combat reset in
+`1st.c`). The platform defines them (`p0/src/game_abi.cpp`; the lowering knows them as host variables, `HOST_VAR` in `m3/tools/ir_m3.py`)
+and sets them in `sglbuf_apply`, at SSHON, before the first `sgl_screen_init`: always from 1ST's own words 0x06010150 (points) and
+0x06010152 (polygons) as 1ST holds them (512 and 1,500 in S3; `--sgl-limits 0`, and any 1ST whose buffer table is not the verified one);
+with `--sgl-limits 1`, once the buffers moved: 65,535 points and 32,767 polygons. The log line at the first SSHON names the values.
+
+**Why 32,767 and not 65,535 (finding, measured).** The slave runs with GBR = 0x060FFC00, the master's own work area (probe around every
+slave signal: GBR 0x060FFC00). Its "facing away" counter (`1st_sgl7.c:611`, `SGL_G16(136) += 1` per culled polygon) is therefore the HIGH
+halfword of GBR+136 = 0x060FFC88, the polygon cap itself: during a frame the cap is the cap plus the polygons culled so far (cap 65,500
+-> 65,501 -> back at the next signal; 65,535 -> 0 -> 65,535). On the Saturn that only makes the limit a little looser. With 65,535 the first
+culled polygon wraps it to 0 and every later polygon of the frame is dropped: town_destonia drew 15 slave records in the whole run instead
+of 570. Polygon caps 32,767 / 32,768 / 40,000 / 50,000 / 60,000 / 65,000 behave as the Saturn's caps (570 records, 2,652 tables);
+65,500 loses polygons in frames with more than 35 culled; 65,534 and 65,535 lose nearly all. The points half (GBR+138) has no counter:
+points 65,535 with polygons 1,500 is equal to the Saturn's run. 32,767 leaves room for 32,768 culled polygons a frame (VDP1 holds 16,381).
+The game side can lift this by giving the slave's counter its own word (request in the handover).
+
+**Checks (30 Nov, exe = this branch + export 10b6a097; quick runs with `--sgl-check`).**
+- Limits off (no option), `--sgl-limits 0`: identical, and equal to the old numbers: E0 21,302/21,303, 2,652/2,653, 16,284/16,285,
+  15,352/15,353, same end frames (41,895 / 11,499 / 39,279 / 40,000), the CD stall self-test's HANG line as always. The newer game C
+  changes nothing in these runs.
+- `--sgl-limits 1` (caps 65,535 / 32,767): the same four numbers and end frames. Gate E1 (`--sgl-native-check`, limits 1): opening_battle1_ai
+  1,888,778 of 1,888,778 signals equal, town_destonia 276,876 of 276,876. DMA drops 0 (most entries in one table 867; 16,382 is the limit).
+- With 65,535 polygons the runs differ (opening 43,516, town 11,500): the wrap above, not a timing change.
+- SYNTHETIC: the Masked Pegasus (X8PC868.BIN) padded to 704 polygons (crash512's `pad_model.py`), battle 1: with a padded model as defender
+  the game faults at frame 38,756 (unmapped read 0x07C528D9), identically with limits 0 and 1 (the Saturn's 512-polygon defender crash,
+  phase 2); run to frame 38,699 it passes with E0 15,793/15,794 equal both ways. The same Pegasus with `--points 600` faults at the same frame
+  38,756 as without points (the defender crash; a points-only mesh over 512 was not separable from it). The most polygons SGL queued in a frame: 1,276 (control, 512 polygons) and 1,193 (704, to frame 38,699),
+  so 1,500 was not reached; a defender over 512 polygons and a points mesh over 512 wait for phase 2.
+- `sglbuf`'s exit line now has "most polygons queued in a frame" (GBR+116's high half read when the frame's DMA table is done: a floor).
