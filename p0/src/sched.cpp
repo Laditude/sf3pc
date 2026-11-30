@@ -269,10 +269,14 @@ u32 pc_cyc_pending;                           // cycles of memory accesses not y
 
 static void clock_add(u32 n);
 
+extern bool g_slv_nat;                        // sglnative.cpp: the slave's C runs: its counted work is the slave's own
+extern u64 g_slv_nat_cyc;
+
 void sched_cycles(u32 n)
 {
     n += pc_cyc_pending;
     pc_cyc_pending = 0;
+    if (g_slv_nat) { g_slv_nat_cyc += n; return; }
     if (g_prof_on && prof_active()) g_prof[g_ring[(g_ring_n - 1) & 63]].first += n;   // TEST HOOK
     if (g_budget > 1) {
         n += g_budget_rem;
@@ -357,6 +361,7 @@ void irq_call(void (*h)(void), int level)
 
 extern "C" void pc_enter(u32 addr)
 {
+    if (g_slv_nat) { pc_cyc_pending += COST_CALL; return; }   // (the slave's C: counted to the slave, no trace or hooks)
     if (addr == g_seed_addr) harness_seed_entry();
     if (addr == g_seed2_addr) harness_seed2_entry();
     if (g_test_enter) g_test_enter(addr);                     // TEST HOOK
@@ -385,6 +390,7 @@ void sched_init(void) { g_cyc = 0; g_line = 0; g_t0 = std::chrono::steady_clock:
 // a loop's back edge in the game's C (pc/tools/ir_be.py): the memory accesses' cycles onto the clock, interrupts
 extern "C" void pc_tick(void)
 {
+    if (g_slv_nat) { pc_cyc_pending += 4; return; }
     if (g_test_enter) g_test_enter(0);                        // TEST HOOK
     sched_cycles(4);
     irq_check();

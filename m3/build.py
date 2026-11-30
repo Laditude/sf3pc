@@ -70,6 +70,7 @@ DATA_REGION = 0x18000000                   # the PC data region (C-defined data 
 PCFN_REGION = 0x10000000                   # PC function addresses (functions with no ORIG() address used as values)
 PCFN_STEP = 0x10000
 BLOCK_AREA = units_mod.BLOCK_AREA          # the overlay data blocks' area (units.py): the PC data region ends below it
+DSYMS = ('sgl_pc_record', 'sgl_pc_frame_end', 'sgl_slv_nlists')   # 1ST's variables the platform needs by address
 
 
 def newest(paths):
@@ -342,6 +343,18 @@ def main():
             if ll: lls[name] = ll
             else: res[name] = dict(kind=allu[index[name]]['kind'], step='front end', error=first_error(txt))
     t_fe = time.time() - t1
+    # (SG5) item 6's PC-only function with no ORIG() address, sgl_slave_resume (1st_sgl7.c): nothing in the game C takes its
+    # address, so it would be dropped; the unit's layout gives it a fixed PC address (ir_m3's pcfn_at), which the registry's
+    # pc_dsyms hands the platform (p0/src/sglnative.cpp)
+    sg5_fn = {}
+    u1 = next((u for u in units if u['name'] == 's3_1st' and u['name'] in lls), None)
+    if u1 and re.search(r'^define .*@sgl_slave_resume\(', open(lls['s3_1st'], encoding='utf-8').read(), re.M):
+        lay1 = json.load(open(u1['layout'], encoding='utf-8')) if u1.get('layout') else {}
+        sg5_fn['sgl_slave_resume'] = PCFN_REGION + PCFN_STEP * index['s3_1st'] + 0xF000
+        lay1.setdefault('pcfn_at', {}).update(sg5_fn)
+        lp1 = os.path.join(out, 'll', 's3_1st.layout.json')
+        json.dump(lay1, open(lp1, 'w', encoding='utf-8'), indent=0)
+        u1['layout'] = lp1
     # 4. data places
     for u in units:
         if u['name'] not in lls or u['name'] in bases: continue
@@ -366,6 +379,7 @@ def main():
                '--pcfn-base', hex(PCFN_REGION + PCFN_STEP * index[name]),
                '--pcfn-end', hex(PCFN_REGION + PCFN_STEP * index[name] + (pc_layer.STUB_OFFSET if name == 'ov_banks' else PCFN_STEP)),
                '--stats']
+        if name == 's3_1st': cmd += ['--dsyms', os.path.join(out, 'll', 's3_1st.dsyms.json')]   # (SG5: pc_dsym)
         if u.get('syms'): cmd += ['--syms', u['syms']]
         if name in bases: cmd += ['--data-base', hex(bases[name])]
         if len(u.get('bss_syms') or []) == 2 and not u.get('data_linked'): cmd += ['--bss-syms', ','.join(u['bss_syms'])]
@@ -430,6 +444,15 @@ def main():
     reg += [f'extern const char pc_image_name[] = "{((image or {}).get("image") or "").replace(chr(92), "/")}";',
             'extern const unsigned pc_image_remap[][2] = {' + pairs(rm) + '};', f'extern const int pc_image_remap_n = {len(rm)};',
             'extern const unsigned pc_image_alias[][2] = {' + pairs(al) + '};', f'extern const int pc_image_alias_n = {len(al)};']
+    # (SG5) the addresses of 1ST's C-defined variables the platform sets or reads (sgl_pc_record ...): p0/src/dispatch.cpp pc_dsym
+    ds = {}
+    dj = os.path.join(out, 'll', 's3_1st.dsyms.json')
+    if 's3_1st' in okn and os.path.exists(dj):
+        allds = json.load(open(dj, encoding='utf-8'))
+        ds = {k: allds[k] for k in DSYMS if k in allds}
+        ds.update(sg5_fn)
+    reg += ['extern const PcDsym pc_dsyms[] = {' + (', '.join(f'{{"{k}", 0x{v:08X}u}}' for k, v in sorted(ds.items())) or '{0, 0}') + '};',
+            f'extern const int pc_dsyms_n = {len(ds)};']
     blk = sorted((k, v) for u in allu if u['name'] in okn for k, v in (u.get('data_blocks') or {}).items())
     reg += ['extern const PcBlock pc_blocks[] = {' + (', '.join(f'{{"{k}", 0x{v:08X}u}}' for k, v in blk) or '{0, 0}') + '};',
             f'extern const int pc_blocks_n = {len(blk)};', '}']

@@ -21,6 +21,7 @@ static u8 g_cache_data[0x1000];                         // the cache's data arra
 static u8 g_cart_setup[2];                              // the RAM cartridge's set-up word (0x257EFFFE)
 static u32 g_ist;                                       // SCU interrupt status
 bool g_slave_on;                                        // the slave CPU switched on (SMPC SSHON: slave.cpp)
+extern bool g_slv_nat;                                  // sglnative.cpp: the slave's C runs
 extern bool g_in_slave;                                 // slave.cpp: the slave runs (its accesses take no master time)
 void slave_power(bool on);
 void slave_signal(void);
@@ -335,7 +336,7 @@ static u32 io_read(u32 a, int size)
     io_cycles();
     g_io_last_read = a;
     u32 m = a & 0x1FFFFFFF;
-    if (a >= 0xFFFFFE00) return g_onchip[0].rd(a - 0xFFFFFE00, size);
+    if (a >= 0xFFFFFE00) return g_onchip[g_slv_nat].rd(a - 0xFFFFFE00, size);   // (the native slave's: its own units)
     if ((a >> 28) == 0xC) {
         u32 o = a & 0xFFF;
         if (size == 1) return g_cache_data[o];
@@ -389,7 +390,7 @@ static void io_write(u32 a, u32 v, int size)
     if (g_test_io_wr) { g_test_io_wr(a, v, size); return; }   // TEST HOOK
     io_cycles();
     u32 m = a & 0x1FFFFFFF;
-    if (a >= 0xFFFFFE00) { g_onchip[0].wr(a - 0xFFFFFE00, v, size); return; }
+    if (a >= 0xFFFFFE00) { g_onchip[g_slv_nat].wr(a - 0xFFFFFE00, v, size); return; }
     if ((a >> 28) == 0xC) {
         u32 o = a & 0xFFF;
         for (int i = 0; i < size; i++) g_cache_data[(o + i) & 0xFFF] = (u8)(v >> (8 * (size - 1 - i)));

@@ -316,10 +316,18 @@ void copy_rec(Rec &r, u32 a)
     if (p) memcpy(r.w, p, 32); else memset(r.w, 0, 32);
 }
 
-void on_read(sh2::Cpu &c, void *)
+// a command is about to run (a: its type word; g: GBR). Native slave (SG5): the handler's wrapper calls it, and the
+// records come from sgl_pc_record's hook (g_hr) instead of the cursor
+FILE *g_chk;
+bool g_native;
+struct HookRec { u32 rec, cmd, k; u8 w[32]; };
+std::vector<HookRec> g_hr;                      // the records the current command has put in their lists, in order
+u64 g_hr_cmds, g_hr_checked, g_hr_bad;          // commands with hooked records; --sgl-check: hooked vs the cursor's
+
+void cmd_begin(u32 a, u32 g)
 {
     Timed t(P_READ);
-    u32 a = fold(c.r[4]), g = c.gbr;
+    g_hr.clear();
     g_cmd = Pending{a, rd32(a), fold(rd32(fold(g + 52))), g, (u8)(rd8(fold(g + 169)) & 1), true};
     if ((g_cmd.type & 124) == 20) {                         // an object: its cache slot fetched while the handler runs
         u32 npts = rd32(a + 4), npol = rd32(a + 12);
@@ -342,7 +350,7 @@ void on_read(sh2::Cpu &c, void *)
     }
 }
 
-void on_back(sh2::Cpu &c, void *)
+void cmd_end(u32 next)
 {
     Timed t(P_STATE);
     if (!g_cmd.on) return;
@@ -377,6 +385,27 @@ void on_back(sh2::Cpu &c, void *)
     bool emits = type == 20 || type == 24 || type == 28 || type == 0 || type == 32 || type == 48;
     u32 nrec = emits && rec1 > g_cmd.rec0 && (rec1 - g_cmd.rec0) % 36 == 0 && rec1 - g_cmd.rec0 < 36 * 4096
                    ? (rec1 - g_cmd.rec0) / 36 : 0;
+    if (g_native) {                                         // the records the native slave handed over, as it pushed them
+        if (!g_hr.empty()) g_hr_cmds++;
+        if (g_chk) {                                        // --sgl-check: the same records by the cursor's arithmetic
+            u32 want = type == 40 ? rd32(a + 8) : nrec;
+            bool bad = want != g_hr.size();
+            if (!bad && type != 40 && nrec) {
+                const u8 *q = range(g_cmd.rec0, 36 * nrec);
+                for (u32 i = 0; i < nrec && q && !bad; i++) bad = memcmp(q + 36 * i, g_hr[i].w, 32) != 0;
+            }
+            if (!bad && type == 40 && want) {
+                u32 top = fold(rd32(a + 4));
+                for (u32 i = 0; i < want && !bad; i++) {
+                    const u8 *q = range(top - 36 * i, 32);
+                    bad = !q || memcmp(q, g_hr[i].w, 32) != 0;
+                }
+            }
+            g_hr_checked++;
+            g_hr_bad += bad;
+        }
+        if (type != 40) nrec = emits ? (u32)g_hr.size() : 0;
+    }
     u8 kind = type == 20 ? scene::OBJECT : type == 24 || type == 28 ? scene::SPRITE : type == 40 ? scene::PRIM2D
             : nrec ? scene::OTHER : 0;
     if (!kind) return;                                      // state
@@ -396,6 +425,13 @@ void on_back(sh2::Cpu &c, void *)
     if (type == 40) {                                       // the master's records, pushed from word 1 downward
         u32 rec = fold(rd32(a + 4)), cnt = rd32(a + 8);
         e.words[1] = rec; e.words[2] = cnt;
+        if (g_native) {
+            cnt = (u32)g_hr.size();
+            f.recs.resize(f.recs.size() + cnt);
+            for (u32 i = 0; i < cnt; i++) memcpy(f.recs[e.rec_first + i].w, g_hr[i].w, 32);
+            e.rec_count = cnt;
+            return;
+        }
         if (cnt > 4096 || rec < 36 * cnt) cnt = 0;
         f.recs.resize(f.recs.size() + cnt);
         const u8 *p = cnt ? range(rec - 36 * (cnt - 1), 36 * (cnt - 1) + 32) : nullptr;
@@ -406,9 +442,10 @@ void on_back(sh2::Cpu &c, void *)
         return;
     }
     f.recs.resize(f.recs.size() + nrec);                    // the slave's own, in the order it pushed them
-    const u8 *p = nrec ? range(g_cmd.rec0, 36 * nrec) : nullptr;
+    const u8 *p = nrec && !g_native ? range(g_cmd.rec0, 36 * nrec) : nullptr;
     for (u32 i = 0; i < nrec; i++)
-        if (p) memcpy(f.recs[e.rec_first + i].w, p + 36 * i, 32);
+        if (g_native) memcpy(f.recs[e.rec_first + i].w, g_hr[i].w, 32);
+        else if (p) memcpy(f.recs[e.rec_first + i].w, p + 36 * i, 32);
         else copy_rec(f.recs[e.rec_first + i], g_cmd.rec0 + 36 * i);
     e.rec_count = nrec;
     if (type == 20) {
@@ -418,10 +455,13 @@ void on_back(sh2::Cpu &c, void *)
         for (int i = 0; i < 12; i++) e.modelview[i] = (s32)rd32(a + 24 + 4 * i);
         for (int i = 0; i < 3; i++) e.light[i] = (s32)rd32(fold(g + 88 + 4 * i));
     } else if (kind == scene::SPRITE) {
-        u32 len = (fold(c.r[4]) - a) / 4;
+        u32 len = (next - a) / 4;
         for (u32 i = 0; i < len && i < 9; i++) e.words[i] = rd32(a + 4 * i);
     }
 }
+
+void on_read(sh2::Cpu &c, void *) { cmd_begin(fold(c.r[4]), c.gbr); }
+void on_back(sh2::Cpu &c, void *) { cmd_end(fold(c.r[4])); }
 
 bool install(void)
 {
@@ -439,7 +479,6 @@ bool install(void)
 }
 
 // ---- the check (gate E0) ----
-FILE *g_chk;
 scene::ExactList g_list;
 u64 g_e_starts, g_e_equal, g_e_differ, g_e_none, g_e_again;
 u32 g_e_last_serial;
@@ -553,7 +592,7 @@ void sgltap_signal(void)
 {
     if (g_off) return;
     if (!g_hooks) {
-        if (!install()) return;
+        if (!g_native && !install()) return;         // (a native slave has no loop to watch: its handlers' wrappers call in)
         g_hooks = true;
     }
     Timed t(P_SIGNAL);
@@ -580,3 +619,38 @@ void sgltap_vblank_in(u32 frame)
 std::shared_ptr<const scene::SceneFrame> sgltap_vram_frame(void) { return g_vram; }
 
 void sgltap_report(void) { if (g_sgltap_on) at_exit(); }
+
+// ---- the native slave (SG5, p0/src/sglnative.cpp): commands and records arrive by calls, not by watches ----
+void sgltap_native(bool on)
+{
+    g_native = on;
+}
+
+void sgltap_native_begin(u32 cmd)
+{
+    if (!g_sgltap_on || g_off) return;
+    cmd_begin(fold(cmd), 0x060FFC00);
+}
+
+void sgltap_native_end(u32 next)
+{
+    if (!g_sgltap_on || g_off) return;
+    cmd_end(fold(next));
+}
+
+void sgltap_native_record(u32 rec, u32 cmd, u32 k)
+{
+    if (!g_sgltap_on || g_off) return;
+    g_hr.emplace_back();
+    HookRec &h = g_hr.back();
+    h.rec = rec; h.cmd = cmd; h.k = k;
+    const u8 *p = range(fold(rec), 32);
+    if (p) memcpy(h.w, p, 32); else memset(h.w, 0, 32);
+}
+
+u64 sgltap_native_stats(u64 *checked, u64 *bad)
+{
+    *checked = g_hr_checked;
+    *bad = g_hr_bad;
+    return g_hr_cmds;
+}

@@ -37,6 +37,10 @@ extern const int pc_image_alias_n;
 // (P6) an overlay's data block the C names (units.py's block area, 0x1C000000 up): an install's banks give its bytes
 // (cdfile.cpp `BLOCK` lines: the Campaign select's cs_block), copied there at the start
 struct PcBlock { const char *name; uint32_t at; };
+// (SG5) 1ST's C-defined variables the platform sets (m3/build.py DSYMS): name and address in the PC data region
+struct PcDsym { const char *name; uint32_t at; };
+extern const PcDsym pc_dsyms[];
+extern const int pc_dsyms_n;
 extern const PcBlock pc_blocks[];
 extern const int pc_blocks_n;
 // (P8) the build's gates: whether gate g's condition on the runtime switches holds now (m3/build.py writes it from the

@@ -18,6 +18,7 @@
 #include "onchip.h"
 #include "sh2.h"
 #include "sgltap.h"
+#include <x86intrin.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -27,6 +28,10 @@ extern bool g_sglcap_on, g_sglcap_trace;         // TEST HOOK (sglcap.cpp, --sgl
 void sglcap_signal(void);
 sh2::TraceFn sglcap_trace_fn(void);
 extern bool g_slave_on;                          // io.cpp: SSHON / SSHOFF
+// the native slave (SG5, sglnative.cpp): 0 the interpreter only, 1 the C did the work, 2 the check's shadow run is done
+void sglnat_started(void);
+int sglnat_begin(bool sgltap_on_signal);
+void sglnat_end(u64 steps, u64 ticks);
 
 namespace {
 
@@ -152,12 +157,20 @@ void slave_power(bool on)
 void slave_signal(void)
 {
     if (!g_slave_on) return;
-    if (!g_started && !start()) return;
+    bool fresh = !g_started;
+    if (fresh && !start()) return;
+    if (fresh) sglnat_started();                     // (sglnative.cpp: the next signal is the first after a start)
+    int nat = sglnat_begin(g_sgltap_on);             // --sgl-native 1: the slave's C runs the signal's work; 2: --sgl-native-check
+    if (nat == 1) return;
     g_onchip[1].capture();
     if (g_sglcap_on) sglcap_signal();               // TEST HOOK (--sgl-capture): the stream before the slave runs
     if (g_sgltap_on) sgltap_signal();               // the SGL tap (sgltap.cpp): its watches on the dispatcher
+    u64 t0 = nat ? __rdtsc() : 0;
     run();
+    if (nat) sglnat_end(g_steps, __rdtsc() - t0);
 }
+
+u32 slave_sp(void) { return g_cpu ? g_cpu->r[15] : 0; }
 
 void onchip_irq_slave(int vector, int level) { g_irq_pending = (u32)vector << 8 | (u32)level; }
 

@@ -16,3 +16,12 @@ void sgltap_vblank_in(u32 frame);              // sched.cpp: each V-blank-in, af
 // start; the window's latch takes it with its VRAM copy
 std::shared_ptr<const scene::SceneFrame> sgltap_vram_frame(void);
 void sgltap_report(void);                      // the totals (stdout, the check's file); at exit too (headless)
+
+// the native slave (SG5, sglnative.cpp): no watches; the wrappers of the dispatcher's handlers give each command's start
+// (its type word's address) and end (the pointer the handler returned), sgl_pc_record's hook each record as it goes into
+// its list (the 36-byte record's address, the command's, the polygon's number)
+void sgltap_native(bool on);
+void sgltap_native_begin(u32 cmd);
+void sgltap_native_end(u32 next);
+void sgltap_native_record(u32 rec, u32 cmd, u32 k);
+u64 sgltap_native_stats(u64 *checked, u64 *bad);      // commands with hooked records; --sgl-check: compared, differing

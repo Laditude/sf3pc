@@ -2,7 +2,7 @@
 step, as tools/nightly_pc.py runs its own).
 
     python -I tools/m2_runs.py OUT_DIR [--exe BUILD\\sf3pc64.exe] [--runs tools/m2_runs.json] [--only NAME,...]
-                               [--set quick|all] [--jobs N] [--beetle] [--frames-scale X] [--slim] [--sgl-check]
+                               [--set quick|all] [--jobs N] [--beetle] [--frames-scale X] [--slim] [--sgl-check] [--sgl-native-check] [--sgl-native]
 
 Each run (tools/m2_runs.json) is a pad script from power-on (`--input`), optionally from one of the player's saves
 (an emulator backup image and the record kept: only that record is imported, so Gabriel's Continue loads it), with the
@@ -19,6 +19,10 @@ runtime/scu_dsp/tests/lockstep_input.py's `pc` (headless, the logic log, the anc
 - with --sgl-check, gate E0 of the SGL-level path (docs/SGL_PATH.md section 4; p0/src/sgltap.cpp): at every drawing
   start the list the exact back end builds from the scene list against VDP1 VRAM, word for word; a run with a
   difference is a fault (runs with a program of their own, P6's images, are not checked);
+- with --sgl-native-check, gate E1 (docs/SGL_PATH.md section 9, SG5; p0/src/sglnative.cpp): at every slave signal the game's
+  own C for SGL's slave runs on a shadow of the memory and its result is compared word for word with the interpreter's
+  (the records, the DMA table, the master-visible state); a run with a difference is a fault. --sgl-native runs the slave
+  as that C (the sf3pc.ini switch [video] sgl_native);
 - an image made by SF3Sync's builder (P6): the run names its disc (a .cue path), the program built for it ("exe":
   m3/build.py --image) and the image's units folder ("image": m3/tools/image_units.py's; the Beetle side's watches then
   follow the image's layout, SF3PC_IMAGE); an install's banks (P6, docs/INSTALL.md "The banks"): the run's disc is the
@@ -240,14 +244,21 @@ def run_story(a, spec, exe):
         res.update(result='SKIP', why='missing: ' + ', '.join(missing)); return res
     cmp_ = a.beetle and spec.get('beetle')
     pc_extra = ['--logic', '--seed', spec.get('seed', '1AD5FE49@0602BBB4'), '--low-read', '50=20,51=00'] if cmp_ else []
+    own = bool(spec.get('exe'))                                    # (a program of its own, an image's: no checks)
+    e0 = a.sgl_check and not own
+    e1 = a.sgl_native_check and not own
+    if e0: pc_extra += ['--pc-arg=--sgl-check', f'--pc-arg={os.path.join(d, "sgl_check.txt")}']
+    if e1: pc_extra += ['--pc-arg=--sgl-native-check', f'--pc-arg={os.path.join(d, "sgl_native_check.txt")}']
+    if a.sgl_native and not own: pc_extra += ['--pc-arg=--sgl-native', '--pc-arg=1']
+    tmo = spec.get('timeout_s', 3600) * (3 if e1 else 1)
     t = time.time()
     try:
         r = subprocess.run([sys.executable, '-I', P5, d, '--exe', exe] + args + pc_extra +
                            [f'--pc-arg={x}' for x in a.pc_arg], capture_output=True,
-                           text=True, timeout=spec.get('timeout_s', 3600), env=spec_env(spec))
+                           text=True, timeout=tmo, env=spec_env(spec))
         open(os.path.join(d, 'story_stdout.txt'), 'w', encoding='utf-8').write(r.stdout + r.stderr)
     except subprocess.TimeoutExpired:
-        res['faults'] = [dict(kind='hang', what=f'wall-clock time-out ({spec.get("timeout_s", 3600)} s)')]
+        res['faults'] = [dict(kind='hang', what=f'wall-clock time-out ({tmo} s)')]
     res['pc_seconds'] = round(time.time() - t, 1)
     try:
         st = json.load(open(os.path.join(d, 'story.json'), encoding='utf-8'))
@@ -268,6 +279,21 @@ def run_story(a, spec, exe):
             res['faults'].append(dict(kind='stuck', what=f"--until not reached ({st['why']} at frame {st['frames']})"))
     elif 'faults' not in res:
         res['faults'] = [dict(kind='crash', what='no story.json: ' + (r.stdout + r.stderr)[-300:])]
+    if (e0 or e1) and 'faults' in res:
+        try: text = open(os.path.join(d, 'pc_stdout.txt'), errors='replace').read()
+        except OSError: text = ''
+        m = re.search(r'E1 (\d+) signals: (\d+) equal, (\d+) differ', text) if e1 else None
+        if m:
+            res['e1'] = dict(zip(('signals', 'equal', 'differ'), map(int, m.groups())))
+            if res['e1']['differ']:
+                res['faults'].append(dict(kind='e1', what=f"{res['e1']['differ']} of {res['e1']['signals']} slave signals' results "
+                                                         "differ from the interpreter's (sgl_native_check.txt)"))
+        m = re.search(r'E0 (\d+) drawing starts: (\d+) equal, (\d+) differ, (\d+) without a scene list', text) if e0 else None
+        if m:
+            res['e0'] = dict(zip(('starts', 'equal', 'differ', 'none'), map(int, m.groups())))
+            if res['e0']['differ']:
+                res['faults'].append(dict(kind='e0', what=f"{res['e0']['differ']} of {res['e0']['starts']} drawing starts' lists "
+                                                         "differ from the scene list's (sgl_check.txt)"))
     if cmp_ and not any(f['kind'] in ('stop', 'crash', 'hang') for f in res['faults']):
         t = time.time()
         frames = next((int(args[i + 1]) for i, x in enumerate(args) if x == '--frames'), 30000)
@@ -333,9 +359,12 @@ def run_one(a, spec, exe):
     e0 = a.sgl_check and not spec.get('exe')
     if e0: cmd += ['--pc-arg=--sgl-check', f'--pc-arg={os.path.join(d, "sgl_check.txt")}']
     if a.tex_report and not spec.get('exe'): cmd += ['--pc-arg=--tex-report', f'--pc-arg={os.path.join(d, "tex_report.txt")}']
+    e1 = a.sgl_native_check and not spec.get('exe')           # (SG5) gate E1: SGL's slave as the game's C against the interpreter
+    if e1: cmd += ['--pc-arg=--sgl-native-check', f'--pc-arg={os.path.join(d, "sgl_native_check.txt")}']
+    if a.sgl_native and not spec.get('exe'): cmd += ['--pc-arg=--sgl-native', '--pc-arg=1']
     t = time.time()
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=spec.get('timeout_s', 900), env=spec_env(spec))
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=spec.get('timeout_s', 900) * (3 if e1 else 1), env=spec_env(spec))
         to = False
     except subprocess.TimeoutExpired:
         to = True
@@ -360,6 +389,15 @@ def run_one(a, spec, exe):
                                                          "lists differ from the scene list's (sgl_check.txt)"))
         elif not any(f['kind'] in ('stop', 'crash') for f in res['faults']):
             res['faults'].append(dict(kind='e0', what='no gate E0 totals in the output'))
+    if e1 and not to:
+        m = re.search(r'E1 (\d+) signals: (\d+) equal, (\d+) differ', text)
+        if m:
+            res['e1'] = dict(zip(('signals', 'equal', 'differ'), map(int, m.groups())))
+            if res['e1']['differ']:
+                res['faults'].append(dict(kind='e1', what=f"{res['e1']['differ']} of {res['e1']['signals']} slave signals' results "
+                                                         "differ from the interpreter's (sgl_native_check.txt)"))
+        elif not any(f['kind'] in ('stop', 'crash') for f in res['faults']):
+            res['faults'].append(dict(kind='e1', what='no gate E1 totals in the output'))
     if os.path.exists(os.path.join(d, 'pc_full.logic')):
         res['course'] = course(os.path.join(d, 'pc_full.logic'), spec.get('ai_from'))
     if a.beetle and spec.get('beetle') and not any(f['kind'] in ('stop', 'crash', 'hang') for f in res['faults']):
@@ -380,7 +418,7 @@ def verdict(res):
     unmapped access), PASS"""
     if res.get('expect') == 'hang':                           # the detector's own check: the hang must be seen
         return 'PASS' if any(f['kind'] == 'hang' for f in res['faults']) else 'FAULT'
-    if any(f['kind'] in ('stop', 'crash', 'hang', 'stuck', 'e0') for f in res['faults']): return 'FAULT'
+    if any(f['kind'] in ('stop', 'crash', 'hang', 'stuck', 'e0', 'e1') for f in res['faults']): return 'FAULT'
     if res.get('parity', {}).get('class') == 'split': return 'SPLIT'
     return 'WARN' if res['faults'] else 'PASS'
 
@@ -414,6 +452,7 @@ def line(res):
               f"{c['last_frame']}; battles {' '.join(c['battles']) or '-'}")
     elif c:
         s += 'scenes ' + ' '.join(x[1] for x in c['scenes'][-4:]) + f" (to frame {c['last_frame']})"
+    if res.get('e1'): s += f"; E1 {res['e1']['equal']}/{res['e1']['signals']} signals equal"
     if res.get('e0'): s += f"; E0 {res['e0']['equal']}/{res['e0']['starts']} equal ({res['e0']['none']} without a scene list)"
     for f in res['faults']: s += f"; {f['kind'].upper()}: {f['what']}"
     other = sorted({x['addr'] for x in res.get('bios', []) if x['addr'] not in ('00000050', '00000051')})
@@ -444,6 +483,8 @@ def main():
     ap.add_argument('--pc-arg', action='append', default=[], help="an extra program argument for every run (repeat per word)")
     ap.add_argument('--sgl-check', action='store_true', help="gate E0 of the SGL-level path in every run (nightly)")
     ap.add_argument('--tex-report', action='store_true', help="the texture content-key stability report in every run (SG3: tex_report.txt, .keys, .detail)")
+    ap.add_argument('--sgl-native-check', action='store_true', help="gate E1 (SG5): SGL's slave as the game's C against the interpreter, every signal")
+    ap.add_argument('--sgl-native', action='store_true', help="every run with the native slave (--sgl-native 1)")
     ap.add_argument('--summarize', action='store_true', help="no runs: OUT_DIR's results classified and summed up again")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)

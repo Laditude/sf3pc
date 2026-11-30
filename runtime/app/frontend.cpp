@@ -72,6 +72,7 @@ struct Settings {
     bool mesh = false, tex = false, vsync = true, pacing = true, save = true;
     bool film_scaler = false;       // a bicubic over the film's picture while a film plays (default off: the faithful look)
     bool scene_list = false;        // the 3D from the SGL-level scene list (the exact back end); off: VDP1's memory
+    bool sgl_native = false;        // SGL's slave as the game's own C instead of the SH-2 interpreter (SG5)
     std::string driver, shots;
 } g_set;
 
@@ -341,6 +342,7 @@ void load_settings(const std::string &path)
     s.vsync = ini.geti("video.vsync", 1) != 0;
     s.driver = ini.get("video.driver", "");
     s.scene_list = ini.geti("video.scene_list", 0) != 0;
+    s.sgl_native = ini.geti("video.sgl_native", 0) != 0;
     {   // film_scaler = off | on (0 | 1 too)
         std::string v = ini.get("video.film_scaler", "off");
         s.film_scaler = v == "on" || v == "1" || v == "true" || v == "yes";
@@ -746,6 +748,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         g_scene.chk = fopen(g_cl.scene_check.c_str(), "w");
         if (!g_scene.chk) { fprintf(stderr, "sf3pc: --scene-check: cannot write %s\n", g_cl.scene_check.c_str()); return 1; }
     }
+    { void sglnat_set_ini(int); sglnat_set_ini(g_set.sgl_native ? 1 : 0); }       // (a command line --sgl-native wins)
     if (g_set.scene_list || g_scene.chk) sgltap_enable();      // the SGL tap (p0/src/sgltap.cpp) feeds the scene list
     if (g_set.scene_list) printf("sf3pc: the 3D from the SGL-level scene list (the exact back end)\n");
     latch_install();

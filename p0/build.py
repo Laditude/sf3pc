@@ -122,7 +122,8 @@ def main():
             'int sf3_trv[1] = {0}; extern const int sf3_trv_default[1] = {0}; extern const char *const sf3_trv_names[] = {0};',
             'extern const int sf3_trv_n = 0; extern const unsigned sf3_trv_campaign = 0;',     # (no translation values in P0)
             'int sf3_pc_id_set(const char *, int) { return 0; }',
-            'extern const PcBlock pc_blocks[] = {{0, 0}}; extern const int pc_blocks_n = 0;', '}']   # (P6: an install's ids are M3's)
+            'extern const PcBlock pc_blocks[] = {{0, 0}}; extern const int pc_blocks_n = 0;',
+            'extern const PcDsym pc_dsyms[] = {{0, 0}}; extern const int pc_dsyms_n = 0;', '}']   # (P6: an install's ids are M3's)
     open(os.path.join(out, 'units_reg.cpp'), 'w', newline='\n').write('\n'.join(reg) + '\n')
     sh2 = os.path.join(REPO, 'runtime', 'sh2')              # the SH-2 interpreter (the slave CPU, kept code: P1)
     vflags = version_flags()
