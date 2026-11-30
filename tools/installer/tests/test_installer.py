@@ -99,6 +99,12 @@ def stub(m, find_program=False):
 
     discid.identify = identify
     m.step_files, m.step_ports, m.step_banks = files, ports, banks
+    # the stand-in discs must never reach the real pipeline's check-only run (build.py --check exists on SF3Sync's main since
+    # 76b37129): for the real root the check is "not available"; t27 drives it through its test hook and a fake root
+    import banks as bk
+    real = getattr(bk, '_real_preflight_available', bk.preflight_available)
+    bk._real_preflight_available = real
+    bk.preflight_available = lambda root: False if root == discid.sf3sync_root() else real(root)
     m.pipeline_identity = lambda: dict(sf3sync_root='x', commit='c', export=None, decomp_sha1='d', tools_sha1='t')
     if not find_program: m.find_program = lambda arg=None: None
 
