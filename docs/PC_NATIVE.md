@@ -1725,6 +1725,15 @@ words as 1ST holds them (`--sgl-limits 0`: the Saturn's caps, nothing hard-coded
 slave buffers (not 65,535 polygons: the slave's counter shares that halfword). See `docs/SGL_PATH.md` 9.10 for the checks.
 
 
+**A save's PC-only unit state (30 Nov 2026, branch `savewide`).** The game C calls `pc_save_out(buf)` (X002's `x002_save`, once the
+file's data is in buf) and `pc_save_in(buf)` (`x002_load`, after the 60 records are unpacked); both are `PLATFORM_FN`s (`pc_*`),
+defined in `p0/src/savewide.cpp` as `extern "C" void (u32 buf)` on Saturn addresses. A generic table (kind name, base address, bytes
+per unit; today `spells_unit` at 0x23100000, 4 bytes, units 0-59 = 240 bytes) says which planes are state; a new kind is one line.
+The elements go in the container's mod record as `"wide"` (docs/SAVES.md "The wide key"; format stays 1). `bup.cpp` calls
+`savewide_read` / `savewide_write`: a BUP_Read only remembers which file went where, the planes are written at `pc_save_in` alone.
+
+Checks (`tools/saves/savewide_check.py`, the church's own Save by the pad, S2 save SFORCE32_04; the pokes are SYNTHETIC; export c2846288, program `Work/sf3pc/wide/savewide/build`): (a) spell hi bytes 1, 2, 3, 0x7F poked into units 0, 1, 5, 59: the Save stored them (`pc_save_out`, BUP_Write 18,876 bytes, `"wide": {"spells_unit": ...}`, the file list's reads left the planes as poked), a new run with that container alone and other bytes poked before the room's Load: after the Load the planes are exactly the file's (restored, not merged), and a second Save carries them again; (b) the player's original container (no key) with bytes poked before the Load: every element 0 after it, `pc_save_in` logs "no wide key: zeros"; (c) the in-game Save's file list (BUP_Read of the existing file, no `pc_save_in`) did not change the planes; (d) a Save with all-zero planes writes the default record, `{"format": 1, ..., "mods": []}` with no `wide`. The load buffer in every case was the start of the data area (SAVE_BUF 0x0609075C); the "buf inside the data area" case is by containment in the code and was not met in these runs. Quick runs with `--sgl-check`: opening_battle1_ai 21,302/21,303 at 41,895, town_destonia 2,652/2,653 at 11,499, selftest_cd_stall 16,284/16,285 at 39,279, battle_s13_4_ch3_02 15,352/15,353 at 40,000 (E0 equal, as before); play checks p6b_s1_battle1 36,345, p6b_s2_save 2,850, p6b_s3_battle1 40,137 (unchanged).
+
 ## 25. The story runs' boot in the one Gabriel's room (30 Nov 2026, branch `storyboot`)
 
 Since SF3Sync 16c2678b (DECISIONS round 52) the boot is: power-on, the title, Start, S3's Gabriel's room (scene 1.1) where S1's five

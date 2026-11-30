@@ -1,0 +1,193 @@
+// A save's PC-only unit state: see savewide.h. Nothing here runs a listing's way: a BUP_Read only remembers what it put
+// where; the planes are touched at pc_save_in (the game's x002_load, every real load) and nowhere else.
+#include "savewide.h"
+#include "saves.h"
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+
+namespace {
+
+// ---- the table: the unit planes of the wide ids that hold save state (docs/WIDE_IDS.md) ----------------------------
+// name: the key in the "wide" object; base: the plane's address; per: bytes of one unit (units 0-59 are kept).
+// Adding a kind (the classes' unit plane in phase 9, the items' in phase 8) is one line.
+struct Kind { const char *name; u32 base; u32 per; };
+const u32 UNITS = 60;
+const Kind KINDS[] = {
+    {"spells_unit", 0x23100000u /* PC_IDX_SPELLS, sub-block 0 (SPELL_PL_UNIT) */, 4},   // unit * 4 + slot: the hi byte of a spell id
+};
+
+size_t total(void)
+{
+    size_t n = 0;
+    for (const Kind &k : KINDS) n += (size_t)UNITS * k.per;
+    return n;
+}
+
+typedef std::vector<u8> Snap;                       // every kind's bytes one after another (empty: no key)
+
+bool all_zero(const Snap &s)
+{
+    for (u8 c : s) if (c) return false;
+    return true;
+}
+
+bool logging(void)
+{
+    static int v = -1;
+    if (v < 0) v = getenv("SF3PC_SAVEWIDE_LOG") ? 1 : 0;       // test only: one line a call on stderr (docs/SAVES.md)
+    return v == 1;
+}
+
+// ---- base64 --------------------------------------------------------------------------------------------------
+const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+std::string b64enc(const u8 *p, size_t n)
+{
+    std::string s;
+    for (size_t i = 0; i < n; i += 3) {
+        u32 v = (u32)p[i] << 16 | (i + 1 < n ? (u32)p[i + 1] << 8 : 0) | (i + 2 < n ? p[i + 2] : 0);
+        s += B64[v >> 18 & 63];
+        s += B64[v >> 12 & 63];
+        s += i + 1 < n ? B64[v >> 6 & 63] : '=';
+        s += i + 2 < n ? B64[v & 63] : '=';
+    }
+    return s;
+}
+bool b64dec(const std::string &s, Snap &out)
+{
+    out.clear();
+    u32 acc = 0;
+    int bits = 0;
+    for (char c : s) {
+        if (c == '=') break;
+        const char *q = c ? strchr(B64, c) : nullptr;
+        if (!q) return false;
+        acc = acc << 6 | (u32)(q - B64);
+        bits += 6;
+        if (bits >= 8) { bits -= 8; out.push_back((u8)(acc >> bits)); }
+    }
+    return true;
+}
+
+// ---- the mod record's "wide" object (a flat object of string values; a reader ignores keys it doesn't know) ---------
+// empty: the record has no "wide" key; else every kind's bytes (zeros for a kind the key lacks)
+Snap parse_record(const std::string &rec)
+{
+    Snap snap;
+    size_t w = rec.find("\"wide\"");
+    if (w == std::string::npos) return snap;
+    size_t open = rec.find('{', w), close = open == std::string::npos ? open : rec.find('}', open);
+    if (close == std::string::npos) return snap;
+    std::string obj = rec.substr(open, close - open);
+    snap.assign(total(), 0);
+    size_t at = 0;
+    for (const Kind &k : KINDS) {
+        size_t n = (size_t)UNITS * k.per;
+        std::string key = std::string("\"") + k.name + "\"";
+        size_t p = obj.find(key);
+        if (p != std::string::npos) {
+            size_t q = obj.find('"', obj.find(':', p + key.size()));
+            size_t e = q == std::string::npos ? q : obj.find('"', q + 1);
+            Snap d;
+            if (e != std::string::npos && b64dec(obj.substr(q + 1, e - q - 1), d) && d.size() == n) memcpy(&snap[at], d.data(), n);
+            else fprintf(stderr, "sf3pc: saves: the wide key %s is not %zu bytes of base64; read as zeros\n", k.name, n);
+        }
+        at += n;
+    }
+    return snap;
+}
+
+// the default record with the wide object added (the kinds whose bytes are all zero left out)
+std::string make_record(const Snap &s)
+{
+    std::string rec = saves::default_record();          // "{...}\n"
+    while (!rec.empty() && rec.back() == '\n') rec.pop_back();
+    if (!rec.empty() && rec.back() == '}') rec.pop_back();
+    std::string w;
+    size_t at = 0;
+    for (const Kind &k : KINDS) {
+        size_t n = (size_t)UNITS * k.per;
+        bool z = true;
+        for (size_t i = 0; i < n; i++) if (s[at + i]) { z = false; break; }
+        if (!z) w += std::string(w.empty() ? "" : ", ") + "\"" + k.name + "\": \"" + b64enc(&s[at], n) + "\"";
+        at += n;
+    }
+    return rec + ", \"wide\": {" + w + "}}\n";
+}
+
+// ---- the keyed snapshots ------------------------------------------------------------------------------------------
+struct Ent { u32 addr, len; u32 seq; Snap snap; };
+std::vector<Ent> g_reads;                           // files BUP_Read put in memory: [addr, addr + len), their snapshot
+std::vector<Ent> g_outs;                            // pc_save_out's: the buffer (addr, len 1) and the live planes then
+u32 g_seq;
+
+bool overlap(const Ent &e, u32 a, u32 n) { return e.addr < a + n && a < e.addr + e.len; }
+bool inside(const Ent &e, u32 a) { return e.addr <= a && a < e.addr + e.len; }
+
+Snap live(void)
+{
+    Snap s(total());
+    size_t at = 0;
+    for (const Kind &k : KINDS) {
+        size_t n = (size_t)UNITS * k.per;
+        for (size_t i = 0; i < n; i++) s[at + i] = rd8(k.base + (u32)i);
+        at += n;
+    }
+    return s;
+}
+
+} // namespace
+
+void savewide_read(u32 data, u32 len, const std::string &record)
+{
+    for (size_t i = g_reads.size(); i-- > 0;) if (overlap(g_reads[i], data, len)) g_reads.erase(g_reads.begin() + (long)i);
+    for (size_t i = g_outs.size(); i-- > 0;) if (g_outs[i].addr >= data && g_outs[i].addr < data + len) g_outs.erase(g_outs.begin() + (long)i);
+    Snap s = parse_record(record);
+    if (logging()) fprintf(stderr, "sf3pc: savewide: read 0x%08X+%u: %s\n", data, len, s.empty() ? "no wide key" : all_zero(s) ? "wide key, zeros" : "wide key");
+    g_reads.push_back(Ent{data, len, ++g_seq, s});
+}
+
+std::string savewide_write(u32 data, u32 len)
+{
+    const Ent *best = nullptr;
+    bool from_out = false;
+    for (const Ent &e : g_outs) if (data <= e.addr && e.addr < data + len && (!best || e.seq > best->seq)) { best = &e; from_out = true; }
+    for (const Ent &e : g_reads) if (e.addr <= data && data + len <= e.addr + e.len && (!best || e.seq > best->seq)) { best = &e; from_out = false; }
+    if (!best || best->snap.empty() || all_zero(best->snap)) {
+        if (logging()) fprintf(stderr, "sf3pc: savewide: write 0x%08X+%u: no wide key (%s)\n", data, len, best ? "zeros" : "no snapshot");
+        return std::string();
+    }
+    if (logging()) fprintf(stderr, "sf3pc: savewide: write 0x%08X+%u: wide key from %s at 0x%08X\n", data, len, from_out ? "pc_save_out" : "the file read", best->addr);
+    return make_record(best->snap);
+}
+
+extern "C" {
+// the game's x002_save: the live units 0-59's elements, as they are when the file's data is in buf
+void pc_save_out(u32 buf)
+{
+    for (size_t i = g_outs.size(); i-- > 0;) if (g_outs[i].addr == buf) g_outs.erase(g_outs.begin() + (long)i);
+    g_outs.push_back(Ent{buf, 1, ++g_seq, live()});
+    if (logging()) fprintf(stderr, "sf3pc: savewide: pc_save_out(0x%08X)%s\n", buf, all_zero(g_outs.back().snap) ? " (all zeros)" : "");
+}
+
+// the game's x002_load: the file read into the buffer containing buf gives the elements; none (a Saturn save, an import, an
+// older container, a buffer no BUP_Read filled): zeros, so a previous game's values don't survive
+void pc_save_in(u32 buf)
+{
+    const Ent *best = nullptr;
+    for (const Ent &e : g_reads) if (inside(e, buf) && (!best || e.seq > best->seq)) best = &e;
+    bool have = best && best->snap.size() == total();
+    size_t at = 0;
+    for (const Kind &k : KINDS) {
+        size_t n = (size_t)UNITS * k.per;
+        for (size_t i = 0; i < n; i++) wr8(k.base + (u32)i, have ? best->snap[at + i] : 0);
+        at += n;
+    }
+    if (logging()) {
+        if (best) fprintf(stderr, "sf3pc: savewide: pc_save_in(0x%08X): file at 0x%08X+%u, %s%s\n", buf, best->addr, best->len,
+                          have ? "restored" : "no wide key: zeros", buf == best->addr ? "" : " (buf inside the data area)");
+        else fprintf(stderr, "sf3pc: savewide: pc_save_in(0x%08X): no file read there: zeros\n", buf);
+    }
+}
+}

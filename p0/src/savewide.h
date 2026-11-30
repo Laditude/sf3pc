@@ -1,0 +1,13 @@
+// A save's PC-only unit state (wide ids; docs/SAVES.md "The wide key", PC_NATIVE.md section 24).
+//
+// The game C (decomp/include/wide_ids.h) calls pc_save_out(buf) when X002's x002_save has the file's data in buf, and
+// pc_save_in(buf) at the end of x002_load, after the 60 character records are unpacked. The platform keeps the unit planes'
+// elements of units 0-59 (the table in savewide.cpp: one line a kind) in the save's container, as the "wide" key of its mod
+// record, keyed by the buffer the game reads into (BUP_Read) and writes from (BUP_Write).
+#pragma once
+#include "sat.h"
+#include <string>
+
+// bup.cpp's hooks
+void savewide_read(u32 data, u32 len, const std::string &record);   // BUP_Read put a file (its mod record) at data..data+len
+std::string savewide_write(u32 data, u32 len);                      // BUP_Write from data..data+len: the mod record to store ("": the default)

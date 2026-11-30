@@ -13,6 +13,7 @@
 // Calls cost no counted time (the Saturn's backup memory is slow; nothing in the game waits on its timing).
 #include "sat.h"
 #include "saves.h"
+#include "savewide.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -82,6 +83,7 @@ s32 bup_write(u32 d, u32 dir, u32 data, u32 mode)
     if (n > 0x1000000) return BUP_NOT_ENOUGH_MEMORY;
     f.data.resize(n);
     for (u32 i = 0; i < n; i++) f.data[i] = rd8(data + i);
+    f.record = savewide_write(data, n);                    // the wide key (a save's PC-only unit state); "": the default record
     return op_write((int)d, f, (u8)mode);
 }
 
@@ -94,6 +96,7 @@ s32 bup_read(u32 d, u32 name, u32 data)
     if (!f) return BUP_NOT_FOUND;
     for (size_t i = 0; i < f->data.size(); i++) wr8(data + (u32)i, f->data[i]);
     code_written(data, (u32)f->data.size());
+    savewide_read(data, (u32)f->data.size(), f->record);   // remembered only: the planes are filled at the game's x002_load
     return BUP_OK;
 }
 

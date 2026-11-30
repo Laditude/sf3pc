@@ -86,6 +86,35 @@ The mod record ([MOD_SYSTEM.md](MOD_SYSTEM.md) "Saves"):
 values) to `mods` and the loading rules for missing mods (the owner's Q18 rule); a reader ignores keys it doesn't
 know. A format above 1 is refused with a message.
 
+### The wide key (a save's PC-only unit state)
+
+The wide ids (WIDE_IDS.md) keep part of a unit's data outside the 0xB0 record, in sidecar planes of the extension region (the
+spells' high bytes, later the classes' and the items'). A save carries it in the mod record, so the container stays format 1
+and a reader that doesn't know the key ignores it:
+
+`"wide": {"spells_unit": "<base64 of 240 bytes>"}`
+
+One entry per kind (`savewide.cpp`'s table, one line a kind: name, the plane's address, bytes per unit); the bytes are the
+plane's elements of the live units 0-59 (spells_unit: 60 units x 4 slots, element unit x 4 + slot of plane 0 of the spells'
+window 0x23100000, the high byte of the spell id). A kind whose bytes are all 0 is left out, and the whole `wide` key when every
+kind is, so a save of a game with no wide data is byte for byte the container written before (the check below). No key: the
+elements load as 0.
+
+How it is kept (`p0/src/savewide.cpp`; the game side is `pc_save_out` / `pc_save_in` of `wide_ids.h`, called by X002's
+`x002_save` and `x002_load`):
+- `pc_save_out(buf)`, once the file's data is in buf, takes the live elements and remembers them against buf.
+- `BUP_Write(data, n)` attaches the snapshot of the latest `pc_save_out` whose buf lies inside `data .. data + n` (buf may lie
+  inside the data area, not at its start), or, for a file the game read and wrote back unchanged (a copy), the snapshot of that
+  read, whichever is newer. A write with neither stores the plain default record.
+- `BUP_Read(data)` only remembers the file's snapshot against `data .. data + size` (the newer read of an overlapping range
+  replaces it). It touches no plane: a listing, which never reaches `x002_load`, leaves the live planes alone.
+- `pc_save_in(buf)` (the end of `x002_load`: Continue, the room's Load, the Synchronology's) writes the elements of the latest
+  read whose range contains buf. A file with no key (a Saturn save, an import, a container from before), or a buf no read
+  filled, gives zeros: the previous game's values don't survive.
+
+A key that isn't 240 bytes of base64 is reported and read as zeros. `SF3PC_SAVEWIDE_LOG=1` (test only, off by default) prints one
+line a call on stderr (`sf3pc: savewide: ...`). `tools/saves/savewide_check.py` runs the checks through the game's own menus (PC_NATIVE.md section 24).
+
 ## Emulator images
 
 `sf3pc64 --import-saves FILE [--import-saves FILE ...] [--to internal|cartridge] [--replace]`,
