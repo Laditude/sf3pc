@@ -628,3 +628,52 @@ only; with the scene list on the tap adds its 20-40 us.
 registry, so E1 was not run on them (the three play checks cover banks 1-3 on S3's 1ST; the images keep the slave's block at
 the same addresses, and the dispatcher is taken through `img_fn`). A type-48 callee without C (a module that is not resident)
 would run as kept SH-2 code on the master's interpreter, charged to the slave's count; E1 saw none.
+
+### 9.4 SG6 platform caps (pcdraw, 30 Nov 2026)
+
+The owner asked for the Saturn's drawing limits to be removed on PC. This is the platform's half (the scene tap, the scene
+list, the exact back end's policy). The game's half (1ST's builders: 512 points, 1,500 polygons, SGL_RESERVE) is request 34/47
+and not touched. Work files `Work/sf3pc/limits/pcdraw/`, handover `Work/runs/agents/2026-11-30_pcdraw_handover.md`.
+
+**Raised in `p0/src/sgltap.cpp`.**
+- `mesh_ref` read a mesh only when its point and polygon counts were under 4,096 (and the counts were stored in 16 bits, so a
+  larger one would have wrapped). Now there is no count cap: each of the three arrays (points 12 bytes, polygons 20, attributes
+  12) must be one mapped stretch (`range()` checks the real bytes; the size is taken in 64 bits and a product past 4 GB is
+  refused, so a wild count fails the range test and counts in `unreadable`, it never reads past mapped memory). The mesh slot's key
+  is now `npoints << 32 | npolys` (it was `npoints << 16 | npolys`, which two different meshes could share past 65,535).
+  Because the range test is per 1 MB block of the Saturn map, a mesh array larger than one block is still refused: that is
+  the memory map's rule, not a count cap (87,381 points, 52,428 polygons in one 1 MB block).
+- Records per command: the cursor-span test (`rec1 - rec0 < 36 * 4096`) and type 40's `cnt > 4096` are now 1 << 20 records
+  (`REC_MAX`; the multiple-of-36 test stays). The bound only guards a bad pointer; no command comes near it.
+
+**Raised in `runtime/video/scene/scene_list.h`** (the renderers do not read the mesh data at all: the only consumer of
+`MeshRef`/`Mesh`/`Poly`/`Material` is the tap; the exact back end reads `Rec`s, the GPU renderer reads VDP1's memory or the host
+command array, so no vertex or uniform buffer is affected). Widened to u32: `MeshRef::npoints/npolys`, `Poly::v[4]` (point
+numbers), `Material::texno`. Kept 16-bit: `pmod` (VDP1's CMDPMOD word), `colour` (CMDCOLR), `gouraud` (the Gouraud table's
+word as SGL stores it, CMDGRDA's 16 bits), `dir` (CMDCTRL's direction bits): these are fields of VDP1's command words, 16
+bits by the hardware. Cost: a `Poly` is 28 bytes (was 20), a `Material` 16 (was 12), paid once per decoded mesh.
+
+**The switch.** `[video] sgl_limits = 0` in sf3pc.ini, `--sgl-limits 0|1` (the command line wins; default 0; a test option, no
+player setting). With it on, `exact_prepare(..., limits_raised)` returns FROM_HOST for a frame that has a scene list whose built
+list is not equal to the latched VRAM's (instead of DIFFERS, the VDP1 path): once the builders' caps are raised the VRAM list the
+game made could be the shorter, capped one, and the scene list is the truth. With it off, exactly the old behaviour. The next
+phase (PC-sized slave buffers) uses the same switch. `scene_report` prints the frames taken that way.
+
+**Checks (30 Nov, exe = main 1a36897 + this branch, relinked on release_test's units).**
+- Play checks with `--sgl-native --sgl-check`: p6b_s1_battle1 37,385 (E0 18,020/18,021 equal), p6b_s2_save 2,655
+  (886/887), p6b_s3_battle1 37,626 (17,976/17,977): as expected.
+- Quick runs with `--sgl-check`, limits off and again with `--scene-list 1 --sgl-limits 1`: E0 21,302/21,303, 2,652/2,653,
+  16,284/16,285, 15,352/15,353 equal both ways, same frame counts (selftest_cd_stall's HANG line as always).
+- Window runs (real renderer, 3D from the scene list, `--scene-time 1`; town 2,700 frames, battle 13.4 16,300 frames) with limits
+  on: 0 frames FROM_HOST by the new rule, 0 frames whose list differed: with the Saturn's caps in force the built list always
+  equals VRAM's, so DIFFERS never happened and the switch changes nothing yet. E0 in those runs: battle 4,482/4,482 equal, town 29/29.
+- Cost of the scene step (exact_prepare per frame, `--scene-time 1`; the first of the pair is main 1a36897 as combined4 built it):
+  battle 2.46 us base, 2.51 us branch (limits off), 2.42 us branch (limits on); town 0.47 / 0.52 / 0.48 us. No change (the
+  widened structs are only touched when a new mesh is decoded). The unpaced window's frame counts differ run to run (timing).
+- SYNTHETIC unit test, `sf3pc64 <disc> --sgl-tap-selftest` (writes a 70,000-point, 5,000-polygon mesh into work RAM and calls the
+  tap's `mesh_ref`; checks the record-count rules): mesh read with its sizes and last point and attribute, a wild count refused,
+  5,000 and 100,000 record spans taken, odd and 1 << 20 spans refused, type 40's count 5,000 taken: 6/6 ok.
+
+**Waits on the game side (requests 34/47).** The builders' caps (512 points, 1,500 polygons, SGL_RESERVE) and the slave's buffers:
+until they are PLATFORM_PC variables the game never makes a mesh or command list past the Saturn's, so the tap's new room is
+unused. GPU = CPU state sets were not rerun: no renderer or packing changed.
