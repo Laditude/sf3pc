@@ -727,6 +727,14 @@ checks. Run `release.py --help`; the time estimate in the window is 20 to 35 min
 `--setup BUNDLE` reuses a bundle made before (no build, no bundling), to run the smoke again in a fresh OUT.
 
 **Known issue (29 Nov 2026):** `--smoke --discs owner-us` on SF3Sync export 940e0803 stops in the banks step (`X1BTL107.BIN 0605E814: 0x22f, 1 mov.w: not the S1 item site expected`): the builder's data-only path does not accept the original US S1 there, while the same discs pass the normal build. It is the builder's to fix (reported to SF3Sync as request 44), not the installer's; `owner-linked` is the smoke that passes meanwhile.
+SF3Sync's answer (30 Nov, branch pcr40b-check 3bd6f75c, not on main yet): it was not the data-only path. The S1 port took S1's
+new items from a NAME comparison with S3, and the original US S1 names about 100 items differently from the translated S3, so
+it made 102 new items instead of 12 (the ruin map 0xEA became 0x22F). The normal build did not stop only because X1BTL107 is
+relinked; its other S1 item ids (treasure, drops, shops, gear) were very likely wrong for the original US S1 too, so installs
+from an unlinked US S1 before that fix should be redone. Installs whose S1 is the translation image (`translated_release`
+names S1) are not affected. The fix (`tools/port/item_remap.json`, ids only) needs nothing from the installer. Also on that
+branch: `build.py definitive --check` (the installer's preflight, to be wired in when it reaches main), and a new open item
+O179: the three ORIGINAL discs (US S1, JP S2 Rev A, JP S3) stop at the specials block (S2/S3 specials matched by name).
 
 **Data-safety fixes (29 Nov 2026, `Work/sf3pc/installer_review.md` findings 1-7, 11, 13, 15, 16, 17; checks:
 `tools/installer/tests/test_installer.py [--installer DIR]`, no disc data):**
