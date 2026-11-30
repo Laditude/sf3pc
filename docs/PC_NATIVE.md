@@ -1365,6 +1365,27 @@ sf3pc64 DISC.cue --opts PRESET.txt | --opt FIX_EXP_TIERS,COLOUR_BLIND_PALETTE=2
 python -I tools/rt_parity.py OUT --compiled A/sf3pc64.exe --runtime B/sf3pc64.exe --opts PRESET.txt
 ```
 
+**widecheck (30 Nov 2026, branch `widecheck`): an id switch on against off.** `tools/rt_parity.py` compares a compiled
+program with a runtime-switch program; the id-widening switches of the game side (`OPT_WIDE_ITEMS|SPELLS|CLASSES|CHARS|
+BATTLES|FACES|SHOPS|MONSTER_IDS`) need the other check: the same generic program, the game data unchanged, a switch on
+against off. `python -I tools/widecheck.py OUT --exe sf3pc64.exe --switch WIDE_MONSTER_IDS [--switch ...] [--base-opts FILE]
+[--set quick|all] [--only A,B] [--jobs 2]` runs m2_runs' runs (default the quick set) once with the base options and once
+with the switches added (`--opt NAME`), and compares the two logic logs record by record exactly as rt_parity does.
+EQUAL = every logged byte of every frame the same; else the first difference (frame, address, both values) and exit 1.
+`EXCLUDED` at the top of the tool lists, per switch, the logged ranges that differ by design (a moved or mapped id field),
+each with its reason; those bytes are ignored and named in the summary. `--seed-on HEX` runs the "on" side with another
+seed: a test of the tool itself. Result, `WIDE_MONSTER_IDS` on against off, the quick set on `combined5` (ce866b7 + game C 940e0803), original S3 disc:
+all four runs DIFFERENT, and no `EXCLUDED` entry is declared for it, because none is by design. (1) A control (the switch
+set to 0 on the "on" side, town_destonia) is EQUAL, 2,820 records, so the program is deterministic. (2) Every run
+differs first in frames 46-52 (power-on scene 0.0): 27 bytes in 0x06034000-0x06036400 (inside the character table's
+logged range, scratch at that time) and SGL's random state 0x060FFF3C, seven records, then equal again; the same
+seven-record window repeats at each later scene start (frames 8260-8267, 16783 in battle_s13_4_ch3_02): a small timing
+offset (the switch's code costs a few instructions at the start of a scene), not a logic difference, cause not
+traced. (3) A real one: opening_battle1_ai (and selftest_cd_stall) never leaves scene 4.1 with the switch on (hang,
+message 0x9B0, calls 06019BE8/0601ABAC repeating, from frame 29370); the original disc has no `_MBANK.BIN` (file 1186 =
+beyond its 1,184 files), so `mon_bank_load`'s read of a file that is not there never completes. Request to the game side
+in the handover. Negative test of the tool: a different seed on the "on" side is reported DIFFERENT (frame 43, 0x060FFF3F).
+
 ## 20. P7, groundwork: the installer's prototype and the program on an installed folder (27 Nov 2026, branch `p7-groundwork`)
 
 Report: `Work/sf3pc/p7_report.md`; the design and formats: [INSTALL.md](INSTALL.md). Work files: `Work/sf3pc/p7/`.

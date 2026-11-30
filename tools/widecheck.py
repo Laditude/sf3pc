@@ -23,14 +23,16 @@ sys.path.insert(0, HERE)
 import m2_runs as M2
 import rt_parity as RP
 
-# switch name (without OPT_) -> [(start address, length, reason)]. Empty = the logs must be fully equal.
+# switch name (without OPT_) -> [(start address, length, reason) or (start, length, reason, (first frame, last frame))].
+# The optional frame window limits the exclusion to those PC frames. Empty = the logs must be fully equal.
 EXCLUDED = {
-    # 'WIDE_MONSTER_IDS': [(0x06XXXXXX, N, 'why this range differs by design')],
+    # 'WIDE_MONSTER_IDS': [(0x06XXXXXX, N, 'why this range differs by design', (46, 52))],
 }
 
 
 def masked(switches):
-    return sorted((a, n, why, s) for s in switches for a, n, why in EXCLUDED.get(s, []))
+    return sorted(((e[0], e[1], e[2], s, e[3] if len(e) > 3 else None) for s in switches for e in EXCLUDED.get(s, [])),
+                  key=lambda m: m[:2])
 
 
 def compare(pa, pb, mask):
@@ -40,17 +42,18 @@ def compare(pa, pb, mask):
     if ra != rb: return False, 0, dict(what='other logic ranges')
     offs, o = [], 0
     for at, ln in ra: offs.append((at, ln, o)); o += ln
-    skip = set()
-    for a, n, _, _ in mask:
+    skip = []                                              # (offset in a record, frame window or None)
+    for a, n, _, _, win in mask:
         for at, ln, o in offs:
             lo, hi = max(a, at), min(a + n, at + ln)
-            skip.update(range(o + lo - at, o + max(lo, hi) - at))
+            skip += [(k, win) for k in range(o + lo - at, o + max(lo, hi) - at)]
     n = min(len(xa), len(xb))
     for i in range(n):
         if xa[i] == xb[i]: continue
         fa, ga, da = xa[i]
         fb, gb, db = xb[i]
-        k = next((k for k in range(len(da)) if da[k] != db[k] and k not in skip), None)
+        sk = {k for k, w in skip if w is None or w[0] <= fa <= w[1]}
+        k = next((k for k in range(len(da)) if da[k] != db[k] and k not in sk), None)
         if k is None: continue
         if (fa, ga) != (fb, gb) and da == db:
             return False, i, dict(what='the same state at another frame', frame_off=fa, frame_on=fb)
@@ -110,7 +113,7 @@ def main():
               open(os.path.join(a.out, 'summary.json'), 'w'), indent=1)
     L = [f"widecheck: {'+'.join(sw)} on against off; exe {exe}; base opts {a.base_opts or 'none'}"
          + (f"; TEST: on side seed {a.seed_on}" if a.seed_on else '')]
-    L += [f'excluded (by design) {m[3]} 0x{m[0]:08X}+{m[1]}: {m[2]}' for m in mask] or ['excluded ranges: none']
+    L += [f'excluded (by design) {m[3]} 0x{m[0]:08X}+{m[1]}' + (f' frames {m[4][0]}-{m[4][1]}' if m[4] else '') + f': {m[2]}' for m in mask] or ['excluded ranges: none']
     for e in res:
         L.append(f"{e['name']}: {e['verdict']}" + (f" ({e.get('records')} logic records)" if 'records' in e else '')
                  + (f"; first difference {e['first']}" if e.get('first') else '')
