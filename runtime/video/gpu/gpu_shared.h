@@ -54,6 +54,7 @@
 #define F_POLYLINE  8u   // K_LINES: four segments A-B-C-D-A (else one, A-B)
 #define F_FILTER    16u  // bilinear texture filtering (RGB textures, above 1x or when asked)
 #define F_ENDCODE   32u  // K_FQUAD: the texture holds end codes and they are on (the dot's row is scanned for them)
+#define F_PERSP     64u  // K_FQUAD: (s, t) perspective-correct by the four 1 / w (a textured polygon whose corners are coplanar; SG4c)
 
 // K_FQUAD record: the words the other kinds use for lines are free, so the float polygon fits the same 32
 #define FQ_GAB      C_G0   // Gouraud A | B << 16 (5:5:5 each)
@@ -62,6 +63,23 @@
 #define FQ_INVW1    C_G3
 #define FQ_INVW2    C_N
 #define FQ_INVW3    C_THICK
+#define FQ_HD       C_ECOFF   // HD texture table slot + 1 (SG4c, HD_TAB_WORDS below); 0: the texture is read from VRAM
+
+// SG4c: the 24-bit colour plane. One word a dot of the sprite layer at the internal resolution beside the 16-bit words (the
+// buffer fb24): 0 = the dot shows its 16-bit word's own colour; else bit 31 set and bits 23-0 the colour the dot shows
+// (0x00BBGGRR, the order VDP2's composition works in). The 16-bit word is written as always: VDP2 takes priority, colour
+// calculation and shadow from it, the colour from the plane where the plane has one.
+#define PL_ON       1u   // Vdp1Params p_plane / Vdp2Params q_plane: the plane is written / read
+#define PL_G24      2u   // Gouraud without the 5-bit rounding (polygons whose colour is RGB)
+#define PL_RGB      4u   // the sprite layer shows RGB words (SPCTL bit 5): only then a polygon's RGB plane colour means what its word means
+#define PLANE_FLAG  0x80000000u
+
+// HD textures: one buffer (the pool; SDL's D3D12 allows 8 read-only storage buffers a shader). Its first HD_POOL_BASE words are
+// the table, HD_TAB_WORDS a slot: the image's first pixel (a word index in the buffer), its width and height in pixels, its scale
+// (pixels per original dot). The images follow, R | G << 8 | B << 16 | A << 24 per pixel, row by row.
+#define HD_TAB_WORDS 4
+#define HD_TAB_SLOTS 8192
+#define HD_POOL_BASE (HD_TAB_SLOTS * HD_TAB_WORDS)
 
 // Scan-line records (vdp1_lines.hlsl): every line of every record set up once per frame, read by the end-code pass and
 // the rasteriser's tiles (which set each line up again per tile before)

@@ -408,8 +408,13 @@ int main(int argc, char **argv)
     if (sgl_e2) sgltap_e2_open(sgl_e2);
     void texrep_open(const char *path);
     if (tex_report) texrep_open(tex_report);
-    {   void texrep_pack(const char *), texrep_dump(const char *);
-        if (hd_pack) texrep_pack(hd_pack);
+    {   void texrep_dump(const char *);
+#ifdef SF3PC_FRONTEND
+        // SG4c: the window loads the pack itself (its own texture service, for the enhanced 3D) or hands it to texrep.cpp's counting
+        // service (frontend.cpp); a run with no window (below) does the latter here
+        void frontend_hd_pack(const char *);
+        if (hd_pack) frontend_hd_pack(hd_pack);
+#endif
         if (tex_dump) texrep_dump(tex_dump); }
     {   // SG5 (sglnative.cpp): the slave's C instead of the interpreter; the command line wins over sf3pc.ini's [video] sgl_native
         void sglnat_set(int), sglnat_cl(int), sglnat_check_open(const char *);
@@ -426,6 +431,7 @@ int main(int argc, char **argv)
     if (budget < 0 && play) budget = frontend_cpu_budget_ini();
 #endif
     if (quick < 0 && play) quick = frontend_quick_turns_ini();
+    if (hd_pack && !play) { void texrep_pack(const char *); texrep_pack(hd_pack); }    // (SG3b: the counting service; the window's runs: frontend.cpp)
     if (quick < 0) quick = play ? 1 : 0;
     quick_turns_set(quick);
     if (budget < 0) budget = play ? CPU_BUDGET_PLAY : 1;

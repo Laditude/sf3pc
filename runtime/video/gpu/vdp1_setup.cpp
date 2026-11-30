@@ -135,6 +135,33 @@ struct Builder {
     }
 
 
+    // are the polygon's four corners in one plane, as the projection sees it? 1 / w is an affine function of the screen position over
+    // a plane: fit it to the three corners that span the largest triangle and test the fourth (a tolerance of 0.5 % of the largest
+    // 1 / w; all four 1 / w must be positive). Only such polygons take the perspective-correct mapping.
+    static bool fq_coplanar(const enh::FPoly &fp)
+    {
+        double mx = 0;
+        for (int i = 0; i < 4; i++) {
+            if (!(fp.invw[i] > 0)) return false;
+            mx = std::max(mx, (double)fp.invw[i]);
+        }
+        double best = 0;
+        int bi = 0;
+        for (int k = 0; k < 4; k++) {           // the corner left out: the triangle of the other three
+            int a = (k + 1) & 3, b = (k + 2) & 3, c = (k + 3) & 3;
+            double ar = std::fabs(((double)fp.x[b] - fp.x[a]) * ((double)fp.y[c] - fp.y[a]) - ((double)fp.y[b] - fp.y[a]) * ((double)fp.x[c] - fp.x[a]));
+            if (ar > best) { best = ar; bi = k; }
+        }
+        if (best < 1e-9) return false;
+        int a = (bi + 1) & 3, b = (bi + 2) & 3, c = (bi + 3) & 3;
+        double e1x = (double)fp.x[b] - fp.x[a], e1y = (double)fp.y[b] - fp.y[a], e2x = (double)fp.x[c] - fp.x[a], e2y = (double)fp.y[c] - fp.y[a];
+        double det = e1x * e2y - e1y * e2x;
+        double d1 = (double)fp.invw[b] - fp.invw[a], d2 = (double)fp.invw[c] - fp.invw[a];
+        double gx = (d1 * e2y - d2 * e1y) / det, gy = (e1x * d2 - e2x * d1) / det;
+        double pred = (double)fp.invw[a] + gx * ((double)fp.x[bi] - fp.x[a]) + gy * ((double)fp.y[bi] - fp.y[a]);
+        return std::fabs(pred - (double)fp.invw[bi]) <= 0.005 * mx;
+    }
+
     // a float polygon (SG4b): the marker command's polygon with the list's state; the record's vertices are float bits in the
     // internal resolution's index space (a dot's centre is an integer: the 1x vertex v sits at v * S + (S - 1) / 2, as the exact
     // path's quads put it), see gpu_shared.h K_FQUAD
@@ -164,6 +191,11 @@ struct Builder {
             memcpy(&r[C_XA + 2 * i], &fx, 4); memcpy(&r[C_YA + 2 * i], &fy, 4);
             mnx = std::min(mnx, x); mxx = std::max(mxx, x); mny = std::min(mny, y); mxy = std::max(mxy, y);
         }
+        f.n_fquad++;
+        if (textured) f.n_fquad_tex++;
+        if (textured && o.persp && fq_coplanar(fp)) { r[C_FLAGS] |= F_PERSP; f.n_persp++; }
+        r[FQ_HD] = textured && o.fpoly_slot ? o.fpoly_slot[idx] : 0u;
+        if (r[FQ_HD]) f.n_hd++;
         r[FQ_GAB] = (u32)g[0] | (u32)g[1] << 16;
         r[FQ_GCD] = (u32)g[2] | (u32)g[3] << 16;
         memcpy(&r[FQ_INVW0], &fp.invw[0], 4); memcpy(&r[FQ_INVW1], &fp.invw[1], 4);

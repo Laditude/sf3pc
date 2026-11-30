@@ -16,6 +16,14 @@
 
 namespace vdpgpu {
 
+// SG4c: an HD texture image as the renderer takes it (hd::HdImage's layout): w x h pixels R | G << 8 | B << 16 | A << 24, `scale` pixels
+// to an original dot. The pointer need only live until the call returns (the renderer copies what it keeps).
+struct HdTexture {
+    uint32_t w = 0, h = 0, scale = 1;
+    const uint32_t *rgba = nullptr;
+};
+typedef bool (*HdFetch)(void *ctx, uint32_t host_id, HdTexture &out);
+
 struct RenderOptions {
     int scale = 1;                  // internal resolution 1-8
     bool mesh_transparency = false; // mesh drawn as 50% transparency (two compositions averaged by the output pass)
@@ -28,6 +36,25 @@ struct RenderOptions {
     // SG4b: float polygons for the list's marker commands (Vdp1SetupOptions)
     const enh::FPoly *fpolys = nullptr;
     uint32_t nfpolys = 0;
+    // SG4c (docs/SGL_PATH.md section 9.9; all need fpolys):
+    bool persp = false;             // perspective-correct mapping of the textured float polygons whose corners are coplanar
+    bool color24 = false;           // Gouraud at 8 bits in the 24-bit colour plane
+    // HD textures: per float polygon the host texture id whose pack image replaces the polygon's colours (0: none), and the fetch
+    // for an id the renderer has not got resident (called once an id; the 24-bit plane is on when this is set)
+    const uint32_t *fpoly_hd = nullptr;
+    HdFetch hd_fetch = nullptr;
+    void *hd_ctx = nullptr;
+};
+
+// what the HD texture pool holds (GpuRenderer::hd_stats)
+struct HdStats {
+    uint64_t pool_bytes = 0;        // the GPU pixel pool's size
+    uint64_t used_bytes = 0;        // pixels resident now
+    uint32_t images = 0;            // images resident now
+    uint64_t uploads = 0, upload_bytes = 0;     // images (and their bytes) uploaded in all
+    uint32_t resets = 0;            // times the pool was full and emptied
+    uint64_t pool_full = 0;         // polygon draws that fell back to the original because the pool was full
+    uint32_t table_bytes = 0;
 };
 
 struct FrameInfo {
@@ -36,6 +63,8 @@ struct FrameInfo {
     uint32_t upload_bytes = 0;      // bytes uploaded (the memories' changed pages and the frame's own data)
     int out_w = 0, out_h = 0, base_w = 0, base_h = 0;
     bool mesh = false;
+    int fquads = 0, fquads_tex = 0, persp_polys = 0, hd_polys = 0;   // SG4c: float polygons; textured; perspective-mapped; drawn from an HD image
+    bool plane = false;             // the 24-bit plane was on
 };
 
 enum ScaleMode { SCALE_INTEGER = 0, SCALE_FIT = 1, SCALE_STRETCH = 2 };
@@ -60,6 +89,8 @@ public:
     const char *driver_name() const;
     // upload only the changed pages of VRAM and colour RAM (default); false: everything every frame (comparisons)
     bool partial_uploads = true;
+    uint32_t hd_pool_mb = 128;      // SG4c: the HD pixel pool (a linear atlas in one GPU buffer); set before the first HD frame
+    HdStats hd_stats;
 
     // records uploads and the compute passes for one frame into cmd
     bool render(SDL_GPUCommandBuffer *cmd, const vdpref::VdpSnapshot &s, const RenderOptions &o, FrameInfo *info);
@@ -71,6 +102,7 @@ public:
     bool read_output(std::vector<uint8_t> &rgb, int which = 0);
     bool read_fb(std::vector<uint16_t> &fb, int &w, int &h, std::vector<uint16_t> *fb_hi = nullptr);
     bool read_ec(std::vector<uint32_t> &ec);     // debugging: the end-code table of the last frame
+    bool read_plane(std::vector<uint32_t> &pl);  // SG4c: the 24-bit plane of the last frame (0 or bit 31 | 0x00BBGGRR a dot; empty when it was off)
 
     // output pass into target (RGBA8 or the format given to init_present) of tw x th
     bool init_present(SDL_GPUTextureFormat target_format);
@@ -87,7 +119,7 @@ private:
     std::vector<uint8_t> shadow[3];     // VDP1 VRAM, VDP2 VRAM, colour RAM as last uploaded (partial uploads)
     uint32_t upload_bytes = 0;
     enum { B_VRAM1, B_VRAM2, B_CRAM, B_CMDS, B_RANGES, B_TILECMDS, B_TILELIST, B_ECCMD, B_ECEND, B_LINEBASE, B_LINES, B_FB, B_FC,
-           B_LP, B_PREP, B_COUNT };
+           B_LP, B_PREP, B_FB24, B_HDPIX, B_COUNT };
     Buf bufs[B_COUNT];
     SDL_GPUTransferBuffer *up = nullptr;
     uint32_t up_size = 0;
@@ -97,6 +129,18 @@ private:
     bool last_mesh_blend = false;
     Vdp1Frame v1;
     Vdp2Frame v2;
+    uint32_t plane_flags = 0;           // PL_* of the frame being rendered (0: the 24-bit plane is off)
+    // SG4c HD pool: ids resident (id -> table slot + 1), the table, the pool's fill, what is waiting for upload
+    std::map<uint32_t, uint32_t> hd_slot;
+    std::vector<uint32_t> hd_tab;       // HD_TAB_WORDS a slot
+    std::vector<uint32_t> hd_stage;     // pixels fetched this frame, waiting for the upload
+    struct HdPending { uint32_t pool_word, stage_word, words; };
+    std::vector<HdPending> hd_pending;
+    std::map<uint32_t, bool> hd_none;   // ids with no image
+    uint32_t hd_used = 0;               // pool words in use
+    bool hd_reset_next = false, hd_tab_dirty = false;
+    uint32_t hd_acquire(uint32_t id, const RenderOptions &o);
+    void hd_reset();
 
     SDL_GPUComputePipeline *make_compute(const unsigned char *dxil, size_t dxil_n, const unsigned char *spv, size_t spv_n,
                                          int ro_bufs, int rw_bufs, int rw_tex, int tx, const char *name, std::string &err);

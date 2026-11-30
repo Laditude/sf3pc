@@ -20,7 +20,7 @@ cbuffer Vdp2Params : register(b0, space2)
     uint q_fb_h;
     uint q_filter;      // bilinear filtering of the scroll screens
     uint q_pad0;
-    uint q_pad1;
+    uint q_plane;       // SG4c: PL_ON when the VDP1 24-bit colour plane is valid (sprite dots take its colour)
 };
 
 #define L_NBG0 0

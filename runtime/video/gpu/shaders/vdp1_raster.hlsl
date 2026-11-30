@@ -25,8 +25,10 @@
 StructuredBuffer<uint> tile_ranges : register(t2, space0);   // per tile: first entry, count
 StructuredBuffer<uint> tile_cmds : register(t3, space0);     // command indices, in list order per tile
 StructuredBuffer<uint> ec_end : register(t4, space0);        // end-code table (vdp1_ec.hlsl)
-StructuredBuffer<uint> tile_list : register(t5, space0);     // the tiles with commands, one workgroup each
+// (t5: the HD textures, vdp1_fquad.hlsli. The tiles with commands, one workgroup each, follow the per-tile ranges in tile_ranges:
+// one buffer fewer, as SDL's D3D12 allows 8 read-only storage buffers a shader)
 RWStructuredBuffer<uint> fb : register(u0, space1);          // the framebuffer, one 16-bit value per word
+RWStructuredBuffer<uint> fb24 : register(u1, space1);        // the 24-bit colour plane (SG4c, gpu_shared.h PL_*), same layout
 
 #define TN 256                 // threads
 #define TP (TILE * TILE)       // framebuffer dots of a tile (each thread owns TP / TN of them)
@@ -35,6 +37,7 @@ groupshared uint tpix[TP];
 groupshared uint tkey[TP];
 groupshared uint tcnt[TP];
 groupshared uint tdbg[TP];
+groupshared uint tdir[TP];     // the tile's plane values (PL_ON only)
 groupshared uint tflag[2];
 groupshared uint srng[4];      // per command (double-buffered): first chunk of lines reaching the tile, last + 1
 groupshared uint scmd[2 * CMD_WORDS];
@@ -146,8 +149,16 @@ void seq_line(Cmd c, int i, int tx0, int ty0, uint gi)
             uint col, g;
             if (dot_colour(c, L, w, j, col, g)) {
                 uint s = shade_src(c.pmod, col, g);
-                if (in_p) { uint idx = (uint)((p.y - ty0) * TILE + (p.x - tx0)); tpix[idx] = apply_dot(c.pmod, tpix[idx], s); }
-                if (in_q) { uint idx = (uint)((q.y - ty0) * TILE + (q.x - tx0)); tpix[idx] = apply_dot(c.pmod, tpix[idx], s); }
+                if (in_p) {
+                    uint idx = (uint)((p.y - ty0) * TILE + (p.x - tx0));
+                    if ((p_plane & PL_ON) != 0) tdir[idx] = plane_dot(c.pmod, tpix[idx], tdir[idx], s, 0);
+                    tpix[idx] = apply_dot(c.pmod, tpix[idx], s);
+                }
+                if (in_q) {
+                    uint idx = (uint)((q.y - ty0) * TILE + (q.x - tx0));
+                    if ((p_plane & PL_ON) != 0) tdir[idx] = plane_dot(c.pmod, tpix[idx], tdir[idx], s, 0);
+                    tpix[idx] = apply_dot(c.pmod, tpix[idx], s);
+                }
             }
         }
     }
@@ -157,6 +168,13 @@ void resolve(uint gi, uint mode, uint pmod, uint rec)
 {
     uint key = tkey[gi], cnt = tcnt[gi], d = tpix[gi];
     if (p_debug != 0 && (key != 0 || cnt != 0)) tdbg[gi] = p_debug == 1 ? rec + 1 : key >> 16;
+    if ((p_plane & PL_ON) != 0) {
+        // the plane follows the word (plane_dot): lines of the exact path carry no plane colour of their own
+        uint a = tdir[gi];
+        if (mode == M_SHADOW) { for (uint t = 0; t < min(cnt, 8u); t++) a = plane_dot(pmod & ~0x8006u, d, a, 0, 0); }
+        else if (mode != M_MSB && key != 0) a = plane_dot(pmod, d, a, key & 0xFFFF, 0);
+        tdir[gi] = a;
+    }
     if (mode == M_MSB) { if (cnt != 0) d |= 0x8000; }
     else if (mode == M_SHADOW) {
         for (uint t = 0; t < min(cnt, 6u); t++) d = apply_dot(pmod & ~0x8006u, d, 0);   // shadow: after 5 halvings nothing changes
@@ -177,12 +195,13 @@ Cmd shared_cmd(uint b)
 [numthreads(TN, 1, 1)]
 void main(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
 {
-    uint tile = tile_list[gid.x];
+    uint tile = tile_ranges[p_tiles_x * ((p_area_h + TILE - 1) / TILE) * 2 + gid.x];
     int tx0 = (int)(tile % p_tiles_x) * TILE, ty0 = (int)(tile / p_tiles_x) * TILE;
     for (uint d0 = gi; d0 < TP; d0 += TN) {
         int px = tx0 + (int)(d0 % TILE), py = ty0 + (int)(d0 / TILE);
         bool er = (uint)px >= p_er_x0 && (uint)px < p_er_x1 && (uint)py >= p_er_y0 && (uint)py < p_er_y1;
         tpix[d0] = er ? p_ewdr : 0;
+        tdir[d0] = 0;
         tkey[d0] = 0;
         tcnt[d0] = 0;
         tdbg[d0] = 0;
@@ -254,6 +273,9 @@ void main(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
     }
     for (uint d2 = gi; d2 < TP; d2 += TN) {
         uint px = (uint)tx0 + d2 % TILE, py = (uint)ty0 + d2 / TILE;
-        if (px < p_area_w && py < p_area_h) fb[py * p_area_w + px] = tpix[d2] | (p_debug != 0 ? tdbg[d2] << 16 : 0u);
+        if (px < p_area_w && py < p_area_h) {
+            fb[py * p_area_w + px] = tpix[d2] | (p_debug != 0 ? tdbg[d2] << 16 : 0u);
+            if ((p_plane & PL_ON) != 0) fb24[py * p_area_w + px] = tdir[d2];
+        }
     }
 }

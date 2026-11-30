@@ -28,6 +28,8 @@ cbuffer Vdp1Params : register(b0, space2)
     uint p_pad3;
 };
 
+#define p_plane p_pad3      // PL_* bits: the 24-bit plane (SG4c)
+
 // reads from the VRAM copy at byte offset base (0: the snapshot's; others only for the replay's test oracle)
 uint rd8(uint base, uint a)
 {

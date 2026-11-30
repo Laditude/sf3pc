@@ -134,6 +134,34 @@ uint apply_dot(uint pmod, uint d, uint c)           // c: shade_src's result
     return c;
 }
 
+// ---- the 24-bit colour plane (SG4c; gpu_shared.h PL_*) ----
+// A plane value: 0 (the dot shows its 16-bit word's colour) or PLANE_FLAG | 0x00BBGGRR. The word's colour in the same form
+// (VDP2's expansion of a 5-bit channel: shifted up by 3)
+uint word_rgb(uint c) { return ((c & 31) << 3) | (((c >> 5) & 31) << 11) | (((c >> 10) & 31) << 19); }
+uint rgb_half(uint a) { return (a >> 1) & 0x7F7F7F; }
+uint rgb_avg(uint a, uint b) { return ((a & 0xFEFEFE) >> 1) + ((b & 0xFEFEFE) >> 1); }
+
+// What a dot's plane value becomes when a source dot (word c, plane c24, as apply_dot takes it) is drawn over the dot below
+// (word d, plane d24). The 16-bit word follows apply_dot as always; here the colour in 8 bits:
+//   replace, Gouraud, half luminance:  the source's plane (half luminance halves it where the word is RGB, as the word is halved);
+//   shadow, MSB on:                    the dot below's plane (shadow halves it where the word below is RGB);
+//   half transparency:                 where both words are RGB the two colours averaged in 8 bits when either side has a plane
+//                                      colour (the other side as its word's colour expanded); no blend (the source as it is) else.
+// A dot with neither side in the plane stays out of it (the 16-bit result alone, as without the plane).
+uint plane_dot(uint pmod, uint d, uint d24, uint c, uint c24)
+{
+    if ((pmod & 0x8000) != 0) return d24;
+    uint cc = pmod & 7;
+    if (cc == 1) return d24 != 0 && (d & 0x8000) != 0 ? (PLANE_FLAG | rgb_half(d24 & 0xFFFFFF)) : d24;
+    if (cc == 2 || cc == 6) return c24 != 0 && (c & 0x8000) != 0 ? (PLANE_FLAG | rgb_half(c24 & 0xFFFFFF)) : c24;
+    if (cc == 3 || cc == 7) {
+        if ((d & 0x8000) == 0 || (c & 0x8000) == 0 || (d24 == 0 && c24 == 0)) return c24;
+        uint a = d24 != 0 ? (d24 & 0xFFFFFF) : word_rgb(d), b = c24 != 0 ? (c24 & 0xFFFFFF) : word_rgb(c);
+        return PLANE_FLAG | rgb_avg(a, b);
+    }
+    return c24;
+}
+
 // How a command's dots combine when several land on one dot: M_REPLACE (the last write wins: replace, half
 // luminance, Gouraud), M_MSB (sets bit 15), M_SHADOW (each write halves), M_HALF (half transparency: order matters)
 #define M_REPLACE 0

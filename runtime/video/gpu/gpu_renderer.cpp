@@ -16,7 +16,7 @@ struct Vdp1Params {
     uint32_t scale, area_w, area_h, tiles_x, er_x0, er_x1, er_y0, er_y1, ewdr, eos, mesh_parity, ec_lines, pad[4];
 };
 struct Vdp2Params {
-    uint32_t scale, out_w, out_h, fb_w, fb_h, filter, pad0, pad1;
+    uint32_t scale, out_w, out_h, fb_w, fb_h, filter, pad0, plane;
 };
 struct PresentParams {
     float src_w, src_h, base_w, base_h, dst_w, dst_h, crt, blend;
@@ -65,11 +65,11 @@ bool GpuRenderer::init(const char *driver, bool debug, std::string &err)
     if (!p_lines) return false;
     p_ec = make_compute(SH(vdp1_ec), 5, 1, 0, 64, "vdp1_ec", err);
     if (!p_ec) return false;
-    p_raster = make_compute(SH(vdp1_raster), 8, 1, 0, 256, "vdp1_raster", err);
+    p_raster = make_compute(SH(vdp1_raster), 8, 2, 0, 256, "vdp1_raster", err);
     if (!p_raster) return false;
-    p_fill = make_compute(SH(vdp1_fill), 3, 1, 0, 64, "vdp1_fill", err);
+    p_fill = make_compute(SH(vdp1_fill), 3, 2, 0, 64, "vdp1_fill", err);
     if (!p_fill) return false;
-    p_compose = make_compute(SH(vdp2_compose), 6, 0, 1, 16, "vdp2_compose", err);
+    p_compose = make_compute(SH(vdp2_compose), 7, 0, 1, 16, "vdp2_compose", err);
     if (!p_compose) return false;
     p_prep = make_compute(SH(vdp2_prep), 5, 1, 0, 16, "vdp2_prep", err);
     if (!p_prep) return false;
@@ -143,12 +143,32 @@ bool GpuRenderer::render(SDL_GPUCommandBuffer *cmd, const VdpSnapshot &s, const 
     vdp2_setup(s, v2);
     int S = std::clamp(o.scale, 1, 8);
     if (o.fb_override) S = 1;
-    if (o.fb_override) { v1 = Vdp1Frame(); }
+    if (o.fb_override) { v1 = Vdp1Frame(); plane_flags = 0; }
     else {
         Vdp1SetupOptions so;
         so.scale = S; so.disp_w = v2.width; so.disp_h = v2.height; so.filter = o.texture_filter;
         so.vram_copies = o.vram_copies; so.cmd_copy = o.cmd_copy; so.max_cmds = o.max_cmds;
         so.fpolys = o.fpolys; so.nfpolys = o.nfpolys;
+        // SG4c: the 24-bit plane (Gouraud at 8 bits, HD textures) and the perspective-correct mapping; only with float polygons
+        bool hd_on = o.fpolys && o.fpoly_hd && o.hd_fetch;
+        plane_flags = 0;
+        if (o.fpolys && (o.color24 || hd_on)) {
+            plane_flags = PL_ON | (o.color24 ? PL_G24 : 0u) | (v2.fc[FC_SPMIXED] != 0 ? PL_RGB : 0u);
+        }
+        so.persp = o.persp && o.fpolys;
+        std::vector<uint32_t> hdslots;
+        if (hd_on) {
+            // the pool (one buffer, made once at its full size); a new one is empty
+            if (!ensure_buf(B_HDPIX, hd_pool_mb * 0x100000u, RO)) return false;
+            if (hd_pool_mb * 0x100000u < (HD_POOL_BASE + 0x10000) * 4u) return false;
+            if (bufs[B_HDPIX].fresh) { bufs[B_HDPIX].fresh = false; hd_reset_next = true; }
+            hd_stats.pool_bytes = bufs[B_HDPIX].size;
+            if (hd_reset_next) hd_reset();
+            hdslots.assign(o.nfpolys, 0);
+            for (uint32_t i = 0; i < o.nfpolys; i++)
+                if (o.fpoly_hd[i]) hdslots[i] = hd_acquire(o.fpoly_hd[i], o);
+            so.fpoly_slot = hdslots.data();
+        }
         vdp1_setup(s, so, v1);
     }
     double cpu_ms = (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
@@ -174,14 +194,16 @@ bool GpuRenderer::render(SDL_GPUCommandBuffer *cmd, const VdpSnapshot &s, const 
         v1data = v1all.data();
         v1size = (uint32_t)v1all.size();
     }
+    // the per-tile ranges, then the tiles with commands (one buffer: the rasteriser's read-only buffers are 8 at most)
+    std::vector<uint32_t> rl = v1.tile_ranges;
+    rl.insert(rl.end(), v1.tile_list.begin(), v1.tile_list.end());
     Up ups[] = {
         {B_VRAM1, v1data, v1size},
         {B_VRAM2, s.vdp2_vram.data(), 0x80000},
         {B_CRAM, s.cram.data(), 0x1000},
         {B_CMDS, v1.cmds.data(), (uint32_t)(v1.cmds.size() * 4)},
-        {B_RANGES, v1.tile_ranges.data(), (uint32_t)(v1.tile_ranges.size() * 4)},
+        {B_RANGES, rl.data(), (uint32_t)(rl.size() * 4)},
         {B_TILECMDS, v1.tile_cmds.data(), (uint32_t)(v1.tile_cmds.size() * 4)},
-        {B_TILELIST, v1.tile_list.data(), (uint32_t)(v1.tile_list.size() * 4)},
         {B_ECCMD, v1.ec_line_cmd.data(), (uint32_t)(v1.ec_line_cmd.size() * 4)},
         {B_LINEBASE, v1.line_base.data(), (uint32_t)(v1.line_base.size() * 4)},
         {B_FC, v2.fc.data(), (uint32_t)(v2.fc.size() * 4)},
@@ -194,6 +216,8 @@ bool GpuRenderer::render(SDL_GPUCommandBuffer *cmd, const VdpSnapshot &s, const 
     ok &= ensure_buf(B_LINES, (v1.line_base.empty() ? 0u : v1.line_base.back()) * LN_WORDS * 4, RW);
     ok &= ensure_buf(B_FB, (uint32_t)fb_w * fb_h * 4, RW);
     ok &= ensure_buf(B_PREP, S > 1 ? (uint32_t)(base_w * base_h * PR_WORDS * 4) : 16, RW);
+    ok &= ensure_buf(B_FB24, plane_flags ? (uint32_t)fb_w * fb_h * 4 : 16, RW);
+    ok &= ensure_buf(B_HDPIX, 16, RO);
     if (!ok) return false;
     // The three memories (VDP1 VRAM, VDP2 VRAM, colour RAM) go up as the 4 KB pages that changed since the last frame
     // only (a game frame changes a few: the command list, some textures and tables); their buffers keep the rest, as
@@ -226,6 +250,20 @@ bool GpuRenderer::render(SDL_GPUCommandBuffer *cmd, const VdpSnapshot &s, const 
         }
         last.assign(d, d + u.size);
     }
+    // SG4c: HD images fetched this frame, and the table when it changed (new slots; a new buffer)
+    if (!hd_pending.empty()) {
+        for (const HdPending &hp : hd_pending) {
+            ranges.push_back({B_HDPIX, (const uint8_t *)&hd_stage[hp.stage_word], hp.pool_word * 4u, hp.words * 4u, false});
+            total += (hp.words * 4u + 15) & ~15u;
+            hd_stats.uploads++; hd_stats.upload_bytes += (uint64_t)hp.words * 4;
+        }
+    }
+    if (hd_tab_dirty && !hd_tab.empty()) {
+        ranges.push_back({B_HDPIX, (const uint8_t *)hd_tab.data(), 0, (uint32_t)hd_tab.size() * 4u, false});
+        total += ((uint32_t)hd_tab.size() * 4u + 15) & ~15u;
+        hd_stats.table_bytes = (uint32_t)hd_tab.size() * 4u;
+    }
+    hd_tab_dirty = false;
     upload_bytes = total;
     if (!up || up_size < total) {
         if (up) SDL_ReleaseGPUTransferBuffer(dev, up);
@@ -248,6 +286,8 @@ bool GpuRenderer::render(SDL_GPUCommandBuffer *cmd, const VdpSnapshot &s, const 
             off += (r.size + 15) & ~15u;
         }
         SDL_UnmapGPUTransferBuffer(dev, up);
+        hd_pending.clear();
+        hd_stage.clear();
         SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
         for (size_t i = 0; i < ranges.size(); i++) {
             SDL_GPUTransferBufferLocation src = {up, offs[i]};
@@ -274,8 +314,44 @@ bool GpuRenderer::render(SDL_GPUCommandBuffer *cmd, const VdpSnapshot &s, const 
         info->upload_bytes = upload_bytes;
         info->out_w = out_w; info->out_h = out_h; info->base_w = base_w; info->base_h = base_h;
         info->mesh = v1.has_mesh;
+        info->fquads = v1.n_fquad; info->fquads_tex = v1.n_fquad_tex; info->persp_polys = v1.n_persp; info->hd_polys = v1.n_hd;
+        info->plane = plane_flags != 0;
     }
     return true;
+}
+
+void GpuRenderer::hd_reset()
+{
+    hd_slot.clear(); hd_tab.clear(); hd_none.clear(); hd_pending.clear(); hd_stage.clear();
+    hd_used = HD_POOL_BASE;
+    hd_reset_next = false;
+    hd_tab_dirty = true;
+    hd_stats.used_bytes = 0; hd_stats.images = 0;
+    hd_stats.resets++;
+}
+
+// the table slot + 1 of a host texture's HD image, fetched into the pool on first use (0: none, or the pool is full: the polygon
+// is drawn from VRAM, and the pool is emptied before the next frame)
+uint32_t GpuRenderer::hd_acquire(uint32_t id, const RenderOptions &o)
+{
+    auto it = hd_slot.find(id);
+    if (it != hd_slot.end()) return it->second;
+    if (hd_none.count(id)) return 0;
+    HdTexture t;
+    if (!o.hd_fetch(o.hd_ctx, id, t) || !t.rgba || !t.w || !t.h) { hd_none[id] = true; return 0; }
+    uint64_t words = (uint64_t)t.w * t.h;
+    uint64_t cap = (uint64_t)bufs[B_HDPIX].size / 4;
+    if (words + HD_POOL_BASE > cap) { hd_none[id] = true; return 0; }
+    if (hd_used + words > cap || hd_tab.size() / HD_TAB_WORDS >= HD_TAB_SLOTS) { hd_reset_next = true; hd_stats.pool_full++; return 0; }
+    uint32_t slot = (uint32_t)(hd_tab.size() / HD_TAB_WORDS) + 1;
+    hd_tab.insert(hd_tab.end(), {hd_used, t.w, t.h, std::max(1u, t.scale)});
+    hd_pending.push_back({hd_used, (uint32_t)hd_stage.size(), (uint32_t)words});
+    hd_stage.insert(hd_stage.end(), t.rgba, t.rgba + words);
+    hd_used += (uint32_t)words;
+    hd_slot[id] = slot;
+    hd_tab_dirty = true;
+    hd_stats.used_bytes = (uint64_t)(hd_used - HD_POOL_BASE) * 4; hd_stats.images = slot;
+    return slot;
 }
 
 void GpuRenderer::run_vdp1(SDL_GPUCommandBuffer *cmd, uint32_t mesh_parity)
@@ -289,7 +365,7 @@ void GpuRenderer::run_vdp1(SDL_GPUCommandBuffer *cmd, uint32_t mesh_parity)
     P.ec_lines = (uint32_t)v1.ec_line_cmd.size();
     if (const char *d = getenv("VDPGPU_DEBUG")) P.pad[0] = (uint32_t)atoi(d);
     uint32_t nrec = (uint32_t)(v1.cmds.size() / CMD_WORDS), nlines = v1.line_base.empty() ? 0u : v1.line_base.back();
-    P.pad[1] = nlines; P.pad[2] = nrec;
+    P.pad[1] = nlines; P.pad[2] = nrec; P.pad[3] = plane_flags;
     if (nlines && mesh_parity == 0) {
         // every scan line set up once (vdp1_lines.hlsl; the mesh pass's second VDP1 run reuses them)
         SDL_GPUStorageBufferReadWriteBinding lw;
@@ -317,11 +393,13 @@ void GpuRenderer::run_vdp1(SDL_GPUCommandBuffer *cmd, uint32_t mesh_parity)
         SDL_DispatchGPUCompute(pass, (P.ec_lines + 63) / 64, 1, 1);
         SDL_EndGPUComputePass(pass);
     }
-    SDL_GPUStorageBufferReadWriteBinding rw;
+    SDL_GPUStorageBufferReadWriteBinding rw[2];
     SDL_zero(rw);
-    rw.buffer = bufs[B_FB].b;
-    rw.cycle = true;
-    SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(cmd, nullptr, 0, &rw, 1);
+    rw[0].buffer = bufs[B_FB].b;
+    rw[0].cycle = true;
+    rw[1].buffer = bufs[B_FB24].b;      // the 24-bit plane (SG4c); written only when plane_flags is set
+    rw[1].cycle = true;
+    SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(cmd, nullptr, 0, rw, 2);
     // the tiles no command reaches: the erase value, one thread per dot
     uint32_t ndots = (uint32_t)(v1.area_w * v1.area_h);
     if (v1.tile_list.size() < (size_t)v1.tiles_x * v1.tiles_y) {
@@ -336,7 +414,7 @@ void GpuRenderer::run_vdp1(SDL_GPUCommandBuffer *cmd, uint32_t mesh_parity)
         SDL_BindGPUComputePipeline(pass, p_raster);
         SDL_PushGPUComputeUniformData(cmd, 0, &P, sizeof P);
         SDL_GPUBuffer *ro[8] = {bufs[B_VRAM1].b, bufs[B_CMDS].b, bufs[B_RANGES].b, bufs[B_TILECMDS].b, bufs[B_ECEND].b,
-                                bufs[B_TILELIST].b, bufs[B_LINES].b, bufs[B_LINEBASE].b};
+                                bufs[B_HDPIX].b, bufs[B_LINES].b, bufs[B_LINEBASE].b};
         SDL_BindGPUComputeStorageBuffers(pass, 0, ro, 8);
         SDL_DispatchGPUCompute(pass, (Uint32)v1.tile_list.size(), 1, 1);
     }
@@ -348,7 +426,7 @@ void GpuRenderer::run_vdp2(SDL_GPUCommandBuffer *cmd, int which, uint32_t filter
     Vdp2Params Q;
     SDL_zero(Q);
     Q.scale = (uint32_t)(out_w / std::max(1, base_w)); Q.out_w = (uint32_t)out_w; Q.out_h = (uint32_t)out_h;
-    Q.fb_w = (uint32_t)fb_w; Q.fb_h = (uint32_t)fb_h; Q.filter = filter;
+    Q.fb_w = (uint32_t)fb_w; Q.fb_h = (uint32_t)fb_h; Q.filter = filter; Q.plane = plane_flags & PL_ON;
     if (Q.scale > 1 && !filter && which == 0 && !(getenv("VDPGPU_SKIP") && atoi(getenv("VDPGPU_SKIP")) == 8)) {
         // above 1x: the 1x pre-pass (per 1x dot: flat scroll screens' dots, the rotation screen's position)
         SDL_GPUStorageBufferReadWriteBinding rw;
@@ -371,8 +449,8 @@ void GpuRenderer::run_vdp2(SDL_GPUCommandBuffer *cmd, int which, uint32_t filter
     SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(cmd, &tb, 1, nullptr, 0);
     SDL_BindGPUComputePipeline(pass, p_compose);
     SDL_PushGPUComputeUniformData(cmd, 0, &Q, sizeof Q);
-    SDL_GPUBuffer *ro[6] = {bufs[B_VRAM2].b, bufs[B_CRAM].b, bufs[B_FB].b, bufs[B_FC].b, bufs[B_LP].b, bufs[B_PREP].b};
-    SDL_BindGPUComputeStorageBuffers(pass, 0, ro, 6);
+    SDL_GPUBuffer *ro[7] = {bufs[B_VRAM2].b, bufs[B_CRAM].b, bufs[B_FB].b, bufs[B_FC].b, bufs[B_LP].b, bufs[B_PREP].b, bufs[B_FB24].b};
+    SDL_BindGPUComputeStorageBuffers(pass, 0, ro, 7);
     SDL_DispatchGPUCompute(pass, (Uint32)(out_w + 15) / 16, (Uint32)(out_h + 15) / 16, 1);
     SDL_EndGPUComputePass(pass);
 }
@@ -451,6 +529,22 @@ bool GpuRenderer::read_ec(std::vector<uint32_t> &ec)
         }, raw)) return false;
     ec.resize(size / 4);
     memcpy(ec.data(), raw.data(), size);
+    return true;
+}
+
+bool GpuRenderer::read_plane(std::vector<uint32_t> &pl)
+{
+    pl.clear();
+    if (!plane_flags) return true;
+    std::vector<uint8_t> raw;
+    uint32_t size = (uint32_t)(fb_w * fb_h * 4);
+    if (!download(dev, size, [&](SDL_GPUCopyPass *cp, SDL_GPUTransferBuffer *dl) {
+            SDL_GPUBufferRegion src = {bufs[B_FB24].b, 0, size};
+            SDL_GPUTransferBufferLocation dst = {dl, 0};
+            SDL_DownloadFromGPUBuffer(cp, &src, &dst);
+        }, raw)) return false;
+    pl.resize(size / 4);
+    memcpy(pl.data(), raw.data(), size);
     return true;
 }
 

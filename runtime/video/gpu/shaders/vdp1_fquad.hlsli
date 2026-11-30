@@ -14,9 +14,19 @@
 // is the quad's bilinear parameter (s from the A-D side to the B-C side, t from A-B to D-C). Here the dot's (s, t) comes from the
 // inverse of the bilinear map (a quadratic in s), which is what the line walk approximates, and the texel is floor(s * w),
 // floor(t * h) (the flip bits mirror them). Gouraud is the same bilinear blend of the four corner values, rounded to 5 bits.
-// The perspective-correct mapping (1 / w per vertex) is a later switch over this: only the (s, t) of a dot changes.
+// SG4c, three additions over this:
+//  - Perspective-correct mapping (F_PERSP, the record's flag: a textured polygon whose corners are coplanar): the dot's (s, t) from
+//    its barycentric coordinates in the triangle it lies in (A-B-C or A-C-D, the diagonal of the coverage), weighted by each
+//    vertex's 1 / w. Only the (s, t) of a dot changes; the rest of the dot's rules are the same. Gouraud follows the same (s, t).
+//  - The 24-bit colour plane (PL_ON, gpu_shared.h): a dot whose colour is RGB can carry its colour at 8 bits a channel in the
+//    plane, beside the 16-bit word: Gouraud without the 5-bit rounding (PL_G24), and HD texels.
+//  - HD textures (FQ_HD != 0): the colour of a dot is sampled from the HD image over the same (s, t) (the image has `scale` pixels
+//    per original dot); the ORIGINAL texel at the same place still decides whether the dot is drawn (transparent, end code) and
+//    gives the 16-bit word (the palette code VDP2 reads priority and colour calculation bits from, or the RGB word).
 #ifndef VDP1_FQUAD_HLSLI
 #define VDP1_FQUAD_HLSLI
+
+StructuredBuffer<uint> hd_pix : register(t5, space0);       // HD textures: the table (HD_TAB_WORDS a slot), then the pixels
 
 float fq_cross(float2 a, float2 b) { return a.x * b.y - a.y * b.x; }
 
@@ -51,6 +61,24 @@ void fq_root(float2 e, float2 f, float2 g, float2 h, float s, out float t, out f
     pen = max(max(-s, s - 1.0f), 0.0f) + max(max(-t, t - 1.0f), 0.0f);
 }
 
+// perspective-correct (s, t) of dot p: its barycentric coordinates in the triangle A-B-C (tri2 false) or A-C-D, each weighted by
+// the vertex's 1 / w (corner (s, t): A (0, 0), B (1, 0), C (1, 1), D (0, 1)); false when the triangle or the weights are degenerate
+bool fq_persp(float2 A, float2 B, float2 C, float2 D, float4 iw, float2 p, bool tri2, out float s, out float t)
+{
+    s = 0; t = 0;
+    float2 P0 = A, P1 = tri2 ? C : B, P2 = tri2 ? D : C;
+    float ar = fq_cross(P1 - P0, P2 - P0);
+    if (ar == 0) return false;
+    float l0 = fq_cross(P1 - p, P2 - p) / ar, l1 = fq_cross(P2 - p, P0 - p) / ar, l2 = fq_cross(P0 - p, P1 - p) / ar;
+    float w0 = iw.x * l0, w1 = (tri2 ? iw.z : iw.y) * l1, w2 = (tri2 ? iw.w : iw.z) * l2;
+    float den = w0 + w1 + w2;
+    if (!(den > 0)) return false;
+    if (tri2) { s = w1 / den; t = (w1 + w2) / den; }
+    else { s = (w1 + w2) / den; t = w2 / den; }
+    s = saturate(s); t = saturate(t);
+    return true;
+}
+
 // (s, t) of dot p in the quad A, B, C, D: false when the map is degenerate
 bool fq_uv(float2 A, float2 B, float2 C, float2 D, float2 p, out float s, out float t)
 {
@@ -75,26 +103,80 @@ bool fq_uv(float2 A, float2 B, float2 C, float2 D, float2 p, out float s, out fl
     return true;
 }
 
-// the colour of one dot: false when the dot is not drawn by this polygon (outside, a transparent or end-code texel)
-bool fq_dot(Cmd c, int2 px, out uint col, out uint g)
+// the HD image's colour (0x00BBGGRR) at the dot's place (sf, tf in 0..1 over the texture, flips applied): nearest, or the opaque
+// pixels' bilinear blend with the texture filter
+uint fq_hd(uint slot, bool filt, float sf, float tf)
 {
-    col = 0; g = 0;
+    uint e = (slot - 1) * HD_TAB_WORDS;
+    uint off = hd_pix[e], w = hd_pix[e + 1], h = hd_pix[e + 2];
+    float fu = sf * (float)w, fv = tf * (float)h;
+    uint nx = (uint)clamp((int)floor(fu), 0, (int)w - 1), ny = (uint)clamp((int)floor(fv), 0, (int)h - 1);
+    uint nearest = hd_pix[off + ny * w + nx] & 0xFFFFFF;
+    if (!filt) return nearest;
+    fu -= 0.5f; fv -= 0.5f;
+    float x0 = floor(fu), y0 = floor(fv), ax = fu - x0, ay = fv - y0;
+    float acc[3] = {0, 0, 0}, wsum = 0;
+    [unroll] for (int k = 0; k < 4; k++) {
+        int dx = k & 1, dy = k >> 1;
+        uint x = (uint)clamp((int)x0 + dx, 0, (int)w - 1), y = (uint)clamp((int)y0 + dy, 0, (int)h - 1);
+        uint px = hd_pix[off + y * w + x];
+        float wt = (dx != 0 ? ax : 1.0f - ax) * (dy != 0 ? ay : 1.0f - ay) * (float)(px >> 24);
+        wsum += wt;
+        acc[0] += wt * (float)(px & 255); acc[1] += wt * (float)((px >> 8) & 255); acc[2] += wt * (float)((px >> 16) & 255);
+    }
+    if (wsum <= 0) return nearest;
+    uint r = (uint)clamp(acc[0] / wsum + 0.5f, 0.0f, 255.0f), g = (uint)clamp(acc[1] / wsum + 0.5f, 0.0f, 255.0f),
+         b = (uint)clamp(acc[2] / wsum + 0.5f, 0.0f, 255.0f);
+    return r | (g << 8) | (b << 16);
+}
+
+// Gouraud at 8 bits: the colour (0x00BBGGRR) moved by (value - 16) steps of 8 a channel, as the 5-bit rule moves a word's channel
+// by (value - 16) steps of 1 (value: the corner values blended, unrounded or rounded)
+uint fq_grd8(uint rgb, float3 gv)
+{
+    uint o = 0;
+    [unroll] for (int ch = 0; ch < 3; ch++) {
+        float v = (float)((rgb >> (8 * ch)) & 255) + (gv[ch] - 16.0f) * 8.0f;
+        o |= (uint)clamp(floor(v + 0.5f), 0.0f, 255.0f) << (8 * ch);
+    }
+    return o;
+}
+
+// the colour of one dot: false when the dot is not drawn by this polygon (outside, a transparent or end-code texel). d24: the
+// plane colour the dot has (0: none; see PL_ON)
+bool fq_dot(Cmd c, int2 px, out uint col, out uint g, out uint d24)
+{
+    col = 0; g = 0; d24 = 0;
     float2 A = float2(asfloat(c.xa), asfloat(c.ya)), B = float2(asfloat(c.xb), asfloat(c.yb));
     float2 C = float2(asfloat(c.xc), asfloat(c.yc)), D = float2(asfloat(c.xd), asfloat(c.yd));
     float2 p = float2((float)px.x, (float)px.y);
-    if (!(fq_tri(A, B, C, p) || fq_tri(A, C, D, p))) return false;
+    bool in1 = fq_tri(A, B, C, p);
+    if (!in1 && !fq_tri(A, C, D, p)) return false;
     float s, t;
-    if (!fq_uv(A, B, C, D, p, s, t)) return false;
+    bool ok = false;
+    if ((c.flags & F_PERSP) != 0) {
+        float4 iw = float4(asfloat(c.g2), asfloat(c.g3), asfloat((uint)c.n), asfloat((uint)c.thick));
+        ok = fq_persp(A, B, C, D, iw, p, !in1, s, t);
+    }
+    if (!ok && !fq_uv(A, B, C, D, p, s, t)) return false;
     // Gouraud: the corner values blended, rounded to 5 bits per channel
     uint gab = c.g0, gcd = c.g1;
     uint ga = gab & 0xFFFF, gb = gab >> 16, gc = gcd & 0xFFFF, gd = gcd >> 16;
+    float3 gf = float3(16, 16, 16);
     for (int sh = 0; sh < 15; sh += 5) {
         float va = (float)((ga >> sh) & 31), vb = (float)((gb >> sh) & 31), vc = (float)((gc >> sh) & 31), vd = (float)((gd >> sh) & 31);
         float v = lerp(lerp(va, vb, s), lerp(vd, vc, s), t);
+        gf[sh / 5] = clamp(v, 0.0f, 31.0f);
         g |= (uint)clamp(floor(v + 0.5f), 0.0f, 31.0f) << sh;
     }
+    bool plane = (p_plane & PL_ON) != 0, shaded = (c.pmod & 7) >= 4;
+    float3 gu = (p_plane & PL_G24) != 0 ? gf : float3((float)(g & 31), (float)((g >> 5) & 31), (float)((g >> 10) & 31));
     col = c.colr;
-    if ((c.flags & F_TEXTURED) == 0) return true;
+    if ((c.flags & F_TEXTURED) == 0) {
+        if (plane && (p_plane & PL_G24) != 0 && (p_plane & PL_RGB) != 0 && shaded && (col & 0x8000) != 0)
+            d24 = PLANE_FLAG | fq_grd8(word_rgb(col), gu);
+        return true;
+    }
     float sf = (c.ctrl & 0x10) != 0 ? 1.0f - s : s, tf = (c.ctrl & 0x20) != 0 ? 1.0f - t : t;
     int u = clamp((int)floor(sf * (float)c.texw), 0, c.texw - 1), v = clamp((int)floor(tf * (float)c.texh), 0, c.texh - 1);
     // high-speed shrink: on a line with fewer dots than texels, the even (EOS: odd) texels as a half-width texture
@@ -118,11 +200,22 @@ bool fq_dot(Cmd c, int2 px, out uint col, out uint g)
             if (x == u) break;
         }
     }
-    if ((c.flags & F_FILTER) != 0 && ((c.pmod >> 3) & 7) == 5) {
+    bool filt = (c.flags & F_FILTER) != 0;
+    if (filt && ((c.pmod >> 3) & 7) == 5) {
         float fu = sf * (float)c.texw - 0.5f, fv = tf * (float)c.texh - 0.5f;
         tc = texel_filtered(c, fu, fv, tc);
     }
     col = tc;
+    if (plane) {
+        // the colour in the plane: an HD texel (the original texel stays the 16-bit word), else an RGB dot's Gouraud at 8 bits
+        bool rgb_word = (tc & 0x8000) != 0;
+        if (c.ecoff != 0 && c.ecoff != EC_NONE) {
+            uint rgb = fq_hd(c.ecoff, filt, sf, tf);
+            if (shaded && rgb_word) rgb = fq_grd8(rgb, gu);
+            d24 = PLANE_FLAG | rgb;
+        } else if ((p_plane & PL_G24) != 0 && (p_plane & PL_RGB) != 0 && shaded && rgb_word)
+            d24 = PLANE_FLAG | fq_grd8(word_rgb(tc), gu);
+    }
     return true;
 }
 
@@ -136,9 +229,11 @@ void fquad_cmd(Cmd c, int tx0, int ty0, uint gi)
     for (uint d0 = gi; d0 < TP; d0 += TN) {
         int2 px = int2(tx0 + (int)(d0 % TILE), ty0 + (int)(d0 / TILE));
         if (!plot_ok(c, px.x, px.y)) continue;
-        uint col, g;
-        if (!fq_dot(c, px, col, g)) continue;
-        tpix[d0] = apply_dot(c.pmod, tpix[d0], shade_src(c.pmod, col, g));
+        uint col, g, c24;
+        if (!fq_dot(c, px, col, g, c24)) continue;
+        uint src = shade_src(c.pmod, col, g);
+        if ((p_plane & PL_ON) != 0) tdir[d0] = plane_dot(c.pmod, tpix[d0], tdir[d0], src, c24);
+        tpix[d0] = apply_dot(c.pmod, tpix[d0], src);
     }
 }
 

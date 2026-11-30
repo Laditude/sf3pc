@@ -127,6 +127,7 @@ struct List {
     u32 slots = 0;                          // including the end command
     std::vector<FPoly> polys;               // markers' polygons
     std::vector<u32> src_poly;              // per FPoly: its index in Frame::polys (reports)
+    std::vector<s32> src_rec;               // per FPoly: its record partner in SceneFrame::recs, or -1 (SG4c: the texture handle's source)
     u32 paired = 0, unpaired = 0;           // polygons with / without an exact record partner
     u32 exact = 0;                          // exact records passed through
 };

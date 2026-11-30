@@ -12,6 +12,7 @@
 
 RWTexture2D<unorm float4> outtex : register(u0, space1);
 StructuredBuffer<uint> prep : register(t5, space0);   // above 1x: the 1x pre-pass's records (vdp2_prep.hlsl)
+StructuredBuffer<uint> sfb24 : register(t6, space0);  // SG4c: the 24-bit colour plane beside sfb (q_plane; gpu_shared.h PL_*)
 
 void put(uint2 p, uint rgb)
 {
@@ -186,6 +187,9 @@ void main(uint3 id : SV_DispatchThreadID)
         if (ok) {
             d.prio = fc[FC_SPRIO + pri_i];
             ok = d.prio != 0;
+            // the 24-bit plane: the dot's colour from the plane where it has one (priority, colour calculation and shadow
+            // came from the 16-bit word above)
+            if (ok && q_plane != 0) { uint pl = sfb24[id.y * q_fb_w + id.x]; if (pl != 0) d.rgb = pl & 0xFFFFFF; }
         }
         if (ok) {
             d.ratio = fc[FC_SRATIO + cc_i];

@@ -25,6 +25,10 @@ struct Vdp1SetupOptions {
     // (enhanced.h `build_list`; docs/SGL_PATH.md section 9.8). Null: markers draw nothing.
     const enh::FPoly *fpolys = nullptr;
     uint32_t nfpolys = 0;
+    // SG4c: perspective-correct mapping of the textured float polygons whose corners are coplanar (record flag F_PERSP); per polygon
+    // the HD texture table slot + 1 (FQ_HD; null or 0: the texture is read from VRAM)
+    bool persp = false;
+    const uint32_t *fpoly_slot = nullptr;
 };
 
 struct Vdp1Frame {
@@ -42,6 +46,7 @@ struct Vdp1Frame {
     uint32_t eos = 0;
     int list_commands = 0;              // commands the list ran (all kinds)
     bool has_mesh = false;              // a drawn command uses mesh
+    int n_fquad = 0, n_fquad_tex = 0, n_persp = 0, n_hd = 0;   // SG4c: float polygons made; textured ones; with the perspective mapping; with an HD image
 };
 
 void vdp1_setup(const vdpref::VdpSnapshot &s, const Vdp1SetupOptions &o, Vdp1Frame &f);

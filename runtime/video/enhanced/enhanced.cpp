@@ -351,6 +351,7 @@ void build_list(const scene::SceneFrame &f, const Frame &fr, List &out)
     using scene::Rec;
     out.polys.clear();
     out.src_poly.clear();
+    out.src_rec.clear();
     out.paired = out.unpaired = out.exact = 0;
     // each poly's partner record: the entry's records in the slave's push order against its polygons in theirs
     static thread_local std::vector<s32> partner;
@@ -382,7 +383,9 @@ void build_list(const scene::SceneFrame &f, const Frame &fr, List &out)
         u8 *m = b + 32 * k++;
         FPoly fp;
         int lead = 0;
+        s32 used_rec = -1;
         if (partner[it.poly] >= 0 && out.polys.size() < 65535) {
+            used_rec = partner[it.poly];
             const Rec &r = f.recs[partner[it.poly]];
             lead = pick_lead(p, r);
             memcpy(m, r.w, 32);
@@ -408,6 +411,7 @@ void build_list(const scene::SceneFrame &f, const Frame &fr, List &out)
         }
         out.polys.push_back(fp);
         out.src_poly.push_back((u32)it.poly);
+        out.src_rec.push_back(used_rec);
     }
     if (f.st.mid && fr.split >= n) { put(f.st.mid_cmd[0]); put(f.st.mid_cmd[1]); }
     b[32 * k] = 0x80;                                       // the end command
