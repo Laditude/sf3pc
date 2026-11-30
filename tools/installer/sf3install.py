@@ -1171,6 +1171,8 @@ def install_run(a):
         # the images are identified every run (the stamp cache keeps it cheap): a translation image patched again in place is
         # then another input to every step that reads it, and the steps below are compared with what the images are now
         if not run('identify', identify_all, always=True): return 2
+        if not preflight(folder, rec, steps, pdiscs_all, a):
+            return 2
         try:
             own_exe = place_program(folder, kind, getattr(a, 'program', None))     # (after identify: nothing is placed for a disc that is refused)
         except StepFailed as ex:
@@ -1240,6 +1242,44 @@ def install_run(a):
         say(f'stopped: {ex}')
         return 3
     return 0
+
+
+def preflight(folder, rec, steps, pdiscs, a):
+    """the builder's check-only run (`build.py definitive --check`) right after identify, with the discs the banks step's build
+    will use: False (after the problems in the log: "failed:" and "builder said:" lines the window shows) when the discs or
+    choices cannot build, so nothing is built. Skipped, with one line, when the banks step will not run, is kept, the pipeline
+    has no --check (an older one), or --no-preflight is given. Not a recorded step: it makes nothing."""
+    if getattr(a, 'no_preflight', False): return True
+    if not (a.pipeline and not getattr(a, 'no_banks', False) and all(s in pdiscs for s in ('S3', 'S1', 'S2'))):
+        return True                                              # (no banks build: nothing for the check to guard)
+    st = steps.get('banks', {})
+    if st.get('state') == 'done' and st.get('inputs') is not None and not sig_diff(st['inputs'], step_sig(rec, 'banks')):
+        say('preflight: the banks were built from these discs before: not needed')
+        return True
+    import banks
+    root = discid.sf3sync_root()
+    if banks.test_hook('preflight') != 'fail' and not banks.preflight_available(root):
+        say("preflight: this pipeline has no check-only run (build.py --check): skipped")
+        return True
+    say('preflight:')
+    say('  checking that the discs and choices can be built (about 10 seconds; the first time these discs are read, about 2 minutes)')
+    os.makedirs(os.path.join(folder, 'logs'), exist_ok=True)
+    t = time.time()
+    with open(os.path.join(folder, 'logs', 'preflight.log'), 'a', encoding='utf-8') as log:
+        progress('preflight', 0, 1, 'checking')
+        try:
+            ok, problems = banks.run_preflight(folder, dict(pdiscs), root, say, log)
+        except OSError as ex:
+            say(f'  failed: {os_error_text(ex, folder)}')
+            return False
+        progress('preflight', 1, 1, 'done')
+    if ok:
+        say(f'  preflight: no problems ({round(time.time() - t)} s)')
+        return True
+    say(f'  failed: the builder cannot build this from these discs, so nothing was built ({len(problems)} problem(s); logs/preflight.log)')
+    for pr in problems: say('    builder said:', pr)
+    say_json(log_file=os.path.join(folder, 'logs', 'preflight.log'))
+    return False
 
 
 def sig_diff(old, new):
@@ -1590,6 +1630,7 @@ def main():
                    'and the scenario banks')
     p.add_argument('--no-banks', action='store_true', help='with --pipeline: leave the scenario banks out (the bank tools take '
                    'about an hour the first time)')
+    p.add_argument('--no-preflight', action='store_true', help="don't run the builder's check-only run before the banks build (tests)")
     p.add_argument('--layouts', action='append', default=[], metavar='DIR', help="a folder of layout records for the banks "
                    "step's data-only build (besides the bundle's sf3sync_src/layouts; docs/INSTALL.md 'The banks')")
     p.add_argument('--normal-build', action='store_true', help="DEVELOPERS ONLY: with no layout record, compile the banks the long way with the SH-2 compiler "

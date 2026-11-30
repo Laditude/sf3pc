@@ -438,6 +438,28 @@ S3 folder, 24 module builds with the bank step's blocks, 673 S3 files the image 
 tools' own; 412 UNIT rows, 5 data blocks, 7 aliases, 13 ids, 101 switches. The install with its pipeline and banks:
 17,419 files, 3.3 GB. The program on it: see PC_NATIVE.md 21.
 
+### The preflight (30 Nov 2026, branch `preflight`; SF3Sync request 43, `build.py definitive --check`)
+
+Right after `identify` (and before anything is written: the program is placed after it), an install with `--pipeline`, S3, S1 and S2
+and the banks step to run asks the builder whether the build can work: `banks.run_preflight` runs
+`build.py definitive --check --force --out FOLDER/pipeline/banks --disc=SLOT=IMAGE ...` with the **same discs the banks step's build
+gets** (the pipeline's: the linked translation images where given), in the builder's data folder `FOLDER/pipeline`. The check makes
+no image: it looks at the discs and the plan, the free room of the drives, X003's room for the scenarios' own items' text and the
+Extended specials block made from the discs' tables (the stop of O179). It takes about 10 seconds; the first time the builder sees a
+disc it reads the whole image (about 100 seconds for three), and the install says so up front and prints `still checking (N s)` every
+15 s. What the player sees in the window: the first stage ("identify") stays active with the check's own lines in the details; on a
+problem the red box lists the builder's lines under "builder said:" and the log file (`logs/preflight.log`); Try again repeats the
+check. The command line prints the same: `failed: the builder cannot build this from these discs, so nothing was built`, then one
+`builder said:` line per problem, exit 2, and the folder holds only `logs/`, `pipeline/` and the record.
+- Not checked (it needs the port, about 10 minutes, `--with-port`): the ported banks' 64 KB, maps and sprites loading, the
+  directory table's room. The install does not pass `--with-port`; the banks step's own build still finds those.
+- Skipped, with one line (`preflight: ... skipped`): a pipeline whose `build.py` has no `--check` or whose `checkrun.py` is not in
+  the bundle (a bundle made from a trace needs `--whole-export`, or the check's files are missing); an install that will not run the
+  banks; a banks step already done for these discs (`preflight: ... not needed`); `--no-preflight` (tests).
+- Tested on SF3Sync's branch `pcr40b-check` (735cbf07, exported read-only): the owner's set (US S1, translated S2 and S3) passes in
+  8 s; the three original discs (US S1, JP S2 Rev A, JP S3) stop with "character 3: class 0x71 carries other specials than its other
+  classes" (O179), and nothing was installed. Test hook: `SF3PC_TEST_STEPS=preflight=fail`. Not a step in the record (it makes nothing).
+
 ### Without the SH-2 compiler: the data-only build and the layout record (28 Nov 2026, branch `bdata`)
 
 A player's machine has no SH-2 compiler (SF3Sync's `Toolchain/sh-gcc-14.2.0`), and the install throws the code the builder

@@ -45,7 +45,7 @@ ALLOW_NORMAL_BUILD). It then runs where the SH-2 compiler is (SF3Sync's tools/de
 fixed folder) and writes its own record beside the image; with no compiler either, the step stops and says so.
 bundle.py --record-layout runs the builder itself and is not affected.
 """
-import os, re, sys, gzip, json, zlib, struct, hashlib, subprocess, time
+import os, re, sys, gzip, json, zlib, struct, hashlib, subprocess, time, threading
 
 CODE_NAME = re.compile(r'^(?:_S[12]|_PD)?(1ST|X\d{3})\.BIN$')     # an engine module, or a scenario's own build of one
 ITEM_REMAP = {**{0x1D0 + k: 0x12C + k for k in range(12)}, **{0x1E0 + k: 0x138 + k for k in range(6)}}   # banks_build.py
@@ -260,6 +260,60 @@ def write_stamp(path, stamp):
         f.flush()
         os.fsync(f.fileno())
     os.replace(path + '.part', path)
+
+
+PREFLIGHT_FAKE = ("import sys\nprint('[    0.0] STE Checking before a build (no image is made).')\n"
+                  "print('[    0.0] BAD test hook: a disc the build cannot use.')\nprint('check FOUND PROBLEMS after 0 s')\nsys.exit(1)\n")
+
+
+def preflight_available(root):
+    """whether the pipeline at ROOT has the builder's check-only run (`build.py definitive --check`, SF3Sync 30 Nov 2026):
+    its build.py names the switch and checkrun.py is there (a bundle made from a trace may lack the file)"""
+    try:
+        src = open(os.path.join(root, 'tools', 'builder', 'build.py'), encoding='utf-8', errors='replace').read()
+    except OSError:
+        return False
+    return "'--check'" in src and os.path.isfile(os.path.join(root, 'tools', 'builder', 'checkrun.py'))
+
+
+def run_preflight(folder, discs, root, say, log, tick=None):
+    """the builder's check-only run with the arguments the banks step's build will use (same discs, same template), before
+    anything is built: 8-10 s when the discs were seen before, about 100 s the first time. -> (ok, problems): the builder's own
+    BAD / `problem:` lines in plain words; a line `still checking` every 15 s through SAY (and TICK(seconds)) while it runs"""
+    out = os.path.join(folder, 'pipeline', 'banks')
+    tmp = os.path.join(folder, 'pipeline', 'tmp')
+    os.makedirs(out, exist_ok=True)
+    os.makedirs(tmp, exist_ok=True)
+    env = dict(os.environ, SF3SYNC_BUILDER_DATA=os.path.join(folder, 'pipeline'), PYTHONDONTWRITEBYTECODE='1',
+               TMP=tmp, TEMP=tmp, TMPDIR=tmp, SF3_NO_DEV_DISCS='1')
+    cmd = [sys.executable, '-I', '-B', '-X', 'utf8', os.path.join(root, 'tools', 'builder', 'build.py'), TEMPLATE, '--check', '--force',
+           '--out', out] + [f'--disc={s}={discs[s]}' for s in ('S3', 'S1', 'S2', 'PD') if s in discs]
+    if test_hook('preflight') == 'fail':
+        cmd = [sys.executable, '-I', '-B', '-c', PREFLIGHT_FAKE]
+    problems, t0 = [], time.time()
+    stop = threading.Event()
+
+    def beat():
+        while not stop.wait(15):
+            n = round(time.time() - t0)
+            say(f'  still checking ({n} s)')
+            if tick: tick(n)
+    threading.Thread(target=beat, daemon=True).start()
+    try:
+        with subprocess.Popen(cmd, cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                              encoding='utf-8', errors='replace') as p:
+            for ln in p.stdout:
+                log.write(ln); log.flush()
+                m = re.match(r'\s*\[\s*[\d.]+\]\s+(STE|BAD|ERR) (.*)', ln)
+                if m and m.group(1) == 'STE': say('   ', m.group(2).rstrip()[:200])
+                elif m:                    # (the builder's own count line "The check found N problem(s)..." is not a problem)
+                    problems += [x.strip() for x in m.group(2).splitlines() if x.strip() and not re.match(r'The check found \d+ problem', x.strip())]
+                elif ln.lstrip().startswith('problem:'): problems.append(ln.strip()[len('problem:'):].strip())
+    finally:
+        stop.set()
+    if p.returncode and not problems:
+        problems.append(f"the builder's check stopped without a reason (exit {p.returncode}; logs/preflight.log)")
+    return p.returncode == 0, problems
 
 
 def run_builder(folder, discs, root, say, log, stamp=None, progress=None, decomp_sha1=None, extra_layouts=()):

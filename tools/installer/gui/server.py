@@ -173,7 +173,7 @@ class Job:
                         self.progress = dict(step=step, done=int(d), total=int(n), text=text[0] if text else '')
                     else:
                         self.lines.append(line)
-                        m = re.match(r'^(identify|files:\w+|trv|pipeline:\w+|banks|record):$', line)
+                        m = re.match(r'^(identify|preflight|files:\w+|trv|pipeline:\w+|banks|record):$', line)
                         if m: self.step = m.group(1)
                 except (ValueError, json.JSONDecodeError):
                     self.lines.append(line)

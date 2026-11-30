@@ -911,10 +911,44 @@ def t26_shortcut(inst):
     shutil.rmtree(run, ignore_errors=True)
 
 
+def t27_preflight(inst):
+    """the builder's check-only run: a failure stops the install before anything is built or placed; a pipeline without --check skips it"""
+    m = load(inst)
+    stub(m)
+    import banks
+    F = fresh('inst27')
+    old_hook = os.environ.get('SF3PC_TEST_STEPS')
+    os.environ['SF3PC_TEST_STEPS'] = 'preflight=fail'
+    try:
+        ran = []
+        m.step_banks = lambda folder, rec, discs: ran.append(1)
+        rc, out = install(m, F, '--per-user', '--pointer', 'none', '--pipeline', discs=('S3', 'S1', 'S2'))
+        check(27, 'a failed check ends the install with exit 2, the builder\'s BAD line shown ("builder said:")',
+              rc == 2 and 'builder said: test hook: a disc the build cannot use.' in out, f'{rc} {out[-200:]}')
+        check(27, 'and nothing was installed or built', not ran and not os.path.isdir(os.path.join(F, 'S3')) and 'preflight.log' in out, out[-120:])
+        rc, out = install(m, fresh('inst27b'), '--per-user', '--pointer', 'none', '--pipeline', '--no-preflight', discs=('S3', 'S1', 'S2'))
+        check(27, '--no-preflight skips it', rc == 0 and 'preflight' not in out, f'{rc}')
+        rc, out = install(m, fresh('inst27c'), '--per-user', '--pointer', 'none', discs=('S3', 'S1', 'S2'))
+        check(27, 'an install with no pipeline has no check', rc == 0 and 'preflight' not in out, f'{rc}')
+    finally:
+        if old_hook is None: os.environ.pop('SF3PC_TEST_STEPS', None)
+        else: os.environ['SF3PC_TEST_STEPS'] = old_hook
+    d = scratch('fakeroot', 'tools', 'builder')
+    open(os.path.join(d, 'build.py'), 'w').write("ap.add_argument('--force')\n")
+    check(27, 'a pipeline whose build.py has no --check is "not available"', not banks.preflight_available(os.path.join(SCRATCH, 'fakeroot')))
+    open(os.path.join(d, 'build.py'), 'w').write("ap.add_argument('--check')\n")
+    check(27, '... one with --check but no checkrun.py too', not banks.preflight_available(os.path.join(SCRATCH, 'fakeroot')))
+    open(os.path.join(d, 'checkrun.py'), 'w').write('\n')
+    check(27, '... and one with both is', banks.preflight_available(os.path.join(SCRATCH, 'fakeroot')))
+    check(27, 'the window knows the step (server regex, page stage)',
+          'identify|preflight|files' in open(os.path.join(inst, 'gui', 'server.py'), encoding='utf-8').read()
+          and "step === 'preflight'" in open(os.path.join(inst, 'gui', 'static', 'app.js'), encoding='utf-8').read())
+
+
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
-         23: t23_cleanups, 24: t24_pointer, 26: t26_shortcut, 99: t25_leftovers}
+         23: t23_cleanups, 24: t24_pointer, 26: t26_shortcut, 27: t27_preflight, 99: t25_leftovers}
 
 
 def main():
