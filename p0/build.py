@@ -130,6 +130,8 @@ def main():
     for f in [os.path.join(HERE, 'src', f) for f in sorted(os.listdir(os.path.join(HERE, 'src'))) if f.endswith('.cpp')] \
             + [os.path.join(sh2, 'sh2.cpp'), os.path.join(out, 'units_reg.cpp'),
                os.path.join(REPO, 'runtime', 'video', 'scene', 'scene_exact.cpp'),
+               os.path.join(REPO, 'runtime', 'video', 'enhanced', 'enhanced.cpp'),
+               os.path.join(REPO, 'runtime', 'video', 'enhanced', 'e2.cpp'),
                os.path.join(REPO, 'runtime', 'video', 'scene', 'texkey.cpp'),
                *[os.path.join(REPO, 'runtime', 'video', 'hd', f) for f in sorted(os.listdir(os.path.join(REPO, 'runtime', 'video', 'hd')))
                  if f.endswith('.cpp')],

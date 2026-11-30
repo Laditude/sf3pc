@@ -58,6 +58,19 @@ enum Kind : u8 {
     OTHER = 4,                                              // any other command that left records (none seen)
 };
 
+// the slave's work-area words an object's polygons are tested with, as they were when its command ran (the float front
+// end, runtime/video/enhanced, follows the slave's culling with them)
+struct ObjState {
+    s32 cx = 0, cy = 0;                                     // GBR+148, +150 (halfwords): the screen centre's offsets
+    u32 win = 0;                                            // GBR+816: the window's width << 16 | height
+    u32 margin = 0;                                         // GBR+908: the window test's margin
+    u32 fit = 0;                                            // GBR+892: bit 0, off-screen points are pulled in (sgl_slv_fit)
+    s32 face = 0;                                           // GBR+900: the facing test's limit
+    s32 far_depth = 0;                                      // GBR+160 (halfword): the depth range past the bias
+    u32 x8 = 0;                                             // 0x0601621C: depths x8
+    u32 tex_table = 0;                                      // GBR+60: SGL's texture table (CMDSRCA / CMDSIZE words)
+};
+
 struct Entry {
     u32 seq = 0;                                            // submission order in the frame (the sort's tie-break)
     u8 kind = 0, type = 0;                                  // Kind; the stream type (type word & 124)
@@ -70,6 +83,7 @@ struct Entry {
     s32 modelview[12] = {};                                 // OBJECT: the 3x4 matrix as submitted (16.16, rows)
     s32 light[3] = {};                                      // OBJECT: the light in force (type 36, through the camera)
     s32 focal = 0;                                          // the projection's focal in force (type 12)
+    ObjState os;                                            // OBJECT: see ObjState
     u32 words[9] = {};                                      // SPRITE: the command's words; PRIM2D: the record pointer
                                                             // and count (words[1], words[2])
 };

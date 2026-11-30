@@ -501,6 +501,8 @@ def link(a, out, env, g, t0, info, nopt, nunits=None):
             if f.endswith('.cpp') and f != 'memmap.cpp'] + [os.path.join(HERE, 'src', 'memmap.cpp'),
                                                             os.path.join(sh2, 'sh2.cpp'),
                                                             os.path.join(REPO, 'runtime', 'video', 'scene', 'scene_exact.cpp'),
+                                                            os.path.join(REPO, 'runtime', 'video', 'enhanced', 'enhanced.cpp'),
+                                                            os.path.join(REPO, 'runtime', 'video', 'enhanced', 'e2.cpp'),
                                                             os.path.join(REPO, 'runtime', 'video', 'scene', 'texkey.cpp'),
                                                             *HD_SOURCES,
                                                             os.path.join(out, 'units_reg.cpp'), os.path.join(out, 'opts.cpp'),

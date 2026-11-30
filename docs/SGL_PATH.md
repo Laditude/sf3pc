@@ -747,6 +747,90 @@ bytes are consecutive. `--sgl-tap-selftest` (SYNTHETIC) has the new cases.
 Saturn's, so the new room is unused (high water marks below show it). A scene past 1,500 polygons, a mesh past 512 points and SG6's
 end check need the game's caps as PLATFORM_PC variables.
 
+### 9.6 SG4 first half: the float front end and E2 (L9 `sg4a`, 30 Nov 2026)
+
+No drawing yet: this is the front end SG4b's GPU back end draws from, and gate E2's comparison. Files: `runtime/video/enhanced/enhanced.{h,cpp}`
+(the front end), `e2.{h,cpp}` (the comparison); hooks in `p0/src/sgltap.cpp` (the object state, the call at each frame's close),
+`p0/src/main.cpp` (`--sgl-e2 FILE`), `tools/m2_runs.py` (`--sgl-e2`), and a small addition to `runtime/video/scene/scene_list.h`
+(`ObjState`, `Entry::os`).
+
+**What the tap keeps now.** For each OBJECT entry, the slave's work-area words its polygons are tested with, as they were when the
+command ran (`scene::ObjState`): the centre's offsets (GBR+148, +150), the window's size (+816), the margin (+908), the fit switch (+892),
+the facing limit (+900), the depth range (+160), the depths-x8 flag (0x0601621C) and SGL's texture table (+60). With the projection's
+focal and depth shift, which entries already held, the front end needs nothing else from the Saturn's memory (it reads the game's mode table
+once and the texture table's words through a `Reader`).
+
+**The front end** (`enh::front_build(SceneFrame, Reader, Frame&)`). Per OBJECT entry, as the slave does it (`sgl_slv_object` in the game's
+slave C):
+- the points through the 3x4 matrix, z clamped to the near limit (`focal >> (shift + 2)`; a point behind it is projected at the limit, not
+  clipped: the flag `V_NEAR`), screen x, y = view x, y times focal / z, in float and not rounded;
+- the slave's off-screen flag per point (the window test with the centre's offset and the margin, `V_OFF`), and `V_FIT` when SGL's fit is
+  on: SGL pulls such a point back inside +-512 and the float keeps it where it is (wanted for later widescreen and no-snapping work);
+- the facing test on the first point's view vector against the rotated normal (back faces dropped; a dual-plane polygon is turned, its
+  normal negated, `Poly::turned`);
+- the polygon mode's depth piece, from the game's mode table (128 rows at 0x06016270: which of the slave's pieces each mode uses): depth
+  range and bias, the near-clipped family's half-bias test and its "every point off screen" drop, the depth carried to the "before" modes;
+  the 16-bit key (`Poly::key`) is the slave's integer rule on the same depth;
+- the draw order: per bucket group, key descending, equal keys in submission order (the frame end's order, as `exact_build`); non-OBJECT
+  entries, and objects whose mesh was unreadable, pass through as their records.
+
+`Frame::saturn_decisions` (default on) makes the two decisions that are inherently integer, the facing test and the off-screen flag, with the
+slave's own fixed-point sums and divider (64-bit MACs, 16.16 truncation, the quotient), so the visible set equals the slave's. The vertices are
+float either way. With it off the decisions come from the float values: only borderline polygons change (a dot product at 0, a point on the
+window's edge). The first E2 run with float decisions had 131 records with no polygon and 84 polygons with no record out of 4.3 million in the
+battle run, and 73 items out of order; with the integer decisions all are 0.
+
+**The interface for SG4b** is in enhanced.h's comment. `Frame::items` is the draw order, each item a `Poly` (`Frame::polys`) or an exact record
+(`SceneFrame::recs`: 2D in screen space, sprites, anything the front end does not make). `Poly::v[4]`: screen x, y (float dots from the window
+centre, VDP1's local origin; the exact back end's integers are floor of these), the true view z, and `invw = 1/zp` (the perspective term; zp is z
+clamped to the near limit). `pmod, colour, gouraud, ctrl` are the model's attribute (CMDPMOD, CMDCOLR, CMDGRDA, CMDCTRL with its flip bits);
+`srcsize` = CMDSRCA << 16 | CMDSIZE from SGL's texture table (the word the slave copies into the record; 0 for untextured); `textured`; `lit`
+(the slave's lighting piece: ramp, shade, textured ramp) with `n` (the view-space normal, turned when it was) and `light_dot` (the light in
+force dotted with it) so shading can be redone in float. Vertices are in the model's point order, not the slave's rotated corner order (the flip
+bits in `ctrl` are the model's). `key` and `depth` are the slave's sort values, `group` its bucket group. Not made: the ramp level or shaded
+colour the slave writes into a lit record (derive it from `lit` and `light_dot`), a true near-plane clip (the slave clamps; a split is a later
+enhancement), culling for a wider window (SG7).
+
+**Gate E2's comparison** (`--sgl-e2 FILE`, with the scene list on; `m2_runs.py --sgl-e2` writes `sgl_e2.txt` in each run's folder and puts the
+numbers on the run's line; reported, never a fault). At each frame's close the front end runs (timed, plain), then again with the drop list,
+and the enhanced list is set against that frame's records: per object entry the records in the slave's order against the polygons in theirs (a
+record takes the next polygon within two dots; what lies between is paired by place and judged), each pair's four points over the slave's corner
+orders (point k^lead) and four others; the order check takes the matched items in the enhanced list's order against the exact list's order (the
+longest increasing run counts as in order). Per polygon: exact = floor of every float vertex equals the record's integer (the slave floors);
+within one dot = at most one off; worse = more. Also the unlit polygons' CMDPMOD, CMDCOLR and CMDGRDA against the record, and the texture word
+against the record's +8 word. FILE has the summary, `FILE.frames` the detail of frames with a worse or a missing polygon.
+
+**E2's numbers** (30 Nov, the quick runs, interpreter slave; E0 equal as before: 21,302/21,303, 2,652/2,653, 16,284/16,285, 15,352/15,353):
+
+| Run | Polygons compared | Exact | Within one dot | Worse | Missing in enhanced / in records | Order differences |
+|---|---|---|---|---|---|---|
+| opening_battle1_ai | 4,111,030 | 4,089,082 | 16,436 | 5,512 | 0 / 0 | 0 |
+| town_destonia | 421,585 | 417,554 | 4,022 | 9 | 0 / 0 | 0 |
+| selftest_cd_stall | 3,656,666 | 3,635,102 | 19,202 | 2,362 | 0 / 0 | 0 |
+| battle_s13_4_ch3_02 | 4,327,911 | 4,307,139 | 20,611 | 161 | 0 / 0 | 0 |
+
+Vertices 99.8-99.9 % exact; attributes of unlit polygons (CMDPMOD, CMDCOLR, CMDGRDA): 0 differ in 7.4 million; texture words: 0 differ in 11.0
+million; no object entry without a readable mesh. (The `--sgl-native` slave gives the same records, so the same numbers are expected.)
+
+**The classes.**
+- *Within one dot* (0.4-1.0 %): the slave's quotient `focal / z` is truncated to 1/65536 before it is multiplied and floored, so a point can land
+  a dot from the float's floor. Inherent float-versus-fixed difference.
+- *Worse*, all explained as SGL's fit (5,512 + 9 + 2,362 + 161; 0 unexplained). When a point is off the window and the fit switch is on, the
+  slave pulls it inside +-512 (halving both coordinates, then stepping out along the longer axis); the float keeps its true place. The test
+  is that every vertex more than a dot off has `V_FIT` and a record point inside +-512; it held for all of them. They are large polygons at the
+  screen's edge (floors, close models). This is a deliberate difference of the float path (SGL's fit distorts such polygons), the first thing
+  SG4b's picture shows against the exact one at 1x; it is not a front-end mistake.
+- *Missing or extra*: none left (see above for the first version's borderline ones).
+- *Not compared*: sprites and 2D (passed through as their exact records), the lit polygons' Gouraud level and colour.
+
+**Cost** (`enh::front_build`, plain, steady clock, on a machine shared with other agents' runs, so it varies run to run). Town: 23-26 us a
+frame (median 18-21, p99 84-126), 161 polygons, 0.13-0.16 us a polygon. The battle runs: 38-121 us a frame (median 27-111, p99 130-465, one
+frame at 2.9 ms), 197-286 polygons, 0.19-0.53 us a polygon. Under 0.4 % of a 33 ms game frame at the mean. It runs only with `--sgl-e2` (or a
+later enhanced-mode switch); with it off nothing runs, and the tap's only addition is nine reads of the slave's work area per object entry.
+
+**Checks.** Quick runs with `--sgl-check --sgl-e2`: the E0 numbers above and the table. Play checks with the option off: p6b_s1_battle1 37,385,
+p6b_s2_save 2,655, p6b_s3_battle1 37,626 (see the handover for the logs).
+
 ### 9.7 SG3 second half: exact keys, host ids, the HD pack and the texture dump (sg3b, 30 Nov 2026)
 
 **What.** The keys of 9.2 are now exact and mean one picture; each texture has a host id; a pack of replacement PNGs can be

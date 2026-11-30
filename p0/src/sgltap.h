@@ -9,6 +9,7 @@ namespace scene { struct SceneFrame; }
 extern bool g_sgltap_on;                       // slave.cpp, io.cpp, sched.cpp test it
 void sgltap_enable(void);                      // the tap on (the window's setting video.scene_list; --sgl-check)
 void sgltap_check_open(const char *path);      // --sgl-check FILE (test): gate E0 at every drawing start, the tap's cost
+void sgltap_e2_open(const char *path);         // --sgl-e2 FILE (test): gate E2, the float front end against the records (runtime/video/enhanced)
 void sgltap_signal(void);                      // slave.cpp: the master signalled, before the slave runs
 void sgltap_list_dma(u32 table);               // io.cpp: an indirect SCU DMA reads its table here
 void sgltap_vblank_in(u32 frame);              // sched.cpp: each V-blank-in, after the frame-buffer decision

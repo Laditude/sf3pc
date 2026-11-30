@@ -43,6 +43,7 @@
 #include "frontend.h"
 #include "../../runtime/video/scene/scene_list.h"
 #include "../../runtime/video/scene/scene_exact.h"
+#include "../../runtime/video/enhanced/e2.h"
 #include <x86intrin.h>
 #include <algorithm>
 #include <chrono>
@@ -364,6 +365,10 @@ void cmd_begin(u32 a, u32 g)
     }
 }
 
+// the float front end's reads of Saturn memory (the polygon-mode table, SGL's texture table)
+u32 enh_rd32(u32 a, void *) { return mem_mapped(a) && !is_io(a) ? rd32(a) : 0; }
+const enh::Reader g_enh_reader = {enh_rd32, nullptr};
+
 void cmd_end(u32 next)
 {
     Timed t(P_STATE);
@@ -387,6 +392,7 @@ void cmd_end(u32 next)
         f.serial = ++g_serial;
         f.vblank = g_frames;
         f.logic_frame = rd32(GAME_FRAME);
+        if (enh::e2_on()) enh::e2_frame(f, g_enh_reader);        // TEST (--sgl-e2): the float front end against these records
         g_closed = g_cur;
         g_cur = fresh();
         grave_free();
@@ -467,6 +473,16 @@ void cmd_end(u32 next)
         if (g_timing) g_m_ticks += __rdtsc() - tm;
         for (int i = 0; i < 12; i++) e.modelview[i] = (s32)rd32(a + 24 + 4 * i);
         for (int i = 0; i < 3; i++) e.light[i] = (s32)rd32(fold(g + 88 + 4 * i));
+        scene::ObjState &o = e.os;                          // the words the slave tests the object's polygons with
+        o.cx = (s16)rd16(fold(g + 148));
+        o.cy = (s16)rd16(fold(g + 150));
+        o.win = rd32(fold(g + 816));
+        o.margin = rd32(fold(g + 908));
+        o.fit = rd32(fold(g + 892));
+        o.face = (s32)rd32(fold(g + 900));
+        o.far_depth = (s16)rd16(fold(g + 160));
+        o.x8 = rd32(0x0601621C);
+        o.tex_table = rd32(fold(g + 60));
     } else if (kind == scene::SPRITE) {
         u32 len = (next - a) / 4;
         for (u32 i = 0; i < len && i < 9; i++) e.words[i] = rd32(a + 4 * i);
@@ -579,6 +595,7 @@ void at_exit(void)
     printf("%s\n", line.c_str());
     fflush(stdout);
     if (g_chk) { fprintf(g_chk, "# %s\n", line.c_str() + 7); fclose(g_chk); g_chk = nullptr; }
+    enh::e2_report();                                       // --sgl-e2: the float front end's gate (no-op when off)
 }
 
 }  // namespace
@@ -598,6 +615,12 @@ void sgltap_check_open(const char *path)
     g_timing = true;
     g_tsc0 = __rdtsc();
     g_clock0 = std::chrono::steady_clock::now();
+    sgltap_enable();
+}
+
+void sgltap_e2_open(const char *path)
+{
+    enh::e2_open(path);
     sgltap_enable();
 }
 

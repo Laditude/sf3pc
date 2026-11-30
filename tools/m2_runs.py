@@ -2,7 +2,7 @@
 step, as tools/nightly_pc.py runs its own).
 
     python -I tools/m2_runs.py OUT_DIR [--exe BUILD\\sf3pc64.exe] [--runs tools/m2_runs.json] [--only NAME,...]
-                               [--set quick|all] [--jobs N] [--beetle] [--frames-scale X] [--slim] [--sgl-check] [--sgl-native-check] [--sgl-native]
+                               [--set quick|all] [--jobs N] [--beetle] [--frames-scale X] [--slim] [--sgl-check] [--sgl-e2] [--sgl-native-check] [--sgl-native]
 
 Each run (tools/m2_runs.json) is a pad script from power-on (`--input`), optionally from one of the player's saves
 (an emulator backup image and the record kept: only that record is imported, so Gabriel's Continue loads it), with the
@@ -19,6 +19,9 @@ runtime/scu_dsp/tests/lockstep_input.py's `pc` (headless, the logic log, the anc
 - with --sgl-check, gate E0 of the SGL-level path (docs/SGL_PATH.md section 4; p0/src/sgltap.cpp): at every drawing
   start the list the exact back end builds from the scene list against VDP1 VRAM, word for word; a run with a
   difference is a fault (runs with a program of their own, P6's images, are not checked);
+- with --sgl-e2, gate E2's comparison (docs/SGL_PATH.md section 9.6; runtime/video/enhanced/e2.cpp): the float front end's
+  enhanced list against the exact records every frame; the summary is in sgl_e2.txt (frames with a worse or missing
+  polygon in sgl_e2.txt.frames) and its numbers go on the run's line; reported, never a fault;
 - with --sgl-native-check, gate E1 (docs/SGL_PATH.md section 9, SG5; p0/src/sglnative.cpp): at every slave signal the game's
   own C for SGL's slave runs on a shadow of the memory and its result is compared word for word with the interpreter's
   (the records, the DMA table, the master-visible state); a run with a difference is a fault. --sgl-native runs the slave
@@ -113,6 +116,13 @@ def course(path, ai_from):
 
 FATAL = re.compile(r'^sf3pc: (?!units loaded|sound|CD |disc:|slave CPU|kept SH-2 code run|frames done|BIOS routine|BIOS-range|'
                    r'--rng-seed|CD buffer|read of|write of|SMPC|import|  )(.*)$')
+
+
+def e2_numbers(text):
+    """gate E2's comparison line of a run's output (runtime/video/enhanced/e2.cpp), or None"""
+    m = re.search(r'E2 polygons compared (\d+): exact (\d+), within one dot (\d+), worse (\d+); missing in the enhanced list (\d+), '
+                  r'missing in the records (\d+); order: (\d+) matched items out of place in (\d+) frames', text)
+    return dict(zip(('polys', 'exact', 'within1', 'worse', 'miss_enh', 'miss_rec', 'order', 'order_frames'), map(int, m.groups()))) if m else None
 
 
 def bios_reads(text):
@@ -248,6 +258,7 @@ def run_story(a, spec, exe):
     e0 = a.sgl_check and not own
     e1 = a.sgl_native_check and not own
     if e0: pc_extra += ['--pc-arg=--sgl-check', f'--pc-arg={os.path.join(d, "sgl_check.txt")}']
+    if a.sgl_e2 and not own: pc_extra += ['--pc-arg=--sgl-e2', f'--pc-arg={os.path.join(d, "sgl_e2.txt")}']
     if e1: pc_extra += ['--pc-arg=--sgl-native-check', f'--pc-arg={os.path.join(d, "sgl_native_check.txt")}']
     if a.sgl_native and not own: pc_extra += ['--pc-arg=--sgl-native', '--pc-arg=1']
     tmo = spec.get('timeout_s', 3600) * (3 if e1 else 1)
@@ -279,9 +290,10 @@ def run_story(a, spec, exe):
             res['faults'].append(dict(kind='stuck', what=f"--until not reached ({st['why']} at frame {st['frames']})"))
     elif 'faults' not in res:
         res['faults'] = [dict(kind='crash', what='no story.json: ' + (r.stdout + r.stderr)[-300:])]
-    if (e0 or e1) and 'faults' in res:
+    if (e0 or e1 or a.sgl_e2) and 'faults' in res:
         try: text = open(os.path.join(d, 'pc_stdout.txt'), errors='replace').read()
         except OSError: text = ''
+        if a.sgl_e2 and not own: res['e2'] = e2_numbers(text)
         m = re.search(r'E1 (\d+) signals: (\d+) equal, (\d+) differ', text) if e1 else None
         if m:
             res['e1'] = dict(zip(('signals', 'equal', 'differ'), map(int, m.groups())))
@@ -361,6 +373,7 @@ def run_one(a, spec, exe):
     if a.tex_report and not spec.get('exe'): cmd += ['--pc-arg=--tex-report', f'--pc-arg={os.path.join(d, "tex_report.txt")}']
     if a.hd_pack and not spec.get('exe'): cmd += ['--pc-arg=--hd-pack', f'--pc-arg={a.hd_pack}']
     if a.tex_dump and not spec.get('exe'): cmd += ['--pc-arg=--tex-dump', f'--pc-arg={os.path.join(d, "tex_dump")}']
+    if a.sgl_e2 and not spec.get('exe'): cmd += ['--pc-arg=--sgl-e2', f'--pc-arg={os.path.join(d, "sgl_e2.txt")}']
     e1 = a.sgl_native_check and not spec.get('exe')           # (SG5) gate E1: SGL's slave as the game's C against the interpreter
     if e1: cmd += ['--pc-arg=--sgl-native-check', f'--pc-arg={os.path.join(d, "sgl_native_check.txt")}']
     if a.sgl_native and not spec.get('exe'): cmd += ['--pc-arg=--sgl-native', '--pc-arg=1']
@@ -382,6 +395,7 @@ def run_one(a, spec, exe):
         res['faults'] = faults(text, code)
     res['bios'] = bios_reads(text)
     res['exit'] = code
+    if a.sgl_e2 and not spec.get('exe'): res['e2'] = e2_numbers(text)
     if e0 and not to:
         m = re.search(r'E0 (\d+) drawing starts: (\d+) equal, (\d+) differ, (\d+) without a scene list', text)
         if m:
@@ -455,6 +469,7 @@ def line(res):
     elif c:
         s += 'scenes ' + ' '.join(x[1] for x in c['scenes'][-4:]) + f" (to frame {c['last_frame']})"
     if res.get('e1'): s += f"; E1 {res['e1']['equal']}/{res['e1']['signals']} signals equal"
+    if res.get('e2'): s += f"; E2 {res['e2']['exact']} exact + {res['e2']['within1']} within one dot / {res['e2']['polys']} polygons, {res['e2']['worse']} worse, {res['e2']['miss_enh']}+{res['e2']['miss_rec']} missing"
     if res.get('e0'): s += f"; E0 {res['e0']['equal']}/{res['e0']['starts']} equal ({res['e0']['none']} without a scene list)"
     for f in res['faults']: s += f"; {f['kind'].upper()}: {f['what']}"
     other = sorted({x['addr'] for x in res.get('bios', []) if x['addr'] not in ('00000050', '00000051')})
@@ -483,6 +498,7 @@ def main():
     ap.add_argument('--beetle-only', action='store_true', help="the runs' Beetle part only (their PC runs kept)")
     ap.add_argument('--slim', action='store_true', help="a passing run's logic logs and save folder removed (nightly)")
     ap.add_argument('--pc-arg', action='append', default=[], help="an extra program argument for every run (repeat per word)")
+    ap.add_argument('--sgl-e2', action='store_true', help="gate E2's comparison (the float front end against the records), reported")
     ap.add_argument('--sgl-check', action='store_true', help="gate E0 of the SGL-level path in every run (nightly)")
     ap.add_argument('--hd-pack', default=None, help="an HD texture pack folder in every run (SG3b: --hd-pack; lookups counted in the exit summary)")
     ap.add_argument('--tex-dump', action='store_true', help="every run's textures as PNG by key in <run>/tex_dump (SG3b: --tex-dump)")
