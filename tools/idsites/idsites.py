@@ -581,6 +581,11 @@ EXT = {
                      sites_csv='wide_monster_ids_sites.csv', manual_csv='wide_monster_ids_manual.csv'),
     'specials': dict(switches=('OPT_EXTENDED_SPECIALS', 'OPT_SPECIALS_CART'), header='registry_specials.h',
                      sites_csv='extended_specials_sites.csv', manual_csv='extended_specials_manual.csv'),
+    # wide shop ids (phase 6): the sidecar's accessors are x023.c's WIDE_SEL(SHOPS, ...) lines and its three PC-only helpers
+    # (x023_wide_town / _row / _list, inside #ifdef PLATFORM_PC); the helpers are read with PLATFORM_PC defined (a recall-only
+    # definition: the scan itself never defines it), the switch off
+    'shops': dict(switches=('OPT_WIDE_SHOPS',), header='wide_ids.h', sites_csv='', manual_csv='',
+                  defines={'PLATFORM_PC': 1}),
 }
 LAYOUT_RE = re.compile(r'^\s*(HELPER\(|ORIG\(|__attribute__|#|\{|\}|$|(const\s+)?(static\s+)?(u8|s8|u16|s16|u32|s32|int|'
                        r'char|short|byte|word|dword|uint)\s*\**\s*\w+(\[[^\]]*\])?\s*(,\s*\**\s*\w+(\[[^\]]*\])?\s*)*;)')
@@ -596,6 +601,8 @@ def ground_truth(root, kind, prog):
     """The sites the switch changed, from the C: [(file, change, first line, last line, function, lines, note)].
     prog: the recall configuration's program (which lines are compiled, the functions, the macros' expansions)."""
     ext = EXT[kind]
+    if kind == 'shops':
+        return ground_truth_shops(root, prog)
     names = header_macros(root, ext['header'])
     # the accessors' expansions in this configuration: an accessor whose expansion does not use its arguments has no
     # original expression (MON_NAME_IS(msg) is 0 with the switch off): its lines are additions
@@ -671,6 +678,26 @@ def ground_truth(root, kind, prog):
     return gt
 
 
+def ground_truth_shops(root, prog):
+    """Wide shops: every line with WIDE_SEL(SHOPS, ...) is an accessor (the original expression is what the checker sees with
+    the switch off), and each x023_wide_* helper is an addition (function level: found when the checker reports shops anywhere
+    in it)."""
+    gt = []
+    for fu in prog.files:
+        if not fu.rel.endswith('/x023.c'):
+            continue
+        raw = open(fu.path, encoding='utf-8', errors='replace').read()
+        text = A.C.strip_comments(raw).split(chr(10))
+        for i, s in enumerate(text, 1):
+            if re.search(r'\bWIDE_SEL\s*\(\s*SHOPS\b', s):
+                note = '' if i in fu.active else 'not compiled in this configuration'
+                gt.append((fu.rel, 'accessor', i, i, func_of(fu, i), [i] if not note else [], note))
+        for f in fu.funcs:
+            if f.name.startswith('x023_wide_'):
+                gt.append((fu.rel, 'addition', f.decl_line or f.line, f.end or f.line, f.name, [], ''))
+    return gt
+
+
 def func_of(fu, line):
     if fu is None:
         return None
@@ -694,11 +721,12 @@ def cmd_recall(a):
          'the checker reports the kind on it or one line either side (a statement over two lines). Lines that are '
          'only declarations, attributes or braces are not sites.', '']
     summary = {}
-    for kind in ('monsters', 'specials'):
+    for kind in ('monsters', 'specials', 'shops'):
         over = {s: 0 for s in EXT[kind]['switches']}
+        over.update(EXT[kind].get('defines', {}))
         prog = A.Program(a.root, 'on', a.units, log=log, overrides=over)
         facts, sites = A.analyse(prog, rounds=a.rounds, log=log)
-        acc = {'monsters': ('monsters', 'classes'), 'specials': ('specials',)}[kind]
+        acc = {'monsters': ('monsters', 'classes'), 'specials': ('specials',), 'shops': ('shops',)}[kind]
         have = collections.defaultdict(set)
         have_fn = collections.defaultdict(set)
         for s in sites:

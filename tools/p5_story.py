@@ -927,6 +927,16 @@ class Story:
                 self.say(f'  {step}: now scene {self.scene()}')
                 self.events.append(dict(step=step, frame=self.h.frame, result=f'scene {self.scene()}'))
             elif kind == 'note': self.say(f'  note: {arg}')
+            elif kind == 'poke':                               # TEST: poke ADDR HEXBYTES: the bytes written at once, in the
+                a_, _, hx = arg.partition(' ')                 # Saturn's byte order (a test's own write, the log says so; wide ids:
+                self.h.write(int(a_, 16), bytes.fromhex(hx.replace(' ', '')))   # the sidecar planes, SYNTHETIC runs only)
+                self.say(f'  POKE (test write) {a_} <- {hx}')
+                self.events.append(dict(step=step, frame=self.h.frame, result='poked'))
+            elif kind == 'peek':                               # TEST: peek NAME ADDR LEN: the bytes read now, logged and in the events
+                nm, a_, ln = arg.split()
+                v = self.h.read(int(a_, 16), int(ln, 0)).hex()
+                self.say(f'  PEEK {nm} {a_}+{ln} = {v}')
+                self.events.append(dict(step=step, frame=self.h.frame, peek=nm, addr=a_, hex=v))
             elif kind == 'place':                              # put beside a target as the game's set-position does
                 k2, _, ident = arg.partition(' ')                # (npc_visit.place: test only), then C on it
                 r = V.Room(self.rv)
