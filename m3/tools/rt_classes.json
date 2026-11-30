@@ -98,7 +98,7 @@
   "FIX_UNPROMOTED_MUSIC": ["Live", "derived", "music"],
   "UNBROKEN_MUSIC": ["Live", "derived", "music"],
   "UNBROKEN_MUSIC_BATTLE": ["Live", "derived", "music"],
-  "ENEMY_MOVE_SPEED": ["Live", "derived", "the speed enemies walk at (display; not saved)"],
+  "ENEMY_MOVE_SPEED": ["Live", "derived", "the speed enemies walk at (display; not saved); a build value 0-5 since SF3Sync c7ec6e9a, no options-page row: PC reads the switch, no menu"],
   "CONFIG_PAGE": ["Live", "derived", "an options page (compile-time on PC: the PC's own options replace it)"],
   "FIX_SLOWDOWN": ["Live", "derived", "code only: quicker searches"],
   "FIX_PCM_RETURN": ["Live", "derived", "code only: an error return"],
