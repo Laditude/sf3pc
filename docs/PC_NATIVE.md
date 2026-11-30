@@ -1740,12 +1740,14 @@ number (43.4), so S3's boot ends when the room's code at 0x0605E5D0 is gone afte
 46.1 on the bank's table). A save is Load in the menu: LEFT once, A (after the menu's 0x9D3 plus 40 and 80 frames). A build without
 a wake-up id in the room keeps the old start (the old build's three play checks unchanged: 37,385 / 2,655 / 37,626).
 
-**SYNTHETIC step, and a finding.** The room's Load lists the files of the version word's digit (the word is 0xF331 in the room: S3's); the
-all-scenarios list (x032's `OPT_SAVE_UNIFIED && BANK_ALL` part of its file-menu setup, n 4) is not in effect in this PC build, so the S2
-save said "No record to load". `--campsel s2 --save` therefore first writes the digit the save's scenario (what the game itself writes
-when a scenario is chosen in the Campaign select, campsel.c `cs_word`), logged as `SYNTHETIC`. An S3 save loads without it (S3's
-digit), but then the run loops on S1's closing pair 0x9E2/0x9E3 in scene 2.10 (seen once on a probe, not followed up).
+**A transform fix found on the way.** The room's Load lists every scenario's games only through x032's `#if OPT_SAVE_UNIFIED &&
+BANK_ALL` (its file-menu setup's n 4). The switch transform knew only the units' own -D names, so it folded the generic program's
+`-DBANK_ALL=1` to 0 in that mixed condition and the S2 save said "No record to load" (a plain `#if BANK_ALL` stays the
+preprocessor's and was right). `m3/build.py` now hands `pc_layer.generic_defines` to `rt_switch.transform_build` (`defines`), which
+reads them as the builder's (RTV_ helpers), and they are part of the transform's stamp. An S3 save loaded once on a probe and then
+looped on S1's closing pair 0x9E2/0x9E3 in scene 2.10 (before the fix; not followed up, not in the three runs).
 
-Checks (the install `release_test/smoke_us`, the program `limits/combined8/build` = d9c877af + wideids1): p6b_s1_battle1 PASS
-at 36,345, p6b_s2_save PASS at 2,930 (54.1 reached at 2,330), p6b_s3_battle1 PASS at 40,137; the old program (`v2/sg4c/build`) PASS at
-37,385 / 2,655 / 37,626. The runs file is unchanged.
+Checks (the install `release_test/smoke_us`, export d9c877af, the program `limits/combined9/build` = wideids1 + this): p6b_s1_battle1
+PASS at 36,345, p6b_s2_save PASS at 2,850 (the room's own Load, no write), p6b_s3_battle1 PASS at 40,137; the quick runs' E0 and end
+frames unchanged (21,302/21,303 at 41,895; 2,652/2,653 at 11,499; 16,284/16,285 at 39,279; 15,352/15,353 at 40,000); the old
+program (`v2/sg4c/build`, export 940e0803) PASS at 37,385 / 2,655 / 37,626. The runs file is unchanged.
