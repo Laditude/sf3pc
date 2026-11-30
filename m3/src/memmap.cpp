@@ -29,6 +29,67 @@ u32 pc_ssp;                                   // the PC stack's pointer (a Satur
 
 bool g_ramcart = true;                        // --ram-cart 0|1 (test): the 4 MB RAM cartridge and the PC extension region
 
+// The PC stack: 16 MB (was 1 MB), 0x0F000000-0x0FFFFFFF. Its lowest 64 KB are a guard, inaccessible, so an overflow
+// faults at once (with a message from the handler below) and costs nothing per call.
+#define PC_STACK_BASE  0x0F000000u
+#define PC_STACK_SIZE  0x01000000u
+#define PC_STACK_GUARD 0x10000u
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <sys/mman.h>
+#endif
+
+static void *stack_alloc(u32 size)             // zeroed, page-aligned
+{
+#ifdef _WIN32
+    return VirtualAlloc(0, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+#else
+    void *p = mmap(0, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    return p == MAP_FAILED ? 0 : p;
+#endif
+}
+
+static bool stack_guard(u8 *host)
+{
+#ifdef _WIN32
+    DWORD old;
+    return VirtualProtect(host, PC_STACK_GUARD, PAGE_NOACCESS, &old) != 0;
+#else
+    return mprotect(host, PC_STACK_GUARD, PROT_NONE) == 0;
+#endif
+}
+
+static bool in_guard(const void *a)
+{
+    return g_stack_host && (const u8 *)a >= g_stack_host && (const u8 *)a < g_stack_host + PC_STACK_GUARD;
+}
+
+// the lowest word the game touched (the stack starts zeroed): bytes used of the usable size
+static void stack_report(void)
+{
+    if (!g_stack_host) return;
+    const u32 *w = (const u32 *)(g_stack_host + PC_STACK_GUARD);
+    u32 n = (PC_STACK_SIZE - PC_STACK_GUARD) / 4, i = 0;
+    while (i < n && !w[i]) i++;
+    u32 used = (n - i) * 4, tot = PC_STACK_SIZE - PC_STACK_GUARD;
+    fprintf(stderr, "pc stack: %u KB used of %u KB (high-water mark; guard %u KB below)
+", (used + 1023) >> 10, tot >> 10,
+            PC_STACK_GUARD >> 10);
+}
+
+#ifdef _WIN32
+static LONG WINAPI stack_fault(EXCEPTION_POINTERS *e)
+{
+    if (e->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && e->ExceptionRecord->NumberParameters >= 2 &&
+        in_guard((const void *)e->ExceptionRecord->ExceptionInformation[1]))
+        fprintf(stderr, "sf3pc: PC STACK OVERFLOW: the game's escaping stack slots passed the bottom of the %u MB PC stack "
+                "(0x%08X); memmap.cpp PC_STACK_SIZE
+", PC_STACK_SIZE >> 20, PC_STACK_BASE);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+#endif
+
 struct Region { const char *name; u32 cached, uncached, size; bool io; u8 *host; bool cart; };
 static Region REGIONS[] = {
     {"work RAM-L", 0x00200000, 0x20200000, 0x100000, false, 0, false},
@@ -41,21 +102,32 @@ static Region REGIONS[] = {
     {"VDP1 registers", 0x05D00000, 0x25D00000, 0x100000, true, 0, false},
     {"colour RAM, VDP2 and SCU registers", 0x05F00000, 0x25F00000, 0x100000, true, 0, false},
     {"SMPC, backup RAM", 0x00100000, 0x20100000, 0x100000, true, 0, false},
-    {"PC stack (escaping stack slots)", 0x0F000000, 0x2F000000, 0x100000, false, 0, false},
+    {"PC stack (escaping stack slots)", 0x0F000000, 0x2F000000, PC_STACK_SIZE, false, 0, false},
     // with the RAM cartridge (g_ramcart): the cartridge, one buffer at both addresses, and the extension region (addrplan.h)
     {"RAM cartridge (4 MB)", PC_CART_AT - 0x20000000, PC_CART_AT, PC_CART_SIZE, false, 0, true},
     {"PC extension: spare", PC_EXT_SPARE_AT - 0x20000000, PC_EXT_SPARE_AT, PC_EXT_SPARE_SIZE, false, 0, true},
     {"PC extension: the platform's", PC_EXT_PLATFORM_AT - 0x20000000, PC_EXT_PLATFORM_AT, PC_EXT_PLATFORM_SIZE, false, 0, true},
     {"PC extension: the game's tables", PC_EXT_GAME_AT - 0x20000000, PC_EXT_GAME_AT, PC_EXT_GAME_SIZE, false, 0, true},
 };
-static const u32 PC_STACK_TOP = 0x0F100000;
+static const u32 PC_STACK_TOP = PC_STACK_BASE + PC_STACK_SIZE;
+static u8 *g_stack_host;                       // the stack's host buffer (its lowest PC_STACK_GUARD bytes are inaccessible)
 
 bool mem_init(char *why, size_t n)
 {
     for (int i = 0; i < 4096; i++) pc_memmap[i] = 1;      // not memory: the register path (io.cpp reports it)
     for (Region &r : REGIONS) {
         if (r.cart && !g_ramcart) continue;
-        r.host = (u8 *)calloc(1, r.size);
+        bool stk = r.cached == PC_STACK_BASE;
+        r.host = stk ? (u8 *)stack_alloc(r.size) : (u8 *)calloc(1, r.size);
+        if (stk && r.host) {
+            g_stack_host = r.host;
+            if (!stack_guard(r.host)) fprintf(stderr, "sf3pc: the PC stack's guard could not be set (no overflow check)
+");
+#ifdef _WIN32
+            AddVectoredExceptionHandler(1, stack_fault);
+#endif
+            atexit(stack_report);
+        }
         if (!r.host) { snprintf(why, n, "%s: no memory", r.name); return false; }
         for (u32 a = 0; a < r.size; a += 0x100000) {
             pc_memmap[(r.cached + a) >> 20] = ((uintptr_t)r.host - r.cached) | (uintptr_t)r.io;
