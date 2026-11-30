@@ -42,6 +42,10 @@ OVERLAYS = {'banks': ('BANKS', 'OPT_SCENARIO_BANKS', '_BANKL.BIN'), 'bestiary': 
 # symbol: `.global _NAME` / `.incbin "block.bin"` in the tool's head): a place of its own in the PC's block area, 1 MB
 # each, where the loader puts the block when the overlay is used (not yet: the overlays run with their switches, P8)
 BLOCK_AREA, BLOCK_STEP = 0x1C000000, 0x100000
+BLOCK_END = 0x1CF00000                                 # the split battles' record (pc_layer.SPLIT_REC_ADDR): the area ends here
+# a block's reserved room in MB (default 1: BLOCK_STEP); the loader maps the block's real size (dispatch.cpp) and refuses one
+# that outgrows its room. A block that needs more than 1 MB is listed here by name and the next ones step further up.
+BLOCK_ROOM_MB = {}
 
 
 def rel(p):
@@ -114,8 +118,13 @@ def modules():
         if os.path.exists(bt):
             t = open(bt, encoding='utf-8').read()
             for b in re.findall(r"\\t\.global _(\w+)', '_\1:', '\\t\.incbin", t):
-                syms[b] = blocks[b] = BLOCK_AREA + BLOCK_STEP * nblock
-                nblock += 1
+                at = BLOCK_AREA + nblock
+                room = max(1, BLOCK_ROOM_MB.get(b, 1)) * BLOCK_STEP
+                if at + room > BLOCK_END:
+                    raise SystemExit(f'units: the overlay data blocks run into the split battle record: block {b} would end at '
+                                     f'0x{at + room:08X}, past 0x{BLOCK_END:08X} (units.py BLOCK_AREA, BLOCK_ROOM_MB)')
+                syms[b] = blocks[b] = at
+                nblock += room
             # the linker script's bounds of the C's zero-initialised state: `.bss (NOLOAD) : { _x = .; ... _x_end = .; }`
             m = re.search(r"\.bss \(NOLOAD\) : \{([^}']*)\}", t)
             if m: bss = re.findall(r'\b_(\w+) = \.;', m.group(1))

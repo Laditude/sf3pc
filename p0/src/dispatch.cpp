@@ -361,7 +361,15 @@ void disp_init(void)
             if (pc_blocks[i].name && bl.name == pc_blocks[i].name) at = pc_blocks[i].at;
         int id = disc_file_at(bl.lba, &in_file);
         if (!at || id < 0) { fprintf(stderr, "sf3pc: the install names a data block this program lacks: %s\n", bl.name.c_str()); continue; }
-        if (!mem_mapped(at) && !mem_add(at & ~0xFFFFFu, 0x100000, "an overlay's data block (an install's)"))
+        // the block's real size, up to 64 KB (mem_add rounds to its 1 MB table steps); it must end before the next block's
+        // place or the split battles' record (units.py BLOCK_END)
+        u32 sz = (bl.size + 0xFFFFu) & ~0xFFFFu, room = 0x1CF00000u - at;
+        for (int i = 0; i < pc_blocks_n; i++)
+            if (pc_blocks[i].name && pc_blocks[i].at > at && pc_blocks[i].at - at < room) room = pc_blocks[i].at - at;
+        if (sz > room)
+            fatal("the data block %s is %u bytes but has room for %u before the next block or the split record "
+                  "(m3/tools/units.py BLOCK_ROOM_MB)", bl.name.c_str(), bl.size, room);
+        if (!mem_mapped(at) && !mem_add(at & ~0xFFFFFu, sz ? sz : 0x10000u, "an overlay's data block (an install's)"))
             fatal("the data block %s (0x%08X) can't be mapped", bl.name.c_str(), at);
         g_blocks[id].push_back({at, bl.lba, bl.offset, bl.size});
     }
