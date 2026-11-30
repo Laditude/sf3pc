@@ -15,6 +15,11 @@ program): both sides here are the same program.
 EXCLUDED holds, per switch, the logged ranges where on and off are DESIGNED to differ (a mapped or moved field), each
 with its reason. Those bytes are ignored in the comparison and the summary lists them. Add an entry only with the
 reason and only for the narrowest range. OUT_DIR/summary.txt and summary.json; exit 0 only when every run is EQUAL.
+
+Both sides run at --cpu-budget 16 unless a --pc-arg sets one: a switch adds code, and at the Saturn's budget (1) that
+counted work moves frame boundaries at busy moments (boot, scene loads, battle starts), so on and off reach the same
+states a frame apart. That is timing, not logic (WIDE_MONSTER_IDS on e64c93aa: at budget 1 one-frame lags from frame 46
+in every run; at 16 equal but for its designed field).
 """
 import os, sys, json, argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -26,7 +31,11 @@ import rt_parity as RP
 # switch name (without OPT_) -> [(start address, length, reason) or (start, length, reason, (first frame, last frame))].
 # The optional frame window limits the exclusion to those PC frames. Empty = the logs must be fully equal.
 EXCLUDED = {
-    # 'WIDE_MONSTER_IDS': [(0x06XXXXXX, N, 'why this range differs by design', (46, 52))],
+    # the monster records (S3: 0x0602BAA0 + 0xB0 id, ids 0x80-0xBB; registry_chars.h MON_RECS_REFERENCE): their +0x72
+    # halfword is the wide base type id (registry_monsters.h REC_MON_WIDE: "0 = not set; free in every original build"),
+    # which the switch's writer sets and nothing reads with the switch off
+    'WIDE_MONSTER_IDS': [(0x0602BAA0 + 0xB0 * i + 0x72, 2, 'a monster record\'s +0x72: the wide base type id (REC_MON_WIDE)')
+                         for i in range(0x80, 0xBC)],
 }
 
 
@@ -78,6 +87,9 @@ def main():
     ap.add_argument('--only')
     ap.add_argument('--jobs', type=int, default=2)
     ap.add_argument('--seed-on', help='TEST OF THE TOOL: the "on" side runs with this seed value (see m2_runs seeds)')
+    ap.add_argument('--pc-arg', action='append', default=[],
+                    help='an sf3pc64 argument for both sides (repeat; e.g. --pc-arg=--cpu-budget --pc-arg=16: a switch whose extra '
+                         'counted work moves a frame boundary then shows as a timing shift no more)')
     a = ap.parse_args()
     sw = [s[4:] if s.startswith('OPT_') else s for s in a.switch]
     os.makedirs(a.out, exist_ok=True)
@@ -85,7 +97,8 @@ def main():
     if a.only: runs = [r for r in runs if r['name'] in a.only.split(',')]
     elif a.set == 'quick': runs = [r for r in runs if r.get('quick')]
     exe = os.path.abspath(a.exe)
-    base = ['--opts', os.path.abspath(a.base_opts)] if a.base_opts else []
+    budget = [] if '--cpu-budget' in a.pc_arg else ['--cpu-budget', '16']      # (logic, not timing: the docstring)
+    base = (['--opts', os.path.abspath(a.base_opts)] if a.base_opts else []) + budget + a.pc_arg
     on = base + ['--opt', ','.join(sw)]
     ron = runs
     if a.seed_on:
