@@ -324,6 +324,7 @@ def main():
         name, ll, txt = front(lay_u)
         if not ll: raise SystemExit(f'ov_banks (the scenario layer): {first_error(txt)}')
         lls[name] = ll
+        pc_layer.expand_aliases(ll)      # (the absent bank ports are aliases of one trap since 30 Nov 2026)
         lines = open(ll, encoding='utf-8').read().split('\n')
         n = ir.data_size(lines)
         bases[name], at = DATA_REGION, (DATA_REGION + n + 0xFFF) & ~0xFFF

@@ -1704,3 +1704,23 @@ Not changed (the census rows, for later): the CD block's 2,048-sector buffer (lo
 the installer's four slots (the game needs its fifth bank first), the installer's 100-character folder cap (a guard for
 Windows paths), original-disc subdirectories, the native sound driver's 1 MB data region (`DATA_BASE` map entry; build_drv.py
 already stops at 1 MB).
+
+## 24. Wide ids: the index windows and SGL's cap variables (30 Nov 2026, branch `wideids1`)
+
+**The windows.** The game part of the PC extension region (0x23000000-0x24EFFFFF, 31 MB) is the game C's: the main session names the
+addresses in `decomp/include/wide_ids.h` and `p0/src/addrplan.h` mirrors them (theirs win on a difference; all values equal at export
+10b6a097). A window is 1 MB (`PC_IDX_WINDOW`) of eight 128 KB sub-blocks (`PC_IDX_SUB_SIZE`, one u16 plane of 65,535 entries):
+items 0x23000000, spells 0x23100000, classes 0x23200000, characters 0x23300000 (its friend half at +0x80000, 523,776 bytes),
+battles 0x23400000, faces 0x23500000, shops 0x23600000; nine windows from 0x23700000 are free for later kinds, and 0x24000000-0x24EFFFFF
+holds request 46's PC-size tables (`PC_SZ_*`). `static_assert`s in addrplan.h keep the windows consecutive and inside the game part and
+keep the spare, the platform's 8 MB (the SGL buffers), the cartridge and the ID MB (0x24FFFFFF) out of them. The platform allocates and
+zeroes the region as before; nothing reads the windows yet (the switches `OPT_WIDE_*` are off).
+
+**The cap variables.** `decomp/include/sf3.h` declares, under PLATFORM_PC, `extern u32 sgl_cap_points, sgl_cap_polys`: the points one
+mesh may have (1ST's word 0x06010150, 512 on the Saturn) and the polygons one frame may hold (word 0x06010152, S3 1,500). They are
+platform data the game C reads, the reverse of `pc_dsyms` (which hands the platform an address of C data): `m3/tools/ir_m3.py`'s
+`HOST_VAR` names them with the `sf3_opt_*` and `sf3_pc_*` variables, so the lowering keeps a read as a host load and the name stays an
+external symbol; `p0/src/game_abi.cpp` defines them. `sglbuf_apply` (SSHON, before the first `sgl_screen_init`) sets them from the two
+words as 1ST holds them (`--sgl-limits 0`: the Saturn's caps, nothing hard-coded), and to 65,535 each when `--sgl-limits 1` moved the
+slave buffers (65,535 is what GBR+136's two 16-bit halves hold). See `docs/SGL_PATH.md` 9.9 for the checks.
+

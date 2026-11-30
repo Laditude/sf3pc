@@ -102,6 +102,26 @@ def stubs(root):
     return [n for n in names if n not in retired]
 
 
+ALIAS = re.compile(r'^@([\w.$-]+) = (?:[\w()]+ )*?alias [^,]+, ptr @([\w.$-]+)\s*$')
+
+
+def expand_aliases(ll):
+    """(30 Nov 2026, wide ids export 10b6a097) the layer's absent bank ports are C function aliases of one shared trap
+    (banks.c BANK_PORT_ABSENT: `@bank_s1_file_load_cb = alias i32 (...), ptr @bank_absent`); the IR tools see functions
+    only as definitions, so each alias becomes a one-call definition of its own (the trap takes no arguments and
+    returns -1, so passing none changes nothing). Rewrites the .ll file in place; returns how many."""
+    out, n = [], 0
+    for ln in open(ll, encoding='utf-8').read().split('\n'):
+        m = ALIAS.match(ln)
+        if m:
+            out += [f'define dso_local i32 @{m.group(1)}() {{', f'  %r = call i32 @{m.group(2)}()', '  ret i32 %r', '}']
+            n += 1
+        else:
+            out.append(ln)
+    if n: open(ll, 'w', encoding='utf-8', newline='\n').write('\n'.join(out))
+    return n
+
+
 def layer_map(module_cls, ll_lines, data_base, pcfn_base, root, gen_inc):
     """banks_map.h for the generic program (GEN_INC/banks_map.h) and ov_banks's layout (pcfn_at): every entry point at
     a PC address of the unit's range, the campaign block where the unit's data puts it. -> (layout, {name: address})"""
