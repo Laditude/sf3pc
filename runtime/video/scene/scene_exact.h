@@ -42,9 +42,12 @@ bool exact_apply(const SceneFrame &f, u8 *vram, ExactList &scratch, ExactMatch *
 //   FROM_VRAM  the list fits and equals the latched one: written over it, as exact_apply does (host list not needed)
 //   FROM_HOST  the list is longer than VDP1's 512 KB (or force_host, the gate's switch): the renderer takes the
 //              commands from scratch (VdpSnapshot::host_cmds); vram is not touched, textures and tables are read from it
-//   DIFFERS    the list fits but is not the latched one: the VDP1 path (vram as it is), as exact_apply
+//   DIFFERS    the list fits but is not the latched one: the VDP1 path (vram as it is), as exact_apply; with
+//              limits_raised (SG6: the PC-raised drawing limits, sgl_limits) a frame that has a scene list is trusted
+//              instead: not equal to the latched list -> FROM_HOST (the VRAM list may be the capped one), so DIFFERS
+//              is then never returned
 enum class ExactUse { FROM_VRAM, FROM_HOST, DIFFERS };
 ExactUse exact_prepare(const SceneFrame &f, u8 *vram, ExactList &scratch, ExactMatch *m = nullptr,
-                       bool force_host = false);
+                       bool force_host = false, bool limits_raised = false);
 
 }  // namespace scene

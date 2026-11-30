@@ -77,13 +77,13 @@ bool exact_apply(const SceneFrame &f, u8 *vram, ExactList &scratch, ExactMatch *
     return true;
 }
 
-ExactUse exact_prepare(const SceneFrame &f, u8 *vram, ExactList &scratch, ExactMatch *m, bool force_host)
+ExactUse exact_prepare(const SceneFrame &f, u8 *vram, ExactList &scratch, ExactMatch *m, bool force_host, bool limits_raised)
 {
     exact_build(f, scratch);
     ExactMatch r = exact_compare(scratch, vram);
     if (m) *m = r;
     if (force_host || r.too_long) return ExactUse::FROM_HOST;
-    if (!r.equal) return ExactUse::DIFFERS;
+    if (!r.equal) return limits_raised ? ExactUse::FROM_HOST : ExactUse::DIFFERS;
     memcpy(vram, scratch.bytes.data(), (size_t)(scratch.slots - 1) * 32 + 2);
     return ExactUse::FROM_VRAM;
 }

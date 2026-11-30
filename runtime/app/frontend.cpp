@@ -60,7 +60,7 @@ const char *FILTER_NAMES[] = {"sharp", "sharp-bilinear", "smooth"};
 
 struct CmdLine {
     std::string config, input_map, driver, shots, frame_log, vpad, mode, scene_check;
-    int scene_host = 0, scene_time = 0;
+    int scene_host = 0, scene_time = 0, sgl_limits = -1;
     int scale = 0, vsync = -1, pacing = -1, w = 0, h = 0, scene_list = -1, film_scaler = -1;
     bool no_save = false;
     std::vector<u32> shot_at;
@@ -72,6 +72,7 @@ struct Settings {
     bool mesh = false, tex = false, vsync = true, pacing = true, save = true;
     bool film_scaler = false;       // a bicubic over the film's picture while a film plays (default off: the faithful look)
     bool scene_list = false;        // the 3D from the SGL-level scene list (the exact back end); off: VDP1's memory
+    bool sgl_limits = false;        // SG6: the PC-raised drawing limits (the scene list's frame is trusted over VDP1's list)
     bool sgl_native = false;        // SGL's slave as the game's own C instead of the SH-2 interpreter (SG5)
     std::string driver, shots;
 } g_set;
@@ -343,6 +344,7 @@ void load_settings(const std::string &path)
     s.driver = ini.get("video.driver", "");
     s.scene_list = ini.geti("video.scene_list", 0) != 0;
     s.sgl_native = ini.geti("video.sgl_native", 0) != 0;
+    s.sgl_limits = ini.geti("video.sgl_limits", 0) != 0;
     {   // film_scaler = off | on (0 | 1 too)
         std::string v = ini.get("video.film_scaler", "off");
         s.film_scaler = v == "on" || v == "1" || v == "true" || v == "yes";
@@ -367,6 +369,7 @@ void load_settings(const std::string &path)
     if (!g_cl.shots.empty()) s.shots = g_cl.shots;
     if (g_cl.no_save) s.save = false;
     if (g_cl.scene_list >= 0) s.scene_list = g_cl.scene_list != 0;
+    if (g_cl.sgl_limits >= 0) s.sgl_limits = g_cl.sgl_limits != 0;
     if (g_cl.film_scaler >= 0) s.film_scaler = g_cl.film_scaler != 0;
 }
 
@@ -442,7 +445,7 @@ std::vector<u32> parse_frames(const char *s)
 struct ScenePath {
     scene::ExactList list;
     u64 drawn = 0, vdp1 = 0, none = 0, differ = 0;          // frames from the scene list; from VDP1's memory (why)
-    u64 host = 0, host_long = 0;                            // of those, from the host array (and past 512 KB)
+    u64 host = 0, host_long = 0, host_lim = 0;                           // of those, from the host array (and past 512 KB)
     // --scene-time 1 (test): the step's cost per frame, TSC ticks: exact_prepare (what runs) and, on a scratch copy of
     // the latched VRAM, exact_apply (the step before the host array existed)
     u64 t_n = 0, t_new = 0, t_old = 0;
@@ -470,7 +473,7 @@ void scene_apply(FrameOut *f)
     };
     if (g_cl.scene_time && !(g_scene.t_n & 1)) time_old();
     u64 tn0 = SDL_GetPerformanceCounter();
-    scene::ExactUse use = scene::exact_prepare(*f->scene, f->snap.vdp1_vram.data(), g_scene.list, &m, g_cl.scene_host != 0);
+    scene::ExactUse use = scene::exact_prepare(*f->scene, f->snap.vdp1_vram.data(), g_scene.list, &m, g_cl.scene_host != 0, g_set.sgl_limits);
     if (g_cl.scene_time) g_scene.t_new += SDL_GetPerformanceCounter() - tn0;
     if (g_cl.scene_time && (g_scene.t_n & 1)) time_old();
     if (g_cl.scene_time) g_scene.t_n++;
@@ -480,6 +483,7 @@ void scene_apply(FrameOut *f)
         g_scene.drawn++;
         g_scene.host++;
         g_scene.host_long += m.too_long;
+        g_scene.host_lim += !m.too_long && !m.equal && g_cl.scene_host == 0;   // (not equal to VDP1's, by sgl_limits)
     }
     else if (use == scene::ExactUse::FROM_VRAM) g_scene.drawn++;
     else {
@@ -584,6 +588,9 @@ void scene_report(void)
                "before the host array (exact_apply) %.2f us\n", (unsigned long long)g_scene.t_n,
                (double)g_scene.t_new * tick / (double)g_scene.t_n, (double)g_scene.t_old * tick / (double)g_scene.t_n);
     }
+    if (g_set.scene_list && g_set.sgl_limits)
+        printf("sf3pc: scene list: sgl_limits on: %llu frames from the host array because the list was not VDP1's, %llu "
+               "frames whose list differed (VDP1 path)\n", (unsigned long long)g_scene.host_lim, (unsigned long long)g_scene.differ);
     if (g_set.scene_list && g_scene.host)
         printf("sf3pc: scene list: %llu of the frames drawn from the host command array (%llu past VDP1's 512 KB)\n",
                (unsigned long long)g_scene.host, (unsigned long long)g_scene.host_long);
@@ -678,6 +685,7 @@ int frontend_arg(int argc, char **argv, int i)
     if (a == "--scene-list" && v) { g_cl.scene_list = atoi(n); return 2; }
     if (a == "--film-scaler" && v) { g_cl.film_scaler = atoi(n); return 2; }
     if (a == "--scene-time" && v) { g_cl.scene_time = atoi(n); return 2; }
+    if (a == "--sgl-limits" && v) { g_cl.sgl_limits = atoi(n); return 2; }
     if (a == "--scene-host" && v) { g_cl.scene_host = atoi(n); return 2; }
     if (a == "--scene-check" && v) { g_cl.scene_check = n; return 2; }
     return 0;
