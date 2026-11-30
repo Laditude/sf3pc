@@ -125,3 +125,14 @@ Float polygons (`shaders/vdp1_fquad.hlsli`) can map perspective-correct (`F_PERS
 framebuffer (`fb24`, read by `vdp2_compose.hlsl`; `PL_*` in gpu_shared.h) and sample HD images from a pixel pool (`GpuRenderer::hd_acquire`).
 All off unless `RenderOptions::persp / color24 / hd_fetch` are set. SDL's D3D12 allows 8 read-only storage buffers a shader: the rasteriser
 is at 8 (tile list after the ranges, HD table at the start of the pool). docs/SGL_PATH.md 9.9.
+
+## SG4d: HD images for the exact path, LRU pool
+
+`RenderOptions::hd_cmd` (with `hd_fetch`; no float polygons needed) gives the host texture id of each textured exact-path command while
+`vdp1_setup` makes the records (`Vdp1SetupOptions::cmd_hd`); the record's `XQ_HD` word (`C_THICK`) holds the pool slot. In
+`vdp1_raster.hlsl` a command with a slot runs its lines a second time (`hd_item`): the dot that won its framebuffer dot (replace, half
+transparency with no second hit) keeps its HD colour in `thd`, which `resolve` hands to `plane_dot`; the order-dependent half-transparency
+path (`seq_line`) takes it directly. `exact_hd` (vdp1_fquad.hlsli) samples at the dot's continuous texel position, kept inside the texel the
+original picks unless the texture filter is on. The original texel still decides drawing and the 16-bit word; alpha 0 leaves the original
+colour. The pool drops least recently used images when full (`hd_evict_one`, `hd_alloc`: first-fit free spans, merged); images used by the frame
+being made are never dropped (`HdStats::evicted`, `pool_full` when nothing else can go). docs/SGL_PATH.md 9.11.

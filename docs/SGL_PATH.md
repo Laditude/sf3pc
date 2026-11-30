@@ -1104,3 +1104,86 @@ The game side can lift this by giving the slave's counter its own word (request 
   38,756 as without points (the defender crash; a points-only mesh over 512 was not separable from it). The most polygons SGL queued in a frame: 1,276 (control, 512 polygons) and 1,193 (704, to frame 38,699),
   so 1,500 was not reached; a defender over 512 polygons and a points mesh over 512 wait for phase 2.
 - `sglbuf`'s exit line now has "most polygons queued in a frame" (GBR+116's high half read when the frame's DMA table is done: a floor).
+
+### 9.11 HD textures complete: exact-path sprites, the pool's LRU eviction, the dump's manifest, Vulkan (sg4d, 30 Nov 2026)
+
+9.9 drew pack images only on the enhanced path's float polygons. Now every textured command the GPU renderer draws can take one: normal,
+scaled and distorted sprites (2D characters, menus, text windows, effects). It does not need `sgl_enhanced`: the window loads `hd_pack` itself
+(`runtime/app/frontend.cpp`, `g_hd`) whatever the switches are, and the 24-bit plane is on whenever a pack is loaded or `sgl_color24` is 1.
+With no pack and the switches at 0 nothing changes.
+
+**Keys.** Checked first: `scene::tex_parse` (texkey.cpp) keys the command types 0 (normal sprite), 1 (scaled sprite), 2 and 3 (distorted
+sprite) and no others; types 4-7 (polygon, polylines, line) carry no texture. So every kind that carries a texture already had a key and
+host id (9.7); nothing new is keyed.
+
+**How.** `RenderOptions::hd_cmd` is called by `vdp1_setup` (`Vdp1SetupOptions::cmd_hd`) for each textured exact-path command with its 32
+bytes (the list in VDP1's memory or the host list, the same call); the frontend's `hd_cmd_cb` keys it with its `TexService`
+(`begin_frame` once a frame on the latched VRAM, `bind`), looks the key up in the pack and returns the host id; `GpuRenderer::hd_acquire`
+makes the image resident and the record gets its pool slot + 1 in `XQ_HD` (= `C_THICK`, free for K_QUAD / K_NORMAL). Float polygons go as in
+9.9. In the shader (`vdp1_raster.hlsl`): the rasteriser combines a command's lines with shared-memory atomics (the line that wins a dot is
+the later one), which cannot carry a 24-bit colour with the 16-bit word, so a command with a slot runs its lines a second time (`hd_item`):
+the dot whose line won keeps its HD colour in a tile array (`thd`), which `resolve` gives to `plane_dot` with the word; the order-dependent
+half-transparency path (`seq_line`) computes it with the dot. The HD colour (`exact_hd`, vdp1_fquad.hlsli) is `fq_hd`'s at the dot's
+continuous texel position (the line walk's (ii + 1/2) x width / dots along the line, the line record's continuous row down the lines; the
+texel the high-speed shrink picked for such lines). Without the texture filter the position is kept inside the texel the original picks (VDP1's
+stepping rule and the continuous position can differ at 1x), so an identity pack shows the original; with the filter the blend is free of
+texel borders. As for float polygons the original texel decides whether the dot is drawn and gives the 16-bit word (priority, colour
+calculation); alpha 0 leaves the original colour; Gouraud applies at 8 bits to RGB dots; half transparency, shadow, half luminance and MSB
+go through `plane_dot` as in 9.9. Cost: a second pass over the command's lines only for commands that have a pack image.
+
+**LRU pool.** `GpuRenderer` keeps free spans of the pool (first fit, merged on free) and a use order. When an image does not fit (or the 8,192
+table slots are used) the least recently used image that the frame being made has not used is dropped (`hd_evict_one`; its table slot returns),
+and so on until it fits; if nothing droppable is left the draw uses the original that frame and the image is tried again the next
+(`HdStats::pool_full`, `evicted`). Nothing is emptied but a new buffer. `hd_pool_mb` now takes 1-2048.
+
+**`--tex-dump` in window runs.** The window ends with `_exit`, so texrep.cpp's atexit report never ran: `texrep_finish()` (new, texrep.cpp)
+is called by the window's `scene_report` before the exit and writes the manifest (and the report). Battle 13.4 wrote 8,729 textures and
+its manifest. sg4c's scratch `make_manifest.py` is no longer needed.
+
+**Test hooks.** `--enh-compare hdx FILE` (new): the exact list from VDP1's memory, no float polygons, without | with the pack, 1x. `hd`
+and `hdx` lines now carry a picture hash per frame; with `--hd-pool-mb N` a second renderer with the default 128 MB pool draws the same
+frames and the pictures are compared (`against the default pool`). `SF3PC_HD_TRACE=FILE` lists each keyed exact command (frame, key, size,
+type, position).
+
+**Identity pack** (the run's `--tex-dump` loaded back at scale 1; window runs at 1x, each frame rendered without and with the pack, build of
+the final code; the window skips frames when it is behind, so fewer frames were compared than in 9.9):
+
+| Run | Frames | 16-bit words that differ | Picture dots that differ | Largest channel difference | Exact-path commands from HD (float polygons from HD) |
+|---|---|---|---|---|---|
+| battle 13.4, enhanced (`hd`) | 2,985 | 0 | 244,797 | below 8 | 35,555 (347,561) |
+| town, enhanced (`hd`) | 2,369 | 0 | 9,733 | below 8 | 18,046 (122,074) |
+| battle 13.4, exact list only (`hdx`, `sgl_enhanced` 0) | 1,920 | 0 | 35,885 | below 8 | 12,741 |
+| town, exact list only (`hdx`) | 1,440 | 0 | 4,663 | below 8 | 17,600 |
+
+The first build mapped by the continuous position alone and differed by more than 64 in 429 dots of a short town run (a scaled sprite where
+VDP1's stepping picks the neighbouring texel); the in-texel clamp above removed that. A debug run that painted the HD dots blue showed
+the fairy sprite and the window of the save screen and nothing else.
+
+**Eviction.** `--hd-pool-mb 1` against the 128 MB default, same frames, pictures compared dot for dot: battle 13.4 1,656 frames, all
+identical, 4,304 images dropped for room, 0 draws fell back; town 1,355 frames all identical (1 dropped: its working set is small).
+
+**SYNTHETIC visible test.** Recoloured (red and blue swapped, not art): the four to eight 8x8 border textures of the windows and, in
+battle 13.4, five unit-sprite textures (the pegasus rider). Pictures at 4x, without | with, in `Work/sf3pc/v2/sg4d/review/`
+(README.md; game graphics, never committed): town save-select windows (frame 8101) and the battle 13.4 status windows and rider
+(frame 16721). Shapes, priorities and VDP2 effects are unchanged.
+
+**GPU = CPU gate** (everything off, `vdpgpu --pick-vram --pick-fb --pick-vram-split --pick-vram-cmd`, final shaders): D3D12 65 of 65;
+**Vulkan** (`--driver vulkan`, NVIDIA GeForce RTX 3060 Ti): 65 of 65. SDL's GPU API started Vulkan without trouble on this machine.
+
+**Checks** (everything new off, no pack; the final exe, `Work/sf3pc/v2/sg4d/`: `quick.log`, `runs_us.log`): quick runs with `--sgl-check`, gate E0
+21,302/21,303, 2,652/2,653, 16,284/16,285, 15,352/15,353 equal; play checks PASS at 37,385 (p6b_s1_battle1), 2,655 (p6b_s2_save), 37,626
+(p6b_s3_battle1). The build is sg4c's units relinked (`--relink`) with this branch's platform: the game side is unchanged.
+
+**Timings** (D3D12, RTX 3060 Ti, window runs at 4x with `sgl_enhanced` 1, no pacing, battle 13.4; `frame_gpu_ms` median / p95; the machine was shared
+with other jobs and the window draws a different set of frames in each run, so each run is also given over the frames all three runs
+drew). First set (no pack, identity pack, identity pack with `--hd-pool-mb 1`): all frames 1.728 / 2.810 (38,452 frames), 1.130 / 2.060 (6,363),
+2.822 / 13.669 (14,410); common 5,581 frames 1.834 / 5.001, 1.128 / 1.881, 1.147 / 3.034. Second set (run in the other order): 1.769 / 3.123
+(35,937), 1.738 / 13.293 (9,765), 1.101 / 2.546 (5,023); common 3,685 frames 1.300 / 3.144, 1.536 / 3.416, 1.095 / 2.292. The two sets
+disagree on which run is fastest, so the drawing cost of the pack (sprites included) is inside the noise: no cost visible. What does show: with a pack
+the window draws far fewer frames (6,363-14,410 against 36-38 thousand) and the mean interval between drawn frames is 11-18 ms against 3.4 ms with
+the median unchanged: a pack file is decoded (PNG inflate) on the render thread the first time its texture is drawn (3,091 images in the battle run),
+and the VRAM diff and keying of each frame run there too. A hitch of this kind is next to fix (decode ahead or on another thread).
+
+**Not done / next.** No mipmaps for HD minification; HD for the film player's frames and for VDP2 layers is not part of this (textures
+of VDP1 only); the gap-filling dot of a diagonal line step takes the HD colour of the dot after it, as the word does; Vulkan was run on the
+gate only (the window runs were D3D12).
