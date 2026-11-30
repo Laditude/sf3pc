@@ -1724,3 +1724,28 @@ external symbol; `p0/src/game_abi.cpp` defines them. `sglbuf_apply` (SSHON, befo
 words as 1ST holds them (`--sgl-limits 0`: the Saturn's caps, nothing hard-coded), and to 65,535 points and 32,767 polygons when `--sgl-limits 1` moved the
 slave buffers (not 65,535 polygons: the slave's counter shares that halfword). See `docs/SGL_PATH.md` 9.10 for the checks.
 
+
+## 25. The story runs' boot in the one Gabriel's room (30 Nov 2026, branch `storyboot`)
+
+Since SF3Sync 16c2678b (DECISIONS round 52) the boot is: power-on, the title, Start, S3's Gabriel's room (scene 1.1) where S1's five
+wake-up lines (message ids 0x9CE-0x9D2, the menu's 0x9D3) play, the Begin / Load / Erase / Copy menu (cursor on Begin), Begin opening the
+Campaign select, the chosen campaign's own lines and farewell, the fade into its first scene. `tools/p5_story.py --campsel` used to wait
+for the Campaign select with nothing pressed in the room, so with the newer game C all three play checks hung at "message 0x9D3".
+
+`Story.boot_campsel` now takes the one-room flow from the game's message word (`MSG`, 0x06023B04): a wake-up id in scene 1.1 before the
+choice. Then: A (4 frames in 40) through the lines and the menu until the Campaign select is up; the list's own wait and presses as
+before; A on through the campaign's lines; the yes / no prompt (0x99E for S3, 0x9F3 for S2, seen in `MSG`) answered No (RIGHT, A), so no
+questionnaire and no name entry (the three "is this name okay?" lines are answered Yes). S3's room runs under S3's own first scene's
+number (43.4), so S3's boot ends when the room's code at 0x0605E5D0 is gone after the farewell (0x9A9); S1 and S2 end as before (38.1,
+46.1 on the bank's table). A save is Load in the menu: LEFT once, A (after the menu's 0x9D3 plus 40 and 80 frames). A build without
+a wake-up id in the room keeps the old start (the old build's three play checks unchanged: 37,385 / 2,655 / 37,626).
+
+**SYNTHETIC step, and a finding.** The room's Load lists the files of the version word's digit (the word is 0xF331 in the room: S3's); the
+all-scenarios list (x032's `OPT_SAVE_UNIFIED && BANK_ALL` part of its file-menu setup, n 4) is not in effect in this PC build, so the S2
+save said "No record to load". `--campsel s2 --save` therefore first writes the digit the save's scenario (what the game itself writes
+when a scenario is chosen in the Campaign select, campsel.c `cs_word`), logged as `SYNTHETIC`. An S3 save loads without it (S3's
+digit), but then the run loops on S1's closing pair 0x9E2/0x9E3 in scene 2.10 (seen once on a probe, not followed up).
+
+Checks (the install `release_test/smoke_us`, the program `limits/combined8/build` = d9c877af + wideids1): p6b_s1_battle1 PASS
+at 36,345, p6b_s2_save PASS at 2,930 (54.1 reached at 2,330), p6b_s3_battle1 PASS at 40,137; the old program (`v2/sg4c/build`) PASS at
+37,385 / 2,655 / 37,626. The runs file is unchanged.

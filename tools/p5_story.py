@@ -35,6 +35,15 @@ story battles are the active scene table's rows with a battle (S1 and S2), S3's 
 SF3Sync's BANK_SYNC; the entry above Scenario 1, one UP): S3's room left and entered again, Begin and the name entry, and
 the cut's new game, S2's 46 on bank 2's table (S3's portal 0x1F4); with the switch off the same choice is S3's 0x2B.
 
+The one Gabriel's room (the game C since SF3Sync 16c2678b, DECISIONS round 52): S1's wake-up lines (0x9CE-0x9D2) play
+first and the Begin / Load / Erase / Copy menu follows (0x9D3), Begin opening the Campaign select; the chosen campaign's own
+lines and farewell, then the fade into its first scene. The boot knows it from the game's message word (a wake-up id in scene
+1.1): then A is tapped through the lines and the menu (not Start), the list as above, A through the campaign's lines with
+the yes / no prompt (0x99E for S3, 0x9F3 for S2) answered No; S3's own room is scene 43.4, so S3's boot ends when the room's
+code is gone after its farewell. A save (--save) is Load in the menu, the cursor one to the left (LEFT), the version word's
+digit first set to the save's scenario (SYNTHETIC: this PC build's Load lists the word's digit only; logged). An older build
+(no wake-up id in the room) keeps the start above, unchanged.
+
 --disc CUE --standalone (P6): an image made by SF3Sync's builder (a Definitive Standalone S1 or S2; the PC program built
 for it, m3/build.py --image): the boot is Start at the scenario's own title (scene 2) and A through the file menu and
 the new game; the story battles are the scene table's rows with a battle, in scene order. On Beetle the same image.
@@ -339,6 +348,12 @@ class Story:
     CAMPSEL_NEW = {'s1': 38, 's2': 46, 's3': 0x2B, 'sync': 46}   # the new game's first scene (the cut's: S2's, bank 2)
     CAMPSEL_BANK = {'s1': 1, 's2': 2, 's3': 0, 'sync': 2}        # the bank whose scene table the new game is on
 
+    # the room's own message ids before the menu: S1's five wake-up lines (0x9CE-0x9D2) and the menu's prompt (0x9D3)
+    ONE_ROOM_WAKE = range(0x9CE, 0x9D4)
+    ONE_ROOM_MENU = 0x9D3
+    ONE_ROOM_PROMPT = {'s2': 0x9F3, 's3': 0x99E, 'sync': 0x9F3}      # (S2's and S3's yes / no prompt, seen as these ids)
+    ONE_ROOM_FAREWELL = {'s3': (0x9A9,), 's2': (0x9F4,), 's1': (0x9E1,), 'sync': (0x9F4,)}
+
     def campsel_open(self):
         """the Campaign select's list is up (SF3Sync emu/campsel_nav.py list_open: S3's Gabriel's room, the overlay's
         entry stub at 0x06078000, X003's windows of the list's three sizes open). An install whose banks come from the
@@ -356,20 +371,49 @@ class Story:
         """(P6) the Definitive's start (SF3Sync emu/campsel_routes.py's route, on the PC host or Beetle): Start at the title
         every 120 frames from 900 until the list is up in S3's Gabriel's room; 40 frames, the DOWN taps (4 frames pressed,
         12 released) to the route's entry, A; then A (4 frames in 40) and, in the rooms (scene 1, the bank's 4), Start every
-        240 (the name entry's Done) until the new game's first scene (S1 and S2 on the bank's table)"""
+        240 (the name entry's Done) until the new game's first scene (S1 and S2 on the bank's table).
+        The one Gabriel's room (SF3Sync 16c2678b on, DECISIONS round 52; emu/one_room_play.py), told by the game's message
+        word (MSG): once S1's wake-up lines (0x9CE-0x9D2, then 0x9D3 with the menu) show in scene 1.1, A is tapped (4 frames
+        in 40) through them and the Begin / Load / Erase / Copy menu (its cursor on Begin), which opens the list; the list's
+        first press waits as above; after the choice A goes on through the campaign's lines (the three 'is this name okay?'
+        lines answered Yes, so no name entry), S2's and S3's yes / no prompt (message ONE_ROOM_PROMPT) answered No (RIGHT,
+        then A: no questionnaire), the farewell and the fade. A save is Load in the menu (LEFT once from Begin, as
+        one_room_play's load cases; the Campaign select is not used): the file list, A to the file, the fade into its scene.
+        A build without those lines keeps the old start above (nothing is pressed in the room until the list is up)"""
         h, route = self.h, self.a.campsel
-        last, f_list, chosen, k_tap = None, None, None, 0
+        last, f_list, chosen, k_tap, one_room = None, None, None, 0, False
+        room_sig, f_menu, farewell = None, None, False
         while h.alive and h.frame < 40000:
             sc, en = self.scene()
             f = h.frame
             t = h.r32(0x06030260)
             if (sc, en, t) != last: self.say(f'boot: scene {sc}.{en} (table {t:08X})'); last = (sc, en, t)
+            mm = h.r32(MSG)
+            if one_room and mm != getattr(self, '_lm', None): self._lm = mm; self.say(f'  message {mm:#x}')
+            if (sc, en) == (1, 1) and chosen is None and not one_room and mm in self.ONE_ROOM_WAKE:
+                one_room, room_sig = True, h.read(0x0605E5D0, 64)           # (the room's code: gone when its scene file is)
+                self.say("the one Gabriel's room (S1's wake-up lines, then the menu)")
+            if one_room and mm == self.ONE_ROOM_MENU and f_menu is None and chosen is None:
+                f_menu = f
+                self.say(f"the room's menu (Begin / Load / Erase / Copy), version word {h.r32(GS):#x}, files counted for digit {(h.r32(GS) & 0xf0) >> 4}")
+                if self.a.save: chosen = f; self.say("Load: the menu's cursor one to the left, then A")
+            if self.a.save and one_room and f_menu is not None and f == f_menu + 10 and route in ('s1', 's2'):
+                # SYNTHETIC (what the game itself writes when the scenario is chosen in the Campaign select, campsel.c cs_word):
+                # the version word's digit the save's scenario. The room's Load lists the files of the word's digit (S3's here);
+                # the all-scenarios list (x032_fm_setup's OPT_SAVE_UNIFIED && BANK_ALL part, n 4) is not in this PC build
+                w = h.r32(GS)
+                h.write(GS, struct.pack('>I', (w & ~0xF0) | int(route[1]) << 4))
+                self.say(f'SYNTHETIC: the version word {w:#x} -> {h.r32(GS):#x} (the Load lists the digit files only in this build)')
+            if self.a.shots and f_menu is not None and (f - f_menu) in (64, 160): self.shot(f'menu{f - f_menu}')
             if chosen is None:
                 if f_list is None and self.campsel_open():
                     f_list = f
                     self.say('the Campaign select is up' + (f' (a VDP snapshot: shots)' if self.a.shots else ''))
                     if self.a.shots: self.shot('campsel')
-                if f_list is None:
+                if f_list is None and one_room:
+                    # (taps stop the moment the list is seen: its first press chooses)
+                    b = {'A'} if f % 40 in range(20, 24) else set()
+                elif f_list is None:
                     b = {'START'} if f > 900 and f % 120 in range(60, 64) and (sc, en) != (1, 1) else set()
                 else:
                     k, r = divmod(f - f_list - 40, 16) if f - f_list >= 40 else (-1, 0)
@@ -382,10 +426,17 @@ class Story:
             else:
                 g = f - chosen
                 b = {'A'} if g > 120 and g % 40 in range(20, 24) else set()
-                if g > 120 and sc in (1, 4) and g % 240 in range(160, 164): b = {'START'}
+                if one_room and self.a.save and g < 120: b = {'LEFT'} if g in range(40, 44) and route != 's3' else {'A'} if g in range(80, 84) else set()
+                if one_room and mm == self.ONE_ROOM_PROMPT.get(route) and not self.a.save:
+                    b = {'RIGHT'} if g % 40 in range(10, 14) else {'A'} if g % 40 in range(20, 24) else set()
+                elif g > 120 and sc in (1, 4) and g % 240 in range(160, 164): b = {'START'}
+                if one_room and mm in self.ONE_ROOM_FAREWELL.get(route, ()): farewell = True
             self.tick(b)
             sc2, en2 = self.scene()
             ok_t = route == 's3' or h.r32(0x06030260) != SCENE_TABLE
+            # (S3's room runs under S3's own first scene's number, 43: its end is the room's code gone, after the farewell)
+            if one_room and route == 's3' and not self.a.save:
+                ok_t = ok_t and farewell and h.read(0x0605E5D0, 64) != room_sig
             if chosen is not None and ok_t and (sc2 == self.CAMPSEL_NEW[route] or (self.a.save and sc2 not in (None, 0, 1, 2, 3, 4))):
                 self.say(f'the {"save" if self.a.save else "new game"}, its first scene: {sc2}.{en2} (table '
                          f'{h.r32(0x06030260):08X}; choice byte {h.read(0x060FC440, 1)[0]:#x})')
