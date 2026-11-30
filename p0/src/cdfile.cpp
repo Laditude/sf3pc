@@ -49,8 +49,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -84,9 +86,14 @@ struct DirEnt { std::string name; u32 lba, size; u8 flags; };
 std::vector<std::unique_ptr<ImgFile>> &g_files = *new std::vector<std::unique_ptr<ImgFile>>;
 std::vector<Track> g_tracks;
 std::vector<DirEnt> g_dir;                               // index = file id
-std::vector<DirEnt> g_ext;                               // (layout 2) extents no root entry covers: ids 0x10000 + index
-const int EXT_ID = 0x10000;
+std::vector<DirEnt> g_ext;                               // (layout 2) extents no root entry covers: ids EXT_ID + index
+// (every reader holds an id as an int: cdblock.cpp's origin file, dispatch.cpp's residency map and file_id, the log lines;
+// the game's own file ids, BANK_FILE_* and the others, are root indexes the builder's flags give, never these)
+const int EXT_ID = 0x1000000;
 u32 g_leadout;
+struct AtSeg { u32 first, end, lba; int id; };               // sectors [first, end) belong to the file at lba (disc_file_at)
+std::vector<AtSeg> g_at;
+size_t g_at_dirs, g_at_exts;
 
 int g_cache_mode = 1;                                    // 0 direct, 1 RAM copy
 std::mutex &g_mx = *new std::mutex;
@@ -111,6 +118,7 @@ std::vector<InstallUnit> g_install_units;
 std::vector<InstallBlock> g_install_blocks;
 std::vector<std::pair<u32, u32>> g_install_aliases;
 extern "C" int sf3_pc_id_set(const char *name, int v);
+static void at_build(void);                               // (disc_file_at's table, below)
 
 namespace {
 
@@ -408,6 +416,20 @@ bool read_root(const char *path, char *why, size_t n)
     return true;
 }
 
+// one line of a text file of any length (with its newline, if it has one); false at the end
+bool read_line(FILE *c, std::string &s)
+{
+    s.clear();
+    char b[512];
+    bool any = false;
+    while (fgets(b, sizeof b, c)) {
+        any = true;
+        s += b;
+        if (s.back() == '\n') break;
+    }
+    return any;
+}
+
 // an installed disc folder (layout.txt; tools/installer/folderdisc.py writes and reads the same format)
 bool open_folder(std::string dir, char *why, size_t n)
 {
@@ -419,8 +441,8 @@ bool open_folder(std::string dir, char *why, size_t n)
     g_folder_dir = dir;                                  // (the translation's values: p0/src/transl_values.cpp looks beside the install)
     FILE *c = fopen((dir + "/layout.txt").c_str(), "rb");
     if (!c) { snprintf(why, n, "%s: no layout.txt (a disc folder written by tools/installer)", dir.c_str()); return false; }
-    char line[1024];
-    if (!fgets(line, sizeof line, c) || (strncmp(line, "SF3PC-DISC 1", 12) && strncmp(line, "SF3PC-DISC 2", 12))) {
+    std::string line;
+    if (!read_line(c, line) || (line.compare(0, 12, "SF3PC-DISC 1") && line.compare(0, 12, "SF3PC-DISC 2"))) {
         fclose(c); snprintf(why, n, "%s/layout.txt: not a disc layout (SF3PC-DISC 1 or 2)", dir.c_str()); return false;
     }
     bool v2 = line[11] == '2';                           // (P6) an install's banks: explicit extents, ids, units
@@ -432,36 +454,36 @@ bool open_folder(std::string dir, char *why, size_t n)
     u32 data_lba = 0, sys_sectors = 0, leadout = 0;
     std::string sys_file;
     g_folder_data_end = 0;
-    while (fgets(line, sizeof line, c)) {
-        char a[512];
+    while (read_line(c, line)) {
+        // (a field is never longer than its line: buffers of the line's size, no fixed limit on a path or a name)
+        std::vector<char> abuf(line.size() + 1, 0), nbuf(line.size() + 1, 0);
+        char *a = abuf.data(), *nm = nbuf.data();
+        const char *lp = line.c_str();
         int t;
         unsigned x, y;
-        if (sscanf(line, "DATA %d %*s %u %u", &t, &x, &y) == 3) { data_track = t; data_lba = x; g_folder_data_end = y; }
-        else if (sscanf(line, "SYSTEM %u %511s", &x, a) == 2) { sys_sectors = x; sys_file = a; }
-        else if (sscanf(line, "AUDIO %d %u %u %511s", &t, &x, &y, a) == 4) aud.push_back({t, x, y, a});
-        else if (sscanf(line, "LEADOUT %u", &x) == 1) leadout = x;
-        else if (v2 && sscanf(line, "FILE %u %u %511[^\r\n]", &x, &y, a) == 3) ext.push_back({x, y, a});
-        else if (v2 && !strncmp(line, "ID ", 3)) {
-            char nm[128] = "";
+        if (sscanf(lp, "DATA %d %*s %u %u", &t, &x, &y) == 3) { data_track = t; data_lba = x; g_folder_data_end = y; }
+        else if (sscanf(lp, "SYSTEM %u %s", &x, a) == 2) { sys_sectors = x; sys_file = a; }
+        else if (sscanf(lp, "AUDIO %d %u %u %s", &t, &x, &y, a) == 4) aud.push_back({t, x, y, a});
+        else if (sscanf(lp, "LEADOUT %u", &x) == 1) leadout = x;
+        else if (v2 && sscanf(lp, "FILE %u %u %[^\r\n]", &x, &y, a) == 3) ext.push_back({x, y, a});
+        else if (v2 && !strncmp(lp, "ID ", 3)) {
             long long v;
-            if (sscanf(line, "ID %127s %lli", nm, &v) != 2 || !sf3_pc_id_set(nm, (int)v)) {
+            if (sscanf(lp, "ID %s %lli", nm, &v) != 2 || !sf3_pc_id_set(nm, (int)v)) {
                 fclose(c); snprintf(why, n, "%s/layout.txt: %s: not an id this program takes", dir.c_str(), nm); return false;
             }
         }
-        else if (v2 && sscanf(line, "OPTS %511[^\r\n]", a) == 1) g_install_opts = dir + "/" + a;
-        else if (v2 && !strncmp(line, "UNIT ", 5)) {
-            char nm[128];
+        else if (v2 && sscanf(lp, "OPTS %[^\r\n]", a) == 1) g_install_opts = dir + "/" + a;
+        else if (v2 && !strncmp(lp, "UNIT ", 5)) {
             unsigned l, o, sz, cr;
-            if (sscanf(line, "UNIT %127s %u %u %u %x", nm, &l, &o, &sz, &cr) != 5) {
+            if (sscanf(lp, "UNIT %s %u %u %u %x", nm, &l, &o, &sz, &cr) != 5) {
                 fclose(c); snprintf(why, n, "%s/layout.txt: a UNIT line that isn't `name lba offset size crc`", dir.c_str()); return false;
             }
             g_install_units.push_back({nm, l, o, sz, cr});
         }
-        else if (v2 && sscanf(line, "ALIAS %x %x", &x, &y) == 2) g_install_aliases.push_back({x & 0x1FFFFFFF, y});
-        else if (v2 && !strncmp(line, "BLOCK ", 6)) {
-            char nm[128];
+        else if (v2 && sscanf(lp, "ALIAS %x %x", &x, &y) == 2) g_install_aliases.push_back({x & 0x1FFFFFFF, y});
+        else if (v2 && !strncmp(lp, "BLOCK ", 6)) {
             unsigned l, o, sz;
-            if (sscanf(line, "BLOCK %127s %u %u %u", nm, &l, &o, &sz) != 4) {
+            if (sscanf(lp, "BLOCK %s %u %u %u", nm, &l, &o, &sz) != 4) {
                 fclose(c); snprintf(why, n, "%s/layout.txt: a BLOCK line that isn't `name lba offset size`", dir.c_str()); return false;
             }
             g_install_blocks.push_back({nm, l, o, sz});
@@ -523,6 +545,7 @@ bool open_folder(std::string dir, char *why, size_t n)
     }
     g_leadout = leadout ? leadout : g_files.back()->lba0 + g_files.back()->sectors;
     cache_start();
+    at_build();
     printf("sf3pc: disc: the installed folder %s (%zu files, %zu audio track(s)%s)\n", dir.c_str(), order.size(), aud.size(),
            v2 ? ", the install's banks" : "");
     return true;
@@ -585,7 +608,9 @@ bool disc_open(const char *path, char *why, size_t n)
     }
     g_leadout = g_files.back()->lba0 + g_files.back()->sectors;
     cache_start();
-    return read_root(path, why, n);
+    if (!read_root(path, why, n)) return false;
+    at_build();
+    return true;
 }
 
 bool disc_file(const char *name, u32 *lba, u32 *size, int *id)
@@ -612,8 +637,11 @@ bool disc_file_by_id(int id, u32 *lba, u32 *size, char *name)
 int disc_file_count(void) { return (int)g_dir.size(); }
 u8 disc_file_flags(int id) { return id >= 0 && id < (int)g_dir.size() ? g_dir[id].flags : 0; }
 
-// the file (id) holding the data sector at lba, and the sector's place in it; -1 if none
-int disc_file_at(u32 lba, u32 *sector_in_file)
+// the file (id) holding the data sector at lba, and the sector's place in it; -1 if none. The scan below is the
+// definition (the first root entry in directory order, then the first extent, whose sectors hold lba); at_find answers
+// the same from a table sorted by LBA, built when the layout loads (a sweep over the entries' starts and ends keeps,
+// for each stretch of sectors, the entry the scan would find first, so even overlapping entries answer alike)
+static int at_scan(u32 lba, u32 *sector_in_file)
 {
     for (size_t i = 2; i < g_dir.size(); i++) {
         u32 s = (g_dir[i].size + 2047) / 2048;
@@ -624,6 +652,62 @@ int disc_file_at(u32 lba, u32 *sector_in_file)
         if (lba >= g_ext[i].lba && lba < g_ext[i].lba + s) { *sector_in_file = lba - g_ext[i].lba; return EXT_ID + (int)i; }
     }
     return -1;
+}
+
+int disc_file_at(u32 lba, u32 *sector_in_file)
+{
+    if (g_at_dirs != g_dir.size() || g_at_exts != g_ext.size()) at_build();       // (the layout changed since)
+    auto i = std::upper_bound(g_at.begin(), g_at.end(), lba, [](u32 v, const AtSeg &s) { return v < s.first; });
+    if (i == g_at.begin()) return -1;
+    --i;
+    if (lba >= i->end) return -1;
+    *sector_in_file = lba - i->lba;
+    return i->id;
+}
+
+// SF3PC_DISC_AT_CHECK=1: every LBA of the layout (and the sectors around it) through the table and through the scan
+static void at_check(void)
+{
+    u32 last = g_leadout + 64, bad = 0, found = 0;
+    for (u32 lba = 0; lba <= last; lba++) {
+        u32 a = 0xDEAD, b = 0xBEEF;
+        int x = disc_file_at(lba, &a), y = at_scan(lba, &b);
+        if (x >= 0) found++;
+        if (x != y || (x >= 0 && a != b)) { if (bad < 5) printf("sf3pc: disc_file_at: LBA %u: table %d/%u, scan %d/%u\n", lba, x, a, y, b); bad++; }
+    }
+    printf("sf3pc: disc_file_at check: %u LBAs (0..%u), %u in a file, %zu table segments from %zu root entries and %zu extents: %s\n",
+           last + 1, last, found, g_at.size(), g_dir.size(), g_ext.size(), bad ? "DIFFERENT" : "equal to the scan");
+}
+
+static void at_build(void)
+{
+    struct E { u32 lba, end; int id; };
+    std::vector<E> e;                                                  // in the scan's order
+    for (size_t i = 2; i < g_dir.size(); i++)
+        if (!(g_dir[i].flags & 2) && g_dir[i].size) e.push_back({g_dir[i].lba, g_dir[i].lba + (g_dir[i].size + 2047) / 2048, (int)i});
+    for (size_t i = 0; i < g_ext.size(); i++)
+        if (g_ext[i].size) e.push_back({g_ext[i].lba, g_ext[i].lba + (g_ext[i].size + 2047) / 2048, EXT_ID + (int)i});
+    std::vector<u32> pt;
+    for (const E &x : e) { pt.push_back(x.lba); pt.push_back(x.end); }
+    std::sort(pt.begin(), pt.end());
+    pt.erase(std::unique(pt.begin(), pt.end()), pt.end());
+    std::vector<size_t> by_start(e.size());
+    for (size_t i = 0; i < e.size(); i++) by_start[i] = i;
+    std::stable_sort(by_start.begin(), by_start.end(), [&](size_t a, size_t b) { return e[a].lba < e[b].lba; });
+    std::set<size_t> act;                                              // the entries covering the stretch, scan order first
+    std::multimap<u32, size_t> ends;
+    size_t nb = 0;
+    g_at.clear();
+    for (size_t k = 0; k < pt.size(); k++) {
+        u32 p = pt[k];
+        while (!ends.empty() && ends.begin()->first <= p) { act.erase(ends.begin()->second); ends.erase(ends.begin()); }
+        for (; nb < by_start.size() && e[by_start[nb]].lba == p; nb++) { act.insert(by_start[nb]); ends.insert({e[by_start[nb]].end, by_start[nb]}); }
+        if (act.empty() || k + 1 == pt.size()) continue;
+        const E &w = e[*act.begin()];
+        g_at.push_back({p, pt[k + 1], w.lba, w.id});
+    }
+    g_at_dirs = g_dir.size(); g_at_exts = g_ext.size();
+    if (getenv("SF3PC_DISC_AT_CHECK")) at_check();
 }
 
 // the root directory's own extent (the CD block's file system reads it)
