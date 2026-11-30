@@ -20,6 +20,7 @@ bool png_encode(const Image &img, std::vector<uint8_t> &out);
 bool png_write(const std::string &path, const Image &img, std::string &err);
 bool png_decode(const uint8_t *data, size_t n, Image &out, std::string &err);
 bool png_read(const std::string &path, Image &out, std::string &err);
+bool file_read(const std::string &path, std::vector<uint8_t> &out, std::string &err);   // a whole file
 
 // the zlib stream pieces (exposed for tests)
 bool zlib_inflate(const uint8_t *in, size_t n, std::vector<uint8_t> &out, std::string &err);

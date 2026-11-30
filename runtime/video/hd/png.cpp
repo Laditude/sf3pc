@@ -1,22 +1,23 @@
 // A minimal PNG reader and writer: see png.h.
 #include "png.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 
 namespace hd {
 
 uint32_t crc32_of(const uint8_t *p, size_t n, uint32_t crc)
 {
     static uint32_t table[256];
-    static bool init = false;
-    if (!init) {
+    static std::once_flag once;         // the pack's decoder threads call this too
+    std::call_once(once, [] {
         for (uint32_t i = 0; i < 256; i++) {
             uint32_t c = i;
             for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
             table[i] = c;
         }
-        init = true;
-    }
+    });
     crc = ~crc;
     for (size_t i = 0; i < n; i++) crc = table[(crc ^ p[i]) & 0xFF] ^ (crc >> 8);
     return ~crc;
@@ -36,39 +37,55 @@ uint32_t adler32(const uint8_t *p, size_t n)
     return b << 16 | a;
 }
 
-// ---- inflate (the canonical-code decoder, counts per length) ----
+// ---- inflate (canonical codes; a 10-bit table for the common short codes, the bit-by-bit walk for the rest) ----
 struct Huff {
     uint16_t count[16];
     uint16_t symbol[320];
+    uint16_t fast[1 << 10];     // by the next 10 stream bits: length << 9 | symbol; 0: not a code of at most 10 bits
 };
 struct Bits {
     const uint8_t *p;
     size_t n, pos = 0;
-    uint32_t buf = 0;
+    uint64_t buf = 0;
     int cnt = 0;
     bool over = false;
+    void refill()
+    {
+        while (cnt <= 56 && pos < n) { buf |= (uint64_t)p[pos++] << cnt; cnt += 8; }
+    }
     uint32_t get(int need)
     {
-        uint32_t v = buf;
-        while (cnt < need) {
-            if (pos >= n) { over = true; return 0; }
-            v |= (uint32_t)p[pos++] << cnt;
-            cnt += 8;
+        if (cnt < need) {
+            refill();
+            if (cnt < need) { over = true; return 0; }
         }
-        buf = v >> need;
+        uint32_t v = (uint32_t)(buf & ((1ull << need) - 1));
+        buf >>= need;
         cnt -= need;
-        return v & ((1u << need) - 1);
+        return v;
     }
 };
 
 bool huff_make(Huff &h, const uint8_t *len, int n)
 {
     memset(h.count, 0, sizeof h.count);
+    memset(h.fast, 0, sizeof h.fast);
     for (int i = 0; i < n; i++) h.count[len[i]]++;
     uint16_t offs[16];
     offs[1] = 0;
     for (int l = 1; l < 15; l++) offs[l + 1] = (uint16_t)(offs[l] + h.count[l]);
     for (int i = 0; i < n; i++) if (len[i]) h.symbol[offs[len[i]]++] = (uint16_t)i;
+    // the table: each code of at most 10 bits, bit-reversed (the stream sends a code's first bit first), repeated for the free bits
+    uint32_t code = 0;
+    int idx = 0;
+    for (int l = 1; l <= 10; l++) {
+        for (int k = 0; k < h.count[l]; k++, idx++, code++) {
+            uint32_t r = 0;
+            for (int b = 0; b < l; b++) r |= ((code >> b) & 1u) << (l - 1 - b);
+            for (uint32_t f = r; f < (1u << 10); f += 1u << l) h.fast[f] = (uint16_t)(l << 9 | h.symbol[idx]);
+        }
+        code <<= 1;
+    }
     return true;
 }
 
@@ -88,28 +105,54 @@ int huff_decode(Bits &b, const Huff &h)
     return -1;
 }
 
+// one symbol: the table when the code is short, else the slow walk
+inline int huff_sym(Bits &b, const Huff &h)
+{
+    if (b.cnt < 15) b.refill();
+    uint16_t e = h.fast[b.buf & 1023];
+    if (e) {
+        int l = e >> 9;
+        if (l > b.cnt) { b.over = true; return -1; }
+        b.buf >>= l; b.cnt -= l;
+        return e & 511;
+    }
+    return huff_decode(b, h);
+}
+
 const uint16_t LBASE[29] = {3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
 const uint8_t LEXT[29] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
 const uint16_t DBASE[30] = {1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577};
 const uint8_t DEXT[30] = {0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
 
-bool inflate_codes(Bits &b, std::vector<uint8_t> &out, const Huff &lit, const Huff &dist)
+// `out` is a buffer whose size() is the room, `o` the bytes written so far (the caller cuts it to `o` at the end)
+inline void out_room(std::vector<uint8_t> &out, size_t o, size_t need)
+{
+    if (o + need > out.size()) out.resize(std::max(out.size() * 2, o + need));
+}
+
+bool inflate_codes(Bits &b, std::vector<uint8_t> &out, size_t &o, const Huff &lit, const Huff &dist)
 {
     for (;;) {
-        int s = huff_decode(b, lit);
+        int s = huff_sym(b, lit);
         if (s < 0) return false;
-        if (s < 256) out.push_back((uint8_t)s);
-        else if (s == 256) return true;
+        if (s < 256) {
+            if (o >= out.size()) out_room(out, o, 1);
+            out[o++] = (uint8_t)s;
+        } else if (s == 256) return true;
         else {
             s -= 257;
             if (s >= 29) return false;
             size_t len = LBASE[s] + b.get(LEXT[s]);
-            int ds = huff_decode(b, dist);
+            int ds = huff_sym(b, dist);
             if (ds < 0 || ds >= 30) return false;
             size_t d = DBASE[ds] + b.get(DEXT[ds]);
-            if (b.over || d > out.size()) return false;
-            size_t from = out.size() - d;
-            for (size_t i = 0; i < len; i++) out.push_back(out[from + i]);
+            if (b.over || d > o) return false;
+            out_room(out, o, len);
+            uint8_t *dst = out.data() + o;
+            const uint8_t *src = dst - d;
+            if (d >= len) memcpy(dst, src, len);
+            else for (size_t i = 0; i < len; i++) dst[i] = src[i];
+            o += len;
         }
     }
 }
@@ -123,23 +166,31 @@ bool zlib_inflate(const uint8_t *in, size_t n, std::vector<uint8_t> &out, std::s
     Bits b;
     b.p = in + 2;
     b.n = n - 2;
+    size_t o = 0;
+    out.resize(std::max<size_t>(n * 4, 4096));
     int last;
     do {
         last = (int)b.get(1);
         int type = (int)b.get(2);
         if (b.over) { err = "truncated deflate data"; return false; }
         if (type == 0) {
+            // stored: drop the bits left of the byte in hand, then the whole bytes still held in the bit buffer come back
+            int drop = b.cnt & 7;
+            b.buf >>= drop; b.cnt -= drop;
+            while (b.cnt >= 8) { b.cnt -= 8; b.pos--; }
             b.buf = 0; b.cnt = 0;
             if (b.pos + 4 > b.n) { err = "truncated stored block"; return false; }
             uint32_t len = b.p[b.pos] | b.p[b.pos + 1] << 8, nlen = b.p[b.pos + 2] | b.p[b.pos + 3] << 8;
             b.pos += 4;
             if ((len ^ 0xFFFF) != nlen || b.pos + len > b.n) { err = "bad stored block"; return false; }
-            out.insert(out.end(), b.p + b.pos, b.p + b.pos + len);
+            out_room(out, o, len);
+            memcpy(out.data() + o, b.p + b.pos, len);
+            o += len;
             b.pos += len;
         } else if (type == 1) {
             static Huff lit, dist;
-            static bool init = false;
-            if (!init) {
+            static std::once_flag once;
+            std::call_once(once, [] {
                 uint8_t l[288];
                 int i = 0;
                 for (; i < 144; i++) l[i] = 8;
@@ -150,9 +201,8 @@ bool zlib_inflate(const uint8_t *in, size_t n, std::vector<uint8_t> &out, std::s
                 uint8_t d[30];
                 for (i = 0; i < 30; i++) d[i] = 5;
                 huff_make(dist, d, 30);
-                init = true;
-            }
-            if (!inflate_codes(b, out, lit, dist)) { err = "bad fixed block"; return false; }
+            });
+            if (!inflate_codes(b, out, o, lit, dist)) { err = "bad fixed block"; return false; }
         } else if (type == 2) {
             int nlen = (int)b.get(5) + 257, ndist = (int)b.get(5) + 1, ncode = (int)b.get(4) + 4;
             if (b.over || nlen > 286 || ndist > 30) { err = "bad dynamic block header"; return false; }
@@ -184,10 +234,11 @@ bool zlib_inflate(const uint8_t *in, size_t n, std::vector<uint8_t> &out, std::s
             Huff lit, dist;
             huff_make(lit, all, nlen);
             huff_make(dist, all + nlen, ndist);
-            if (!inflate_codes(b, out, lit, dist)) { err = "bad dynamic block"; return false; }
+            if (!inflate_codes(b, out, o, lit, dist)) { err = "bad dynamic block"; return false; }
         } else { err = "bad block type"; return false; }
         if (b.over) { err = "truncated deflate data"; return false; }
     } while (!last);
+    out.resize(o);
     return true;
 }
 
@@ -380,21 +431,30 @@ bool png_decode(const uint8_t *d, size_t n, Image &img, std::string &err)
         const uint8_t *row = raw.data() + (size_t)y * (stride + 1);
         int f = row[0];
         const uint8_t *src = row + 1;
-        for (size_t i = 0; i < stride; i++) {
-            int a = i >= bpp ? cur[i - bpp] : 0, b = pre[i], c = i >= bpp ? pre[i - bpp] : 0, x = src[i], v;
-            switch (f) {
-            case 0: v = x; break;
-            case 1: v = x + a; break;
-            case 2: v = x + b; break;
-            case 3: v = x + ((a + b) >> 1); break;
-            case 4: {
+        switch (f) {                    // the filter once a row, not once a byte
+        case 0: memcpy(cur.data(), src, stride); break;
+        case 1:
+            for (size_t i = 0; i < bpp && i < stride; i++) cur[i] = src[i];
+            for (size_t i = bpp; i < stride; i++) cur[i] = (uint8_t)(src[i] + cur[i - bpp]);
+            break;
+        case 2: for (size_t i = 0; i < stride; i++) cur[i] = (uint8_t)(src[i] + pre[i]); break;
+        case 3:
+            for (size_t i = 0; i < bpp && i < stride; i++) cur[i] = (uint8_t)(src[i] + (pre[i] >> 1));
+            for (size_t i = bpp; i < stride; i++) cur[i] = (uint8_t)(src[i] + ((cur[i - bpp] + pre[i]) >> 1));
+            break;
+        case 4:
+            for (size_t i = 0; i < stride; i++) {
+                int a = i >= bpp ? cur[i - bpp] : 0, b = pre[i], c = i >= bpp ? pre[i - bpp] : 0;
                 int p = a + b - c, pa = p > a ? p - a : a - p, pb = p > b ? p - b : b - p, pc = p > c ? p - c : c - p;
-                v = x + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c);
-                break;
+                cur[i] = (uint8_t)(src[i] + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c));
             }
-            default: err = "bad PNG row filter"; return false;
-            }
-            cur[i] = (uint8_t)v;
+            break;
+        default: err = "bad PNG row filter"; return false;
+        }
+        if (ctype == 6 && depth == 8) {         // RGBA bytes are the word's layout (R | G << 8 | B << 16 | A << 24, little endian)
+            memcpy(&img.rgba[(size_t)y * w], cur.data(), (size_t)w * 4);
+            pre.swap(cur);
+            continue;
         }
         for (uint32_t x = 0; x < w; x++) {
             uint32_t r, g, b, a = 255;
@@ -432,15 +492,27 @@ bool png_decode(const uint8_t *d, size_t n, Image &img, std::string &err)
     return true;
 }
 
-bool png_read(const std::string &path, Image &out, std::string &err)
+bool file_read(const std::string &path, std::vector<uint8_t> &d, std::string &err)
 {
+    d.clear();
     FILE *f = fopen(path.c_str(), "rb");
     if (!f) { err = "cannot open " + path; return false; }
-    std::vector<uint8_t> d;
-    uint8_t buf[65536];
-    size_t k;
-    while ((k = fread(buf, 1, sizeof buf, f)) > 0) d.insert(d.end(), buf, buf + k);
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (sz > 0) {
+        d.resize((size_t)sz);
+        size_t got = fread(d.data(), 1, (size_t)sz, f);
+        d.resize(got);
+    }
     fclose(f);
+    return true;
+}
+
+bool png_read(const std::string &path, Image &out, std::string &err)
+{
+    std::vector<uint8_t> d;
+    if (!file_read(path, d, err)) return false;
     if (!png_decode(d.data(), d.size(), out, err)) { err = path + ": " + err; return false; }
     return true;
 }

@@ -23,7 +23,9 @@ struct HdTexture {
     uint32_t w = 0, h = 0, scale = 1;
     const uint32_t *rgba = nullptr;
 };
-typedef bool (*HdFetch)(void *ctx, uint32_t host_id, HdTexture &out);
+// returns 1: `out` is the image; 0: the pack has none (the renderer remembers that); -1: not ready yet (still being decoded: the draw uses the
+// original now and the renderer asks again in a later frame)
+typedef int (*HdFetch)(void *ctx, uint32_t host_id, HdTexture &out);
 
 struct RenderOptions {
     int scale = 1;                  // internal resolution 1-8
@@ -61,6 +63,10 @@ struct HdStats {
     uint64_t evicted = 0;           // images dropped for room (least recently used first; SG4d)
     uint64_t pool_full = 0;         // draws that fell back to the original because no room could be made (all that is left is in use this frame)
     uint32_t table_bytes = 0;
+    uint64_t pending = 0;           // draws that used the original because the image was not decoded yet, or the frame's upload budget was spent
+    uint64_t acquire_us = 0;        // time in hd_acquire in all (the fetch, the copy into the staging array and the pool's bookkeeping)
+    uint64_t fetch_us = 0;          // of it: inside the fetch callback
+    uint32_t budget_frames = 0;     // frames that spent their whole upload budget
 };
 
 struct FrameInfo {
@@ -97,6 +103,8 @@ public:
     bool partial_uploads = true;
     uint32_t hd_pool_mb = 128;      // SG4c: the HD pixel pool (a linear atlas in one GPU buffer); set before the first HD frame
     HdStats hd_stats;
+    uint32_t hd_upload_budget_mb = 0;   // hdstream: most MB of new HD images copied into the pool in one frame (0: no limit); the rest wait for the next
+    uint64_t hd_frame_words = 0;        // words fetched this frame
 
     // records uploads and the compute passes for one frame into cmd
     bool render(SDL_GPUCommandBuffer *cmd, const vdpref::VdpSnapshot &s, const RenderOptions &o, FrameInfo *info);

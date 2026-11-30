@@ -54,6 +54,9 @@ public:
     // the pack's replacement for the texture (counts the lookup per key); null: none
     const HdImage *hd(const scene::TexHandle &h);
     const HdImage *hd(uint64_t key);
+    // hdstream: the same without waiting; with decoder threads running (pack().start_workers) a missing image is queued and the
+    // answer is null with `pending` set; without them it is decoded here, as hd() does
+    const HdImage *hd_poll(uint64_t key, bool &pending);
 
     scene::TexKeyer &keyer() { return keyer_; }
     scene::TexCache &cache() { return cache_; }

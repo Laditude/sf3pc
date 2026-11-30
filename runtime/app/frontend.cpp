@@ -45,6 +45,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <chrono>
 #include <cstring>
 #include <sstream>
 #include <thread>
@@ -67,6 +68,7 @@ struct CmdLine {
     int scene_host = 0, scene_time = 0, sgl_limits = -1;
     int scale = 0, vsync = -1, pacing = -1, w = 0, h = 0, scene_list = -1, film_scaler = -1, sgl_enhanced = -1;
     int sgl_persp = -1, sgl_color24 = -1, hd_pool_mb = 0;     // SG4c: --sgl-persp, --sgl-color24, --hd-pool-mb
+    int hd_preload = -1, hd_sync = -1, hd_threads = 0, hd_budget_mb = -1;   // hdstream: --hd-preload 0|1, --hd-sync 0|1, --hd-threads N, --hd-upload-mb N
     std::string hd_pack;                    // --hd-pack DIR (main.cpp hands it over; the window's own texture service loads it)
     std::string enh_cmp, enh_cmp_file;      // --enh-compare MODE FILE (test): the enhanced picture with the SG4c switch MODE (persp | color24 | hd | all) against without
     std::string enh_check, enh_pics;        // --sgl-enhanced-check FILE, --enh-pics DIR (tests)
@@ -87,6 +89,7 @@ struct Settings {
     bool sgl_persp = false;         // SG4c: perspective-correct texture mapping of the float polygons (needs sgl_enhanced)
     bool sgl_color24 = false;       // SG4c: Gouraud at 8 bits in the 24-bit colour plane (needs sgl_enhanced)
     int hd_pool_mb = 128;           // SG4c: the GPU pixel pool of the HD textures
+    int hd_preload = -1;            // hdstream: -1 auto (decode the pack ahead when it fits the pool), 0 stream only, 1 decode ahead what fits
     bool sgl_native = false;        // SGL's slave as the game's own C instead of the SH-2 interpreter (SG5)
     std::string driver, shots;
     std::string hd_pack;            // SG3b: the HD texture pack folder (empty: none); --hd-pack wins
@@ -363,6 +366,10 @@ void load_settings(const std::string &path)
     s.sgl_persp = ini.geti("video.sgl_persp", 0) != 0;
     s.sgl_color24 = ini.geti("video.sgl_color24", 0) != 0;
     s.hd_pool_mb = std::clamp(ini.geti("video.hd_pool_mb", 128), 1, 2048);
+    {   // hd_preload: empty = auto, 0 | 1
+        std::string v = ini.get("video.hd_preload", "");
+        s.hd_preload = v.empty() ? -1 : (atoi(v.c_str()) != 0 || v == "on" || v == "true" || v == "yes") ? 1 : 0;
+    }
     s.sgl_limits = ini.geti("video.sgl_limits", 0) != 0;
     s.hd_pack = ini.get("video.hd_pack", "");
     {   // film_scaler = off | on (0 | 1 too)
@@ -395,6 +402,7 @@ void load_settings(const std::string &path)
     if (g_cl.sgl_color24 >= 0) s.sgl_color24 = g_cl.sgl_color24 != 0;
     if (g_cl.hd_pool_mb > 0) s.hd_pool_mb = std::clamp(g_cl.hd_pool_mb, 1, 2048);
     if (!g_cl.hd_pack.empty()) s.hd_pack = g_cl.hd_pack;
+    if (g_cl.hd_preload >= 0) s.hd_preload = g_cl.hd_preload;
     if (g_cl.film_scaler >= 0) s.film_scaler = g_cl.film_scaler != 0;
 }
 
@@ -638,14 +646,27 @@ struct HdPath {
     u32 frame_no = 0;
     HdStats last;
     std::unordered_map<u64, std::pair<u64, u32>> kc;    // per texture key: the polygons drawn with it, its size (w << 16 | h)
+    // hdstream: how the pack's images come: decoded by worker threads (async) or on the render thread when first drawn (sync: the
+    // deterministic mode of the tests, and the old behaviour)
+    bool async = false;
+    int threads = 0;
+    u64 begin_us = 0, bind_us = 0, fpoly_bind_us = 0, frame_us = 0, fetch_calls = 0;
 } g_hd;
 
-bool hd_fetch_cb(void *, uint32_t id, HdTexture &out)
+u64 hd_now_us()
 {
-    const hd::HdImage *im = g_hd.svc.hd(g_hd.svc.ids().key_of(id));
-    if (!im || im->rgba.empty()) return false;
+    return (u64)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+int hd_fetch_cb(void *, uint32_t id, HdTexture &out)
+{
+    bool pending = false;
+    g_hd.fetch_calls++;
+    const hd::HdImage *im = g_hd.svc.hd_poll(g_hd.svc.ids().key_of(id), pending);
+    if (pending) return -1;
+    if (!im || im->rgba.empty()) return 0;
     out.w = im->w; out.h = im->h; out.scale = im->scale; out.rgba = im->rgba.data();
-    return true;
+    return 1;
 }
 
 // SG4d: a textured exact-path command's host id when the pack has its image (the renderer calls this while it makes the frame's records)
@@ -654,7 +675,10 @@ uint32_t hd_cmd_cb(void *, const uint8_t *cmd)
     HdPath &H = g_hd;
     scene::TexHandle h;
     H.cmds++;
-    if (!H.svc.bind(cmd, H.vram, H.cram, H.cfg, h) || !h.host_id) return 0;
+    u64 tb = hd_now_us();
+    bool bound = H.svc.bind(cmd, H.vram, H.cram, H.cfg, h);
+    H.bind_us += hd_now_us() - tb;
+    if (!bound || !h.host_id) return 0;
     H.cmds_tex++;
     if (H.trace) {      // test hook: SF3PC_HD_TRACE=FILE lists each keyed exact-path command: frame, key, size, command type, x, y
         short x = (short)(cmd[0x0C] << 8 | cmd[0x0D]), y = (short)(cmd[0x0E] << 8 | cmd[0x0F]);
@@ -673,7 +697,9 @@ void hd_begin(FrameOut *f)
     HdPath &H = g_hd;
     H.vram = f->snap.vdp1_vram.data(); H.cram = f->snap.cram.data();
     H.cfg = scene::TexCfg::from_regs(f->snap.reg(0xE0), f->snap.reg(0xE6), f->snap.reg(0x0E));
+    u64 tb = hd_now_us();
     H.svc.begin_frame(f->frame, H.vram);
+    H.begin_us += hd_now_us() - tb;
     H.frames++;
     H.frame_no = f->frame;
     if (!H.trace && getenv("SF3PC_HD_TRACE")) H.trace = fopen(getenv("SF3PC_HD_TRACE"), "w");
@@ -685,6 +711,8 @@ void hd_bind(FrameOut *f, const enh::List &L)
     HdPath &H = g_hd;
     H.poly_hd.assign(L.polys.size(), 0);
     if (!H.on || !f->scene) return;
+    u64 tb = hd_now_us();
+    struct Done { u64 &acc, t; ~Done() { acc += hd_now_us() - t; } } tm_done{H.fpoly_bind_us, tb};
     const u8 *vram = H.vram, *cram = H.cram;
     scene::TexCfg cfg = H.cfg;
     for (size_t i = 0; i < L.polys.size() && i < L.src_rec.size(); i++) {
@@ -1034,6 +1062,17 @@ void hd_report(void)
            (unsigned long long)H.cmds_pack, (unsigned long long)ps.decoded, (unsigned long long)ps.evicted,
            (unsigned long long)ps.failed, (double)s.pool_bytes / 1048576.0, (double)s.used_bytes / 1048576.0, s.images, s.table_bytes,
            (unsigned long long)s.uploads, (double)s.upload_bytes / 1048576.0, s.resets, (unsigned long long)s.evicted, (unsigned long long)s.pool_full);
+    {   // hdstream: where the render thread's time goes (the totals of the run, ms)
+        const hd::PackStats &p = H.svc.pack().stats;
+        printf("sf3pc: HD load: %s, %d decoder threads; pack files on the render thread: read %.1f ms, decoded %.1f ms (%llu images); on the workers: read %.1f ms, decoded %.1f ms; "
+               "render thread in pack lookups %.1f ms; texture keying: VRAM diff %.1f ms, exact commands %.1f ms, polygons %.1f ms; "
+               "renderer: HD acquire %.1f ms (of it fetch %.1f ms), %llu draws used the original for an image not ready or past the frame's "
+               "budget, %u frames spent the budget; %llu images still outstanding; preloaded %llu, requested %llu\n",
+               H.async ? "workers" : "render thread", H.threads, (double)p.sync_io_us / 1000.0, (double)p.sync_decode_us / 1000.0, (unsigned long long)(H.async ? 0 : p.decoded),
+               (double)p.worker_io_us / 1000.0, (double)p.worker_decode_us / 1000.0, (double)p.call_us / 1000.0, (double)H.begin_us / 1000.0, (double)H.bind_us / 1000.0,
+               (double)H.fpoly_bind_us / 1000.0, (double)s.acquire_us / 1000.0, (double)s.fetch_us / 1000.0, (unsigned long long)s.pending,
+               s.budget_frames, (unsigned long long)H.svc.pack().outstanding(), (unsigned long long)p.preloaded, (unsigned long long)p.queued);
+    }
     // the textures the enhanced polygons used most (for pack makers): key, size, polygons
     std::vector<std::pair<u64, u64>> top;
     for (auto &kv : H.kc) top.push_back({kv.second.first, kv.first});
@@ -1187,6 +1226,10 @@ int frontend_arg(int argc, char **argv, int i)
     if (a == "--sgl-persp" && v) { g_cl.sgl_persp = atoi(n); return 2; }
     if (a == "--sgl-color24" && v) { g_cl.sgl_color24 = atoi(n); return 2; }
     if (a == "--hd-pool-mb" && v) { g_cl.hd_pool_mb = atoi(n); return 2; }
+    if (a == "--hd-preload" && v) { g_cl.hd_preload = atoi(n) != 0; return 2; }
+    if (a == "--hd-sync" && v) { g_cl.hd_sync = atoi(n); return 2; }
+    if (a == "--hd-threads" && v) { g_cl.hd_threads = std::clamp(atoi(n), 0, 16); return 2; }
+    if (a == "--hd-upload-mb" && v) { g_cl.hd_budget_mb = std::clamp(atoi(n), 0, 1024); return 2; }
     if (a == "--enh-compare" && i + 2 < argc) { g_cl.enh_cmp = n; g_cl.enh_cmp_file = argv[i + 2]; return 3; }
     if (a == "--sgl-enhanced-check" && v) { g_cl.enh_check = n; return 2; }
     if (a == "--enh-pics" && v) { g_cl.enh_pics = n; return 2; }
@@ -1288,6 +1331,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
     if (g_cmp.f && g_cl.hd_pool_mb > 0) {       // SG4d: the same frames from a second renderer with the default 128 MB pool
         if (!gref.init(g_set.driver.empty() ? nullptr : g_set.driver.c_str(), false, err)) { fprintf(stderr, "sf3pc: second renderer: %s\n", err.c_str()); return 1; }
         gref.hd_pool_mb = 128;
+        gref.hd_upload_budget_mb = 0;
         g_cmp.ref = &gref;
     }
     const bool enh_test = g_enh.chk || (!g_cl.enh_pics.empty() && g_cl.enh_cmp.empty());
@@ -1295,6 +1339,33 @@ int frontend_run(const char *disc, void *(*start_game)(void))
     if ((g_set.sgl_enhanced || enh_test || cmp_test) && !g_set.scene_list) {
         g_set.scene_list = true;
         printf("sf3pc: the enhanced 3D needs the scene list: it is on\n");
+    }
+    if (g_hd.on) {
+        // hdstream: how the pack's images come. The tests that compare pictures (--enh-compare, --sgl-enhanced-check, --enh-pics) and
+        // --hd-sync 1 decode each image on the render thread the moment it is first drawn and copy it in without a budget: every
+        // frame then has its images, the same each run. Otherwise worker threads decode (streaming: what the frames ask for; preload:
+        // the whole pack, or what fits the pool, from the start) and a frame copies in at most hd_upload_budget_mb of ready images;
+        // until an image is ready the original texture is drawn.
+        bool sync = g_cl.hd_sync > 0 || ((g_cmp.f || enh_test || !g_cl.enh_pics.empty()) && g_cl.hd_sync != 0);
+        hd::HdPack &pk = g_hd.svc.pack();
+        const uint64_t pool = (uint64_t)g_set.hd_pool_mb << 20;
+        const bool fits = pk.decoded_bytes() <= pool;
+        if (!sync) {
+            int hw = (int)std::thread::hardware_concurrency();
+            g_hd.threads = g_cl.hd_threads > 0 ? g_cl.hd_threads : std::clamp(hw / 2, 2, 8);      // mostly waiting for the disk: threads cost little CPU
+            int pre = g_set.hd_preload < 0 ? (fits ? 1 : 0) : g_set.hd_preload;
+            if (pre) pk.set_cache_bytes((size_t)std::max<uint64_t>(256u << 20, pool + (16u << 20)));
+            pk.start_workers(g_hd.threads);
+            g_hd.async = true;
+            g.hd_upload_budget_mb = g_cl.hd_budget_mb >= 0 ? (uint32_t)g_cl.hd_budget_mb : 16;
+            size_t q = pre ? pk.preload(pool) : 0;
+            printf("sf3pc: HD pack: %d decoder threads, %s (%zu images queued; pack %.1f MB decoded, pool %u MB), %u MB a frame copied in\n",
+                   g_hd.threads, pre ? "preload" : "streaming", q, (double)pk.decoded_bytes() / 1048576.0, (unsigned)g_set.hd_pool_mb,
+                   g.hd_upload_budget_mb);
+        } else {
+            g.hd_upload_budget_mb = 0;
+            printf("sf3pc: HD pack: images decoded on the render thread when first drawn (deterministic), no upload budget\n");
+        }
     }
     if (g_set.sgl_enhanced || enh_test || cmp_test) enh::enhanced_set(true);        // the float front end runs at each frame's close
     if (g_set.scene_list || g_scene.chk) sgltap_enable();      // the SGL tap (p0/src/sgltap.cpp) feeds the scene list

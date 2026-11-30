@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <chrono>
 #include <cstdlib>
 #include <functional>
 
@@ -164,6 +165,7 @@ bool GpuRenderer::render(SDL_GPUCommandBuffer *cmd, const VdpSnapshot &s, const 
             if (bufs[B_HDPIX].fresh) { bufs[B_HDPIX].fresh = false; hd_reset(); }
             hd_stats.pool_bytes = bufs[B_HDPIX].size;
             hd_frame++;
+            hd_frame_words = 0;
             if (o.fpolys && o.fpoly_hd) {
                 hdslots.assign(o.nfpolys, 0);
                 for (uint32_t i = 0; i < o.nfpolys; i++)
@@ -398,8 +400,18 @@ uint32_t GpuRenderer::hd_acquire(uint32_t id, const RenderOptions &o)
         return im.slot;
     }
     if (hd_none.count(id)) return 0;
+    // the frame's upload budget (hdstream): once the images copied in this frame reach it, the others wait for the next frame
+    if (hd_upload_budget_mb && hd_frame_words >= (uint64_t)hd_upload_budget_mb * (0x100000u / 4)) { hd_stats.pending++; return 0; }
+    struct Tm { uint64_t &acc; std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+                ~Tm() { acc += (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count(); } } tm_all{hd_stats.acquire_us};
     HdTexture t;
-    if (!o.hd_fetch(o.hd_ctx, id, t) || !t.rgba || !t.w || !t.h) { hd_none[id] = true; return 0; }
+    int fr;
+    {
+        Tm tm_f{hd_stats.fetch_us};
+        fr = o.hd_fetch(o.hd_ctx, id, t);
+    }
+    if (fr < 0) { hd_stats.pending++; return 0; }          // still being decoded: the original now, the image later
+    if (!fr || !t.rgba || !t.w || !t.h) { hd_none[id] = true; return 0; }
     uint64_t words = (uint64_t)t.w * t.h;
     uint64_t cap = (uint64_t)bufs[B_HDPIX].size / 4;
     if (words + HD_POOL_BASE > cap) { hd_none[id] = true; return 0; }
@@ -415,6 +427,8 @@ uint32_t GpuRenderer::hd_acquire(uint32_t id, const RenderOptions &o)
     if (!hd_alloc((uint32_t)words, first)) { hd_free_slots.push_back(slot); hd_stats.pool_full++; return 0; }
     uint32_t *e = &hd_tab[(slot - 1) * HD_TAB_WORDS];
     e[0] = first; e[1] = t.w; e[2] = t.h; e[3] = std::max(1u, t.scale);
+    hd_frame_words += words;
+    if (hd_upload_budget_mb && hd_frame_words >= (uint64_t)hd_upload_budget_mb * (0x100000u / 4)) hd_stats.budget_frames++;
     hd_pending.push_back({first, (uint32_t)hd_stage.size(), (uint32_t)words});
     hd_stage.insert(hd_stage.end(), t.rgba, t.rgba + words);
     hd_lru.push_back(id);

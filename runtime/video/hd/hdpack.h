@@ -11,10 +11,17 @@
 // be (w * scale) x (h * scale) pixels, RGBA (a dot the game does not draw is alpha 0). The back end draws the replacement
 // over the same quad with the original's texture coordinates.
 #pragma once
+#include "png.h"
+#include <atomic>
+#include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <list>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace hd {
@@ -31,6 +38,9 @@ struct PackEntry { uint32_t w = 0, h = 0, scale = 1; };
 struct PackStats {
     uint64_t lookups = 0, hits = 0;     // lookup() calls, and those answered with an image
     uint64_t decoded = 0, evicted = 0, failed = 0;
+    // timing (hdstream): microseconds spent in png_read, on the calling thread (sync) and on the workers; the time the calling
+    // thread spent in lookup() / poll() in all; images asked for that were not ready (poll answered "pending")
+    uint64_t sync_io_us = 0, worker_io_us = 0, sync_decode_us = 0, worker_decode_us = 0, call_us = 0, pending_polls = 0, queued = 0, preloaded = 0;
 };
 
 static const int PACK_FORMAT = 1;
@@ -39,6 +49,7 @@ static const int PACK_KEYS = 2;         // texkey.h's key definition this pack f
 class HdPack {
 public:
     explicit HdPack(size_t cache_bytes = 256u << 20) : max_bytes_(cache_bytes) {}
+    ~HdPack() { stop_workers(); }
     bool load(const std::string &dir, std::string &err);        // reads manifest.txt; the PNGs load on first lookup
     bool loaded() const { return loaded_; }
     const std::string &dir() const { return dir_; }
@@ -49,7 +60,38 @@ public:
     const HdImage *lookup(uint64_t key);
     const std::vector<std::string> &warnings() const { return warn_; }
     PackStats stats;
+
+    // ---- decoding off the calling thread (hdstream; docs/SGL_PATH.md 9.12) ----
+    // The calling thread (the render thread) owns the cache; the workers only read PNG files and hand decoded images back.
+    void set_cache_bytes(size_t b) { max_bytes_ = b; }
+    size_t cache_bytes() const { return max_bytes_; }
+    void start_workers(int n);                  // n >= 1 decoder threads (below-normal priority); poll() works from now on
+    void stop_workers();
+    bool async() const { return !workers_.empty(); }
+    // non-blocking: the image when it is decoded and cached; else null, and `pending` says whether it is on its way (queued now or
+    // before) or not (the pack has none, or its file is bad)
+    const HdImage *poll(uint64_t key, bool &pending);
+    // queue the entries (in key order) for decoding in the background until their decoded size would pass `max_bytes`;
+    // returns how many were queued. Requests made by poll() are served first.
+    size_t preload(uint64_t max_bytes);
+    uint64_t decoded_bytes() const { return decoded_total_; }    // all entries decoded: sum of w * h * scale^2 * 4
+    size_t outstanding();                       // queued or being decoded or decoded but not yet taken into the cache
 private:
+    struct Done { uint64_t key; bool ok; Image im; std::string err; };
+    void take_done();                           // calling thread: move finished decodes into the cache
+    void insert(uint64_t key, Image &&im, uint32_t scale);
+    bool read_file(uint64_t key, const PackEntry &e, Image &im, std::string &err, uint64_t &io_us, uint64_t &dec_us) const;   // thread-safe
+    void worker();
+    std::vector<std::thread> workers_;
+    std::mutex mu_;
+    std::condition_variable cv_;
+    std::deque<uint64_t> urgent_, bulk_;
+    std::unordered_map<uint64_t, uint8_t> queued_;   // keys queued (1: bulk, 2: asked for), being decoded (3), or in done_ (3)
+    uint64_t stats_worker_us_ = 0, stats_worker_io_us_ = 0;
+    std::vector<Done> done_;
+    std::atomic<size_t> done_n_{0};
+    bool stop_ = false;
+    uint64_t decoded_total_ = 0;
     struct Node { uint64_t key; HdImage img; };
     bool loaded_ = false;
     std::string dir_;

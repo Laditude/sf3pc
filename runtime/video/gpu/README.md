@@ -136,3 +136,11 @@ path (`seq_line`) takes it directly. `exact_hd` (vdp1_fquad.hlsli) samples at th
 original picks unless the texture filter is on. The original texel still decides drawing and the 16-bit word; alpha 0 leaves the original
 colour. The pool drops least recently used images when full (`hd_evict_one`, `hd_alloc`: first-fit free spans, merged); images used by the frame
 being made are never dropped (`HdStats::evicted`, `pool_full` when nothing else can go). docs/SGL_PATH.md 9.11.
+
+## hdstream: images that are not ready, and the frame's upload budget
+
+`HdFetch` (RenderOptions::hd_fetch) now returns an int: 1 = the image is in `out`, 0 = the pack has none (remembered in `hd_none`), -1 = not
+decoded yet. On -1 `hd_acquire` returns 0 for that draw (the original texture) and asks again in a later frame; it does not remember it as
+"none" (`HdStats::pending`). `GpuRenderer::hd_upload_budget_mb` (0 = no limit, the default) caps the MB of new images copied into the pool
+in one frame; images past it wait for the next frame. `HdStats::acquire_us` / `fetch_us` are the time in `hd_acquire` and in the callback.
+The decoding itself is the pack's (runtime/video/hd/hdpack.*: worker threads). docs/SGL_PATH.md 9.12.

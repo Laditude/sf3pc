@@ -107,6 +107,18 @@ const HdImage *TexService::hd(uint64_t key)
     return im;
 }
 
+const HdImage *TexService::hd_poll(uint64_t key, bool &pending)
+{
+    pending = false;
+    if (!pack_.loaded() || !key) return nullptr;
+    if (!pack_.async()) return hd(key);
+    HitInfo &hi = hits_[key];
+    hi.lookups++;
+    const HdImage *im = pack_.poll(key, pending);
+    if (im) hi.hits++;
+    return im;
+}
+
 const HdImage *TexService::hd(const scene::TexHandle &h)
 {
     const HdImage *im = hd(h.key);

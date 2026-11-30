@@ -5,6 +5,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <chrono>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace hd {
 
@@ -27,7 +31,9 @@ bool manifest_write(const std::string &path, const std::vector<std::pair<uint64_
 
 bool HdPack::load(const std::string &dir, std::string &err)
 {
+    stop_workers();
     loaded_ = false;
+    decoded_total_ = 0;
     map_.clear(); lru_.clear(); cache_.clear(); bad_.clear(); warn_.clear(); bytes_ = 0;
     dir_ = dir;
     while (!dir_.empty() && (dir_.back() == '/' || dir_.back() == '\\')) dir_.pop_back();
@@ -56,6 +62,7 @@ bool HdPack::load(const std::string &dir, std::string &err)
                 continue;
             }
             map_[key] = PackEntry{w, h, scale};
+            decoded_total_ += (uint64_t)w * scale * h * scale * 4;
         } else {
             char b[100];
             snprintf(b, sizeof b, "manifest line %d: not understood", ln);
@@ -69,44 +76,49 @@ bool HdPack::load(const std::string &dir, std::string &err)
     return true;
 }
 
-const HdImage *HdPack::lookup(uint64_t key)
+static uint64_t now_us()
 {
-    stats.lookups++;
-    auto c = cache_.find(key);
-    if (c != cache_.end()) {
-        stats.hits++;
-        lru_.splice(lru_.begin(), lru_, c->second);
-        return &c->second->img;
-    }
-    auto m = map_.find(key);
-    if (m == map_.end() || bad_.count(key)) return nullptr;
-    std::string path = dir_ + "/" + key_name(key) + ".png", err;
-    Image im;
-    bool ok = png_read(path, im, err);
+    return (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// reads and checks one pack file (no state of the pack is written: any thread may call it)
+// io_us: opening and reading the file; dec_us: decoding it (the two are told apart because a first read of a file can take milliseconds
+// on a busy disk or under a virus scanner, while the decoding is a few hundred microseconds)
+bool HdPack::read_file(uint64_t key, const PackEntry &e, Image &im, std::string &err, uint64_t &io_us, uint64_t &dec_us) const
+{
+    std::string path = dir_ + "/" + key_name(key) + ".png";
+    std::vector<uint8_t> bytes;
+    uint64_t t0 = now_us();
+    bool ok = file_read(path, bytes, err);
     if (!ok) {                                           // a lower-case name
         std::string n = key_name(key);
         for (char &ch : n) ch = (char)tolower((unsigned char)ch);
         std::string e2;
-        ok = png_read(dir_ + "/" + n + ".png", im, e2);
+        ok = file_read(dir_ + "/" + n + ".png", bytes, e2);
     }
-    if (ok && (im.w != m->second.w * m->second.scale || im.h != m->second.h * m->second.scale)) {
+    uint64_t t1 = now_us();
+    io_us = t1 - t0;
+    if (ok) {
+        std::string e3;
+        ok = png_decode(bytes.data(), bytes.size(), im, e3);
+        if (!ok) err = path + ": " + e3;
+    }
+    dec_us = now_us() - t1;
+    if (ok && (im.w != e.w * e.scale || im.h != e.h * e.scale)) {
         char b[160];
-        snprintf(b, sizeof b, "%s.png is %ux%u, the manifest says %ux%u at scale %u", key_name(key).c_str(), im.w, im.h, m->second.w,
-                 m->second.h, m->second.scale);
+        snprintf(b, sizeof b, "%s.png is %ux%u, the manifest says %ux%u at scale %u", key_name(key).c_str(), im.w, im.h, e.w, e.h, e.scale);
         err = b;
         ok = false;
     }
-    if (!ok) {
-        bad_[key] = true;
-        stats.failed++;
-        if (warn_.size() < 64) warn_.push_back(err);
-        return nullptr;
-    }
+    return ok;
+}
+
+void HdPack::insert(uint64_t key, Image &&im, uint32_t scale)
+{
     stats.decoded++;
-    stats.hits++;
     Node n;
     n.key = key;
-    n.img.w = im.w; n.img.h = im.h; n.img.scale = m->second.scale;
+    n.img.w = im.w; n.img.h = im.h; n.img.scale = scale;
     n.img.rgba = std::move(im.rgba);
     bytes_ += n.img.bytes();
     lru_.push_front(std::move(n));
@@ -117,7 +129,172 @@ const HdImage *HdPack::lookup(uint64_t key)
         lru_.pop_back();
         stats.evicted++;
     }
+}
+
+const HdImage *HdPack::lookup(uint64_t key)
+{
+    uint64_t t0 = now_us();
+    stats.lookups++;
+    auto c = cache_.find(key);
+    if (c != cache_.end()) {
+        stats.hits++;
+        lru_.splice(lru_.begin(), lru_, c->second);
+        return &c->second->img;
+    }
+    auto m = map_.find(key);
+    if (m == map_.end() || bad_.count(key)) return nullptr;
+    Image im;
+    std::string err;
+    uint64_t io = 0, dec = 0;
+    bool ok = read_file(key, m->second, im, err, io, dec);
+    stats.sync_io_us += io;
+    stats.sync_decode_us += dec;
+    if (!ok) {
+        bad_[key] = true;
+        stats.failed++;
+        if (warn_.size() < 64) warn_.push_back(err);
+        stats.call_us += now_us() - t0;
+        return nullptr;
+    }
+    stats.hits++;
+    insert(key, std::move(im), m->second.scale);
+    stats.call_us += now_us() - t0;
     return &lru_.front().img;
+}
+
+// ---- the decoder threads ----
+void HdPack::start_workers(int n)
+{
+    if (!workers_.empty() || n < 1) return;
+    stop_ = false;
+    for (int i = 0; i < n; i++) workers_.emplace_back([this] { worker(); });
+}
+
+void HdPack::stop_workers()
+{
+    if (workers_.empty()) return;
+    {
+        std::lock_guard<std::mutex> g(mu_);
+        stop_ = true;
+        urgent_.clear(); bulk_.clear();
+    }
+    cv_.notify_all();
+    for (auto &t : workers_) t.join();
+    workers_.clear();
+    done_.clear(); done_n_ = 0; queued_.clear();
+}
+
+void HdPack::worker()
+{
+#ifdef _WIN32
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);     // the game and the render thread come first
+#endif
+    for (;;) {
+        uint64_t key;
+        {
+            std::unique_lock<std::mutex> lk(mu_);
+            cv_.wait(lk, [this] { return stop_ || !urgent_.empty() || !bulk_.empty(); });
+            if (stop_) return;
+            std::deque<uint64_t> &q = urgent_.empty() ? bulk_ : urgent_;
+            key = q.front();
+            q.pop_front();
+            auto it = queued_.find(key);
+            if (it == queued_.end() || it->second == 3) continue;       // already taken (it was in both queues)
+            it->second = 3;
+        }
+        Done d;
+        d.key = key;
+        auto m = map_.find(key);                         // read only while the workers run
+        uint64_t io = 0, dec = 0;
+        d.ok = m != map_.end() && read_file(key, m->second, d.im, d.err, io, dec);
+        std::lock_guard<std::mutex> lk(mu_);
+        stats_worker_us_ += dec;
+        stats_worker_io_us_ += io;
+        done_.push_back(std::move(d));
+        done_n_ = done_.size();
+    }
+}
+
+void HdPack::take_done()
+{
+    std::vector<Done> v;
+    uint64_t wus;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        v.swap(done_);
+        done_n_ = 0;
+        wus = stats_worker_us_;
+        stats.worker_io_us = stats_worker_io_us_;
+        for (Done &d : v) queued_.erase(d.key);
+    }
+    stats.worker_decode_us = wus;
+    for (Done &d : v) {
+        auto m = map_.find(d.key);
+        if (!d.ok || m == map_.end()) {
+            bad_[d.key] = true;
+            stats.failed++;
+            if (warn_.size() < 64) warn_.push_back(d.err);
+            continue;
+        }
+        insert(d.key, std::move(d.im), m->second.scale);
+    }
+}
+
+size_t HdPack::outstanding()
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    return queued_.size();
+}
+
+const HdImage *HdPack::poll(uint64_t key, bool &pending)
+{
+    uint64_t t0 = now_us();
+    pending = false;
+    stats.lookups++;
+    if (done_n_.load() != 0) take_done();
+    auto c = cache_.find(key);
+    if (c != cache_.end()) {
+        stats.hits++;
+        lru_.splice(lru_.begin(), lru_, c->second);
+        stats.call_us += now_us() - t0;
+        return &c->second->img;
+    }
+    if (map_.find(key) == map_.end() || bad_.count(key)) { stats.call_us += now_us() - t0; return nullptr; }
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        auto q = queued_.find(key);
+        if (q == queued_.end()) { queued_[key] = 2; urgent_.push_back(key); stats.queued++; cv_.notify_one(); }
+        else if (q->second == 1) { q->second = 2; urgent_.push_back(key); cv_.notify_one(); }     // a bulk entry someone waits for: first
+    }
+    stats.pending_polls++;
+    pending = true;
+    stats.call_us += now_us() - t0;
+    return nullptr;
+}
+
+size_t HdPack::preload(uint64_t max_bytes)
+{
+    std::vector<uint64_t> keys;
+    keys.reserve(map_.size());
+    for (auto &kv : map_) keys.push_back(kv.first);
+    std::sort(keys.begin(), keys.end());
+    uint64_t total = 0;
+    size_t n = 0;
+    std::lock_guard<std::mutex> lk(mu_);
+    for (uint64_t k : keys) {
+        const PackEntry &e = map_[k];
+        uint64_t b = (uint64_t)e.w * e.scale * e.h * e.scale * 4;
+        if (total + b > max_bytes) continue;             // a larger one is left to streaming; smaller ones may still fit
+        if (cache_.count(k) || queued_.count(k)) continue;
+        queued_[k] = 1;
+        total += b;
+        bulk_.push_back(k);
+        n++;
+    }
+    stats.preloaded += n;
+    stats.queued += n;
+    cv_.notify_all();
+    return n;
 }
 
 }  // namespace hd
