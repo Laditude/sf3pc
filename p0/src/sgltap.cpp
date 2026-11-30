@@ -39,6 +39,7 @@
 // checks the dispatcher's loop instructions at its first signal and stays off (the VDP1 path) where they differ.
 #include "sgltap.h"
 #include "sh2.h"
+#include "addrplan.h"
 #include "frontend.h"
 #include "../../runtime/video/scene/scene_list.h"
 #include "../../runtime/video/scene/scene_exact.h"
@@ -165,12 +166,16 @@ std::vector<std::pair<u32, std::unique_ptr<scene::Mesh>>> g_grave;   // (the fra
 u64 g_m_lookups, g_m_same, g_m_hashed, g_m_decoded, g_m_shared, g_m_bad, g_m_bytes, g_m_ticks;
 u32 g_m_swept;
 
-// a host pointer to [a, a + n) when it is one mapped stretch of memory
+// a host pointer to [a, a + n) when it is one mapped stretch of memory: inside one MB of the map, or over several MBs whose
+// map words are all the same (one host buffer: the PC extension region is one, so a mesh array there may span 1 MB blocks;
+// two regions never share a map word unless their host bytes really are consecutive)
 const u8 *range(u32 a, u32 n)
 {
     if (!n) return nullptr;
     u32 e = a + n - 1;
-    if (e < a || (a >> 20) != (e >> 20) || !mem_mapped(a) || is_io(a)) return nullptr;
+    if (e < a || !mem_mapped(a) || is_io(a)) return nullptr;
+    for (u32 m = (a >> 20) + 1; m <= (e >> 20); m++)
+        if (pc_memmap[m] != pc_memmap[a >> 20]) return nullptr;
     return sat_ptr(a);
 }
 
@@ -689,6 +694,21 @@ int sgltap_selftest(void)
     expect(r.mesh && r.mesh->points.size() == NP && r.mesh->polys.size() == NQ && r.mesh->mats.size() == NQ, "its decoded sizes");
     expect(r.mesh && r.mesh->points[NP - 1].x == (s32)((NP - 1) << 16) && r.mesh->mats[NQ - 1].texno == NQ - 1,
            "its last point and attribute");
+    if (g_ramcart && mem_mapped(PC_EXT_PLATFORM_AT)) {           // a points array of 1.2 MB over two 1 MB blocks of the map (L7: one host buffer)
+        const u32 NB = 100000, big = PC_EXT_PLATFORM_AT + 0x500000 + 0x80000;
+        u8 *q = sat_ptr(big + 12 * (NB - 1));
+        u32 v[3] = {0x01230000u, 0x00450000u, 0x00670000u};
+        for (int i = 0; i < 3; i++) for (int b = 0; b < 4; b++) q[4 * i + b] = (u8)(v[i] >> (24 - 8 * b));
+        bad0 = g_m_bad;
+        scene::MeshRef x;
+        mesh_ref(x, NB, big, NQ, pol, att);
+        expect(g_m_bad == bad0 && x.mesh && x.mesh->points.size() == NB && x.mesh->points[NB - 1].x == 0x01230000,
+               "points array of 1.2 MB over two 1 MB blocks (extension region)");
+        bad0 = g_m_bad;
+        scene::MeshRef y;
+        mesh_ref(y, 0x8000u, 0x06000000u + 0x100000u - 12 * 0x4000u, 3, pol, att);   // over the end of work RAM-H: still refused
+        expect(g_m_bad == bad0 + 1 && !y.mesh, "a points array running off the end of a region is refused");
+    }
     bad0 = g_m_bad;
     scene::MeshRef w;
     mesh_ref(w, 0x10000000u, pts, 3, pol, att);              // a wild count: refused by the range test, no read
@@ -696,5 +716,12 @@ int sgltap_selftest(void)
     expect(rec_span_count(36 * 5000) == 5000 && rec_span_count(36 * 100000) == 100000 && rec_span_count(36 * 5000 + 4) == 0
            && rec_span_count(36 * REC_MAX) == 0, "record spans: 5,000 and 100,000 taken, odd or huge refused");
     expect(prim_cnt_ok(5000) && prim_cnt_ok(REC_MAX) && !prim_cnt_ok(REC_MAX + 1), "type 40's count: 5,000 taken, 1 << 20 + 1 refused");
+    {   // L7: the SCU DMA's clip of SGL's frame table at VDP1 VRAM's end (sglbuf.cpp; --sgl-limits 1), SYNTHETIC entries
+        u32 sglbuf_dma_clip(u32 dst, u32 n);
+        expect(sglbuf_dma_clip(0x25C7FFC0, 30) == 30 && sglbuf_dma_clip(0x25C00060, 30) == 30, "DMA clip: slots inside VDP1 VRAM kept");
+        expect(sglbuf_dma_clip(0x25C80000, 30) == 0 && sglbuf_dma_clip(0x25D00000, 30) == 0 && sglbuf_dma_clip(0x25E00000, 30) == 0,
+               "DMA clip: the slots past VRAM (frame buffer, VDP1 registers, VDP2) dropped");
+        expect(sglbuf_dma_clip(0x25C7FFF0, 30) == 16 && sglbuf_dma_clip(0x060D0000, 30) == 30, "DMA clip: a straddling entry cut at the end, others as before");
+    }
     return bad;
 }

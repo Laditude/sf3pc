@@ -677,3 +677,73 @@ phase (PC-sized slave buffers) uses the same switch. `scene_report` prints the f
 **Waits on the game side (requests 34/47).** The builders' caps (512 points, 1,500 polygons, SGL_RESERVE) and the slave's buffers:
 until they are PLATFORM_PC variables the game never makes a mesh or command list past the Saturn's, so the tap's new room is
 unused. GPU = CPU state sets were not rerun: no renderer or packing changed.
+
+### 9.5 L7 PC-sized slave buffers (pcbuffers, 30 Nov 2026)
+
+The Saturn's drawing buffers (SGL's records, DMA table, queue ...) are fixed-size and packed between 0x060CC000 and the matrix
+stack. With `--sgl-limits 1` (the switch of 9.4; default off) the platform moves them into its part of the PC extension region, so
+the room is there when the game's caps are raised (requests 34/47: not done here). Code `p0/src/sglbuf.cpp`; work files
+`Work/sf3pc/limits/pcbuffers/`, handover `Work/runs/agents/2026-11-30_pcbuffers_handover.md` (the investigation: which word is which,
+the S1/S2/S3 layouts, the readers).
+
+**What moved where** (addrplan.h `PC_SGLB_*`, 0x22800000-0x22F8FFFF, 7.6 MB; 448 KB stay free for the host-list staging). 1ST has a
+static table at 0x06021480 whose words are the variables the library reads (each frame or start, not once):
+
+| Word | Buffer | Saturn | PC |
+|---|---|---|---|
+| 0x06021488, size 0x06010154 | SCU indirect-DMA table (12 bytes an entry) | 18 KB, 1,506 entries | 1 MB, 87,381 entries |
+| 0x0602148C | depth lists + sort lists | 2 KB | 16 KB |
+| 0x06021490, size 0x06010158 | polygon records (36 bytes; the slave's go up from a half's base, the master's quads down from its top) | 2 x 1,506 | 2 x 65,536 |
+| 0x06021494 | vertex records (16 bytes a point) | 512 points | 65,536 |
+| 0x06021498 | shading tables | 3 KB | 4 KB |
+| 0x0602149C | draw-job queue | about 48 KB, and it ran into the matrix stack | 1 MB |
+
+Not moved (the game's, request 46): the work area, the stacks, X005's pool, the matrix stack, the caps 0x06010150/52 (512 points, 1,500
+polygons).
+
+**When and what is checked.** `sglbuf_apply()` runs at every SSHON (1ST's `fs_system_reinit`, before the screen set-up and the slave's
+start); it is idempotent, so a reload of 1ST.BIN (original words back) is moved again at the next SSHON. The table must hold the S3
+layout's words (the PD's 1ST shares them; the banked install's single 1ST is that layout, so the S1, S2 and S3 play checks all see it)
+and the two size words 0x4698 / 0x1A790; any other contents (S1's or S2's own 1ST.BIN have other table addresses) leave everything
+as it is with one log line. The records' size word must move with the buffer: the halves are `size / 2` apart.
+`sgl_slv_nlists` (the native slave's lists a window has) is set to 256 when the native slave runs and the E1 check is not: the bucket
+is the depth's high byte, the layout follows n, and with depths below 0x8000 the frame end finds the same records in the same order.
+The interpreter's original slave has 128 built in, so it is left alone otherwise.
+
+**The DMA past VDP1's room** (`io.cpp scu_dma`, for SGL's own frame table only, with the switch on and the buffers moved): the 4,096-entry
+cap is lifted (the table's size word / 12 + 16), and every entry whose destination is at or past VDP1 VRAM's end (the slave gives entry i
+the slot 0x25C00060 + 32 i, so from record 16,382 on that is VDP1's frame buffer, then its registers, then VDP2) is dropped and counted
+(a straddling one cut at the end). Every other table is as before. The frame is drawn from the scene list's host path (9.1).
+
+**Timing.** No A-bus wait states are modelled anywhere (the interpreter counts instructions, the native path a flat 4 a memory
+access, both charged to the slave's FRT, which nothing reads), so a moved buffer cannot change a counted cycle or a frame end.
+
+**E1 with the switch on.** The compared snapshot (work RAM-H, VDP1 VRAM, 1ST's data) no longer holds the moved buffers, so E1 adds
+windows of what the Saturn's caps can reach inside them (lists, shading, DMA table's first 18 KB, vertices, queue's first 64 KB, and
+the low and top 53 KB of each records half) to the snapshot; the hooks' records are compared against memory as before.
+
+**Small item (4).** The tap's `range()` refused a mesh array over one 1 MB block of the map; it now accepts a span over blocks whose map
+words are all equal (one host buffer: the extension region), which is exact: two regions never share a map word unless their host
+bytes are consecutive. `--sgl-tap-selftest` (SYNTHETIC) has the new cases.
+
+**Checks** (30 Nov, exe = pcdraw ce866b7 + this branch, full build on units_940; numbers from the logs in the scratch folder).
+
+- Switch off, the three play checks: p6b_s1_battle1 37,385, p6b_s2_save 2,655, p6b_s3_battle1 37,626 PASS (as before).
+- Switch on, play checks with `--sgl-native --sgl-check --sgl-limits 1`: the same frames; E0 18,020/18,021, 886/887, 17,976/17,977 equal;
+  the native slave started native; the scene-list cursor check 0 differences (2,383,621 / 41,491 / 1,883,424 commands); 256 lists a window.
+- Switch on, the quick runs with `--sgl-check` (interpreter slave): E0 21,302/21,303, 2,652/2,653, 16,284/16,285, 15,352/15,353 equal;
+  frames 41,895, 11,499, 39,279 (the HANG line as always), 40,000.
+- Gate E1 with the switch on (`--sgl-native-check`, the interpreter against the C on every signal): opening_battle1_ai 1,888,778 of
+  1,888,778 signals equal, town_destonia 276,876 of 276,876, 0 differences, same frames.
+- The buffers are in use (printed at exit by every run): words now 0x22810000 (DMA table), 0x22800000 (lists), 0x22B10000 (records),
+  0x22910000 (vertex records), 0x22804000 (shading), 0x22A10000 (queue). High water over a run: slave records 304-780 and master quads
+  164-204 per half (the Saturn's half holds 1,506 in all), queue 4,204-22,572 bytes, vertex records 61-290 points, 400-844 DMA entries
+  in the busiest frame, 0 entries dropped past VDP1 VRAM.
+- `--sgl-tap-selftest` (SYNTHETIC): 11/11, including the 1.2 MB points array over two blocks, a run off a region refused, and the DMA
+  clip (slots past VRAM dropped, a straddling entry cut).
+- Not exercised: a real frame past 16,381 records (the game cannot make one until request 34/47), so the DMA drop is tested with
+  synthetic entries only.
+
+**Waits on the game side (requests 34/47).** With the Saturn's caps in force the records, the DMA table's use and the pixels are the
+Saturn's, so the new room is unused (high water marks below show it). A scene past 1,500 polygons, a mesh past 512 points and SG6's
+end check need the game's caps as PLATFORM_PC variables.

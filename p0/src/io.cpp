@@ -42,6 +42,10 @@ extern bool g_sgltap_on;                                // the SGL tap (sgltap.c
 extern bool g_upreg_on;                                 // the upload registry (upreg.cpp, --tex-report)
 void upreg_dma(int via, u32 src, u32 dst, u32 n, bool contiguous);
 void sgltap_list_dma(u32 table);
+bool sglbuf_dma_is_frame_table(u32 t);                 // sglbuf.cpp: --sgl-limits 1, SGL's own (moved) frame table
+u32 sglbuf_dma_cap(void);
+u32 sglbuf_dma_clip(u32 dst, u32 n);
+void sglbuf_dma_table_done(u32 entries, bool dropped);
 
 u32 scu_ims(void) { return rd32(0x25FE00A0); }
 u32 scu_ist(void) { return g_ist; }
@@ -98,12 +102,25 @@ static void scu_dma(int lv)
     if (md & 0x01000000) {                       // indirect: {count, write address, read address (bit 31: last)}
         u32 t = w;
         if (g_sgltap_on) sgltap_list_dma(t);     // SGL's list DMA: the tap's frame now in VDP1 VRAM
-        for (int k = 0; k < 4096; k++) {
+        // --sgl-limits 1 (sglbuf.cpp): SGL's own frame table has no 4,096-entry cap, and what would land past VDP1 VRAM's end
+        // (the slave gives entry i the slot 0x25C00060 + 32 i) is dropped and counted: it would write VDP1's frame buffers,
+        // its registers and VDP2. Every other table is as before.
+        bool sgl = sglbuf_dma_is_frame_table(t), dropped = false;
+        u32 cap = sgl ? sglbuf_dma_cap() : 4096, k = 0;
+        for (; k < cap; k++) {
             u32 n = bus_rd32(t), dst = bus_rd32(t + 4), src = bus_rd32(t + 8);
-            run(src & 0x07FFFFFF, dst, n);
+            bool skip = false;
+            if (sgl && n) {
+                u32 keep = sglbuf_dma_clip(dst, n);
+                if (keep != n) dropped = true;
+                if (!keep) skip = true;
+                n = keep;
+            }
+            if (!skip) run(src & 0x07FFFFFF, dst, n);
             t += 12;
-            if (src & 0x80000000) break;
+            if (src & 0x80000000) { k++; break; }
         }
+        if (sgl) sglbuf_dma_table_done(k, dropped);
         if (md & 0x100) wr32(b + 4, t);
     } else {
         auto e = run(r, w, c);

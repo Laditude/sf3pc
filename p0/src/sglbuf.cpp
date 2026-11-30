@@ -1,0 +1,202 @@
+// PC-sized buffers for SGL's slave (L7 `pcbuffers`; docs/SGL_PATH.md section 9.5).
+//
+// SGL (the 3D library in 1ST.BIN) keeps its drawing buffers at fixed addresses, named by a static table of words in 1ST's data
+// (0x06021480; the words are the variables the library reads, every frame or start, not once):
+//   0x06021488 the SCU's indirect-DMA table  (its size: 0x06010154)       0x0602148C the depth lists
+//   0x06021490 the polygon records           (its size: 0x06010158)       0x06021494 the vertex records
+//   0x06021498 the shading tables                                          0x0602149C the draw-job queue
+// On the Saturn they are 18 KB, 2 KB, 108 KB (two halves of 1,506 records of 36 bytes), 8 KB (512 points of 16 bytes), 3 KB
+// and about 48 KB, packed between 0x060CC000 and the matrix stack. With --sgl-limits 1 (and only then) this file points those
+// words (and the two size words) at buffers in the platform's part of the PC extension region (addrplan.h PC_SGLB_*), sized for
+// 65,536 records a frame. The game's own caps (512 points, 1,500 polygons: request 34/47) are not touched here, so with them
+// unchanged the records, the lists and the pixels are the Saturn's, only at other addresses.
+//
+// When: at every SSHON (the slave's power-on, in fs_system_reinit, before the screen's set-up and the slave's first work reads the
+// words). The poke is idempotent: a reload of 1ST.BIN puts the original words back and the next SSHON moves them again. The
+// table's contents are verified first (the S3 layout, which the PD shares, and the banked install's 1ST: addresses 0x06021480...);
+// any other contents (another 1ST: S1's own, S2's own) leave everything as it is, with one log line.
+//
+// sgl_slv_nlists (the native slave's depth lists a window has, default 128) goes to 256 when the native slave runs: the bucket is
+// the depth's high byte, 256 is the whole range, and the layout follows n (window 1's lists, window 0's, the sort lists). The
+// interpreter's original slave has 128 built in, so it is left alone otherwise (and with the E1 check, whose two sides must agree).
+//
+// The SCU's indirect DMA (io.cpp scu_dma, through sglbuf_dma_*): for SGL's frame table, the 4,096-entry cap is lifted and every
+// write that would land at or past VDP1 VRAM's end (0x25C80000: the slot of record 16,382 on) is dropped and counted: the slave
+// gives entry i the VDP1 slot 0x25C00060 + 32 i, so a frame of more records than VRAM holds would otherwise write into VDP1's
+// frame buffers, registers and VDP2. (The scene list's host path draws such a frame, runtime/video/scene.)
+#include "sat.h"
+#include "addrplan.h"
+#include "units.h"
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+namespace {
+
+const u32 TABLE = 0x06021480;
+const u32 SZ_DMA = 0x06010154, SZ_REC = 0x06010158;
+const u32 W_DMA = 0x06021488, W_LISTS = 0x0602148C, W_REC = 0x06021490, W_VERT = 0x06021494, W_SHADE = 0x06021498, W_QUEUE = 0x0602149C;
+// the original contents of the entries +0 .. +0x28 (S3's 1ST, the PD's, the banked install's)
+const u32 ORIG[11] = {0x060FFC00, 0x06001E00, 0x060CC000, 0x060D0698, 0x060D0E98, 0x060EB628,
+                      0x060ED628, 0x060EE228, 0x25A78000, 0x060FA000, 0x060F9DA8};
+const u32 ORIG_SZ_DMA = 0x4698, ORIG_SZ_REC = 0x1A790;
+const u32 VDP1_END = 0x05C80000;                 // VDP1 VRAM's end (physical address)
+
+int g_cl = -1;                                    // --sgl-limits on the command line (it wins over the ini)
+bool g_on;                                        // the switch
+bool g_active;                                    // the buffers are moved (this 1ST's table verified)
+bool g_registered, g_logged_bad;
+u32 g_nlists_at;                                  // sgl_slv_nlists's address (the registry's dsyms)
+u64 g_applies, g_moves;
+// the DMA path's counters
+u64 g_dma_tables, g_dma_entries, g_dma_max_entries, g_dma_drop_entries, g_dma_drop_bytes, g_dma_tables_dropping;
+
+// the highest non-zero byte of [base, base + size), or -1 (the platform's region is zeroed at start: what the library
+// ever wrote, over the whole run)
+inline bool nz8(const u8 *p) { u64 w; memcpy(&w, p, 8); return w != 0; }
+s64 high_water(u32 base, u32 size)
+{
+    const u8 *p = sat_ptr(base);
+    u32 i = size;
+    while (i >= 8 && !nz8(p + i - 8)) i -= 8;
+    while (i && !p[i - 1]) i--;
+    return i ? (s64)i - 1 : -1;
+}
+
+void report(void)
+{
+    if (!g_active) return;
+    s64 q = high_water(PC_SGLB_QUEUE, PC_SGLB_QUEUE_SIZE), v = high_water(PC_SGLB_VERT, PC_SGLB_VERT_SIZE);
+    const u32 half = PC_SGLB_REC_SIZE / 2;
+    char b[700];
+    int n = snprintf(b, sizeof b, "sf3pc: SGL PC buffers (--sgl-limits): %llu SSHON, %llu moves; high water: queue %lld bytes (the Saturn's: 48,000), "
+                     "vertex records %lld points (the Saturn's: 512)", (unsigned long long)g_applies, (unsigned long long)g_moves,
+                     (long long)(q + 1), (long long)((v + 16) / 16));
+    for (int h = 0; h < 2; h++) {
+        // the slave's records go up from the half's base, the master's quads down from its top: look in each lower and upper half
+        const u32 base = PC_SGLB_REC + h * half;
+        s64 lo = high_water(base, half / 2);
+        const u8 *p = sat_ptr(base);
+        u32 i = half / 2;
+        while (i < half && !nz8(p + i)) i += 8;
+        u32 top_n = i >= half ? 0 : (half - i + 35) / 36;
+        n += snprintf(b + n, sizeof b - n, "; records half %d: slave %lld (of 65,536), master quads %u", h, (long long)(lo < 0 ? 0 : lo / 36 + 1), top_n);
+    }
+    snprintf(b + n, sizeof b - n, "; SCU DMA: %llu SGL tables, most entries in one %llu (VDP1 holds 16,381), %llu entries / %llu bytes dropped past "
+             "VDP1 VRAM in %llu tables", (unsigned long long)g_dma_tables, (unsigned long long)g_dma_max_entries,
+             (unsigned long long)g_dma_drop_entries, (unsigned long long)g_dma_drop_bytes, (unsigned long long)g_dma_tables_dropping);
+    printf("%s\n", b);
+    fflush(stdout);
+}
+
+void find_dsym(void)
+{
+    if (g_nlists_at) return;
+    for (int i = 0; i < pc_dsyms_n; i++)
+        if (!strcmp(pc_dsyms[i].name, "sgl_slv_nlists")) g_nlists_at = pc_dsyms[i].at;
+}
+
+}  // namespace
+
+bool sglnat_wants_native(void);                   // sglnative.cpp: the native slave is on (and not the E1 check)
+
+void sglbuf_cl(int v) { g_cl = v; g_on = v != 0; }
+void sglbuf_set_ini(int v) { if (g_cl < 0) g_on = v != 0; }
+bool sglbuf_on(void) { return g_on; }
+bool sglbuf_active(void) { return g_active; }
+
+// SSHON: move the buffers (once per 1ST load), with the table verified first
+void sglbuf_apply(void)
+{
+    if (!g_on) return;
+    g_applies++;
+    u32 w[11];
+    for (int i = 0; i < 11; i++) w[i] = rd32(TABLE + 4 * i);
+    bool orig = !memcmp(w, ORIG, sizeof w) && rd32(SZ_DMA) == ORIG_SZ_DMA && rd32(SZ_REC) == ORIG_SZ_REC;
+    bool moved = w[2] == PC_SGLB_DMA && w[3] == PC_SGLB_LISTS && w[4] == PC_SGLB_REC && w[5] == PC_SGLB_VERT && w[6] == PC_SGLB_SHADE &&
+                 w[7] == PC_SGLB_QUEUE && rd32(SZ_DMA) == PC_SGLB_DMA_SIZE && rd32(SZ_REC) == PC_SGLB_REC_SIZE;
+    if (!orig && !moved) {
+        bool blank = true;
+        for (int i = 0; i < 11; i++) blank &= w[i] == 0;
+        if (!blank && !g_logged_bad) {
+            g_logged_bad = true;
+            printf("sf3pc: --sgl-limits: SGL's buffer table at 0x%08X holds other words than the S3/PD layout's (DMA table 0x%08X, records "
+                   "0x%08X, sizes 0x%X/0x%X): the buffers stay where they are\n", TABLE, w[2], w[4], rd32(SZ_DMA), rd32(SZ_REC));
+        }
+        return;
+    }
+    if (!mem_mapped(PC_SGLB_LISTS) || !mem_mapped(PC_SGLB_REC + PC_SGLB_REC_SIZE - 1)) {
+        if (!g_logged_bad) {
+            g_logged_bad = true;
+            printf("sf3pc: --sgl-limits: the platform's extension region 0x%08X is not mapped (--ram-cart 0?): the buffers stay where they are\n",
+                   PC_EXT_PLATFORM_AT);
+        }
+        return;
+    }
+    if (orig) {
+        wr32(W_DMA, PC_SGLB_DMA);
+        wr32(W_LISTS, PC_SGLB_LISTS);
+        wr32(W_REC, PC_SGLB_REC);
+        wr32(W_VERT, PC_SGLB_VERT);
+        wr32(W_SHADE, PC_SGLB_SHADE);
+        wr32(W_QUEUE, PC_SGLB_QUEUE);
+        wr32(SZ_DMA, PC_SGLB_DMA_SIZE);
+        wr32(SZ_REC, PC_SGLB_REC_SIZE);
+        g_moves++;
+    }
+    find_dsym();
+    u32 nl = 128;
+    if (g_nlists_at && sglnat_wants_native()) { nl = 256; wr32(g_nlists_at, 256); }
+    if (!g_active) {
+        g_active = true;
+        if (!g_registered) { g_registered = true; atexit(report); }
+        printf("sf3pc: --sgl-limits: SGL's slave buffers moved to the PC extension region: DMA table 0x%08X (%u KB), lists 0x%08X (%u lists a window), "
+               "records 0x%08X (2 x %u), vertex records 0x%08X (%u points), shading 0x%08X, queue 0x%08X (%u KB)\n", PC_SGLB_DMA,
+               PC_SGLB_DMA_SIZE >> 10, PC_SGLB_LISTS, nl, PC_SGLB_REC, PC_SGLB_REC_SIZE / 2 / 36, PC_SGLB_VERT, PC_SGLB_VERT_SIZE / 16,
+               PC_SGLB_SHADE, PC_SGLB_QUEUE, PC_SGLB_QUEUE_SIZE >> 10);
+    }
+}
+
+// E1's compared windows (what the Saturn's caps can reach inside the moved buffers): base and size, up to max; returns how many
+int sglbuf_windows(u32 *base, u32 *size, int max)
+{
+    if (!g_active) return 0;
+    const u32 half = PC_SGLB_REC_SIZE / 2, rw = 0xD400;       // the Saturn's half: 1,506 records
+    const u32 B[9] = {PC_SGLB_LISTS, PC_SGLB_SHADE, PC_SGLB_DMA, PC_SGLB_VERT, PC_SGLB_QUEUE, PC_SGLB_REC, PC_SGLB_REC + half - rw,
+                      PC_SGLB_REC + half, PC_SGLB_REC + 2 * half - rw};
+    const u32 S[9] = {0x1000, 0x1000, 0x4800, 0x2100, 0x10000, rw, rw, rw, rw};
+    int n = 0;
+    for (; n < 9 && n < max; n++) { base[n] = B[n]; size[n] = S[n]; }
+    return n;
+}
+
+// ---- SCU DMA (io.cpp) ----
+// is this indirect table SGL's frame table (with the switch on, moved)?
+bool sglbuf_dma_is_frame_table(u32 t)
+{
+    return g_active && t == rd32(W_DMA);
+}
+
+// the entry cap of SGL's table (its size word / 12, and a few)
+u32 sglbuf_dma_cap(void) { return rd32(SZ_DMA) / 12 + 16; }
+
+void sglbuf_dma_table_done(u32 entries, bool dropped)
+{
+    g_dma_tables++;
+    g_dma_entries += entries;
+    if (entries > g_dma_max_entries) g_dma_max_entries = entries;
+    if (dropped) g_dma_tables_dropping++;
+}
+
+// one entry of SGL's table (destination dst, n bytes): how many bytes may be written (everything below VDP1 VRAM's end);
+// the rest is dropped and counted
+u32 sglbuf_dma_clip(u32 dst, u32 n)
+{
+    u32 d = dst & 0x1FFFFFFF;
+    if (d < 0x05C00000 || d >= 0x05FFFFFF || (d < VDP1_END && d + n <= VDP1_END)) return n;       // (not a VDP1 slot or past it: as before; the slot run past
+                                                                                // VRAM's end is the frame buffer, VDP1's registers, then VDP2)
+    u32 keep = d >= VDP1_END ? 0 : VDP1_END - d;
+    g_dma_drop_entries++;
+    g_dma_drop_bytes += n - keep;
+    return keep;
+}

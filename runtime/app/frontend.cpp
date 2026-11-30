@@ -685,7 +685,7 @@ int frontend_arg(int argc, char **argv, int i)
     if (a == "--scene-list" && v) { g_cl.scene_list = atoi(n); return 2; }
     if (a == "--film-scaler" && v) { g_cl.film_scaler = atoi(n); return 2; }
     if (a == "--scene-time" && v) { g_cl.scene_time = atoi(n); return 2; }
-    if (a == "--sgl-limits" && v) { g_cl.sgl_limits = atoi(n); return 2; }
+    if (a == "--sgl-limits" && v) { void sglbuf_cl(int); g_cl.sgl_limits = atoi(n); sglbuf_cl(g_cl.sgl_limits); return 2; }   // (p0/src/sglbuf.cpp: the PC-sized slave buffers)
     if (a == "--scene-host" && v) { g_cl.scene_host = atoi(n); return 2; }
     if (a == "--scene-check" && v) { g_cl.scene_check = n; return 2; }
     return 0;
@@ -757,6 +757,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         if (!g_scene.chk) { fprintf(stderr, "sf3pc: --scene-check: cannot write %s\n", g_cl.scene_check.c_str()); return 1; }
     }
     { void sglnat_set_ini(int); sglnat_set_ini(g_set.sgl_native ? 1 : 0); }       // (a command line --sgl-native wins)
+    { void sglbuf_set_ini(int); sglbuf_set_ini(g_set.sgl_limits ? 1 : 0); }       // (a command line --sgl-limits wins)
     if (g_set.scene_list || g_scene.chk) sgltap_enable();      // the SGL tap (p0/src/sgltap.cpp) feeds the scene list
     if (g_set.scene_list) printf("sf3pc: the 3D from the SGL-level scene list (the exact back end)\n");
     latch_install();

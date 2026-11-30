@@ -146,8 +146,10 @@ void slave_init(void)
 }
 
 // SMPC SSHON / SSHOFF
+void sglbuf_apply(void);                         // sglbuf.cpp: --sgl-limits 1 moves SGL's buffers (before the slave's start and the screen's set-up)
 void slave_power(bool on)
 {
+    if (on) sglbuf_apply();
     g_slave_on = on;
     g_started = false;
     g_start_pending = on;

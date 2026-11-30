@@ -26,6 +26,7 @@
 #include "units.h"
 #include "onchip.h"
 #include "sgltap.h"
+#include "addrplan.h"
 #include <x86intrin.h>
 #include <algorithm>
 #include <chrono>
@@ -40,6 +41,8 @@ bool g_slv_nat;                                   // sched.cpp, io.cpp: native s
 u64 g_slv_nat_cyc;                                // its counted cycles (sched.cpp adds them)
 extern bool g_in_slave;                           // slave.cpp
 extern "C" u32 pc_cyc_pending;                    // sched.cpp
+bool sglbuf_active(void);                         // sglbuf.cpp: --sgl-limits 1 moved SGL's buffers
+int sglbuf_windows(u32 *base, u32 *size, int max);
 void *disp_unit_fn(u32 a);                        // dispatch.cpp
 u32 slave_sp(void);                               // slave.cpp
 
@@ -112,7 +115,8 @@ template <> struct Wraps<0> { static void fill(hostfn *) {} };
 
 // ---- the check ----
 struct Reg { const char *name; u32 base, size; std::vector<u8> s0, nat; };
-Reg g_reg[3] = {{"work RAM-H", HWRAM, 0x100000, {}, {}}, {"VDP1 VRAM", VRAM, 0x80000, {}, {}}, {"1ST's data", 0, 0, {}, {}}};
+std::vector<Reg> g_reg = {{"work RAM-H", HWRAM, 0x100000, {}, {}}, {"VDP1 VRAM", VRAM, 0x80000, {}, {}}, {"1ST's data", 0, 0, {}, {}}};
+bool g_wins_added;                                // (--sgl-limits 1) the moved buffers' windows are in the list
 u32 g_stack_lo, g_stack_hi;                       // the interpreter's own stack: not compared
 u64 g_sig, g_equal, g_differ, g_diff_words, g_hook_bad, g_idle_diff, g_stack_words;
 std::map<int, u64> g_idle_delta;
@@ -226,9 +230,10 @@ std::string where(u32 a)
     if (m >= GBR0 && m < GBR0 + 0x400) { snprintf(b, sizeof b, "GBR+%u", m - GBR0); return b; }
     if (m == IDLE) return "idle count";
     if (m == 0x06016D08) return "ramp base";
-    struct P { u32 w; const char *n; u32 size; } ps[] = {{0x06021488, "DMA table", 0x6000}, {0x0602148C, "lists", 0x3000},
-                                                         {0x06021490, "records", 0x30000}, {0x06021494, "vertices", 0x4000},
-                                                         {0x06021498, "shading", 0x2000}, {0x0602149C, "queue", 0x8000}};
+    bool big = sglbuf_active();                       // (--sgl-limits 1: the PC-sized buffers)
+    struct P { u32 w; const char *n; u32 size; } ps[] = {{0x06021488, "DMA table", big ? PC_SGLB_DMA_SIZE : 0x6000}, {0x0602148C, "lists", big ? PC_SGLB_LISTS_SIZE : 0x3000},
+                                                         {0x06021490, "records", big ? PC_SGLB_REC_SIZE : 0x30000}, {0x06021494, "vertices", big ? PC_SGLB_VERT_SIZE : 0x4000},
+                                                         {0x06021498, "shading", big ? PC_SGLB_SHADE_SIZE : 0x2000}, {0x0602149C, "queue", big ? PC_SGLB_QUEUE_SIZE : 0x8000}};
     for (auto &p : ps) {
         u32 s = rd32(p.w) & 0x1FFFFFFF;
         if (m >= s && m < s + p.size) {
@@ -426,6 +431,9 @@ void sglnat_set_ini(int v) { if (g_cl < 0) sglnat_set(v); }
 
 void sglnat_started(void) { g_first = true; }
 
+// the native slave is on and the E1 check is not (sglbuf.cpp: sgl_slv_nlists 256 is the C's only)
+bool sglnat_wants_native(void) { return g_mode && !g_chk; }
+
 int sglnat_begin(bool sgltap_on_signal)
 {
     if (!g_mode && !g_chk) return 0;
@@ -435,6 +443,13 @@ int sglnat_begin(bool sgltap_on_signal)
         g_first = false;
         g_starts++;
         g_ok = decide();
+        if (g_chk && !g_wins_added && sglbuf_active()) {      // E1 with --sgl-limits 1: the moved buffers' windows (what the Saturn's caps reach) join the snapshot
+            u32 b[16], z[16];
+            int n = sglbuf_windows(b, z, 16);
+            static const char *NM[9] = {"lists", "shading", "DMA table", "vertices", "queue", "records A low", "records A top", "records B low", "records B top"};
+            for (int i = 0; i < n; i++) g_reg.push_back({NM[i], b[i], z[i], {}, {}});
+            g_wins_added = true;
+        }
         if (g_ok) g_starts_ok++; else { g_starts_no++; printf("sf3pc: SGL native slave: this start stays on the interpreter: %s\n", g_why.c_str()); }
     }
     if (!g_ok) return 0;
