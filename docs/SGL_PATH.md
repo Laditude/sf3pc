@@ -752,8 +752,7 @@ end check need the game's caps as PLATFORM_PC variables.
 **What.** The keys of 9.2 are now exact and mean one picture; each texture has a host id; a pack of replacement PNGs can be
 loaded and looked up by key; `--tex-dump` writes a run's textures for pack makers. Nothing is drawn differently: the enhanced back
 end (SG4b) calls the lookup. Code: `runtime/video/scene/texkey.*`, `runtime/video/hd/` (`png`, `hdpack`, `texsvc`),
-`p0/src/texrep.cpp` and `upreg.*`; `scene_list.h` has the `TexHandle` (the design's TexRef). **Status of the numbers: see the
-handover; this section's measured figures are filled in from the runs.**
+`p0/src/texrep.cpp` and `upreg.*`; `scene_list.h` has the `TexHandle` (the design's TexRef).
 
 **Exactness (item 1).** Options measured: (a) a whole-block compare of every texture block at each draw; (b) write tracking of
 VDP1 VRAM by page protection and a fault handler; (c) a diff of all of VDP1 VRAM against a shadow copy at each drawing start.
@@ -809,3 +808,35 @@ puts it in `<run>/tex_dump`.
 **The PNG code.** No zlib is linked into the program (zlib-ng is only inside the installer's Python), so `png.cpp` has its own
 reader (inflate with dynamic, fixed and stored blocks; colour types 0, 2, 3, 4, 6; depths 1-16; the five row filters) and writer
 (one fixed-Huffman block with a short LZ77). Tested against Python's zlib both ways.
+
+**Numbers** (30 Nov, full build of sg3b on units_940; logs in `Work/sf3pc/v2/sg3b/`: `quick.log`, `play.log`, `packrun.log`).
+
+| Run | VRAM diff a drawing start (mean / p99) | Changed chunks a start | Whole-block compare (a), mean a start | STALE verdicts | CPU-only pages (b), mean / max a start | Keys mean a start |
+|---|---|---|---|---|---|---|
+| opening to battle 1 | 24.0 / 58.9 us | 48.4 | 9.0 us (1.6 GB read in all) | 0 of 2,114,430 | 1.9 / 7 | 52.7 us |
+| town_destonia | 21.3 / 54.5 us | 20.0 | 6.0 us | 0 of 111,760 | 1.4 / 3 | 36.2 us |
+| CD stall self-test | 23.2 / 56.7 us | 57.1 | 10.3 us | 0 of 1,832,758 | 2.1 / 8 | 54.0 us |
+| battle 13.4 | 22.4 / 60.2 us | 70.9 | 12.0 us (1.9 GB) | 0 of 1,405,543 | 2.1 / 9 | 58.2 us |
+
+Why (c): all three methods are exact, and the whole-block compare (a) is in fact the cheaper in time here (6-12 us against about
+22 us) because the blocks are hot in cache. (a) needs a copy of every texel block (the keyer's 48 MB bound, and a block evicted
+loses its copy), which (c) does not; the difference is under 0.1 % of a core at 60 drawing starts a second. (b), page protection,
+would take 1.4-2.1 faults a drawing start (max 9; 4 KB pages with a change no recorded upload explains), and DMA writes made by
+the platform itself would fault inside host code too, so it was not built. The 5 stale verdicts of 9.2's sampled re-check are gone:
+0 in all four runs. "Dirty verdicts whose bytes were the same" (14,540-22,998 a run) are blocks sharing a changed chunk with a
+neighbour; they are hashed again with the same answer.
+Keys stability: town_destonia's `.keys` and `.detail` are byte-identical in two runs (`quick` and `town2`). Distinct keys are the
+same counts as 9.2 (7,304 / 846 / 6,447 / 9,166). Decode check: 152 textures a run, 0 differ. Host ids: one a key (846 in town).
+Gates: E0 21,302/21,303, 2,652/2,653, 16,284/16,285, 15,352/15,353 equal (HANG line in the CD stall self-test as always); play
+checks 37,385 / 2,655 / 37,626 PASS (everything off).
+Dump: `--tex-dump` on town_destonia wrote 846 PNGs and the manifest (read by Python's zlib without trouble).
+
+**The replacement test (SYNTHETIC).** `Work/sf3pc/v2/sg3b/make_pack.py` took the two most drawn textures of that dump and made a
+pack: `4954E644DE041649` (32x16) 2x upscaled, `F336EEB95EF4C975` (48x24) with red and blue swapped. Run with `--hd-pack`: 846
+keys looked up (470,604 textured commands), both pack keys hit: 4954E644DE041649 6,512 of 6,512 lookups, F336EEB95EF4C975 1,876
+of 1,876; the pack files decoded once each, 0 failed. Nothing is drawn differently (no enhanced back end yet); the hits show the
+key of a texture in a run finds its file. The play checks ran without the pack.
+
+**What SG4b must call.** One `hd::TexService` (the frontend's), `begin_frame` at each drawing start, `bind_frame` (or `bind`)
+for the handles, `hd(handle)` for the replacement and draw it over the same quad; the original is drawn when it returns null.
+
