@@ -4,6 +4,7 @@
 // end-code pass. The drawing itself (every dot) happens on the GPU.
 #pragma once
 #include "../ref/vdp_snapshot.h"
+#include "../enhanced/fpoly.h"
 #include <cstdint>
 #include <map>
 #include <vector>
@@ -20,6 +21,10 @@ struct Vdp1SetupOptions {
     std::vector<const uint8_t *> vram_copies;
     std::map<uint32_t, std::pair<int, bool>> cmd_copy;
     int max_cmds = 1 << 30;
+    // SG4b: the float polygons the list's marker commands (command type 12, polygon number in bytes 0x1E-0x1F) stand for
+    // (enhanced.h `build_list`; docs/SGL_PATH.md section 9.8). Null: markers draw nothing.
+    const enh::FPoly *fpolys = nullptr;
+    uint32_t nfpolys = 0;
 };
 
 struct Vdp1Frame {

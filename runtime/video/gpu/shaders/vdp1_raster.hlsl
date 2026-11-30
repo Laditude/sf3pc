@@ -49,6 +49,7 @@ groupshared int sl_v[TN];
 groupshared uint sl_g0[TN];
 groupshared uint sl_g1[TN];
 groupshared float sl_tc[TN];
+#include "vdp1_fquad.hlsli"
 
 bool in_tile(int2 p, int tx0, int ty0) { return p.x >= tx0 && p.y >= ty0 && p.x < tx0 + TILE && p.y < ty0 + TILE; }
 
@@ -195,6 +196,11 @@ void main(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
         uint b = ci & 1;
         Cmd c = shared_cmd(b);
         uint mode = cmd_mode(c.pmod);
+        bool fq = c.kind == K_FQUAD;       // a float polygon (SG4b): drawn per dot by coverage, no lines
+        bool seq = false;
+        int lo = 0, hi = -1;
+        if (fq) fquad_cmd(c, tx0, ty0, gi);
+        else {
         // 1. the lines that reach the tile
         int CH = max(1, (c.nlines + TN - 1) / TN);
         int c0 = (int)gi * CH;
@@ -203,7 +209,7 @@ void main(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
             InterlockedMax(srng[b * 2 + 1], gi + 1);
         }
         GroupMemoryBarrierWithGroupSync();
-        int lo = (int)min(srng[b * 2], (uint)TN) * CH, hi = min((int)srng[b * 2 + 1] * CH, c.nlines) - 1;
+        lo = (int)min(srng[b * 2], (uint)TN) * CH; hi = min((int)srng[b * 2 + 1] * CH, c.nlines) - 1;
         for (int base = lo; base <= hi; base += TN) {
             // 2. line slots
             int i = base + (int)gi;
@@ -227,15 +233,17 @@ void main(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
             }
             GroupMemoryBarrierWithGroupSync();
         }
+        seq = mode == M_HALF && tflag[b] != 0;
+        }
         // 4. resolve
-        bool seq = mode == M_HALF && tflag[b] != 0;
         if (ci + 1 < count && gi < CMD_WORDS) scmd[(b ^ 1) * CMD_WORDS + gi] = cmds[tile_cmds[start + ci + 1] * CMD_WORDS + gi];
         if (gi == 0) tflag[b ^ 1] = 0;
         if (gi == 1) { srng[(b ^ 1) * 2] = 0xFFFFFFFFu; srng[(b ^ 1) * 2 + 1] = 0; }
-        for (uint d1 = gi; d1 < TP; d1 += TN) {
-            if (!seq) resolve(d1, mode, c.pmod, scmd[b * CMD_WORDS + C_INDEX]);
-            else { tkey[d1] = 0; tcnt[d1] = 0; }
-        }
+        if (!fq)
+            for (uint d1 = gi; d1 < TP; d1 += TN) {
+                if (!seq) resolve(d1, mode, c.pmod, scmd[b * CMD_WORDS + C_INDEX]);
+                else { tkey[d1] = 0; tcnt[d1] = 0; }
+            }
         GroupMemoryBarrierWithGroupSync();
         if (seq) {
             for (int i2 = lo; i2 <= hi; i2++) {

@@ -23,6 +23,8 @@
 // Nothing here reads the Saturn's memory except through Reader (the mode table, once; the texture table's words).
 #pragma once
 #include "../scene/scene_list.h"
+#include "fpoly.h"
+#include <memory>
 
 namespace enh {
 
@@ -91,12 +93,14 @@ enum : u8 { DROP_BACK = 1, DROP_DEPTH = 2 };
 struct Frame {
     std::vector<Poly> polys;
     std::vector<Item> items;                // the draw order (the state commands are the scene list's: FrameState)
+    u32 split = 0;                          // items[0, split) are bucket group 0, the rest group 1 (the second group's clip and
+                                            // local commands go between them)
     Stats st;
     bool saturn_decisions = true;           // the culling decisions (facing, off-screen flags) in the slave's fixed-point arithmetic
                                             // (E2's "Saturn settings"); false: from the float values (no 1/65536 truncation)
     bool keep_drops = false;                // set by the caller before front_build: fill `drops`
     std::vector<Drop> drops;
-    void clear() { polys.clear(); items.clear(); drops.clear(); st = Stats(); }
+    void clear() { polys.clear(); items.clear(); drops.clear(); st = Stats(); split = 0; }
 };
 
 // reads a 32-bit word of Saturn memory (the program's own map); null: no texture words and the mode table's default
@@ -108,5 +112,31 @@ bool front_modes_ready();
 
 // the front end over one scene list. Cost: about one microsecond per drawn polygon (docs 9.6). `out` is cleared first.
 void front_build(const scene::SceneFrame &f, const Reader &r, Frame &out);
+
+// ---- SG4b: the enhanced frame as a VDP1 command list for the GPU renderer (docs/SGL_PATH.md section 9.8) ----
+//
+// The list is the exact list's shape (SGL's head commands, the backdrop, group 0's items in draw order, a second group's clip and
+// local commands, group 1, the end command) with each float polygon standing as a MARKER command: the polygon's exact record
+// (the slave's, paired by place within its object entry) with its command type set to 12 (no VDP1 command), the original
+// control word copied to bytes 0x0C-0x0D and the polygon's number in FPoly array to bytes 0x1E-0x1F. The renderer
+// (vdp1_setup.cpp) turns a marker into a float quad with the list's state (local coordinates, clipping) and the record's
+// attributes. A polygon with no record partner (an entry whose counts differ) gets a marker made from the front end's own
+// attributes (counted in `unpaired`).
+struct List {
+    std::vector<u8> bytes;                  // 32-byte commands, Saturn byte order (VdpSnapshot::host_cmds)
+    u32 slots = 0;                          // including the end command
+    std::vector<FPoly> polys;               // markers' polygons
+    std::vector<u32> src_poly;              // per FPoly: its index in Frame::polys (reports)
+    u32 paired = 0, unpaired = 0;           // polygons with / without an exact record partner
+    u32 exact = 0;                          // exact records passed through
+};
+void build_list(const scene::SceneFrame &f, const Frame &fr, List &out);
+
+// The platform's hook (p0/src/sgltap.cpp, at each frame's close): when the enhanced renderer is on, the front end runs and the frame
+// is kept (a few frames back) for the window's thread, which takes it by the scene frame's serial. enhanced_on() false: nothing runs.
+void enhanced_set(bool on);
+bool enhanced_on();
+void frame_close(const scene::SceneFrame &f, const Reader &r);      // e2_frame when --sgl-e2 is on; the front end when enhanced_on()
+std::shared_ptr<const Frame> enhanced_take(u32 serial);             // null when the frame was not kept
 
 }  // namespace enh

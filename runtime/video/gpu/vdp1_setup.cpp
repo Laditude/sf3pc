@@ -83,7 +83,7 @@ struct Builder {
             x1 = std::min(x1, (int)r[C_UX1]); y1 = std::min(y1, (int)r[C_UY1]);
         }
         if (x0 > x1 || y0 > y1) return;
-        if (r[C_FLAGS] & F_TEXTURED) {
+        if (r[C_KIND] != K_FQUAD && (r[C_FLAGS] & F_TEXTURED)) {
             int mode = (pmod >> 3) & 7;
             if (mode >= 6) return;                   // such texels are never drawn
             if (!(pmod & 0x80) && tex_has_endcode(r[C_TEXBASE], (int)r[C_TEXW], (int)r[C_TEXH], mode)) {
@@ -132,6 +132,45 @@ struct Builder {
         if (S > 1) r[C_FLAGS] |= F_HIRES;
         add(r, std::min({X[0], X[1], X[2], X[3]}), std::min({Y[0], Y[1], Y[2], Y[3]}),
             std::max({X[0], X[1], X[2], X[3]}), std::max({Y[0], Y[1], Y[2], Y[3]}));
+    }
+
+
+    // a float polygon (SG4b): the marker command's polygon with the list's state; the record's vertices are float bits in the
+    // internal resolution's index space (a dot's centre is an integer: the 1x vertex v sits at v * S + (S - 1) / 2, as the exact
+    // path's quads put it), see gpu_shared.h K_FQUAD
+    void fquad(const u8 *c)
+    {
+        u32 idx = be16(c + 0x1E);
+        if (!o.fpolys || idx >= o.nfpolys) return;
+        const enh::FPoly &fp = o.fpolys[idx];
+        u16 octl = be16(c + 0x0C), pmod = be16(c + 4), colr = be16(c + 6), srca = be16(c + 8), size = be16(c + 10), grda = be16(c + 0x1C);
+        int cmd = octl & 15, tw = ((size >> 8) & 0x3F) * 8, th = size & 0xFF;
+        bool textured = cmd != 4;
+        if (textured && (!tw || !th)) return;
+        int mode = (pmod >> 3) & 7;
+        if (textured && mode >= 6) return;
+        u16 g[4] = {0, 0, 0, 0};
+        if ((pmod & 7) >= 4)
+            for (int i = 0; i < 4; i++) g[i] = rd16((u32)grda * 8 + 2 * i);
+        std::vector<u32> r = base_record(octl & 0x3F, pmod, colr, srca, tw, th, g);
+        r[C_KIND] = K_FQUAD;
+        r[C_FLAGS] = (textured ? (F_TEXTURED | (o.filter ? F_FILTER : 0u)) : 0u) | (S > 1 ? F_HIRES : 0u);
+        if (textured && !(pmod & 0x80) && tex_has_endcode(r[C_TEXBASE], tw, th, mode)) r[C_FLAGS] |= F_ENDCODE;
+        double mnx = 1e30, mny = 1e30, mxx = -1e30, mxy = -1e30;
+        for (int i = 0; i < 4; i++) {
+            double x = ((double)fp.x[i] + loc_x) * S + (S - 1) * 0.5, y = ((double)fp.y[i] + loc_y) * S + (S - 1) * 0.5;
+            if (!(std::fabs(x) < 1e7 && std::fabs(y) < 1e7)) return;          // not a number, or past anything on screen
+            float fx = (float)x, fy = (float)y;
+            memcpy(&r[C_XA + 2 * i], &fx, 4); memcpy(&r[C_YA + 2 * i], &fy, 4);
+            mnx = std::min(mnx, x); mxx = std::max(mxx, x); mny = std::min(mny, y); mxy = std::max(mxy, y);
+        }
+        r[FQ_GAB] = (u32)g[0] | (u32)g[1] << 16;
+        r[FQ_GCD] = (u32)g[2] | (u32)g[3] << 16;
+        memcpy(&r[FQ_INVW0], &fp.invw[0], 4); memcpy(&r[FQ_INVW1], &fp.invw[1], 4);
+        memcpy(&r[FQ_INVW2], &fp.invw[2], 4); memcpy(&r[FQ_INVW3], &fp.invw[3], 4);
+        r[C_NLINES] = 0;
+        auto cl = [](double v) { return (int)std::max(-1e6, std::min(1e6, v)); };
+        add(r, cl(std::ceil(mnx)) - 1, cl(std::ceil(mny)) - 1, cl(std::floor(mxx)) + 1, cl(std::floor(mxy)) + 1);
     }
 
     void command(const u8 *c)
@@ -215,6 +254,9 @@ struct Builder {
             add(r, lo(mnx), lo(mny), hi(mxx), hi(mxy));
             return;
         }
+        case 12:                    // a float polygon's marker (SG4b; hardware: no command)
+            fquad(c);
+            return;
         case 8: case 11:            // user clipping
             usr_x0 = be16(c + 0x0C) & 0x3FF; usr_y0 = be16(c + 0x0E) & 0x1FF;
             usr_x1 = be16(c + 0x14) & 0x3FF; usr_y1 = be16(c + 0x16) & 0x1FF;
@@ -279,10 +321,12 @@ struct Builder {
         const int T = f.tile;
         tx0 = bb[4 * r] / T; tx1 = bb[4 * r + 2] / T;
         const u32 *c = &f.cmds[r * CMD_WORDS];
-        if (c[C_KIND] != K_QUAD) return;
+        if (c[C_KIND] != K_QUAD && c[C_KIND] != K_FQUAD) return;
         double ylo = ty * T - 1.5, yhi = ty * T + T + 0.5;
         double px[4], py[4];
         for (int i = 0; i < 4; i++) { px[i] = (s32)c[C_XA + 2 * i]; py[i] = (s32)c[C_YA + 2 * i]; }
+        if (c[C_KIND] == K_FQUAD)
+            for (int i = 0; i < 4; i++) { float fx, fy; memcpy(&fx, &c[C_XA + 2 * i], 4); memcpy(&fy, &c[C_YA + 2 * i], 4); px[i] = fx; py[i] = fy; }
         double xmin = 1e30, xmax = -1e30;
         for (int a = 0; a < 4; a++)
             for (int b = a + 1; b < 4; b++) {

@@ -25,6 +25,9 @@ struct RenderOptions {
     std::vector<const uint8_t *> vram_copies;
     std::map<uint32_t, std::pair<int, bool>> cmd_copy;
     int max_cmds = 1 << 30;
+    // SG4b: float polygons for the list's marker commands (Vdp1SetupOptions)
+    const enh::FPoly *fpolys = nullptr;
+    uint32_t nfpolys = 0;
 };
 
 struct FrameInfo {

@@ -392,7 +392,7 @@ void cmd_end(u32 next)
         f.serial = ++g_serial;
         f.vblank = g_frames;
         f.logic_frame = rd32(GAME_FRAME);
-        if (enh::e2_on()) enh::e2_frame(f, g_enh_reader);        // TEST (--sgl-e2): the float front end against these records
+        enh::frame_close(f, g_enh_reader);                       // --sgl-e2: the float front end against these records; --sgl-enhanced: kept for the renderer
         g_closed = g_cur;
         g_cur = fresh();
         grave_free();

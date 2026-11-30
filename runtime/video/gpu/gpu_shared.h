@@ -45,12 +45,23 @@
 #define K_QUAD      0
 #define K_NORMAL    1
 #define K_LINES     2
+#define K_FQUAD     3   // a float polygon (SG4b, docs/SGL_PATH.md section 9.8): vertices in C_XA.. as float bits, in internal
+                        // dots from the first dot's centre (index space); Gouraud packed two to a word; 1 / w in four words
 
 #define F_TEXTURED  1u
 #define F_AA        2u   // scan lines get the gap-filling dot
 #define F_HIRES     4u   // drawn above 1x: texel stepping by dot centres
 #define F_POLYLINE  8u   // K_LINES: four segments A-B-C-D-A (else one, A-B)
 #define F_FILTER    16u  // bilinear texture filtering (RGB textures, above 1x or when asked)
+#define F_ENDCODE   32u  // K_FQUAD: the texture holds end codes and they are on (the dot's row is scanned for them)
+
+// K_FQUAD record: the words the other kinds use for lines are free, so the float polygon fits the same 32
+#define FQ_GAB      C_G0   // Gouraud A | B << 16 (5:5:5 each)
+#define FQ_GCD      C_G1   // Gouraud C | D << 16
+#define FQ_INVW0    C_G2   // 1 / w of A..D as float bits (kept for the perspective-correct mapping, a later switch)
+#define FQ_INVW1    C_G3
+#define FQ_INVW2    C_N
+#define FQ_INVW3    C_THICK
 
 // Scan-line records (vdp1_lines.hlsl): every line of every record set up once per frame, read by the end-code pass and
 // the rasteriser's tiles (which set each line up again per tile before)

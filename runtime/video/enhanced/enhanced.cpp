@@ -2,9 +2,13 @@
 // polygon modes' pieces); the geometry is float (double inside, float out), the depth key keeps the slave's integer rule
 // on the depth the same transform gives.
 #include "enhanced.h"
+#include "e2.h"
+#include <deque>
+#include <mutex>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <map>
 
 namespace enh {
 
@@ -308,7 +312,137 @@ void front_build(const scene::SceneFrame &f, const Reader &rd, Frame &out)
         for (u32 i = 0; i < n; i++) idx[i] = i;
         std::stable_sort(idx.begin(), idx.end(), [&](u32 a, u32 b) { return pend[g][a].key > pend[g][b].key; });
         for (u32 i : idx) out.items.push_back(pitem[g][i]);
+        if (g == 0) out.split = (u32)out.items.size();
     }
+}
+
+// ---- SG4b: the enhanced list ----
+
+namespace {
+
+inline int rs16(const scene::Rec &r, int o) { return (s16)((r.w[o] << 8) | r.w[o + 1]); }
+inline void put16(u8 *p, u32 v) { p[0] = (u8)(v >> 8); p[1] = (u8)v; }
+
+// the slave's corner orders: record corner k is the polygon's point k ^ lead (the first point on screen leads; the record's flip
+// bits are xored to match, so the texture runs as the model's). The order that fits the record's integer points best.
+int pick_lead(const Poly &p, const scene::Rec &r)
+{
+    long long best = 1LL << 60;
+    int bo = 0;
+    for (int o = 0; o < 4; o++) {
+        long long sum = 0;
+        for (int k = 0; k < 4; k++) {
+            const Vert &v = p.v[k ^ o];
+            int rx = rs16(r, 12 + 4 * k), ry = rs16(r, 14 + 4 * k);
+            int fx = (s16)(int)std::floor((double)v.x), fy = (s16)(int)std::floor((double)v.y);
+            int d = std::max(std::abs(fx - rx), std::abs(fy - ry));
+            if ((v.flags & V_FIT) && std::abs(rx) <= 512 && std::abs(ry) <= 512) d = 0;      // SGL moved it: only the box counts
+            sum += std::min(d, 3000);
+        }
+        if (sum < best) { best = sum; bo = o; }
+    }
+    return bo;
+}
+
+}  // namespace
+
+void build_list(const scene::SceneFrame &f, const Frame &fr, List &out)
+{
+    using scene::Rec;
+    out.polys.clear();
+    out.src_poly.clear();
+    out.paired = out.unpaired = out.exact = 0;
+    // each poly's partner record: the entry's records in the slave's push order against its polygons in theirs
+    static thread_local std::vector<s32> partner;
+    partner.assign(fr.polys.size(), -1);
+    {
+        std::map<u32, const scene::Entry *> by_seq;
+        for (const scene::Entry &e : f.entries) if (e.kind == scene::OBJECT) by_seq[e.seq] = &e;
+        for (size_t i = 0; i < fr.polys.size();) {
+            size_t j = i;
+            while (j < fr.polys.size() && fr.polys[j].entry == fr.polys[i].entry) j++;
+            auto it = by_seq.find(fr.polys[i].entry);
+            if (it != by_seq.end() && it->second->rec_count == j - i)
+                for (size_t k = i; k < j; k++) partner[k] = (s32)(it->second->rec_first + (k - i));
+            i = j;
+        }
+    }
+    u32 n = (u32)fr.items.size();
+    out.bytes.assign((size_t)(3 + 1 + 2 + n + 1) * 32, 0);
+    u8 *b = out.bytes.data();
+    u32 k = 0;
+    auto put = [&](const Rec &r) { memcpy(b + 32 * k++, r.w, 32); };
+    for (const Rec &h : f.st.head) put(h);
+    if (f.st.backdrop) put(f.st.backdrop_cmd);
+    for (u32 i = 0; i < n; i++) {
+        if (i == fr.split && f.st.mid) { put(f.st.mid_cmd[0]); put(f.st.mid_cmd[1]); }
+        const Item &it = fr.items[i];
+        if (it.rec >= 0) { put(f.recs[it.rec]); out.exact++; continue; }
+        const Poly &p = fr.polys[it.poly];
+        u8 *m = b + 32 * k++;
+        FPoly fp;
+        int lead = 0;
+        if (partner[it.poly] >= 0 && out.polys.size() < 65535) {
+            const Rec &r = f.recs[partner[it.poly]];
+            lead = pick_lead(p, r);
+            memcpy(m, r.w, 32);
+            u32 ctl = (u32)(r.w[0] << 8 | r.w[1]);
+            put16(m + 0x0C, ctl);                           // the integer vertices are not needed: the original control word
+            put16(m + 0x0E, 0);
+            put16(m, (ctl & 0xFFF0) | 12);
+            out.paired++;
+        } else {
+            u32 ctl = (p.textured ? 2u : 4u) | (p.ctrl & 0x30);
+            memset(m, 0, 32);
+            put16(m + 0x0C, ctl);
+            put16(m, 12);
+            put16(m + 4, p.pmod); put16(m + 6, p.colour);
+            put16(m + 8, p.srcsize >> 16); put16(m + 10, p.srcsize & 0xFFFF);
+            put16(m + 0x1C, p.gouraud);
+            out.unpaired++;
+        }
+        put16(m + 0x1E, (u32)out.polys.size());
+        for (int c = 0; c < 4; c++) {
+            const Vert &v = p.v[c ^ lead];
+            fp.x[c] = v.x; fp.y[c] = v.y; fp.invw[c] = v.invw;
+        }
+        out.polys.push_back(fp);
+        out.src_poly.push_back((u32)it.poly);
+    }
+    if (f.st.mid && fr.split >= n) { put(f.st.mid_cmd[0]); put(f.st.mid_cmd[1]); }
+    b[32 * k] = 0x80;                                       // the end command
+    k++;
+    out.slots = k;
+    out.bytes.resize((size_t)k * 32);
+}
+
+// ---- the platform's hook ----
+
+namespace {
+bool g_on = false;
+std::mutex g_mu;
+std::deque<std::pair<u32, std::shared_ptr<const Frame>>> g_kept;
+}  // namespace
+
+void enhanced_set(bool on) { g_on = on; }
+bool enhanced_on() { return g_on; }
+
+void frame_close(const scene::SceneFrame &f, const Reader &r)
+{
+    if (e2_on()) e2_frame(f, r);
+    if (!g_on) return;
+    auto fr = std::make_shared<Frame>();
+    front_build(f, r, *fr);
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_kept.emplace_back(f.serial, std::move(fr));
+    while (g_kept.size() > 6) g_kept.pop_front();
+}
+
+std::shared_ptr<const Frame> enhanced_take(u32 serial)
+{
+    std::lock_guard<std::mutex> lk(g_mu);
+    for (auto &kv : g_kept) if (kv.first == serial) return kv.second;
+    return nullptr;
 }
 
 }  // namespace enh

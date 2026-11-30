@@ -35,6 +35,7 @@
 #include "../video/ref/vdp1_ref.h"
 #include "../video/ref/vdp2_ref.h"
 #include "../video/scene/scene_exact.h"
+#include "../video/enhanced/enhanced.h"
 #include "sgltap.h"
 #include "app_defaults_gen.h"
 #include <SDL3/SDL.h>
@@ -61,7 +62,10 @@ const char *FILTER_NAMES[] = {"sharp", "sharp-bilinear", "smooth"};
 struct CmdLine {
     std::string config, input_map, driver, shots, frame_log, vpad, mode, scene_check;
     int scene_host = 0, scene_time = 0, sgl_limits = -1;
-    int scale = 0, vsync = -1, pacing = -1, w = 0, h = 0, scene_list = -1, film_scaler = -1;
+    int scale = 0, vsync = -1, pacing = -1, w = 0, h = 0, scene_list = -1, film_scaler = -1, sgl_enhanced = -1;
+    std::string enh_check, enh_pics;        // --sgl-enhanced-check FILE, --enh-pics DIR (tests)
+    std::vector<u32> enh_pic_at;
+    int enh_pic_scale = 4;
     bool no_save = false;
     std::vector<u32> shot_at;
 } g_cl;
@@ -73,6 +77,7 @@ struct Settings {
     bool film_scaler = false;       // a bicubic over the film's picture while a film plays (default off: the faithful look)
     bool scene_list = false;        // the 3D from the SGL-level scene list (the exact back end); off: VDP1's memory
     bool sgl_limits = false;        // SG6: the PC-raised drawing limits (the scene list's frame is trusted over VDP1's list)
+    bool sgl_enhanced = false;      // SG4b: the 3D drawn from the float front end's polygons (needs the scene list; default off)
     bool sgl_native = false;        // SGL's slave as the game's own C instead of the SH-2 interpreter (SG5)
     std::string driver, shots;
     std::string hd_pack;            // SG3b: the HD texture pack folder (empty: none); --hd-pack wins
@@ -345,6 +350,7 @@ void load_settings(const std::string &path)
     s.driver = ini.get("video.driver", "");
     s.scene_list = ini.geti("video.scene_list", 0) != 0;
     s.sgl_native = ini.geti("video.sgl_native", 0) != 0;
+    s.sgl_enhanced = ini.geti("video.sgl_enhanced", 0) != 0;
     s.sgl_limits = ini.geti("video.sgl_limits", 0) != 0;
     s.hd_pack = ini.get("video.hd_pack", "");
     {   // film_scaler = off | on (0 | 1 too)
@@ -372,6 +378,7 @@ void load_settings(const std::string &path)
     if (g_cl.no_save) s.save = false;
     if (g_cl.scene_list >= 0) s.scene_list = g_cl.scene_list != 0;
     if (g_cl.sgl_limits >= 0) s.sgl_limits = g_cl.sgl_limits != 0;
+    if (g_cl.sgl_enhanced >= 0) s.sgl_enhanced = g_cl.sgl_enhanced != 0;
     if (g_cl.film_scaler >= 0) s.film_scaler = g_cl.film_scaler != 0;
 }
 
@@ -496,10 +503,12 @@ void scene_apply(FrameOut *f)
     }
 }
 
-bool render_sync(GpuRenderer &g, const vdpref::VdpSnapshot &s, std::vector<u16> &fb, std::vector<u8> &pic)
+bool render_sync(GpuRenderer &g, const vdpref::VdpSnapshot &s, std::vector<u16> &fb, std::vector<u8> &pic,
+                 const enh::List *el = nullptr)
 {
     RenderOptions o;
     o.scale = 1;
+    if (el) { o.fpolys = el->polys.data(); o.nfpolys = (u32)el->polys.size(); }
     FrameInfo fi;
     SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(g.device());
     if (!cmd) return false;
@@ -577,9 +586,215 @@ void scene_check(GpuRenderer &g, FrameOut *f)
             r2.width, r2.height, d_h_fb, d_h_pic, d_h_cpu);
 }
 
+// ---- the 3D from the float front end (runtime/video/enhanced; SG4b, docs/SGL_PATH.md section 9.8) ----
+struct EnhPath {
+    enh::List list;
+    u64 drawn = 0, none = 0;                                // frames drawn from float polygons; without a scene list / front-end frame
+    // --sgl-enhanced-check (test): at 1x, the exact list against the enhanced list, dot by dot (the VDP1 frame buffer, then the picture)
+    FILE *chk = nullptr;
+    u64 frames = 0, same_frames = 0, fb_dots = 0, pic_dots = 0, cls[6] = {};
+    u64 polys = 0, paired = 0, unpaired = 0;
+    u32 next_pic = 0;
+    u64 pics = 0;
+} g_enh;
+
+// the enhanced frame for a scene frame: the marker list and its float polygons
+bool enhanced_prepare(FrameOut *f, enh::List &L, std::shared_ptr<const enh::Frame> &fr)
+{
+    if (!f->scene) return false;
+    fr = enh::enhanced_take(f->scene->serial);
+    if (!fr) return false;
+    enh::build_list(*f->scene, *fr, L);
+    return true;
+}
+
+void enhanced_apply(FrameOut *f, RenderOptions &o)
+{
+    std::shared_ptr<const enh::Frame> fr;
+    if (!enhanced_prepare(f, g_enh.list, fr)) { g_enh.none++; return; }
+    f->snap.host_cmds = g_enh.list.bytes.data();            // the renderer's commands; textures and tables: the latch
+    f->snap.host_slots = g_enh.list.slots;
+    o.fpolys = g_enh.list.polys.data();
+    o.nfpolys = (u32)g_enh.list.polys.size();
+    g_enh.drawn++;
+}
+
+// a marker's polygon in frame buffer dots, for the pixel report's classes
+struct ClsPoly {
+    double x[4], y[4], lox, hix, loy, hiy;
+    bool tex, gour, fit;
+};
+
+void cls_polys(const enh::List &L, const enh::Frame &fr, std::vector<ClsPoly> &out)
+{
+    out.clear();
+    int lx = 0, ly = 0;
+    auto coord = [](const u8 *c, int off) { int v = (int16_t)vdpref::be16(c + off); return (v << 19) >> 19; };
+    for (u32 k = 0; k + 1 < L.slots; k++) {
+        const u8 *c = &L.bytes[(size_t)k * 32];
+        int cmd = vdpref::be16(c) & 15;
+        if (cmd == 10) { lx = coord(c, 0x0C); ly = coord(c, 0x0E); continue; }
+        if (cmd != 12) continue;
+        u32 idx = vdpref::be16(c + 0x1E);
+        if (idx >= L.polys.size()) continue;
+        const enh::FPoly &p = L.polys[idx];
+        ClsPoly q;
+        q.lox = q.loy = 1e30; q.hix = q.hiy = -1e30;
+        for (int i = 0; i < 4; i++) {
+            q.x[i] = (double)p.x[i] + lx; q.y[i] = (double)p.y[i] + ly;
+            q.lox = std::min(q.lox, q.x[i]); q.hix = std::max(q.hix, q.x[i]);
+            q.loy = std::min(q.loy, q.y[i]); q.hiy = std::max(q.hiy, q.y[i]);
+        }
+        q.tex = (vdpref::be16(c + 0x0C) & 15) != 4;
+        q.gour = (vdpref::be16(c + 4) & 7) >= 4;
+        q.fit = false;
+        if (idx < L.src_poly.size() && L.src_poly[idx] < fr.polys.size())
+            for (int i = 0; i < 4; i++) q.fit |= (fr.polys[L.src_poly[idx]].v[i].flags & enh::V_FIT) != 0;
+        out.push_back(q);
+    }
+}
+
+double seg_dist(double px, double py, double ax, double ay, double bx, double by)
+{
+    double dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+    double t = l2 > 0 ? std::clamp(((px - ax) * dx + (py - ay) * dy) / l2, 0.0, 1.0) : 0.0;
+    double ex = ax + t * dx - px, ey = ay + t * dy - py;
+    return std::sqrt(ex * ex + ey * ey);
+}
+
+bool in_quad(const ClsPoly &q, double px, double py)
+{
+    // inside A-B-C or A-C-D, either winding
+    auto tri = [&](int a, int b, int c) {
+        auto cr = [&](int i, int j) { return (q.x[j] - q.x[i]) * (py - q.y[i]) - (q.y[j] - q.y[i]) * (px - q.x[i]); };
+        double d0 = cr(a, b), d1 = cr(b, c), d2 = cr(c, a);
+        return (d0 >= 0 && d1 >= 0 && d2 >= 0) || (d0 <= 0 && d1 <= 0 && d2 <= 0);
+    };
+    return tri(0, 1, 2) || tri(0, 2, 3);
+}
+
+// class of a differing dot: 0 near a polygon SGL's fit moved, 1 along a polygon edge (within a dot), 2 inside a textured polygon,
+// 3 inside a Gouraud-shaded one, 4 other (flat polygon interior, 2D records, a dot no polygon touches)
+int classify(const std::vector<ClsPoly> &P, int x, int y)
+{
+    bool fit = false, edge = false, tex = false, gour = false;
+    for (const ClsPoly &q : P) {
+        if (x < q.lox - 1.5 || x > q.hix + 1.5 || y < q.loy - 1.5 || y > q.hiy + 1.5) continue;
+        bool near_e = false;
+        for (int i = 0; i < 4 && !near_e; i++) near_e = seg_dist(x, y, q.x[i], q.y[i], q.x[(i + 1) & 3], q.y[(i + 1) & 3]) <= 1.0;
+        bool in = near_e || in_quad(q, x, y);
+        if (!in) continue;
+        if (q.fit) fit = true;
+        if (near_e) edge = true;
+        else { tex |= q.tex; gour |= q.gour; }
+    }
+    return fit ? 0 : edge ? 1 : tex ? 2 : gour ? 3 : 4;
+}
+
+// one picture of the frame at scale S (the output texture's RGB)
+bool render_pic(GpuRenderer &g, const vdpref::VdpSnapshot &s, int S, const enh::List *el, std::vector<u8> &rgb, int &w, int &h)
+{
+    RenderOptions o;
+    o.scale = S;
+    if (el) { o.fpolys = el->polys.data(); o.nfpolys = (u32)el->polys.size(); }
+    FrameInfo fi;
+    SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(g.device());
+    if (!cmd) return false;
+    if (!g.render(cmd, s, o, &fi)) { SDL_CancelGPUCommandBuffer(cmd); return false; }
+    SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    if (!fence) return false;
+    SDL_WaitForGPUFences(g.device(), true, &fence, 1);
+    SDL_ReleaseGPUFence(g.device(), fence);
+    w = g.out_w; h = g.out_h;
+    return g.read_output(rgb);
+}
+
+// --sgl-enhanced-check: one new frame, before it is drawn as set
+void enhanced_check(GpuRenderer &g, FrameOut *f)
+{
+    std::shared_ptr<const enh::Frame> fr;
+    enh::List L;
+    if (!enhanced_prepare(f, L, fr)) return;
+    scene::ExactList ex;
+    scene::exact_build(*f->scene, ex);
+    vdpref::VdpSnapshot a = f->snap, b = f->snap;
+    a.host_cmds = ex.bytes.data(); a.host_slots = ex.slots;
+    b.host_cmds = L.bytes.data(); b.host_slots = L.slots;
+    std::vector<u16> fa, fb;
+    std::vector<u8> pa, pb;
+    if (!render_sync(g, a, fa, pa) || !render_sync(g, b, fb, pb, &L)) return;
+    EnhPath &E = g_enh;
+    E.frames++;
+    E.polys += L.polys.size(); E.paired += L.paired; E.unpaired += L.unpaired;
+    long d = count_diff16(fa, fb), dp = count_diff_rgb(pa, pb);
+    E.pic_dots += dp > 0 ? (u64)dp : 0;
+    u64 cls[6] = {};
+    if (d > 0) {
+        std::vector<ClsPoly> P;
+        cls_polys(L, *fr, P);
+        int sample = 0;
+        for (size_t i = 0; i < fa.size(); i++) {
+            if (fa[i] == fb[i]) continue;
+            int x = (int)(i % 512), y = (int)(i / 512), c = classify(P, x, y);
+            cls[c]++;
+            if (c == 4 && sample < 3 && E.chk && E.frames % 50 == 1) {
+                fprintf(E.chk, "  other: frame %u dot (%d,%d) exact %04X enhanced %04X\n", f->frame, x, y, fa[i], fb[i]);
+                sample++;
+            }
+        }
+        for (int c = 0; c < 5; c++) E.cls[c] += cls[c];
+        E.fb_dots += (u64)d;
+    } else E.same_frames++;
+    if (E.chk)
+        fprintf(E.chk, "%u serial %u polys %zu (paired %u) fb dots %ld picture dots %ld: fit %llu edge %llu texture %llu gouraud %llu other %llu\n",
+                f->frame, f->scene->serial, L.polys.size(), L.paired, d, dp, (unsigned long long)cls[0], (unsigned long long)cls[1],
+                (unsigned long long)cls[2], (unsigned long long)cls[3], (unsigned long long)cls[4]);
+    // the review pictures: exact | enhanced at the picture scale
+    while (!g_cl.enh_pics.empty() && E.next_pic < g_cl.enh_pic_at.size() && g_cl.enh_pic_at[E.next_pic] <= f->frame) {
+        E.next_pic++;
+        std::vector<u8> ra, rb, both;
+        int w = 0, h = 0, w2 = 0, h2 = 0;
+        if (!render_pic(g, a, g_cl.enh_pic_scale, nullptr, ra, w, h) || !render_pic(g, b, g_cl.enh_pic_scale, &L, rb, w2, h2) ||
+            w != w2 || h != h2) continue;
+        SDL_CreateDirectory(g_cl.enh_pics.c_str());
+        both.resize((size_t)2 * w * h * 3);
+        for (int y = 0; y < h; y++) {
+            memcpy(&both[(size_t)y * 2 * w * 3], &ra[(size_t)y * w * 3], (size_t)w * 3);
+            memcpy(&both[((size_t)y * 2 + 1) * w * 3], &rb[(size_t)y * w * 3], (size_t)w * 3);
+        }
+        std::string base = g_cl.enh_pics + "/" + fmt("f%05u_%dx", f->frame, g_cl.enh_pic_scale);
+        vdpref::write_png((base + "_exact.png").c_str(), w, h, ra.data());
+        vdpref::write_png((base + "_enhanced.png").c_str(), w, h, rb.data());
+        vdpref::write_png((base + "_pair.png").c_str(), 2 * w, h, both.data());
+        E.pics++;
+    }
+}
+
+void enhanced_report(void)
+{
+    EnhPath &E = g_enh;
+    if (g_set.sgl_enhanced)
+        printf("sf3pc: enhanced 3D: %llu frames drawn from float polygons, %llu from the exact list (no front-end frame)\n",
+               (unsigned long long)E.drawn, (unsigned long long)E.none);
+    if (!E.chk) return;
+    char b[900];
+    snprintf(b, sizeof b, "enhanced check (1x): %llu frames, %llu identical in the frame buffer; polygons %llu (%llu with a record partner, "
+             "%llu without); frame buffer dots that differ %llu (fit %llu, edge %llu, textured %llu, gouraud %llu, other %llu); picture "
+             "dots that differ %llu; %llu pictures",
+             (unsigned long long)E.frames, (unsigned long long)E.same_frames, (unsigned long long)E.polys, (unsigned long long)E.paired,
+             (unsigned long long)E.unpaired, (unsigned long long)E.fb_dots, (unsigned long long)E.cls[0], (unsigned long long)E.cls[1],
+             (unsigned long long)E.cls[2], (unsigned long long)E.cls[3], (unsigned long long)E.cls[4], (unsigned long long)E.pic_dots,
+             (unsigned long long)E.pics);
+    printf("sf3pc: %s\n", b);
+    fprintf(E.chk, "# %s\n", b);
+    fclose(E.chk);
+    E.chk = nullptr;
+}
+
 void scene_report(void)
 {
-    sgltap_report();                                    // the tap's totals (the process ends with _exit)
+    sgltap_report();
+    enhanced_report();                                    // the tap's totals (the process ends with _exit)
     if (g_set.scene_list)
         printf("sf3pc: scene list: %llu frames drawn from the scene list, %llu from VDP1's memory (%llu without a scene "
                "list, %llu whose list differed)\n", (unsigned long long)g_scene.drawn, (unsigned long long)g_scene.vdp1,
@@ -690,6 +905,11 @@ int frontend_arg(int argc, char **argv, int i)
     if (a == "--sgl-limits" && v) { void sglbuf_cl(int); g_cl.sgl_limits = atoi(n); sglbuf_cl(g_cl.sgl_limits); return 2; }   // (p0/src/sglbuf.cpp: the PC-sized slave buffers)
     if (a == "--scene-host" && v) { g_cl.scene_host = atoi(n); return 2; }
     if (a == "--scene-check" && v) { g_cl.scene_check = n; return 2; }
+    if (a == "--sgl-enhanced" && v) { g_cl.sgl_enhanced = atoi(n); return 2; }
+    if (a == "--sgl-enhanced-check" && v) { g_cl.enh_check = n; return 2; }
+    if (a == "--enh-pics" && v) { g_cl.enh_pics = n; return 2; }
+    if (a == "--enh-pic-at" && v) { g_cl.enh_pic_at = parse_frames(n); return 2; }
+    if (a == "--enh-pic-scale" && v) { g_cl.enh_pic_scale = std::clamp(atoi(n), 1, 8); return 2; }
     return 0;
 }
 
@@ -761,8 +981,18 @@ int frontend_run(const char *disc, void *(*start_game)(void))
     { void sglnat_set_ini(int); sglnat_set_ini(g_set.sgl_native ? 1 : 0); }       // (a command line --sgl-native wins)
     { void sglbuf_set_ini(int); sglbuf_set_ini(g_set.sgl_limits ? 1 : 0); }       // (a command line --sgl-limits wins)
     if (!g_set.hd_pack.empty()) { void texrep_pack_ini(const char *); texrep_pack_ini(g_set.hd_pack.c_str()); }   // (SG3b; a command line --hd-pack wins)
+    if (!g_cl.enh_check.empty()) {
+        g_enh.chk = fopen(g_cl.enh_check.c_str(), "w");
+        if (!g_enh.chk) { fprintf(stderr, "sf3pc: --sgl-enhanced-check: cannot write %s\n", g_cl.enh_check.c_str()); return 1; }
+    }
+    const bool enh_test = g_enh.chk || !g_cl.enh_pics.empty();
+    if ((g_set.sgl_enhanced || enh_test) && !g_set.scene_list) {
+        g_set.scene_list = true;
+        printf("sf3pc: the enhanced 3D needs the scene list: it is on\n");
+    }
+    if (g_set.sgl_enhanced || enh_test) enh::enhanced_set(true);        // the float front end runs at each frame's close
     if (g_set.scene_list || g_scene.chk) sgltap_enable();      // the SGL tap (p0/src/sgltap.cpp) feeds the scene list
-    if (g_set.scene_list) printf("sf3pc: the 3D from the SGL-level scene list (the exact back end)\n");
+    if (g_set.scene_list) printf("sf3pc: the 3D from the SGL-level scene list (%s)\n", g_set.sgl_enhanced ? "the float polygons: sgl_enhanced" : "the exact back end");
     latch_install();
     g_fe_finish = on_finish;
     // crash logs (a fatal stop): SDL's per-user folder (%APPDATA%\SF3Sync\SF3PC on Windows, the default save folder's
@@ -893,7 +1123,9 @@ int frontend_run(const char *disc, void *(*start_game)(void))
             for (int k = 0; k < 4; k++) po.film_rect[k] = cur->film_rect[k];
         }
         if (f && g_scene.chk) scene_check(g, cur);              // TEST: the scene list against the VDP1 path
+        if (f && enh_test) enhanced_check(g, cur);              // TEST: the exact list against the enhanced list, at 1x
         if (rerender && g_set.scene_list) scene_apply(cur);     // the exact back end: the scene list's VDP1 list
+        if (rerender && g_set.sgl_enhanced) enhanced_apply(cur, o);    // SG4b: the float polygons over it
         if (rerender) g.render(cmd, cur->snap, o, &fi);         // a repeat only presents the last frame again
         cur->snap.host_cmds = nullptr; cur->snap.host_slots = 0;    // the array is the scene list's scratch: one draw
         rerender = false;
