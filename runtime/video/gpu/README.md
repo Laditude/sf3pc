@@ -118,3 +118,10 @@ frame. `vdp1_rules.hlsli` follows `../ref/README.md`, "VDP1 rules as measured"; 
 shows it. Debugging hooks (environment variables): `VDPGPU_DEBUG` 1/2 put the last writer's record or line + 1 in a
 dot's upper 16 bits, 3/4 replace colours by Gouraud or texel coordinates; `VDPGPU_PROBE=x,y;...` prints dots;
 `VDPGPU_SKIP` 1/2/4 skip VDP1, VDP2 or the end-code pass (timing); `VDPGPU_DUMP_EC=prefix` writes the end-code table.
+
+## SG4c: the 24-bit plane, perspective mapping, HD textures
+
+Float polygons (`shaders/vdp1_fquad.hlsli`) can map perspective-correct (`F_PERSP`), write full-precision colour to a second buffer beside the
+framebuffer (`fb24`, read by `vdp2_compose.hlsl`; `PL_*` in gpu_shared.h) and sample HD images from a pixel pool (`GpuRenderer::hd_acquire`).
+All off unless `RenderOptions::persp / color24 / hd_fetch` are set. SDL's D3D12 allows 8 read-only storage buffers a shader: the rasteriser
+is at 8 (tile list after the ranges, HD table at the start of the pool). docs/SGL_PATH.md 9.9.

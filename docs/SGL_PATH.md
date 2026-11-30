@@ -990,3 +990,84 @@ exact frame plus the list build and per-dot coverage work: cost scales with the 
 **Next phase.** Perspective-correct mapping as a switch (1/w is in the record: only fq_uv changes), sg3b's HD textures through `TexService`
 (the marker's texture is already identified by the scene frame's handles), float Gouraud/lit shading (the front end's `lit`, `light_dot`)
 so the record dependence goes, and the near-plane/off-screen handling for very large polygons (float32 coverage is fine to about 1e5 dots).
+
+
+### 9.9 SG4 back end, second half: perspective mapping, the 24-bit plane, HD textures drawn (sg4c, 30 Nov 2026)
+
+Three additions to the enhanced path of 9.8, each a switch, all needing `sgl_enhanced = 1`. With every switch off nothing changes: the
+24-bit plane is not written or read and the pixels are exactly 9.8's.
+
+**Switches.** `[video] sgl_persp = 0|1` / `--sgl-persp`; `sgl_color24 = 0|1` / `--sgl-color24`; `hd_pack = DIR` / `--hd-pack DIR` (9.7;
+the window loads it with its own `TexService`, `runtime/app/frontend.cpp` `HdPath`; runs with no window still hand it to texrep.cpp's
+counting service); `hd_pool_mb = 128` / `--hd-pool-mb` (GPU memory of the HD pool).
+
+**1. Perspective-correct mapping** (`F_PERSP` in the record, `fq_persp` in vdp1_fquad.hlsli). `vdp1_setup.cpp` sets the flag on a textured
+float polygon whose four 1/w fit one plane (1/w is affine in screen position over a plane: fit it to the three corners spanning the
+largest triangle, test the fourth, tolerance 0.5 % of the largest 1/w, all four 1/w positive). The dot's (s, t) then come from its
+barycentric coordinates in the triangle it lies in (A-B-C or A-C-D, the coverage's diagonal), each weighted by its vertex's 1/w:
+s = sum(l_i w_i s_i) / sum(l_i w_i). Gouraud follows the same (s, t). Other polygons, and all 2D distorted sprites (exact records, never float
+polygons), keep VDP1's bilinear mapping. Measured (`--enh-compare persp`, 1x): battle 13.4 1,808,929 of 2,858,831 textured polygons took it
+(63 %; the rest are near-clipped or not planar), town 319,781 of 319,781.
+
+**2. The 24-bit colour plane** (`fb24`, gpu_shared.h `PL_*`). Beside the 16-bit sprite-layer words, one word a dot at the internal
+resolution: 0 (the dot shows its word's own colour) or bit 31 | 0x00BBGGRR (the order VDP2's composition works in; bit 31 is the per-dot
+"direct colour" flag). The word is written as always. `vdp2_compose.hlsl` takes priority, colour calculation and shadow from the word and
+the colour from the plane where it is set; colour offset and the layer blending then run on it as on any colour. Written by:
+- `sgl_color24`: an RGB polygon (its word has bit 15, and the sprite layer shows RGB words, SPCTL bit 5) with Gouraud: the corner values
+  blended without the rounding to 5 bits, applied at 8 bits (value - 16 steps of 8, clamped);
+- HD textures (below).
+
+Blend rules (`plane_dot`, vdp1_rules.hlsli; the tile keeps `tdir` beside `tpix`): a replacing dot (replace, Gouraud, half luminance) takes
+its source's plane value (half luminance halves it where the word is RGB); shadow halves the plane value below where its word is RGB;
+MSB-on leaves it; **half transparency**: where both words are RGB and either side has a plane colour, the two are averaged at 8 bits (the
+side without one as its word's colour expanded, 5 bits << 3) and the result is in the plane; where neither side has one, the 16-bit result
+alone, as before; where a word is not RGB the source replaces, as apply_dot does. Lines of the exact path (sprites, 2D) never carry plane
+colour of their own: they clear it where they replace and blend it where they are half-transparent. Mesh is plot_ok's dot pattern, unchanged.
+SDL's D3D12 allows 8 read-only storage buffers a shader and the rasteriser was at 8, so the tile list now follows the per-tile ranges in one
+buffer and the HD table sits at the start of the HD pool (a first build with 10 buffers drew nothing: the gate caught it).
+
+**3. HD textures drawn.** The frontend binds each marker polygon's record partner (`enh::List::src_rec`) through its `TexService`
+(`begin_frame` with the latched VRAM, `bind` per record) and passes `RenderOptions::fpoly_hd` (the host id where the pack has the image)
+and `hd_fetch` to the renderer. `GpuRenderer::hd_acquire` keeps resident images in a **linear pixel pool**: one GPU buffer of
+`hd_pool_mb` MB (default 128): HD_TAB_SLOTS (8,192) table slots of {first pixel, w, h, scale}, then the images' RGBA pixels. An image is
+copied in on first use (the same transfer buffer and copy pass as VRAM's pages) and stays; when the pool or the table is full the polygon
+is drawn from VRAM that frame and the pool is emptied before the next (`hd_stats.resets`, `pool_full`). In the shader (`fq_hd`) the colour
+is the image at the polygon's (s, t) (flips applied), nearest, or with `texture_filter` the bilinear blend of the opaque pixels. The
+ORIGINAL texel at the same place still decides whether the dot is drawn (transparent, end codes) and gives the 16-bit word (the palette
+code for VDP2's priority and colour-calculation bits, or the RGB word); an HD pixel with alpha 0 leaves the dot's original colour;
+Gouraud applies to an RGB word's HD colour at 8 bits; with high-speed shrink the HD texel follows the texel the shrink picked. Exact-path
+sprites (K_QUAD / K_NORMAL) are not drawn from HD images (not done).
+
+**Identity check** (`--enh-compare hd FILE`, window runs at 1x: each frame is rendered twice, enhanced without and with the pack, and the
+16-bit frame buffers and the pictures compared). The pack is the `--tex-dump` of the same scenario, unchanged at scale 1 (battle 13.4: 8,728
+textures; town: 846; a window run ends before the dump writes its manifest, so `tools/make_manifest.py` of the scratch folder wrote it).
+
+| Run | Frames | 16-bit words that differ | Picture dots that differ | Largest channel difference | Plane dots | From HD (of textured polygons) |
+|---|---|---|---|---|---|---|
+| battle 13.4 | 8,887 | 0 | 3,572,093 | below 8 (all) | 182,403,451 | 1,450,218 of 1,452,382 |
+| town | 3,218 | 0 | 6,188 | below 8 (all) | 35,722,174 | 222,130 of 222,338 |
+
+Differences below 8 are the 5-bit to 8-bit rounding (half transparency and Gouraud at 8 bits). The first runs showed larger ones: HD
+pixels with alpha 0 drawn black and high-speed-shrink polygons sampling another texel; both fixed (above). `--enh-compare color24`
+(battle): 16-bit words identical in all 13,632 frames, 172,961,157 dots differ, all below 8; the plane held 319,445,475 dots.
+
+**SYNTHETIC visible test.** The two textures enhanced polygons drew most (the run's `HD top` list): one recoloured (red and blue swapped),
+one 2x upscaled with a bilinear filter (`make_syn.py`, not art). Pictures at 4x, without | with, in `Work/sf3pc/v2/sg4c/review/` (game
+graphics: never committed). Pack hits: 1,176,651 of 5,432,573 battle polygons and 61,267 of 566,870 town polygons; the 16-bit words stayed
+identical in every frame.
+
+**Memory.** Battle identity pack: 3,173 images resident, 3.5 MB of the 128 MB pool, table 50,768 bytes (3.5 MB uploaded in all, pool never
+full); town 114 images, 0.5 MB. `hd::HdPack`'s CPU cache (LRU, 256 MB cap) holds the same images decoded. The plane buffer is 4 bytes a dot
+(0.5 MB at 1x, 8 MB at 4x, 32 MB at 8x), sized for the plane only while a switch that writes it is on (16 bytes otherwise).
+
+**Timings** (D3D12, RTX 3060 Ti, window runs at 4x, no pacing; `frame_gpu_ms` median / p95 over all frames of battle 13.4). The machine was
+lighter than for 9.8's 2.15 ms, so sg4b's build was run again now: sg4b enhanced 1.272 / 1.615 ms; this build enhanced, new switches off
+1.339 / 2.180; persp + color24 1.298 / 1.649; persp + color24 + the identity pack (all textures HD) 1.372 / 1.745. Town enhanced 0.854 / 1.891.
+Off costs about 5 % (a larger tile memory, more bound buffers).
+
+**Checks** (everything new off, the final build): the GPU = CPU gate (D3D12) 65 of 65; quick runs with `--sgl-check`, gate E0 21,302/21,303,
+2,652/2,653, 16,284/16,285, 15,352/15,353 equal; play checks PASS at 37,385 (p6b_s1_battle1), 2,655 (p6b_s2_save), 37,626 (p6b_s3_battle1).
+The build is sg4b's units relinked (`--relink`) with this branch's platform: the game side is unchanged since sg4b.
+
+**Not done / next.** Float Gouraud from the normals and the light (the record dependence goes), widescreen, 60 fps; HD for exact-path
+sprites; Vulkan not run; the HD pool is emptied, not evicted by use, when full; no mipmaps for HD minification.

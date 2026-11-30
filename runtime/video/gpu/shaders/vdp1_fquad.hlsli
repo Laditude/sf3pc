@@ -111,7 +111,8 @@ uint fq_hd(uint slot, bool filt, float sf, float tf)
     uint off = hd_pix[e], w = hd_pix[e + 1], h = hd_pix[e + 2];
     float fu = sf * (float)w, fv = tf * (float)h;
     uint nx = (uint)clamp((int)floor(fu), 0, (int)w - 1), ny = (uint)clamp((int)floor(fv), 0, (int)h - 1);
-    uint nearest = hd_pix[off + ny * w + nx] & 0xFFFFFF;
+    uint npx = hd_pix[off + ny * w + nx];
+    uint nearest = npx >> 24 == 0 ? 0xFFFFFFFFu : npx & 0xFFFFFF;       // a clear pixel: 0xFFFFFFFF, the dot keeps the original's colour
     if (!filt) return nearest;
     fu -= 0.5f; fv -= 0.5f;
     float x0 = floor(fu), y0 = floor(fv), ax = fu - x0, ay = fv - y0;
@@ -179,12 +180,16 @@ bool fq_dot(Cmd c, int2 px, out uint col, out uint g, out uint d24)
     }
     float sf = (c.ctrl & 0x10) != 0 ? 1.0f - s : s, tf = (c.ctrl & 0x20) != 0 ? 1.0f - t : t;
     int u = clamp((int)floor(sf * (float)c.texw), 0, c.texw - 1), v = clamp((int)floor(tf * (float)c.texh), 0, c.texh - 1);
+    float hsf = sf;     // where the HD image is sampled across the texture
     // high-speed shrink: on a line with fewer dots than texels, the even (EOS: odd) texels as a half-width texture
     if ((c.pmod & 0x1000) != 0 && c.texw >= 2) {
         float2 pl = lerp(A, D, t), pr = lerp(B, C, t);
         float2 dd = abs(pr - pl);
         int n = (int)(max(dd.x, dd.y) / (float)p_scale + 0.5f);
-        if (n + 1 < c.texw) u = 2 * clamp((int)floor(sf * (float)(c.texw / 2)), 0, c.texw / 2 - 1) + (int)p_eos;
+        if (n + 1 < c.texw) {
+            u = 2 * clamp((int)floor(sf * (float)(c.texw / 2)), 0, c.texw / 2 - 1) + (int)p_eos;
+            hsf = ((float)u + 0.5f) / (float)c.texw;       // an HD texel follows the texel the shrink picked
+        }
     }
     bool end;
     uint tc;
@@ -210,9 +215,11 @@ bool fq_dot(Cmd c, int2 px, out uint col, out uint g, out uint d24)
         // the colour in the plane: an HD texel (the original texel stays the 16-bit word), else an RGB dot's Gouraud at 8 bits
         bool rgb_word = (tc & 0x8000) != 0;
         if (c.ecoff != 0 && c.ecoff != EC_NONE) {
-            uint rgb = fq_hd(c.ecoff, filt, sf, tf);
-            if (shaded && rgb_word) rgb = fq_grd8(rgb, gu);
-            d24 = PLANE_FLAG | rgb;
+            uint rgb = fq_hd(c.ecoff, filt, hsf, tf);
+            if (rgb != 0xFFFFFFFFu) {
+                if (shaded && rgb_word) rgb = fq_grd8(rgb, gu);
+                d24 = PLANE_FLAG | rgb;
+            }
         } else if ((p_plane & PL_G24) != 0 && (p_plane & PL_RGB) != 0 && shaded && rgb_word)
             d24 = PLANE_FLAG | fq_grd8(word_rgb(tc), gu);
     }

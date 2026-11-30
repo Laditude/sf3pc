@@ -629,7 +629,7 @@ struct HdPath {
     std::vector<u32> poly_hd;               // per float polygon: the host id of its pack image (0: none)
     u64 frames = 0, polys = 0, textured = 0, with_pack = 0;
     HdStats last;
-    u64 plane_dots = 0, plane_frames = 0;   // (--enh-compare) dots with a plane colour, frames that had any
+    std::unordered_map<u64, std::pair<u64, u32>> kc;    // per texture key: the polygons drawn with it, its size (w << 16 | h)
 } g_hd;
 
 bool hd_fetch_cb(void *, uint32_t id, HdTexture &out)
@@ -657,6 +657,8 @@ void hd_bind(FrameOut *f, const enh::List &L)
         H.polys++;
         if (!H.svc.bind(f->scene->recs[r].w, vram, cram, cfg, h) || !h.host_id) continue;
         H.textured++;
+        auto &e = H.kc[h.key];
+        e.first++; e.second = (u32)h.w << 16 | h.h;
         if (!H.svc.pack().has(h.key)) continue;
         H.with_pack++;
         H.poly_hd[i] = h.host_id;
@@ -960,6 +962,13 @@ void hd_report(void)
            (unsigned long long)H.textured, (unsigned long long)H.with_pack, (unsigned long long)ps.decoded, (unsigned long long)ps.evicted,
            (unsigned long long)ps.failed, (double)s.pool_bytes / 1048576.0, (double)s.used_bytes / 1048576.0, s.images, s.table_bytes,
            (unsigned long long)s.uploads, (double)s.upload_bytes / 1048576.0, s.resets, (unsigned long long)s.pool_full);
+    // the textures the enhanced polygons used most (for pack makers): key, size, polygons
+    std::vector<std::pair<u64, u64>> top;
+    for (auto &kv : H.kc) top.push_back({kv.second.first, kv.first});
+    std::sort(top.rbegin(), top.rend());
+    for (size_t i = 0; i < top.size() && i < 12; i++)
+        printf("sf3pc: HD top %zu: %016llX %ux%u %llu polygons\n", i + 1, (unsigned long long)top[i].second, H.kc[top[i].second].second >> 16,
+               H.kc[top[i].second].second & 0xFFFF, (unsigned long long)top[i].first);
 }
 
 void enhanced_report(void)
