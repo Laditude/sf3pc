@@ -26,10 +26,13 @@ struct Rec {
 
 // SGL's object data, decoded once per content (the platform's mesh cache)
 struct Point { s32 x, y, z; };                              // 16.16
-struct Poly { s32 n[3]; u16 v[4]; };                        // the normal (16.16) and four point numbers
+struct Poly { s32 n[3]; u32 v[4]; };                        // the normal (16.16) and four point numbers (32-bit: the
+                                                            // Saturn data's 16 bits, widened so no index binds on host)
 struct Material {                                           // SGL's attribute (12 bytes)
     u8 flag, sort;                                          // plane rule (single / dual); sort mode, bit 3 the light
-    u16 texno, pmod, colour, gouraud, dir;                  // texture number; CMDPMOD; CMDCOLR; Gouraud table; direction
+    u32 texno;                                              // texture number (an index: widened)
+    u16 pmod, colour, gouraud, dir;                         // CMDPMOD; CMDCOLR; Gouraud table; direction: bit-fields of
+                                                            // VDP1's command words (16-bit by hardware), kept
     bool dual() const { return flag != 0; }
     bool lit() const { return (sort & 8) != 0; }
 };
@@ -41,7 +44,7 @@ struct Mesh {
 };
 struct MeshRef {
     u32 points = 0, polys = 0, attrs = 0;                   // the object data's Saturn addresses
-    u16 npoints = 0, npolys = 0;
+    u32 npoints = 0, npolys = 0;
     u64 key = 0;                                            // the content key (0: not readable)
     // the platform's mesh cache owns it: it stays alive while any scene frame that names it does (sgltap.cpp frees a
     // mesh only after every frame made since it left the cache has been let go)

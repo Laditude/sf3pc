@@ -243,6 +243,7 @@ int main(int argc, char **argv)
     bool replace = false;
     const char *sgl_cap = 0, *sgl_mode = 0, *sgl_frames = 0, *sgl_check = 0, *tex_report = 0, *sgl_nat_check = 0;
     int sgl_native = -1;
+    bool sgl_tap_selftest = false;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--saves") && i + 1 < argc) saves_dir = argv[++i];
         else if (!strcmp(argv[i], "--install-pointer") && i + 1 < argc) pointer_arg = argv[++i];
@@ -286,6 +287,7 @@ int main(int argc, char **argv)
             sgl_native = atoi(argv[++i]);
             if (sgl_native < 0 || sgl_native > 1) { fprintf(stderr, "sf3pc: --sgl-native is 0 or 1\n"); return 1; }
         }
+        else if (!strcmp(argv[i], "--sgl-tap-selftest")) sgl_tap_selftest = true;     // SG6 TEST: the tap's caps, SYNTHETIC
         else if (!strcmp(argv[i], "--sgl-native-check") && i + 1 < argc) sgl_nat_check = argv[++i];   // TEST: gate E1
         else if (!strcmp(argv[i], "--vdp2") && i + 1 < argc) { vdp2 = argv[++i]; test_out = true; }
         else if (!strcmp(argv[i], "--layout")) layout = true;
@@ -407,6 +409,7 @@ int main(int argc, char **argv)
         if (sgl_nat_check) sglnat_check_open(sgl_nat_check);
         if (sgl_cap && (sgl_native > 0 || sgl_nat_check)) { fprintf(stderr, "sf3pc: --sgl-capture traces the interpreter: not with the native slave\n"); return 1; }
     }
+    if (sgl_tap_selftest) { int sgltap_selftest(void); int rc = sgltap_selftest(); fflush(stdout); fflush(stderr); _exit(rc); }
     sched_frames(frames, vdp2);
     test_out |= stop || dump_at || logic_log;
     bool play = false;

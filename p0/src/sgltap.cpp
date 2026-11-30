@@ -151,7 +151,8 @@ u32 submitter(void)
 // g_meshes (by content key); one no slot names any more goes to g_grave and is freed once every frame made up to then
 // has been let go (frames name meshes by pointer: no reference counts on the way).
 struct MSlot {
-    u32 pts = 0, pol = 0, att = 0, n = 0;       // empty: pts == 0
+    u32 pts = 0, pol = 0, att = 0;              // empty: pts == 0
+    u64 n = 0;                                  // npoints << 32 | npolys
     u32 seen = 0, off = 0, len = 0;
     u64 key = 0;
     const scene::Mesh *mesh = nullptr;
@@ -203,18 +204,18 @@ const scene::Mesh *mesh_of(u64 key, const u8 *pt, u32 npts, const u8 *pl, const 
         scene::Poly &p = m->polys[k];
         for (int i = 0; i < 3; i++) p.n[i] = be32s(q + 4 * i);
         for (int i = 0; i < 4; i++) p.v[i] = be16(q + 12 + 2 * i);
-        m->mats[k] = {a[0], a[1], be16(a + 2), be16(a + 4), be16(a + 6), be16(a + 8), be16(a + 10)};
+        m->mats[k] = {a[0], a[1], (u32)be16(a + 2), be16(a + 4), be16(a + 6), be16(a + 8), be16(a + 10)};
     }
     return m;
 }
 
-inline u32 slot_hash(u32 pts, u32 pol, u32 att, u32 n)
+inline u32 slot_hash(u32 pts, u32 pol, u32 att, u64 n)
 {
-    u32 h = pts * 0x9E3779B1u ^ (pol * 0x85EBCA77u) ^ (att * 0xC2B2AE3Du) ^ n;
+    u32 h = pts * 0x9E3779B1u ^ (pol * 0x85EBCA77u) ^ (att * 0xC2B2AE3Du) ^ (u32)n ^ (u32)(n >> 32) * 0x27D4EB2Fu;
     return h ^ h >> 15;
 }
 
-MSlot *slot_find(u32 pts, u32 pol, u32 att, u32 n)
+MSlot *slot_find(u32 pts, u32 pol, u32 att, u64 n)
 {
     u32 mask = (u32)g_slots.size() - 1;
     for (u32 i = slot_hash(pts, pol, att, n) & mask;; i = (i + 1) & mask) {
@@ -228,15 +229,18 @@ void slots_rebuild(size_t cap, u32 drop_before);
 void mesh_ref(scene::MeshRef &r, u32 npts, u32 pts, u32 npol, u32 pol, u32 att)
 {
     r.points = pts; r.polys = pol; r.attrs = att;
-    r.npoints = (u16)npts; r.npolys = (u16)npol;
+    r.npoints = npts; r.npolys = npol;
     g_m_lookups++;
-    const u8 *pt = npts < 4096 ? range(pts, npts * 12) : nullptr;
-    const u8 *pl = npol < 4096 ? range(pol, npol * 20) : nullptr;
-    const u8 *at = npol < 4096 ? range(att, npol * 12) : nullptr;
+    // no count cap: each array must be one mapped stretch (range() checks the real bytes; the 64-bit products keep a
+    // wild count from wrapping, so it fails the range test instead of reading past mapped memory)
+    const u8 *pt = (u64)npts * 12 <= 0xFFFFFFFFull ? range(pts, (u32)(npts * 12)) : nullptr;
+    const u8 *pl = (u64)npol * 20 <= 0xFFFFFFFFull ? range(pol, (u32)(npol * 20)) : nullptr;
+    const u8 *at = (u64)npol * 12 <= 0xFFFFFFFFull ? range(att, (u32)(npol * 12)) : nullptr;
     if (!pt || !pl || !at || !pts) { g_m_bad++; return; }
-    u32 n0 = npts * 12, n1 = npol * 20, n2 = npol * 12, len = n0 + n1 + n2, n = npts << 16 | npol;
+    u32 n0 = npts * 12, n1 = npol * 20, n2 = npol * 12, len = n0 + n1 + n2;
+    u64 no = (u64)npts << 32 | npol;
     g_m_bytes += len;
-    MSlot *s = slot_find(pts, pol, att, n);
+    MSlot *s = slot_find(pts, pol, att, no);
     if (s->pts) {
         s->seen = g_frames;
         const u8 *c = g_arena.data() + s->off;
@@ -248,11 +252,11 @@ void mesh_ref(scene::MeshRef &r, u32 npts, u32 pts, u32 npol, u32 pol, u32 att)
     } else {
         if ((g_slots_used + 1) * 10 > g_slots.size() * 7) {         // 70 % full: twice the size
             slots_rebuild(g_slots.size() * 2, 0);
-            s = slot_find(pts, pol, att, n);
+            s = slot_find(pts, pol, att, no);
         }
         g_slots_used++;
         *s = MSlot();
-        s->pts = pts; s->pol = pol; s->att = att; s->n = n;
+        s->pts = pts; s->pol = pol; s->att = att; s->n = no;
         s->seen = g_frames;
     }
     if (s->len != len) { s->off = (u32)g_arena.size(); s->len = len; g_arena.resize(g_arena.size() + len); }
@@ -310,6 +314,11 @@ void grave_free(void)
 }
 
 // ---- the dispatcher's loop ----
+// SG6: a command's record count is bounded by 1 << 20 (an arbitrary sanity bound well past any list; was 4,096), the
+// span in 36-byte steps (the slave's record size)
+constexpr u32 REC_MAX = 1u << 20;
+inline u32 rec_span_count(u32 span) { return span % 36 == 0 && span < 36 * REC_MAX ? span / 36 : 0; }
+inline bool prim_cnt_ok(u32 cnt) { return cnt <= REC_MAX; }
 void copy_rec(Rec &r, u32 a)
 {
     const u8 *p = range(a, 32);
@@ -383,8 +392,7 @@ void cmd_end(u32 next)
     // screen set-up 8 / 16 may set it: those are not records)
     u32 rec1 = fold(rd32(fold(g + 52)));
     bool emits = type == 20 || type == 24 || type == 28 || type == 0 || type == 32 || type == 48;
-    u32 nrec = emits && rec1 > g_cmd.rec0 && (rec1 - g_cmd.rec0) % 36 == 0 && rec1 - g_cmd.rec0 < 36 * 4096
-                   ? (rec1 - g_cmd.rec0) / 36 : 0;
+    u32 nrec = emits && rec1 > g_cmd.rec0 ? rec_span_count(rec1 - g_cmd.rec0) : 0;
     if (g_native) {                                         // the records the native slave handed over, as it pushed them
         if (!g_hr.empty()) g_hr_cmds++;
         if (g_chk) {                                        // --sgl-check: the same records by the cursor's arithmetic
@@ -432,7 +440,7 @@ void cmd_end(u32 next)
             e.rec_count = cnt;
             return;
         }
-        if (cnt > 4096 || rec < 36 * cnt) cnt = 0;
+        if (!prim_cnt_ok(cnt) || rec < 36 * cnt) cnt = 0;
         f.recs.resize(f.recs.size() + cnt);
         const u8 *p = cnt ? range(rec - 36 * (cnt - 1), 36 * (cnt - 1) + 32) : nullptr;
         for (u32 i = 0; i < cnt; i++)
@@ -653,4 +661,40 @@ u64 sgltap_native_stats(u64 *checked, u64 *bad)
     *checked = g_hr_checked;
     *bad = g_hr_bad;
     return g_hr_cmds;
+}
+
+// SYNTHETIC (--sgl-tap-selftest): meshes and commands the game never made, past the old 4,096 caps: the tap must take
+// them. Written into HWRAM / LWRAM (the machine is up, the game not started). 0: all as expected.
+int sgltap_selftest(void)
+{
+    int bad = 0;
+    auto expect = [&](bool ok, const char *what) { printf("sgltap selftest: %-62s %s\n", what, ok ? "ok" : "FAIL"); bad += !ok; };
+    const u32 NP = 70000, NQ = 5000;                        // points past 65,535; polygons past 4,096
+    const u32 pts = 0x06000000, pol = 0x00200000, att = 0x00280000;
+    for (u32 k = 0; k < NP; k++) {
+        u8 *q = sat_ptr(pts + 12 * k);
+        u32 v[3] = {k << 16, (k + 1) << 16, (k + 2) << 16};
+        for (int i = 0; i < 3; i++) for (int b = 0; b < 4; b++) q[4 * i + b] = (u8)(v[i] >> (24 - 8 * b));
+    }
+    for (u32 k = 0; k < NQ; k++) {
+        u8 *q = sat_ptr(pol + 20 * k), *a = sat_ptr(att + 12 * k);
+        memset(q, 0, 20); memset(a, 0, 12);
+        q[12] = (u8)((NP - 1 - k) >> 8); q[13] = (u8)(NP - 1 - k); q[14] = 0; q[15] = 3;
+        a[2] = (u8)(k >> 8); a[3] = (u8)k;
+    }
+    scene::MeshRef r;
+    u64 bad0 = g_m_bad;
+    mesh_ref(r, NP, pts, NQ, pol, att);
+    expect(g_m_bad == bad0 && r.mesh && r.npoints == NP && r.npolys == NQ, "mesh of 70,000 points, 5,000 polygons read");
+    expect(r.mesh && r.mesh->points.size() == NP && r.mesh->polys.size() == NQ && r.mesh->mats.size() == NQ, "its decoded sizes");
+    expect(r.mesh && r.mesh->points[NP - 1].x == (s32)((NP - 1) << 16) && r.mesh->mats[NQ - 1].texno == NQ - 1,
+           "its last point and attribute");
+    bad0 = g_m_bad;
+    scene::MeshRef w;
+    mesh_ref(w, 0x10000000u, pts, 3, pol, att);              // a wild count: refused by the range test, no read
+    expect(g_m_bad == bad0 + 1 && !w.mesh, "a wild count (268 M points) is refused");
+    expect(rec_span_count(36 * 5000) == 5000 && rec_span_count(36 * 100000) == 100000 && rec_span_count(36 * 5000 + 4) == 0
+           && rec_span_count(36 * REC_MAX) == 0, "record spans: 5,000 and 100,000 taken, odd or huge refused");
+    expect(prim_cnt_ok(5000) && prim_cnt_ok(REC_MAX) && !prim_cnt_ok(REC_MAX + 1), "type 40's count: 5,000 taken, 1 << 20 + 1 refused");
+    return bad;
 }

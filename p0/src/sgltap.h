@@ -15,6 +15,7 @@ void sgltap_vblank_in(u32 frame);              // sched.cpp: each V-blank-in, af
 // the scene frame whose list SGL's DMA put in VDP1 VRAM last (null: none yet): what VDP1 draws from the next drawing
 // start; the window's latch takes it with its VRAM copy
 std::shared_ptr<const scene::SceneFrame> sgltap_vram_frame(void);
+int sgltap_selftest(void);                      // SYNTHETIC unit test of the caps (--sgl-tap-selftest); 0 = ok
 void sgltap_report(void);                      // the totals (stdout, the check's file); at exit too (headless)
 
 // the native slave (SG5, sglnative.cpp): no watches; the wrappers of the dispatcher's handlers give each command's start
