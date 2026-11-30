@@ -66,15 +66,15 @@ def buffer_bytes(root):
 # X007), an ordinary unit of the generic program. The record's Saturn home (0x060C6D4C) is X039's reserved tail of the
 # *relinked* layout only: the PC runs X039 in its own layout (the original's, whose code and data cover that range), so
 # the record and the second waiting place (SPLIT_TMP_ADDR; the Saturn's is the slave stack's unused depth) take PC
-# ranges: the last MB of units.py's block area (dispatch.cpp maps it), the record first, the second place 0x1000 above.
+# ranges: the last MB of units.py's block area (dispatch.cpp maps it), the record first, the second place 512 KB above (the record's room).
 # The save carries the record (su_cont, save_unified.h SU_CONT_REC = SPLIT_REC_ADDR), the second place isn't saved
 SPLIT_REC_ADDR = 0x1CF00000
-SPLIT_TMP_ADDR = 0x1CF01000
+SPLIT_TMP_ADDR = 0x1CF80000         # (was +0x1000: the record has 512 KB now)
 
 
 def check_split_record(root):
     """the record and its arming byte (split.h: SPLIT_REC_MAX + 1) must end before SPLIT_TMP_ADDR (a build error, not a
-    silent overlap); the game's split.h is read, a root without it (no split battles) has nothing to check"""
+    silent overlap; the room is 0x80000 bytes); the game's split.h is read, a root without it (no split battles) has nothing to check"""
     p = os.path.join(root, 'decomp', 'include', 'split.h')
     if not os.path.exists(p): return
     m = re.search(r'^#define\s+SPLIT_REC_MAX\s+(\d+)', open(p, encoding='utf-8', errors='replace').read(), re.M)
@@ -82,7 +82,7 @@ def check_split_record(root):
     need, room = int(m.group(1)) + 1, SPLIT_TMP_ADDR - SPLIT_REC_ADDR
     if need >= room:
         raise SystemExit(f"pc_layer: the split battles' record ({need} bytes with its arming byte) does not fit before "
-                         f'SPLIT_TMP_ADDR ({room} bytes: the record size must be < 0x1000)')
+                         f'SPLIT_TMP_ADDR ({room} bytes: the record size must be < 0x80000)')
 
 
 def generic_defines(root):
