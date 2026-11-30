@@ -131,3 +131,9 @@ the CSVs' lines may have moved).
 - Calls through tables of function pointers and through overlay stubs that two modules share (X012/X022 at
   0x06070000, ...) resolve by the alias name's module prefix, else to the first candidate.
 - The binary (functions still in SH-2 code) is not read: the C only.
+
+**Message arguments and the not-an-id list.** `msg_arg_set(value, type)` (X003 export 23, stub 0x06036914 = base + 12 x 23,
+body 0x060397F8, or by name `x003_msg_arg_set`) makes its value a site of the kind its constant type names: 1 characters
+(also monsters when the constant is above 59), 2 items, 3 classes, 4 spells, 7 specials; types 5, 6, 8 are not ids.
+`kinds.NOT_ID_ADDRS` lists addresses that hold no id of any kind (nothing is learnt and no store site listed):
+0x06023B04, the message counter (a message number, not an item id).

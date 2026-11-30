@@ -308,8 +308,18 @@ def seed_kinds(seed, i):
 # the message-argument pair: X003 export 23 (0x06036914) -> x003_arg_set(value, type) at 0x060397F8; x003_arg_take(type)
 # returns the value. Types (x003_expand's codes 18-25): 1 a unit, 2 an item, 3 a class, 4 a spell, 7 a special.
 TEXT_ARG_SET = (0x060397F8, 0x06036914)
+TEXT_ARG_SET_NAMES = ('msg_arg_set', 'x003_msg_arg_set', 'x003_arg_set')
 TEXT_ARG_TAKE = (0x06039824,)
 TEXT_ARG_TYPES = {1: 'characters', 2: 'items', 3: 'classes', 4: 'spells', 7: 'specials'}
+
+# addresses that hold no id of any kind: nothing is learnt for them and no site is listed for a store to them.
+# 0x06023B04 (0x06023AF0 + 0x14) is the message counter: a scene stores the id of the message to show there and
+# calls X022 18/19 `say`, which auto-increments it (SCENE_API.md 63, 90, 119; ENGINE_NOTES.md ~6677). Its values are
+# message numbers, which the checker had taken for item ids by learning the store as an id place (a local that reaches
+# parameter 0 of a data address mistaken for the function x002_item_data + 0x9E5).
+NOT_ID_ADDRS = {
+    0x06023B04: 'the message counter (message ids, not item ids)',
+}
 
 # message bases: a name or description is message base + id (X003's expander and the name draws)
 TEXT_BASES = {

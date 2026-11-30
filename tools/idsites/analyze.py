@@ -296,6 +296,8 @@ class Facts:
             self.changed += 1
 
     def learn_storage(self, loc, kind, desc, conf, site, width):
+        if loc[0] in ('abs', 'absidx') and loc[1] in K.NOT_ID_ADDRS:
+            return
         if loc[0] == 'field' and loc[1] in K.KNOWN_LAYOUT:
             return
         d = self.storage[loc]
@@ -651,6 +653,8 @@ class Walker:
         """The kinds an absolute address holds, as seen from this file: an address in an overlay window holds the
         loaded overlay's data, so an entry learnt (or seeded) for one module is not read from another."""
         a = loc[1]
+        if a in K.NOT_ID_ADDRS:
+            return []
         items = self.F.storage.get(loc, {}).items()
         if not (a >= 0x06048D00 or 0x0028C000 <= a < 0x00290000):
             return list(items)
@@ -908,6 +912,8 @@ class Walker:
                     self.site(kind, line, 'write', 'write %s on a pointer not traced to a record %s %s' % (
                         what, op, vdesc), 'low', width, ('field', 'REC', off))
         # an id value stored somewhere else: a store site, and the place learnt
+        if kind0 in ('abs', 'absidx') and where[1] in K.NOT_ID_ADDRS:
+            return matched
         for kind, (src, conf) in val.ids.items():
             if kind in matched:
                 continue
@@ -1382,13 +1388,15 @@ class Walker:
         line = e.line
         out = AV()
         # message arguments
-        if addr in K.TEXT_ARG_SET or (ref and ref.func.addr in K.TEXT_ARG_SET):
+        if addr in K.TEXT_ARG_SET or (ref and ref.func.addr in K.TEXT_ARG_SET) or name in K.TEXT_ARG_SET_NAMES                 or (name or '').endswith('_msg_arg_set'):
             if len(avs) >= 2 and avs[1].const in K.TEXT_ARG_TYPES:
                 kind = K.TEXT_ARG_TYPES[avs[1].const]
                 v = avs[0]
                 src = v.ids[kind][0] if kind in v.ids else (('the constant ' + hx(v.const)) if v.const is not None else expr_text(args[0]))
                 conf = v.ids[kind][1] if kind in v.ids else ('high' if v.const is not None else 'medium')
                 self.site(kind, line, 'text', 'message argument type %d (%s) = %s' % (avs[1].const, kind, src), conf)
+                if kind == 'characters' and v.const is not None and v.const > 59:
+                    self.site('monsters', line, 'text', 'message argument type 1 = the constant %s (a monster)' % hx(v.const), conf)
                 if kind not in v.ids and v.const is None:
                     self.mark_back(args[0], v, kind, 'is a message argument of type %d' % avs[1].const, 'medium', line)
             return out
