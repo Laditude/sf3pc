@@ -30,6 +30,7 @@ typedef int64_t s64;
 extern "C" uintptr_t pc_memmap[4096];
 bool mem_init(char *why, size_t n);            // reserves and maps the Saturn's ranges; false (why) if one is taken
 void mem_report(void);                         // the process's layout around the Saturn's ranges (stdout)
+extern bool g_ramcart;                        // the 4 MB RAM cartridge is present (M3: default; --ram-cart 0 removes it; M2: never)
 bool mem_mapped(u32 a);                        // a is in one of the Saturn's mapped ranges
 bool mem_add(u32 at, u32 size, const char *name);   // a PC range more (the units' data region): memory, zeroed
 static const u32 PC_DATA_REGION = 0x18000000;  // the units' C-defined data (m3/build.py places it; outside the SH-2's space)

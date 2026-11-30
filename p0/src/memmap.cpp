@@ -93,6 +93,8 @@ bool mem_init(char *why, size_t n)
     return true;
 }
 
+bool g_ramcart = false;                        // M2 keeps no cartridge (io.cpp: reads 0xFF; M3 maps it, m3/src/memmap.cpp)
+
 bool mem_mapped(u32 a)
 {
     for (const Region &r : REGIONS)

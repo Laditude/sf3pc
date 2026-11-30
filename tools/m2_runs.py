@@ -242,7 +242,8 @@ def run_story(a, spec, exe):
     pc_extra = ['--logic', '--seed', spec.get('seed', '1AD5FE49@0602BBB4'), '--low-read', '50=20,51=00'] if cmp_ else []
     t = time.time()
     try:
-        r = subprocess.run([sys.executable, '-I', P5, d, '--exe', exe] + args + pc_extra, capture_output=True,
+        r = subprocess.run([sys.executable, '-I', P5, d, '--exe', exe] + args + pc_extra +
+                           [f'--pc-arg={x}' for x in a.pc_arg], capture_output=True,
                            text=True, timeout=spec.get('timeout_s', 3600), env=spec_env(spec))
         open(os.path.join(d, 'story_stdout.txt'), 'w', encoding='utf-8').write(r.stdout + r.stderr)
     except subprocess.TimeoutExpired:
@@ -328,6 +329,7 @@ def run_one(a, spec, exe):
     if spec.get('seed'): cmd += ['--seed', spec['seed']]
     if spec.get('ai_from'): cmd += ['--ai-from', str(spec['ai_from'])]
     cmd += [f'--pc-arg={x}' for x in spec.get('pc_args', [])]
+    cmd += [f'--pc-arg={x}' for x in a.pc_arg]                  # every run's extra program arguments (e.g. --pc-arg=--ram-cart --pc-arg=0)
     e0 = a.sgl_check and not spec.get('exe')
     if e0: cmd += ['--pc-arg=--sgl-check', f'--pc-arg={os.path.join(d, "sgl_check.txt")}']
     t = time.time()
@@ -438,6 +440,7 @@ def main():
     ap.add_argument('--frames-scale', type=float, default=1.0)
     ap.add_argument('--beetle-only', action='store_true', help="the runs' Beetle part only (their PC runs kept)")
     ap.add_argument('--slim', action='store_true', help="a passing run's logic logs and save folder removed (nightly)")
+    ap.add_argument('--pc-arg', action='append', default=[], help="an extra program argument for every run (repeat per word)")
     ap.add_argument('--sgl-check', action='store_true', help="gate E0 of the SGL-level path in every run (nightly)")
     ap.add_argument('--summarize', action='store_true', help="no runs: OUT_DIR's results classified and summed up again")
     a = ap.parse_args()

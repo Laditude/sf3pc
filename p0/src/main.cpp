@@ -234,7 +234,7 @@ int main(int argc, char **argv)
     plat_fault_handler(on_fault);
     const char *disc = 0, *dump = "pc", *vdp2 = 0, *dump_at = 0, *logic_log = 0, *logic = "";
     u32 stop = 0, nth = 1, frames = 0;
-    bool layout = false, headless = false, window = false, test_out = false;
+    bool cart_check = false, layout = false, headless = false, window = false, test_out = false;
     std::string saves_dir, export_path, export_fmt, rtc, pointer_arg, install_dir, trv_dir;
     bool no_trv = false;
     std::vector<std::pair<bool, const char *>> opt_args;      // --opt / --opts in order (a file: true)
@@ -282,6 +282,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--sgl-check") && i + 1 < argc) sgl_check = argv[++i];   // TEST (sgltap.cpp: gate E0, the tap's cost)
         else if (!strcmp(argv[i], "--vdp2") && i + 1 < argc) { vdp2 = argv[++i]; test_out = true; }
         else if (!strcmp(argv[i], "--layout")) layout = true;
+        else if (!strcmp(argv[i], "--cart-check")) cart_check = true;
+        else if (!strcmp(argv[i], "--ram-cart") && i + 1 < argc) { extern bool g_ramcart; g_ramcart = atoi(argv[++i]) != 0; }   // TEST: the 4 MB RAM cartridge + extension region (M3; default 1)
         else if (!strcmp(argv[i], "--dump-at") && i + 1 < argc) dump_at = argv[++i];
         else if (!strcmp(argv[i], "--logic-log") && i + 1 < argc) logic_log = argv[++i];
         else if (!strcmp(argv[i], "--logic") && i + 1 < argc) logic = argv[++i];
@@ -340,6 +342,7 @@ int main(int argc, char **argv)
     char why[512];
     if (!mem_init(why, sizeof why)) { fprintf(stderr, "sf3pc: %s\n", why); mem_report(); return 1; }
     if (layout) mem_report();
+    if (cart_check) { int io_cart_check(void); void io_init(void), sched_init(void); io_init(); sched_init(); return io_cart_check() ? 1 : 0; }   // TEST
     if (!disc) {
         std::string pw;
         if (!install_from_pointer(pointer_arg, install_dir, pw)) { fprintf(stderr, "sf3pc: %s\n", pw.c_str()); return 1; }

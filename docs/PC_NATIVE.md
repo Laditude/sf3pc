@@ -425,6 +425,18 @@ back end (`clang --print-targets`), and there is no wasm-ld, wasm2c or w2c2 on t
 - The platform: `m3/src/memmap.cpp` puts each Saturn range in an ordinary host buffer (no fixed address; the program
   is relocatable with high-entropy ASLR). `p0/src` now never uses a Saturn address as a host pointer (8 places:
   `pc_fn`, GBR and GFS's arguments take `u32`); the M2 build is unchanged in behaviour.
+- **The RAM cartridge and the extension region (L3 `ramcart`, 30 Nov 2026).** `REGIONS` gains four ranges that exist when
+  `g_ramcart` is set (default; `--ram-cart 0` clears it, test only): the cartridge (4 MB, `0x02400000` cached and
+  `0x22400000` cache-through, one buffer), and the PC extension region (spare 0x22000000, platform 0x22800000, game
+  tables 0x23000000-0x24EFFFFF, each with its cached `0x0xxxxxxx` alias; all zeroed, address plan in `p0/src/addrplan.h`).
+  The ID MB (0x04F00000 / 0x24F00000) stays on the register path: `io.cpp` answers 0x5C at 0x04FFFFFF / 0x24FFFFFF, 0 for
+  the other bytes of that MB, and drops writes. STN-47's set-up: a word at 0x257EFFFE is accepted and read back (two
+  kept bytes in `io.cpp`); ASR0 (0x25FE00B0) and AREF (0x25FE00B8) are plain SCU register words (`scu_wr` stores them,
+  no stray-access report). The SCU's DMA, the CD block's transfers and the CPU reach the cartridge through the same
+  accessors (`bus_rd32` / `bus_wr32`: the MB is plain memory), so `code_written` sees the slave's decoded code over
+  them too. With `--ram-cart 0` the whole 0x02000000-0x04FFFFFF reads 0xFF and drops writes as before. `g_added` (the
+  units' data, the split battles' record, overlay data blocks) is a vector: no cap of 8. `sf3pc64 --layout` lists the
+  cartridge, the region and the ID MB. Unit check: `sf3pc64 --cart-check` (`io_cart_check` in `io.cpp`; with `--ram-cart 0` the off checks): 0x22410000 and 0x02410000 are one RAM, ID 0x5C, the set-up, the extension aliases, SCU DMA into and out of the cartridge (15 checks on, 4 off). M2 (`p0/src/memmap.cpp`) is not changed beyond defining `g_ramcart = false`: the nightly builds M3 only. Play checks equal with the cartridge on and off (p6b_s1_battle1 37,385, p6b_s2_save 2,655, p6b_s3_battle1 37,626); `tools/m2_runs.py --pc-arg ARG` passes program options to the runs.
 
 | Check (first frame synch, as 8.7) | P0 (i686) | M3 (x86-64) |
 |---|---|---|

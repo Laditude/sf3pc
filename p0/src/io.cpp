@@ -18,6 +18,7 @@ void vdp1fb_vblank_in(void);
 void io_cycles(void);                                   // sched.cpp
 void irq_onchip(int vector, int level);
 static u8 g_cache_data[0x1000];                         // the cache's data array (0xC0000000)
+static u8 g_cart_setup[2];                              // the RAM cartridge's set-up word (0x257EFFFE)
 static u32 g_ist;                                       // SCU interrupt status
 bool g_slave_on;                                        // the slave CPU switched on (SMPC SSHON: slave.cpp)
 extern bool g_in_slave;                                 // slave.cpp: the slave runs (its accesses take no master time)
@@ -358,6 +359,16 @@ static u32 io_read(u32 a, int size)
     if (m >= 0x00100000 && m < 0x00100080) {          // SMPC
         return size == 1 ? smpc_rd_reg(m & 0x7F) : 0;
     }
+    if (g_ramcart && (m >> 20) == 0x04F) {            // the cartridge's ID MB (STN-47): the ID byte 0x5C at its last byte
+        u32 r = 0;
+        for (int i = 0; i < size; i++) r = r << 8 | (m + i == 0x04FFFFFF ? 0x5Cu : 0u);
+        return r;
+    }
+    if (g_ramcart && (m & ~3u) == (0x057EFFFEu & ~3u)) {   // STN-47's set-up word, kept (reads give it back)
+        u32 r = 0;
+        for (int i = 0; i < size; i++) r = r << 8 | ((m + i) >= 0x057EFFFE && (m + i) <= 0x057EFFFF ? g_cart_setup[(m + i) & 1] : 0u);
+        return r;
+    }
     if (mem_mapped(ua) || mem_mapped(m)) {
         u32 p = mem_mapped(ua) ? ua : m;
         return size == 1 ? rd8(p) : size == 2 ? rd16(p) : rd32(p);
@@ -406,6 +417,12 @@ static void io_write(u32 a, u32 v, int size)
     if (m >= 0x05800000 && m < 0x05900000) { cd_write(m, v, size); return; }   // the CD block (cdblock.cpp)
     if (m >= 0x05B00000 && m < 0x05B01000) { sound_reg_write(m & 0xFFF, v, size); return; }   // the SCSP
     if ((m & 0x1FF00000) == 0x05A00000) sound_ram_write(m & 0xFFFFF, v, size);   // (--sound-record only)
+    if (g_ramcart && (m >> 20) == 0x04F) return;       // the cartridge's ID MB: read-only
+    if (g_ramcart && (m & ~3u) == (0x057EFFFEu & ~3u)) {   // STN-47's set-up (a word 1 at 0x257EFFFE): accepted, kept
+        for (int i = 0; i < size; i++)
+            if ((m + i) >= 0x057EFFFE && (m + i) <= 0x057EFFFF) g_cart_setup[(m + i) & 1] = (u8)(v >> (8 * (size - 1 - i)));
+        return;
+    }
     if (mem_mapped(ua) || mem_mapped(m)) {
         u32 p = mem_mapped(ua) ? ua : m;
         if (size == 1) wr8(p, (u8)v); else if (size == 2) wr16(p, (u16)v); else wr32(p, v);
@@ -438,4 +455,58 @@ void io_init(void)
     smpc_reg(0x63, 0);
     smpc_reg(0x61, 0x80);
     scu_dsp_reset();
+}
+
+// --cart-check (test only; L3 ramcart, 30 Nov 2026): the RAM cartridge and the PC extension region as the game's accessors
+// (bus_*: memory directly, a register MB through io.cpp) see them, with the cartridge on (default) or off (--ram-cart 0).
+// Prints one line per failure and "cart-check: N checks, F failures"; returns the failure count.
+int io_cart_check(void)
+{
+    int n = 0, f = 0;
+#define CK(c) do { n++; if (!(c)) { f++; printf("cart-check FAIL line %d: %s\n", __LINE__, #c); } } while (0)
+    printf("cart-check: RAM cartridge %s\n", g_ramcart ? "on" : "off");
+    if (g_ramcart) {
+        bus_wr16(0x257EFFFE, 1);                            // STN-47's set-up: a word 1, ASR0, AREF
+        bus_wr32(0x25FE00B0, 0x23301FF0);
+        bus_wr32(0x25FE00B8, 0x13);
+        bus_wr32(0x22410000, 0x13572468);
+        CK(bus_rd32(0x02410000) == 0x13572468 && bus_rd32(0x22410000) == 0x13572468);   // one RAM at both addresses
+        bus_wr8(0x02410004, 0xA5);
+        CK(bus_rd8(0x22410004) == 0xA5);
+        bus_wr32(0x227FFFFC, 0xDEADBEEFu);                                              // the cartridge's last word
+        CK(bus_rd32(0x027FFFFC) == 0xDEADBEEFu);
+        CK(bus_rd8(0x24FFFFFF) == 0x5C && bus_rd8(0x04FFFFFF) == 0x5C);                 // the ID byte
+        CK(bus_rd16(0x24FFFFFE) == 0x005C && bus_rd32(0x24FFFFFC) == 0x5C);
+        CK(bus_rd8(0x24FFFFFE) == 0 && bus_rd8(0x24F00000) == 0);                       // the rest of that MB
+        bus_wr8(0x24FFFFFF, 0x11);
+        CK(bus_rd8(0x24FFFFFF) == 0x5C);                                                // read-only
+        CK(bus_rd16(0x257EFFFE) == 1);                                                  // the set-up word is kept
+        CK(bus_rd32(0x25FE00B0) == 0x23301FF0 && bus_rd32(0x25FE00B8) == 0x13);         // ASR0 / AREF: plain SCU words
+        CK(bus_rd32(0x22800000) == 0 && bus_rd32(0x24EFFFFC) == 0 && bus_rd32(0x22000000) == 0);   // the region, zeroed
+        bus_wr32(0x23000010, 0xC0FFEE00u);
+        CK(bus_rd32(0x03000010) == 0xC0FFEE00u);
+        bus_wr32(0x24EFFFFC, 0x600DF00Du);
+        CK(bus_rd32(0x04EFFFFC) == 0x600DF00Du);
+        bus_wr32(0x22FFFFFC, 7); bus_wr32(0x23000000, 8);                               // the platform / game border
+        CK(bus_rd32(0x22FFFFFC) == 7 && bus_rd32(0x23000000) == 8);
+        // the SCU's DMA, level 0 direct, work RAM-H -> the cartridge, started through the register path
+        wr32(0x25FE0000, 0x06002000); wr32(0x25FE0004, 0x22420000); wr32(0x25FE0008, 16); wr32(0x25FE000C, 0x102);
+        wr32(0x25FE0014, 7);
+        for (int i = 0; i < 4; i++) wr32(0x06002000 + 4 * i, 0x1000 + i);
+        bus_wr32(0x25FE0010, 0x101);
+        CK(rd32(0x22420000) == 0x1000 && rd32(0x0242000C) == 0x1003);
+        // and out of it: the cartridge -> work RAM-H
+        wr32(0x25FE0000, 0x22420000); wr32(0x25FE0004, 0x06003000); wr32(0x25FE0008, 16); wr32(0x25FE000C, 0x102);
+        bus_wr32(0x25FE0010, 0x101);
+        CK(rd32(0x06003000) == 0x1000 && rd32(0x0600300C) == 0x1003);
+    } else {
+        CK(bus_rd8(0x22410000) == 0xFF && bus_rd8(0x02410000) == 0xFF && bus_rd32(0x22410000) == 0xFFFFFFFFu);
+        CK(bus_rd8(0x24FFFFFF) == 0xFF && bus_rd8(0x04FFFFFF) == 0xFF);
+        CK(bus_rd32(0x22800000) == 0xFFFFFFFFu);
+        bus_wr32(0x22410000, 1);                                                        // dropped
+        CK(bus_rd32(0x22410000) == 0xFFFFFFFFu);
+    }
+#undef CK
+    printf("cart-check: %d checks, %d failures\n", n, f);
+    return f;
 }

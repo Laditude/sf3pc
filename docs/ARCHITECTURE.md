@@ -33,10 +33,17 @@ windows agreed with the Saturn work. With the macro unset the Saturn build is un
   addresses in a 32-bit process, P0's `p0/tools/ir_be.py`. Both builds run the same checks until P1 ends.
 - **The platform layer is written for M3 from the start:** it never uses a Saturn address as a host pointer. It goes
   through `sat_ld16/32`, `sat_st...`, `sat_ptr(addr, len)` and `sat_be16/32`.
-- **Beyond the Saturn's memory:** the 4 MB RAM cartridge is always present; a 48 MB PC extension region at
-  0x22000000-0x24FFFFFF holds what the Saturn cannot (more banks resident, larger tables, more text, more
-  characters). The game's own 2 MB layout stays; new data goes to the extension region and new code is ordinary PC
-  code. How far the region can grow, and whether the player sets it, is open (Q19).
+- **Beyond the Saturn's memory:** the 4 MB RAM cartridge is always present, and since 30 Nov 2026 the 64-bit build
+  (M3) really maps it: one 4 MB buffer at 0x22400000-0x227FFFFF and its cached alias 0x02400000-0x027FFFFF (one RAM),
+  with the ID byte 0x5C at 0x24FFFFFF (STN-47) and the set-up writes (a word 1 at 0x257EFFFE, ASR0, AREF) accepted. A
+  PC extension region holds what the Saturn cannot (more banks resident, larger tables, more text, more characters),
+  zeroed at start, in three parts outside the cartridge's 4 MB: 0x22000000-0x223FFFFF spare (4 MB),
+  0x22800000-0x22FFFFFF the platform's (SF3PC: slave buffers, host-list staging; 8 MB), 0x23000000-0x24EFFFFF the game
+  C's PLATFORM_PC tables (31 MB; the main session allocates). The constants are in `p0/src/addrplan.h`; nothing
+  allocates from the region yet. The game's own 2 MB layout stays; new data goes to the extension region and new code
+  is ordinary PC code. `--ram-cart 0` (test only; default 1) takes the cartridge away again (reads of the A-bus give
+  0xFF, writes are dropped: the old behaviour). The 32-bit M2 build never has it. How far the region can grow, and
+  whether the player sets it, is open (Q19).
 - **Calls by address:** each game function is registered by its Saturn address (the build's unit registry: every
   unit's dispatch table, PC functions, data and DATA_AT patches); a call through an address resolves to a platform
   function, the module or scene resident there, a PC function, or an export stub; any other even work-RAM address
