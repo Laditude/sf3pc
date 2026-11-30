@@ -31,6 +31,14 @@ SF3PC = os.path.join(WORK, 'sf3pc')
 EMBED = os.path.join(SF3PC, 'downloads', 'python-3.14.2-embed', 'unpacked')
 EXPAT = os.path.join(SF3PC, 'downloads', 'cpython-3.14.2-expat', 'COPYING')
 TRACE = os.path.join(SF3PC, 'bdata', 'trace', 'log')
+# licence texts NOTICE.txt carries besides the Python package's own (docs/LICENSES.md): (title, file under PROJECT, kept for the bundle)
+_MW = 'Toolchain/llvm-mingw-20261117/llvm-mingw-20261117-ucrt-x86_64'
+NOTICES = [
+    ('SDL3 3.4.20 (SDL3.dll; zlib licence)', 'Toolchain/SDL3-3.4.20/SDL3-3.4.20/x86_64-w64-mingw32/share/licenses/SDL3/LICENSE.txt'),
+    ('MinGW-w64 runtime (statically linked into sf3pc64.exe and built into SDL3.dll)', _MW + '/x86_64-w64-mingw32/share/mingw32/COPYING.MinGW-w64-runtime.txt'),
+    ('LLVM project: libc++, libc++abi, libunwind, compiler-rt builtins (statically linked into sf3pc64.exe; Apache-2.0 with LLVM exceptions)', _MW + '/LICENSE.TXT'),
+    ('zlib / zlib-ng (inside python314.dll; the zlib licence)', 'Toolchain/sh-gcc-14.2.0/msys2/usr/share/licenses/zlib/LICENSE'),
+]
 GATE = os.path.join(SF3PC, 'bdata', 'gate.ps1')
 RUNS = os.path.join(SF3PC, 'release_test', 'runs_us.json')
 OLD_INSTALL = os.path.join(SF3PC, 'release_test', 'smoke_us').replace('\\', '/')     # the install path inside the template run file

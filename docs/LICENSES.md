@@ -1,0 +1,63 @@
+# Third-party licences in a release (audit of 30 Nov 2026)
+
+Facts from local files only, **not legal advice**. SF3PC's own licence (Apache-2.0, `LICENSE`) is unchanged.
+Audited: the bundle `Work/sf3pc/fixB/rel/SF3PC-setup` (its `NOTICE.txt` and `MANIFEST.txt`) and the program build
+`Work/sf3pc/fixB/rel/build` (`sf3pc64.exe`, `SDL3.dll`). Method: `llvm-objdump -p` (imports), string and version scans of the
+binaries, the licence files in `Toolchain/` and the Python package's own `LICENSE.txt`. No downloads.
+
+"In NOTICE" is what `NOTICE.txt` held **before** this change (Python's `LICENSE.txt` plus Expat). `bundle.py build --notice
+TITLE=FILE` (new; `release.py` passes the four files marked *added*) now appends the rest.
+
+## The program (`sf3pc64.exe`, `SDL3.dll`)
+
+`sf3pc64.exe` imports only `SDL3.dll`, the Windows system DLLs (KERNEL32, USER32, ... ) and the Universal CRT forwarders
+`api-ms-win-crt-*` (part of Windows 10+; not shipped). It imports no libc++, libunwind, winpthreads or VC runtime DLL: the link
+is `-static` (p0/targets.py `link_flags`), so those are inside the exe.
+
+| Component | Version | Licence | Notice needed in a binary? | In NOTICE |
+|---|---|---|---|---|
+| SDL3 (`SDL3.dll`, the project's mingw build) | 3.4.20 | zlib | No (the zlib licence asks only that source copies keep the notice); included as a courtesy | added |
+| libgcc and the MinGW-w64 runtime inside `SDL3.dll` (strings: `GCC: (GNU) 13-win32`, `Mingw-w64 runtime failure`) | GCC 13 | GPLv3 with the Runtime Library Exception (libgcc); MinGW-w64 licence below | libgcc: no (exception). mingw-w64: yes, see next row | covered by the mingw-w64 row |
+| MinGW-w64 CRT, statically linked into `sf3pc64.exe` (strings `mingw-w64-crt`, `Mingw-w64 runtime failure`) | llvm-mingw 20261117 | BSD-style overall licence, plus ISC/BSD parts (getopt, NetBSD), public-domain parts | **Yes**: the toolchain's `COPYING.MinGW-w64-runtime.txt` says its notices must be included when distributing the code in binary form | added (that file, whole) |
+| libc++ and libc++abi (`libc++abi:` and `std::__1` strings), libunwind (`libunwind: _GCC_specific_handler`), compiler-rt builtins, all static in `sf3pc64.exe` | LLVM 23.1.6 (clang 23.1.6 stamp) | Apache-2.0 with LLVM exceptions | No for this use: the LLVM exception lets code embedded in object form be redistributed without Apache sections 4(a), 4(b), 4(d). Included as a courtesy and because the toolchain's own `LICENSE.TXT` also lists the legacy NCSA text | added (the toolchain's `LICENSE.TXT`, whole) |
+| winpthreads | n/a | MIT-style | Not linked: no `pthread_`/`winpthread` string or import in the exe | not needed |
+| DXC (DirectX Shader Compiler 1.9.2609) | 1.9.2609 | LLVM NCSA, MIT, Microsoft licence terms (files in `Toolchain/dxc-1.9.2609`) | Not shipped: only its output, DXIL bytecode of the project's own shaders (`sh_*_dxil` arrays), is in the exe; no `dxcompiler.dll`/`dxil.dll`. No DXC code is in the program | not needed |
+| Dear ImGui, dav1d, libchdr (named in DISTRIBUTION.md as possible) | n/a | MIT, BSD | Not in the program today (no strings); add their notices when they are | not needed yet |
+| Beetle / libretro cores | n/a | n/a | Reference only, not linked | not needed |
+
+## The installer bundle (`SF3PC-setup`)
+
+| Component (files) | Version (measured) | Licence | Notice needed? | In NOTICE |
+|---|---|---|---|---|
+| CPython (`python.exe`, `pythonw.exe`, `python314.dll`, `python3.dll`, `python314.zip`, the `.pyd` files) | 3.14.2 embeddable | PSF Licence 2 (with the CNRI, BeOpen, CWI history) | Yes: the licence text and copyright notice | yes (`LICENSE.txt`, the package's own) |
+| Microsoft Visual C++ runtime (`vcruntime140.dll`, `vcruntime140_1.dll`, `python.cat`) | as in the package | Microsoft distributable code, with the package's "Additional Conditions" | Conditions apply (no changed notices, no Microsoft trademarks, Microsoft platforms only) | yes (same file) |
+| OpenSSL (`libcrypto-3.dll`, `libssl-3.dll`, `_hashlib.pyd`, `_ssl.pyd`) | 3.0.18 | Apache-2.0 | Yes: the licence text | yes (Apache-2.0 section of the same file) |
+| libffi (`libffi-8.dll`, `_ctypes.pyd`) | 3.4.x | MIT-style | Yes | yes |
+| bzip2 (`_bz2.pyd`) | 1.0.8 | bzip2 licence | Yes | yes |
+| Zstandard (`_zstd.pyd`) | 1.5.7 | BSD (it is dual BSD / GPLv2; BSD taken) | Yes | yes |
+| Expat (`pyexpat.pyd`, used by `_elementtree`) | 2.7.3 | MIT | Yes | yes (appended by `--expat`, CPython's `Modules/expat/COPYING`) |
+| zlib-ng in `python314.dll` (zlib-compatible 1.3.1 string) | 1.3.1-compatible | zlib licence | No for a binary (source copies keep the notice); courtesy copy | added (zlib's licence text from `Toolchain/sh-gcc-14.2.0/msys2/usr/share/licenses/zlib/LICENSE`) |
+| liblzma/xz (`_lzma.pyd`) | not stamped | Public domain (0BSD for newer xz) | No | not needed |
+| HACL* hash code in `python314.dll` (3.14's hashlib) | not stamped | Apache-2.0 / MIT | Yes if present: see open items | the Apache-2.0 text is in the file; HACL*'s own copyright line is not |
+| Standard library inside `python314.zip` (xml, ssl, ...) | 3.14.2 | PSF | Covered by the Python row | yes |
+| SQLite, `_decimal`/libmpdec, Tcl/Tk | n/a | public domain, BSD, BSD-style | Not in the bundle (the trace left them out; `MANIFEST.txt` has no such file) | their text is in the Python `LICENSE.txt` anyway |
+| Installer web assets: `installer/gui/static` (index.html, app.js, setup.css) and the builder's `css/builder.css`, `img/icon.svg`, `js/dom.js`, `js/wording.js` (SF3Sync's tree, served as `/static/`) | n/a | The project's own code and art | No third-party font, script, image or `url(...)`/`@font-face`; the page makes no external request (checked in the files) | not needed |
+| `sf3sync_src` (the shared pipeline and layout records), `installer/*.py`, `known_discs.json`, `units_table.json` | n/a | The project's own | No (the layout records and any game-derived data are the Sega-material question of DISTRIBUTION.md, not a third-party licence) | not needed |
+
+## Still open
+
+1. **Licence texts not found locally** (none were downloaded):
+   - **zlib-ng's own copyright lines.** The zlib text added is zlib's (Gailly and Adler, from the msys2 zlib package); zlib-ng
+     adds holders and a changed licence file of the same terms. Not needed for a binary; to be exact, take the file from
+     the CPython v3.14.2 source or zlib-ng.
+   - **HACL\*'s licence text and copyright** (hashlib code in `python314.dll`). Python's `LICENSE.txt` does not list it and no copy
+     is local. If a lawyer wants it: CPython `Modules/_hacl/` in the 3.14.2 source.
+   - **SDL3.dll's HIDAPI code** (strings `hidapi device`): SDL's licence folder holds only SDL's text, so which of HIDAPI's
+     licence options SDL used is not shown locally. SDL3.dll is the SDL project's own build; check upstream if needed.
+   - **libgcc's Runtime Library Exception** is local (`Toolchain/sh-gcc-14.2.0/msys2/usr/share/licenses/gcc-libs/RUNTIME.LIBRARY.EXCEPTION`)
+     but no notice is needed for it, so it is not appended.
+2. `NOTICE.txt` is now Python's `LICENSE.txt` plus an index and the sections above; docs/DISTRIBUTION.md said "unchanged" (the
+   Expat section already broke that).
+3. A release's `NOTICE.txt` must be checked again when the program gains Dear ImGui, dav1d, libchdr, or any shipped DXC file.
+4. The SF3PC licence itself (Apache-2.0) is not changed here; the notice that the game's code and assets are not covered by it
+   stays a DISTRIBUTION.md item.

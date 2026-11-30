@@ -267,10 +267,14 @@ def build(a):
     with open(os.path.join(out, 'python', 'python314._pth'), 'w', encoding='ascii', newline='\r\n') as f:
         f.write('python314.zip\n.\n..\\installer\nimport site\n')
     notice = open(os.path.join(a.embed, 'LICENSE.txt'), encoding='utf-8', newline='').read()
-    if a.expat:
-        # pyexpat.pyd is Expat (MIT): the package's LICENSE.txt does not hold its notice; CPython's Modules/expat/COPYING does
-        notice = notice.rstrip() + '\n\n' + '=' * 78 + '\nExpat (the pyexpat module)\n' + '=' * 78 + '\n' + \
-                 open(a.expat, encoding='utf-8', newline='').read()
+    # the other notices (docs/LICENSES.md): each TITLE=FILE under its own heading, the file's text as it is. --expat is the
+    # first of them (pyexpat.pyd is Expat, MIT: the package's LICENSE.txt does not hold its notice)
+    extra = ([('Expat (the pyexpat module)', a.expat)] if a.expat else []) + [tuple(x.split('=', 1)) for x in a.notice]
+    for title, path in extra:
+        notice = notice.rstrip() + '\n' + '\n' + '=' * 78 + '\n' + title + '\n' + '=' * 78 + '\n' +                  open(path, encoding='utf-8', errors='replace', newline='').read()
+    if extra:
+        notice = ('Third-party components of this package (the Python licence text first, then one section for each of:\n'
+                  + ''.join(f'  - {t}\n' for t, _ in extra) + ')\n\n') + notice
     with open(os.path.join(out, 'NOTICE.txt'), 'w', encoding='utf-8', newline='') as f: f.write(notice)
     with open(os.path.join(out, 'sf3install.cmd'), 'w', newline='\r\n') as f:
         f.write('@echo off\nset "SF3SYNC_ROOT=%~dp0' + PIPE.rstrip('/').replace('/', '\\') + '"\n'
@@ -308,6 +312,7 @@ def main():
     b.add_argument('--export', required=True); b.add_argument('--trace', required=True); b.add_argument('--zip'); b.add_argument('--no-decomp', action='store_true')
     b.add_argument('--whole-export', action='store_true', help='every file of the export (the banks step needs more than a trace lists), not the traced ones')
     b.add_argument('--expat', help='Expat\'s COPYING (CPython Modules/expat/COPYING), appended to NOTICE.txt')
+    b.add_argument('--notice', action='append', default=[], metavar='TITLE=FILE', help='a licence text appended to NOTICE.txt under TITLE (repeatable)')
     b.add_argument('--record-layout', action='store_true', help="make the banks step's layout record: one normal build with the "
                    'SH-2 compiler from the --disc images (the installer then needs no compiler)')
     b.add_argument('--disc', action='append', default=[], metavar='SLOT=IMAGE', help="with --record-layout: S3, S1, S2 (as an install's pipeline gets them)")
