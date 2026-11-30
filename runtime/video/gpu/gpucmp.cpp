@@ -2,6 +2,8 @@
 // GPU = CPU at 1x, dot for dot. Also timings per frame and pictures at higher internal resolutions.
 //
 //   vdpgpu SNAP.vdps... | --dir DIR  [--pick-vram] [--pick-fb] [--pick-vram-split] [--pick-vram-cmd] [--vram K]
+//          [--long-list K]  (SYNTHETIC: each snapshot's commands repeated K times, 0 = enough for 16,384 commands and
+//          1,500 polygons, from a host command array past VDP1's room; see long_list_job)
 //          [--max-cmds N] [--driver direct3d12|vulkan] [--debug] [--fuzz N [--seed S] [--fuzz-cmds K]]
 //          [--out DIR] [--scales 2,4,8] [--time N] [--csv FILE] [--verbose] [--filter] [--mesh]
 //
@@ -18,6 +20,7 @@
 #include "../ref/vdp1_ref.h"
 #include "../ref/vdp2_ref.h"
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -333,6 +336,216 @@ static bool gpu_frame(GpuRenderer &g, const VdpSnapshot &s, const RenderOptions 
     return true;
 }
 
+// SYNTHETIC long command list (--long-list K): a real frame's commands repeated K times with screen offsets, drawn
+// from a host command array (VdpSnapshot::host_cmds), past 1,500 polygons and past the 16,384 commands that VDP1's
+// 512 KB could hold at all. Not a state the game made (the original game cannot make a list this long): the renderers
+// only have to agree with each other and draw every command. Each copy is the snapshot's executed commands with the
+// jump bits cleared and its own offset (local coordinates, system clip and user clips move with it); after each copy
+// come a system clip over the whole frame buffer, local coordinates 0,0 and one marker polygon of a unique colour in
+// its own cell right of the copies' area (x 320..511). Checks: CPU reference = GPU (frame buffer and picture), every
+// marker found with its colour, the commands counted (CPU and GPU) as built, and, for the copies that fit before the
+// first byte of data in VRAM, the same list drawn from VDP1 VRAM instead of the array equal to the array.
+struct LongList {
+    std::vector<u8> bytes;
+    u32 slots = 0, copies = 0, per_copy = 0, polys = 0, polys_per_copy = 0;
+    std::vector<u32> copy_first;        // first slot of each copy
+};
+
+static void put16b(u8 *p, u16 v) { p[0] = (u8)(v >> 8); p[1] = (u8)v; }
+
+static s32 sx13(u16 v) { return (s32)((u32)(int16_t)v << 19) >> 19; }
+
+static LongList build_long_list(const std::vector<std::array<u8, 32>> &orig, u32 copies)
+{
+    LongList L;
+    L.copies = copies;
+    L.per_copy = (u32)orig.size();
+    for (const auto &c : orig) { int t = be16(c.data()) & 15; L.polys_per_copy += t >= 2 && t <= 4; }
+    auto add = [&](const std::array<u8, 32> &c) { L.bytes.insert(L.bytes.end(), c.begin(), c.end()); L.slots++; };
+    for (u32 i = 0; i < copies; i++) {
+        L.copy_first.push_back(L.slots);
+        s32 dx = -(s32)((i * 7) % 49), dy = -(s32)((i * 3) % 9);
+        std::array<u8, 32> z{};
+        std::array<u8, 32> loc = z;
+        put16b(&loc[0], 10); put16b(&loc[0x0C], (u16)dx); put16b(&loc[0x0E], (u16)dy);
+        add(loc);
+        for (std::array<u8, 32> c : orig) {
+            int t = be16(c.data()) & 15;
+            put16b(&c[0], (u16)(be16(c.data()) & 0x8FFF)); put16b(&c[2], 0);       // linear
+            if (t == 10) {
+                put16b(&c[0x0C], (u16)(sx13(be16(&c[0x0C])) + dx)); put16b(&c[0x0E], (u16)(sx13(be16(&c[0x0E])) + dy));
+            } else if (t == 9) {
+                put16b(&c[0x14], (u16)std::max(0, (int)(be16(&c[0x14]) & 0x3FF) + dx));
+                put16b(&c[0x16], (u16)std::max(0, (int)(be16(&c[0x16]) & 0x1FF) + dy));
+            } else if (t == 8 || t == 11) {
+                for (int o : {0x0C, 0x14}) put16b(&c[o], (u16)std::max(0, (int)(be16(&c[o]) & 0x3FF) + dx));
+                for (int o : {0x0E, 0x16}) put16b(&c[o], (u16)std::max(0, (int)(be16(&c[o]) & 0x1FF) + dy));
+            }
+            add(c);
+        }
+        L.polys += L.polys_per_copy;
+        std::array<u8, 32> sc = z;                              // marker: whole-buffer clip, no local offset, a polygon
+        put16b(&sc[0], 9); put16b(&sc[0x14], 511); put16b(&sc[0x16], 255);
+        add(sc);
+        loc = z; put16b(&loc[0], 10);
+        add(loc);
+        std::array<u8, 32> mk = z;
+        int x = 320 + (int)(i % 24) * 8, y = (int)(i / 24) * 8;
+        put16b(&mk[0], 4); put16b(&mk[6], (u16)(0x8000 | (i + 1)));
+        put16b(&mk[0x0C], (u16)x);       put16b(&mk[0x0E], (u16)y);
+        put16b(&mk[0x10], (u16)(x + 6)); put16b(&mk[0x12], (u16)y);
+        put16b(&mk[0x14], (u16)(x + 6)); put16b(&mk[0x16], (u16)(y + 6));
+        put16b(&mk[0x18], (u16)x);       put16b(&mk[0x1A], (u16)(y + 6));
+        add(mk);
+        L.polys++;
+    }
+    std::array<u8, 32> end{};
+    end[0] = 0x80;
+    add(end);
+    return L;
+}
+
+// the lowest VRAM byte the commands read as data (textures, colour tables, Gouraud tables)
+static u32 data_floor(const std::vector<std::array<u8, 32>> &orig)
+{
+    u32 lo = 0x80000;
+    for (const auto &c : orig) {
+        int t = be16(c.data()) & 15;
+        if (t >= 8) continue;
+        u16 pmod = be16(&c[4]);
+        if (t <= 3) lo = std::min<u32>(lo, (u32)be16(&c[8]) * 8);
+        if ((pmod & 7) >= 4) lo = std::min<u32>(lo, (u32)be16(&c[0x1C]) * 8);
+        if (t <= 3 && (pmod & 0x38) == 8) lo = std::min<u32>(lo, (u32)be16(&c[6]) * 8);
+    }
+    return lo;
+}
+
+static double median(std::vector<double> v);
+
+static int long_list_job(GpuRenderer &g, const std::string &path, u32 copies_arg)
+{
+    VdpSnapshot s;
+    std::string err;
+    if (!load_snapshot(path.c_str(), s, err)) { fprintf(stderr, "%s: %s\n", path.c_str(), err.c_str()); return 1; }
+    std::string name = "SYNTHETIC_long_list_" + std::filesystem::path(path).stem().string();
+    // the snapshot's executed commands
+    std::vector<u16> tmp(512 * 256);
+    Vdp1Ref r0;
+    r0.draw_frame(s, tmp.data());
+    std::vector<std::array<u8, 32>> orig;
+    for (u32 a : r0.cmd_addr) { std::array<u8, 32> c; memcpy(c.data(), &s.vdp1_vram[a], 32); orig.push_back(c); }
+    u32 polys = 0;
+    for (const auto &c : orig) { int t = be16(c.data()) & 15; polys += t >= 2 && t <= 4; }
+    if (orig.empty()) { fprintf(stderr, "%s: no commands\n", name.c_str()); return 1; }
+    u32 copies = copies_arg;
+    if (!copies) {
+        u32 per = (u32)orig.size() + 3;
+        copies = std::max<u32>((16384 + per) / per + 1, polys ? (1500 + polys) / polys + 1 : 1);
+    }
+    if (copies > 768) { fprintf(stderr, "%s: %u copies would need more than the 768 marker cells: 768 used\n", name.c_str(), copies); copies = 768; }
+    LongList L = build_long_list(orig, copies);
+    printf("%s: %zu commands (%u polygons: types 2-4) a copy x %u copies = %u commands (%u bytes; VDP1 VRAM holds 16,384 "
+           "commands in all), %u polygons\n", name.c_str(), orig.size(), polys, copies, L.slots, L.slots * 32, L.polys);
+    // CPU reference from the array
+    VdpSnapshot h = s;
+    h.host_cmds = L.bytes.data();
+    h.host_slots = L.slots;
+    std::vector<u16> cfb(512 * 256);
+    std::vector<int> owner;
+    Vdp1Ref r1;
+    r1.owner = &owner;
+    double t0 = now_ms();
+    r1.draw_frame(h, cfb.data());
+    double cpu_ms = now_ms() - t0;
+    Vdp2Ref r2;
+    std::vector<u8> crgb;
+    r2.compose(h, cfb.data(), crgb);
+    // GPU from the array
+    RenderOptions o;
+    FrameInfo fi;
+    double gpu_ms = 0;
+    if (!gpu_frame(g, h, o, &fi, &gpu_ms)) { fprintf(stderr, "%s: GPU frame failed: %s\n", name.c_str(), SDL_GetError()); return 1; }
+    std::vector<u16> gfb;
+    int fw, fh;
+    std::vector<u8> grgb;
+    g.read_fb(gfb, fw, fh);
+    g.read_output(grgb);
+    long fb_diff = 0;
+    for (int i = 0; i < 512 * 256; i++) fb_diff += (fw == 512 && fh == 256) ? cfb[i] != gfb[i] : 1;
+    long full_diff = count_rgb_diff(crgb, grgb);
+    // every marker found with its colour (CPU and GPU), every command counted
+    u32 mk_cpu = 0, mk_gpu = 0;
+    for (u32 i = 0; i < copies; i++) {
+        int x = 320 + (int)(i % 24) * 8 + 3, y = (int)(i / 24) * 8 + 3;
+        u16 want = (u16)(0x8000 | (i + 1));
+        mk_cpu += cfb[y * 512 + x] == want;
+        mk_gpu += (fw == 512 && fh == 256 && gfb[y * 512 + x] == want);
+    }
+    bool cmds_ok = (u32)r1.stats.commands == L.slots - 1 && (u32)fi.commands == L.slots - 1;
+    // copies that own at least one dot of the final picture (later copies cover earlier ones: information only)
+    std::vector<u8> owns(copies, 0);
+    for (int p = 0; p < 512 * 256; p++) {
+        int oi = owner[p];
+        if (oi < 0) continue;
+        u32 c = (u32)(std::upper_bound(L.copy_first.begin(), L.copy_first.end(), (u32)oi) - L.copy_first.begin()) - 1;
+        if (c < copies) owns[c] = 1;
+    }
+    u32 owning = 0;
+    for (u8 v : owns) owning += v;
+    // the same list from VDP1 VRAM where it fits before the data: the first copies
+    u32 floor_ = data_floor(orig);
+    u32 fit = floor_ / 32 > 2 ? (floor_ / 32 - 2) / ((u32)orig.size() + 4) : 0;
+    long vram_diff = -1, vram_cpu_diff = -1;
+    if (fit >= 1) {
+        LongList F = build_long_list(orig, std::min(fit, copies));
+        VdpSnapshot v = s;
+        memcpy(&v.vdp1_vram[0], F.bytes.data(), (size_t)F.slots * 32);
+        VdpSnapshot hf = s;
+        hf.host_cmds = F.bytes.data();
+        hf.host_slots = F.slots;
+        std::vector<u16> a(512 * 256), b(512 * 256), ga, gb;
+        std::vector<u8> pa, pb;
+        Vdp1Ref ra, rb;
+        ra.draw_frame(v, a.data());
+        rb.draw_frame(hf, b.data());
+        vram_cpu_diff = 0;
+        for (int i = 0; i < 512 * 256; i++) vram_cpu_diff += a[i] != b[i];
+        if (gpu_frame(g, v, o, nullptr, nullptr)) {
+            g.read_fb(ga, fw, fh);
+            g.read_output(pa);
+            if (gpu_frame(g, hf, o, nullptr, nullptr)) {
+                g.read_fb(gb, fw, fh);
+                g.read_output(pb);
+                vram_diff = 0;
+                for (int i = 0; i < 512 * 256; i++) vram_diff += ga[i] != gb[i];
+                vram_diff += count_rgb_diff(pa, pb);
+            }
+        }
+        printf("%s: %u copies (%u commands, below VRAM %05X) from VRAM vs from the array: CPU %ld dots differ, GPU %ld\n",
+               name.c_str(), F.copies, F.slots, floor_, vram_cpu_diff, vram_diff);
+        // cost of the walk and setup (FrameInfo::cpu_ms) and of the whole GPU frame, the same list from VRAM and from the
+        // array, medians of 30 frames, the two alternating
+        std::vector<double> sv, sh, tv, th;
+        for (int it = 0; it < 32; it++) {
+            FrameInfo f1, f2;
+            double t1 = 0, t2 = 0;
+            bool a1 = gpu_frame(g, v, o, &f1, &t1), a2 = gpu_frame(g, hf, o, &f2, &t2);
+            if (it >= 2 && a1 && a2) { sv.push_back(f1.cpu_ms); sh.push_back(f2.cpu_ms); tv.push_back(t1); th.push_back(t2); }
+        }
+        printf("%s: the same %u commands, median of %zu frames: setup %.3f ms from VRAM, %.3f ms from the array; "
+               "whole GPU frame %.3f ms from VRAM, %.3f ms from the array\n", name.c_str(), F.slots, sv.size(), median(sv),
+               median(sh), median(tv), median(th));
+    } else printf("%s: no copy fits before the first data byte (VRAM %05X): VRAM-vs-array check skipped\n", name.c_str(), floor_);
+    bool ok = fb_diff == 0 && full_diff == 0 && mk_cpu == copies && mk_gpu == copies && cmds_ok &&
+              (fit < 1 || (vram_cpu_diff == 0 && vram_diff == 0));
+    printf("%s: GPU vs CPU: frame buffer %ld dots differ, picture %ld; markers found CPU %u GPU %u of %u; commands run "
+           "CPU %d GPU %d of %u; copies owning a dot %u of %u; CPU draw %.1f ms, GPU frame %.1f ms (setup %.1f) -> %s\n",
+           name.c_str(), fb_diff, full_diff, mk_cpu, mk_gpu, copies, r1.stats.commands, fi.commands, L.slots - 1, owning,
+           copies, cpu_ms, gpu_ms, fi.cpu_ms, ok ? "PASS" : "FAIL");
+    fflush(stdout);
+    return ok ? 0 : 3;
+}
+
 static double median(std::vector<double> v)
 {
     if (v.empty()) return 0;
@@ -347,7 +560,7 @@ int main(int argc, char **argv)
     PrepOpts po;
     bool debug = false, verbose = false, filter = false, mesh = false;
     std::vector<int> scales;
-    int time_n = 0, fuzz = 0, fuzz_cmds = 200;
+    int time_n = 0, fuzz = 0, fuzz_cmds = 200, long_list = -1;
     uint32_t seed = 1;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
@@ -366,6 +579,7 @@ int main(int argc, char **argv)
         else if (a == "--mesh") mesh = true;
         else if (a == "--time" && i + 1 < argc) time_n = atoi(argv[++i]);
         else if (a == "--fuzz" && i + 1 < argc) fuzz = atoi(argv[++i]);
+        else if (a == "--long-list" && i + 1 < argc) long_list = atoi(argv[++i]);
         else if (a == "--fuzz-cmds" && i + 1 < argc) fuzz_cmds = atoi(argv[++i]);
         else if (a == "--seed" && i + 1 < argc) seed = (uint32_t)strtoul(argv[++i], nullptr, 0);
         else if (a == "--scales" && i + 1 < argc) {
@@ -396,6 +610,13 @@ int main(int argc, char **argv)
     printf("%s\n", hdr);
     if (cf) fprintf(cf, "%s\n", hdr);
     int pass = 0, n = 0;
+    if (long_list >= 0) {                   // the SYNTHETIC long-list test on each snapshot, nothing else
+        int bad = 0;
+        for (const std::string &p : snaps) bad += long_list_job(g, p, (u32)long_list) != 0;
+        g.shutdown();
+        SDL_Quit();
+        return bad ? 3 : 0;
+    }
     // jobs: the snapshots, or (--fuzz N) N synthetic VDP1 lists over the first snapshot's VDP2 state
     std::vector<std::pair<std::string, int>> jobs;
     if (fuzz > 0) for (int k = 0; k < fuzz; k++) jobs.push_back({snaps[0], k});

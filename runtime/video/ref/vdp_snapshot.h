@@ -29,6 +29,14 @@ struct VdpSnapshot {
     std::vector<u8> cram;           // 4 KB
     std::vector<u8> vdp2_regs;      // 512 bytes
     Vdp1Regs v1;
+    // A command list kept in host memory instead of VDP1 VRAM (docs/SGL_PATH.md section 9, "drawing past VDP1's
+    // room"): host_slots 32-byte commands in draw order (Saturn byte order) from host_cmds; slot k stands for VDP1
+    // address 32 * k, so CMDLINK words (address / 8) keep their meaning, and a jump past the array ends the list.
+    // Textures, colour tables and Gouraud tables are still read from vdp1_vram. The pointer is valid for one draw
+    // (the owner clears it after); copies of the snapshot copy only the pointer. host_slots 0 or null: the list is
+    // walked in vdp1_vram as always.
+    const u8 *host_cmds = nullptr;
+    u32 host_slots = 0;
     int fb_draw = 0;                // the buffer VDP1 draws into; the other one is on screen
     int ref_w = 0, ref_h = 0;       // optional reference frame (RGB, 8 bits per channel)
     std::vector<u8> ref_rgb;

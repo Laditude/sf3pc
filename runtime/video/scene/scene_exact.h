@@ -24,6 +24,7 @@ void exact_build(const SceneFrame &f, ExactList &out);
 
 struct ExactMatch {
     bool equal = false;
+    bool too_long = false;          // the list is longer than VDP1's 512 KB: nothing to compare it with
     int first_diff = -1;            // the first slot that differs (-1: none)
     u32 slots = 0;
 };
@@ -34,5 +35,16 @@ ExactMatch exact_compare(const ExactList &l, const u8 *vram);
 // latched VRAM copy (the VDP1 path's input, kept as the check) and, when equal, written over it, so the renderer draws
 // the scene list's list. On a difference vram is left as it is (the VDP1 path) and false comes back.
 bool exact_apply(const SceneFrame &f, u8 *vram, ExactList &scratch, ExactMatch *m = nullptr);
+
+// The same step with the list kept in host memory (docs/SGL_PATH.md section 9, "drawing past VDP1's room"): scratch
+// holds the built list afterwards whatever comes back, as an array of 32-byte commands in draw order (scratch.bytes,
+// scratch.slots; slot k is VDP1 address 32 * k). What comes back says where the frame is drawn from:
+//   FROM_VRAM  the list fits and equals the latched one: written over it, as exact_apply does (host list not needed)
+//   FROM_HOST  the list is longer than VDP1's 512 KB (or force_host, the gate's switch): the renderer takes the
+//              commands from scratch (VdpSnapshot::host_cmds); vram is not touched, textures and tables are read from it
+//   DIFFERS    the list fits but is not the latched one: the VDP1 path (vram as it is), as exact_apply
+enum class ExactUse { FROM_VRAM, FROM_HOST, DIFFERS };
+ExactUse exact_prepare(const SceneFrame &f, u8 *vram, ExactList &scratch, ExactMatch *m = nullptr,
+                       bool force_host = false);
 
 }  // namespace scene

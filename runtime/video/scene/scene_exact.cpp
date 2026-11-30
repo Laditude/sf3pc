@@ -57,7 +57,8 @@ ExactMatch exact_compare(const ExactList &l, const u8 *vram)
 {
     ExactMatch m;
     m.slots = l.slots;
-    if (!l.slots || (size_t)l.slots * 32 > 0x80000) return m;
+    if (!l.slots) return m;
+    if ((size_t)l.slots * 32 > 0x80000) { m.too_long = true; return m; }
     for (u32 s = 0; s < l.slots; s++) {
         size_t n = s + 1 < l.slots ? 32 : 2;
         if (memcmp(l.bytes.data() + 32 * s, vram + 32 * s, n)) { m.first_diff = (int)s; return m; }
@@ -74,6 +75,17 @@ bool exact_apply(const SceneFrame &f, u8 *vram, ExactList &scratch, ExactMatch *
     if (!r.equal) return false;
     memcpy(vram, scratch.bytes.data(), (size_t)(scratch.slots - 1) * 32 + 2);
     return true;
+}
+
+ExactUse exact_prepare(const SceneFrame &f, u8 *vram, ExactList &scratch, ExactMatch *m, bool force_host)
+{
+    exact_build(f, scratch);
+    ExactMatch r = exact_compare(scratch, vram);
+    if (m) *m = r;
+    if (force_host || r.too_long) return ExactUse::FROM_HOST;
+    if (!r.equal) return ExactUse::DIFFERS;
+    memcpy(vram, scratch.bytes.data(), (size_t)(scratch.slots - 1) * 32 + 2);
+    return ExactUse::FROM_VRAM;
 }
 
 }  // namespace scene

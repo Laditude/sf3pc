@@ -421,3 +421,55 @@ pointers per entry, the submitter at every signal) cost 100-130 us.
 **The builder's images.** The S1 and S2 Standalone images' relinked 1ST (`Work/sf3pc/p6next`) keep the dispatcher,
 its handlers, type 4, the backdrop record and SGL's work area at S3's addresses (bytes compared: only the unused type
 32's table entry and the idle count differ), so the tap needs nothing for them (the table above).
+
+### 9.1 Drawing past VDP1's room (L6 `hostlist`, 30 Nov 2026)
+
+**Why.** The exact back end writes the list it builds over the window's latched VDP1 memory, so a frame is capped at what
+VDP1's 512 KB holds (commands, textures and Gouraud tables together: 16,384 commands at the very most). With PC-raised
+limits (more polygons, PC-sized slave buffers) a frame's list will be longer. The renderers can now draw a list that stays
+in host memory.
+
+**What was built.**
+- `ExactList` (runtime/video/scene/scene_exact.h) already was the built list: an array of 32-byte commands in draw order
+  with the state commands (clips, local coordinates, the backdrop, the second group's two commands) and the end command.
+  `exact_prepare()` is the step that says where a frame is drawn from: `FROM_VRAM` (the list fits and equals the latched
+  one: written over it exactly as before), `FROM_HOST` (it is longer than 512 KB: nothing to compare or write), `DIFFERS`
+  (the VDP1 path, as before). `ExactMatch::too_long` marks the second case. A list that fits is drawn from VRAM as today;
+  the array path is used only past 512 KB, or with the test switch `--scene-host 1`, which draws every scene-list frame from
+  the array (the gate shows the two give the same pixels).
+- `VdpSnapshot::host_cmds` / `host_slots` (runtime/video/ref/vdp_snapshot.h): the frontend points them at the array for one
+  draw and clears them after. Slot k stands for VDP1 address 32 k, so CMDLINK words keep their meaning. Both rasterisers'
+  list walks (CPU reference `Vdp1Ref::draw_frame`, GPU path `vdp1_setup` `run()`) take their commands from the array when it
+  is set and keep every other rule: skip, jump and call/return follow the links (a jump or return past the array ends the
+  list), the end code stops, addresses are not wrapped at 512 KB, the walk's guard is raised from 20,000 to twice the slot
+  count. Textures, colour tables and Gouraud tables are still read from the latched VRAM (`CMDSRCA`, `CMDCOLR`, `CMDGRDA`).
+  The built list is laid out linearly (slot after slot; the exact back end's output equals the VDP1 list word for word, so it carries whatever link words the VRAM list does), and a link in the array is read as the address 32 x slot, as in VRAM.
+- The GPU buffers already size themselves from the record count, so no renderer limit had to move.
+- Scene list off: nothing changes (the VDP1 path from VRAM; the new fields stay empty).
+- Test switches (none changes a default): `--scene-host 1` (every scene-list frame from the array), `--scene-time 1` (the
+  step's cost per frame, old and new), `--scene-check` also compares the array path, `vdpgpu --long-list K`.
+
+**Gate** (numbers in the handover `Work/runs/agents/2026-11-30_hostlist_handover.md`; logs in
+`Work/sf3pc/limits/hostlist/`):
+- Lists that fit: E0 on the nightly's quick runs (`m2_runs.py --sgl-check`): 21,302 of 21,303 / 2,652 of 2,653 / 16,284
+  of 16,285 / 15,352 of 15,353 drawing starts equal (the one left in each is the boot's first, which has no scene list),
+  0 differ, as before. The window's frames with `--scene-check` (2x window, scene list on): town 701 frames, battle 13.4
+  2,536 frames, lists equal in all, GPU from the scene list = GPU from VDP1's memory = CPU reference, and now also the
+  GPU and the CPU reference drawing each frame from the host array = the same renderer from the VRAM list, 0 dots
+  different in every frame. The renderer's state sets, GPU = CPU at 1x on D3D12 and Vulkan: 65 + 23 + 4 + 69 + 36 states
+  (and the 150 / 60 fuzz lists), all equal as before.
+- **SYNTHETIC long list** (`vdpgpu SNAP.vdps --long-list K`, runtime/video/gpu/gpucmp.cpp `long_list_job`; not a state
+  the game made): a real frame's executed commands (from the renderer's effects set) repeated K times, each copy with its
+  own screen offset (local coordinates, system clip and user clips move with it), a marker polygon of a unique colour in
+  its own cell after each copy, drawn whole from a host array with no VRAM list. E58 (880 commands, 872 polygons a copy)
+  x 20 = 17,681 commands (565,792 bytes; VDP1 VRAM holds 16,384 commands in all) and 17,460 polygons; E06 x 24 =
+  17,137 commands, 16,872 polygons; E40 x 26 = 17,187 commands; and E58 x 100 = 88,401 commands (2.8 MB), 87,300
+  polygons. CPU = GPU in the whole frame buffer and picture on D3D12 and Vulkan, every marker found with its colour on
+  both, the commands run counted equal to the list's on both, all copies own a dot of the final picture. The first
+  copies that fit below the frame's first texture (VRAM 0BCF0) are also drawn from VRAM: equal to the array on CPU and GPU.
+- **Cost.** A normal frame is unchanged: the step per frame (`--scene-time 1`, the old `exact_apply` and the new
+  `exact_prepare` on the same frames, alternating order) 4.37 vs 4.17 us (town), 5.45 vs 5.17 us (battle 13.4); the GPU
+  path's setup and the frame (`vdpgpu --time 40-100`, tools built from before and after) equal within the machine's
+  noise (E58: 0.26-0.35 ms setup, 1.0-1.25 ms a frame either way). The same 885 commands from VRAM and from the array:
+  setup 0.253 vs 0.255 ms, whole GPU frame 1.050 vs 1.058 ms (E58), 0.334 vs 0.336 ms and 1.314 vs 1.311 ms (E40). The long
+  lists: GPU frame 21-36 ms for 17,000 commands, 106 ms for 88,000 (setup 41 ms); the CPU reference 130-330 ms and 1.5 s.

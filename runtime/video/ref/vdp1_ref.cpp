@@ -83,8 +83,12 @@ void Vdp1Ref::draw_frame(const VdpSnapshot &s, u16 *out)
     loc_x = loc_y = 0;
     u32 a = 0, ret = 0;
     bool have_ret = false;
-    for (int guard = 0; guard < 20000; guard++) {
+    const bool host = s.host_cmds && s.host_slots;          // the list in host memory (VdpSnapshot::host_cmds)
+    const u32 mask = host ? 0xFFFFFFFFu : 0x7FFFF;          // a host list's addresses are not wrapped
+    static const u8 end_cmd[32] = {0x80};
+    for (u32 guard = 0; guard < (host ? std::max<u32>(20000, 2 * s.host_slots) : 20000u); guard++) {
         const u8 *c = vram + a;
+        if (host) c = (a >> 5) < s.host_slots && !(a & 31) ? s.host_cmds + a : end_cmd;
         u16 ct = be16(c);
         if (ct & 0x8000) break;
         int jp = (ct >> 12) & 7;
@@ -101,12 +105,12 @@ void Vdp1Ref::draw_frame(const VdpSnapshot &s, u16 *out)
             }
             else command(c);
         }
-        u32 link = (u32)be16(c + 2) * 8 & 0x7FFFF;
+        u32 link = (u32)be16(c + 2) * 8 & mask;
         switch (jp & 3) {
-        case 0: a = (a + 32) & 0x7FFFF; break;
+        case 0: a = (a + 32) & mask; break;
         case 1: a = link; break;
-        case 2: if (!have_ret) { ret = (a + 32) & 0x7FFFF; have_ret = true; } a = link; break;
-        case 3: if (have_ret) { a = ret; have_ret = false; } else a = (a + 32) & 0x7FFFF; break;
+        case 2: if (!have_ret) { ret = (a + 32) & mask; have_ret = true; } a = link; break;
+        case 3: if (have_ret) { a = ret; have_ret = false; } else a = (a + 32) & mask; break;
         }
     }
 }

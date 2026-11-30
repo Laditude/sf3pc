@@ -24,7 +24,9 @@
 // back end, runtime/video/scene; 0: from VDP1's memory). --scene-check FILE (test): for every new frame the window
 // draws, the exact back end's list against the latched one, then at 1x the GPU's VDP1 frame buffer and picture from the
 // VDP1 path and from the exact back end, and the CPU reference's from the exact back end, compared dot for dot (one
-// line per frame in FILE, the totals at the end).
+// line per frame in FILE, the totals at the end). --scene-host 1 (test): draw every scene-list frame from the host
+// command array (VdpSnapshot::host_cmds) instead of the latched VRAM, also for lists that fit; --scene-check then
+// compares that path too (GPU and CPU reference from the array against the same from VRAM).
 #include "app.h"
 #include "sat.h"
 #include "frontend.h"
@@ -58,6 +60,7 @@ const char *FILTER_NAMES[] = {"sharp", "sharp-bilinear", "smooth"};
 
 struct CmdLine {
     std::string config, input_map, driver, shots, frame_log, vpad, mode, scene_check;
+    int scene_host = 0, scene_time = 0;
     int scale = 0, vsync = -1, pacing = -1, w = 0, h = 0, scene_list = -1, film_scaler = -1;
     bool no_save = false;
     std::vector<u32> shot_at;
@@ -437,8 +440,13 @@ std::vector<u32> parse_frames(const char *s)
 struct ScenePath {
     scene::ExactList list;
     u64 drawn = 0, vdp1 = 0, none = 0, differ = 0;          // frames from the scene list; from VDP1's memory (why)
+    u64 host = 0, host_long = 0;                            // of those, from the host array (and past 512 KB)
+    // --scene-time 1 (test): the step's cost per frame, TSC ticks: exact_prepare (what runs) and, on a scratch copy of
+    // the latched VRAM, exact_apply (the step before the host array existed)
+    u64 t_n = 0, t_new = 0, t_old = 0;
     // --scene-check
     FILE *chk = nullptr;
+    u64 c_host_fb = 0, c_host_pic = 0, c_host_cpu = 0;
     u64 c_frames = 0, c_none = 0, c_differ = 0, c_path_fb = 0, c_path_pic = 0, c_cpu_fb = 0, c_cpu_pic = 0;
 } g_scene;
 
@@ -447,7 +455,31 @@ void scene_apply(FrameOut *f)
 {
     if (!f->scene) { g_scene.vdp1++; g_scene.none++; return; }
     scene::ExactMatch m;
-    if (scene::exact_apply(*f->scene, f->snap.vdp1_vram.data(), g_scene.list, &m)) g_scene.drawn++;
+    // --scene-time: the old step on a scratch copy of the latched VRAM, before the real one on even frames and after it
+    // on odd ones (the first of the two meets colder memory)
+    auto time_old = [&]() {
+        static std::vector<u8> scratch_vram;
+        static scene::ExactList scratch_list;
+        scene::ExactMatch m2;
+        scratch_vram = f->snap.vdp1_vram;
+        u64 t0 = SDL_GetPerformanceCounter();
+        scene::exact_apply(*f->scene, scratch_vram.data(), scratch_list, &m2);
+        g_scene.t_old += SDL_GetPerformanceCounter() - t0;
+    };
+    if (g_cl.scene_time && !(g_scene.t_n & 1)) time_old();
+    u64 tn0 = SDL_GetPerformanceCounter();
+    scene::ExactUse use = scene::exact_prepare(*f->scene, f->snap.vdp1_vram.data(), g_scene.list, &m, g_cl.scene_host != 0);
+    if (g_cl.scene_time) g_scene.t_new += SDL_GetPerformanceCounter() - tn0;
+    if (g_cl.scene_time && (g_scene.t_n & 1)) time_old();
+    if (g_cl.scene_time) g_scene.t_n++;
+    if (use == scene::ExactUse::FROM_HOST) {
+        f->snap.host_cmds = g_scene.list.bytes.data();      // the renderer's commands; textures and tables: the latch
+        f->snap.host_slots = g_scene.list.slots;
+        g_scene.drawn++;
+        g_scene.host++;
+        g_scene.host_long += m.too_long;
+    }
+    else if (use == scene::ExactUse::FROM_VRAM) g_scene.drawn++;
     else {
         g_scene.vdp1++;
         if (g_scene.differ++ < 5)
@@ -513,10 +545,28 @@ void scene_check(GpuRenderer &g, FrameOut *f)
     g_scene.c_path_pic += d_path_pic != 0;
     g_scene.c_cpu_fb += d_cpu_fb != 0;
     g_scene.c_cpu_pic += d_cpu_pic != 0;
+    // the same list drawn from the host array (the latched VRAM untouched, the list not in it): GPU and CPU reference,
+    // each against the same renderer's picture from the list in VRAM
+    vdpref::VdpSnapshot h = f->snap;
+    h.host_cmds = g_scene.list.bytes.data();
+    h.host_slots = g_scene.list.slots;
+    std::vector<u16> fh, hfb(512 * 256);
+    std::vector<u8> ph, hpic;
+    bool okh = render_sync(g, h, fh, ph);
+    vdpref::Vdp1Ref h1;
+    h1.draw_frame(h, hfb.data());
+    vdpref::Vdp2Ref h2;
+    h2.compose(h, hfb.data(), hpic);
+    long d_h_fb = okh && ok ? count_diff16(fb, fh) : -1, d_h_pic = okh && ok ? count_diff_rgb(pb, ph) : -1;
+    long d_h_cpu = count_diff16(cfb, hfb) + count_diff_rgb(cpic, hpic);
+    g_scene.c_host_fb += d_h_fb != 0;
+    g_scene.c_host_pic += d_h_pic != 0;
+    g_scene.c_host_cpu += d_h_cpu != 0;
     fprintf(g_scene.chk, "%u serial %u entries %zu records %zu slots %u: VDP1 path vs scene list (GPU) fb %ld picture "
-            "%ld; GPU vs CPU (scene list) fb %ld picture %ld (%dx%d)\n", f->frame, f->scene->serial,
+            "%ld; GPU vs CPU (scene list) fb %ld picture %ld (%dx%d); host array vs VRAM list: GPU fb %ld picture %ld, "
+            "CPU fb+picture %ld\n", f->frame, f->scene->serial,
             f->scene->entries.size(), f->scene->recs.size(), m.slots, d_path_fb, d_path_pic, d_cpu_fb, d_cpu_pic,
-            r2.width, r2.height);
+            r2.width, r2.height, d_h_fb, d_h_pic, d_h_cpu);
 }
 
 void scene_report(void)
@@ -526,14 +576,24 @@ void scene_report(void)
         printf("sf3pc: scene list: %llu frames drawn from the scene list, %llu from VDP1's memory (%llu without a scene "
                "list, %llu whose list differed)\n", (unsigned long long)g_scene.drawn, (unsigned long long)g_scene.vdp1,
                (unsigned long long)g_scene.none, (unsigned long long)g_scene.differ);
+    if (g_scene.t_n) {
+        double tick = 1e6 / (double)SDL_GetPerformanceFrequency();
+        printf("sf3pc: scene list step per frame over %llu frames: build + compare + write (exact_prepare) %.2f us, "
+               "before the host array (exact_apply) %.2f us\n", (unsigned long long)g_scene.t_n,
+               (double)g_scene.t_new * tick / (double)g_scene.t_n, (double)g_scene.t_old * tick / (double)g_scene.t_n);
+    }
+    if (g_set.scene_list && g_scene.host)
+        printf("sf3pc: scene list: %llu of the frames drawn from the host command array (%llu past VDP1's 512 KB)\n",
+               (unsigned long long)g_scene.host, (unsigned long long)g_scene.host_long);
     if (g_scene.chk) {
-        char b[600];
+        char b[900];
         snprintf(b, sizeof b, "scene check: %llu frames: %llu without a scene list, %llu whose list differed; frames with "
                  "any dot different: VDP1 path vs scene list (GPU, 1x) fb %llu picture %llu; GPU vs CPU (scene list, 1x) "
-                 "fb %llu picture %llu", (unsigned long long)g_scene.c_frames, (unsigned long long)g_scene.c_none,
+                 "fb %llu picture %llu; host array vs VRAM list: GPU fb %llu picture %llu, CPU %llu", (unsigned long long)g_scene.c_frames, (unsigned long long)g_scene.c_none,
                  (unsigned long long)g_scene.c_differ, (unsigned long long)g_scene.c_path_fb,
                  (unsigned long long)g_scene.c_path_pic, (unsigned long long)g_scene.c_cpu_fb,
-                 (unsigned long long)g_scene.c_cpu_pic);
+                 (unsigned long long)g_scene.c_cpu_pic, (unsigned long long)g_scene.c_host_fb,
+                 (unsigned long long)g_scene.c_host_pic, (unsigned long long)g_scene.c_host_cpu);
         printf("sf3pc: %s\n", b);
         fprintf(g_scene.chk, "# %s\n", b);
         fclose(g_scene.chk);
@@ -615,6 +675,8 @@ int frontend_arg(int argc, char **argv, int i)
     if (a == "--no-save") { g_cl.no_save = true; return 1; }
     if (a == "--scene-list" && v) { g_cl.scene_list = atoi(n); return 2; }
     if (a == "--film-scaler" && v) { g_cl.film_scaler = atoi(n); return 2; }
+    if (a == "--scene-time" && v) { g_cl.scene_time = atoi(n); return 2; }
+    if (a == "--scene-host" && v) { g_cl.scene_host = atoi(n); return 2; }
     if (a == "--scene-check" && v) { g_cl.scene_check = n; return 2; }
     return 0;
 }
@@ -818,6 +880,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         if (f && g_scene.chk) scene_check(g, cur);              // TEST: the scene list against the VDP1 path
         if (rerender && g_set.scene_list) scene_apply(cur);     // the exact back end: the scene list's VDP1 list
         if (rerender) g.render(cmd, cur->snap, o, &fi);         // a repeat only presents the last frame again
+        cur->snap.host_cmds = nullptr; cur->snap.host_slots = 0;    // the array is the scene list's scratch: one draw
         rerender = false;
         g.present(cmd, target, tw, th, po);
         SDL_GPUBlitInfo bi;
