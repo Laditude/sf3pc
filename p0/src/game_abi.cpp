@@ -22,6 +22,9 @@ s32 sf3_pc_caller_r13 = 0;
 // SSHON, before the first sgl_screen_init (sglbuf.cpp sglbuf_apply: the Saturn's words, or 65,535 with --sgl-limits 1)
 u32 sgl_cap_points = 0;
 u32 sgl_cap_polys = 0;
+// (wide ids phase 2, 47b; decomp/include/sf3.h) the polygons one combat model may have, X014's and X044's colour records a side:
+// 0 = the Saturn's 512; the game clamps it to PC_MODEL_POLYS_MAX (640). Set with the caps (sglbuf.cpp)
+u32 pc_model_polys = 0;
 void sf3_pc_trap(u32 n) { fatal("trapa #%u in the game's C (the original's stop for what must not happen)", n); }
 // (P8) a function the runtime-switch transform wrote once per combination of its switch conditions met a combination
 // it did not expect (m3/tools/rt_transform.py; the id is a CRC-32 of the file and the function's name)

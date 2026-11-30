@@ -31,7 +31,7 @@
 #include <cstdlib>
 #include <cstring>
 
-extern "C" u32 sgl_cap_points, sgl_cap_polys;   // game_abi.cpp (decomp/include/sf3.h)
+extern "C" u32 sgl_cap_points, sgl_cap_polys, pc_model_polys;   // game_abi.cpp (decomp/include/sf3.h)
 
 namespace {
 
@@ -105,6 +105,7 @@ void caps_from_words(void)
 {
     sgl_cap_points = rd16(CAP_POINTS_W);
     sgl_cap_polys = rd16(CAP_POLYS_W);
+    pc_model_polys = 0;                                         // (47b) the Saturn's 512 a combat model
     if (!g_caps_logged) {
         g_caps_logged = true;
         printf("sf3pc: SGL's caps from 1ST's words: %u points a mesh (0x%08X), %u polygons a frame (0x%08X)%s\n", sgl_cap_points, CAP_POINTS_W,
@@ -168,6 +169,7 @@ void sglbuf_apply(void)
         wr32(SZ_REC, PC_SGLB_REC_SIZE);
         g_moves++;
     }
+    pc_model_polys = 0xFFFF;      // (47b) as many polygons a combat model as the game allows: pc_model_polys_now() clamps to PC_MODEL_POLYS_MAX (640)
     sgl_cap_points = 0xFFFF; sgl_cap_polys = PC_CAP_POLYS_WIDE;   // the buffers hold 65,536 records and points: the points cap is what its half holds; the polygon cap leaves room for the slave's counter (below)
     find_dsym();
     u32 nl = 128;
@@ -176,7 +178,7 @@ void sglbuf_apply(void)
         g_active = true;
         if (!g_registered) { g_registered = true; atexit(report); }
         printf("sf3pc: --sgl-limits: SGL's slave buffers moved to the PC extension region: DMA table 0x%08X (%u KB), lists 0x%08X (%u lists a window), "
-               "records 0x%08X (2 x %u), vertex records 0x%08X (%u points; caps 65,535 points, 32,767 polygons), shading 0x%08X, queue 0x%08X (%u KB)\n", PC_SGLB_DMA,
+               "records 0x%08X (2 x %u), vertex records 0x%08X (%u points; caps 65,535 points, 32,767 polygons; a combat model up to 640 polygons), shading 0x%08X, queue 0x%08X (%u KB)\n", PC_SGLB_DMA,
                PC_SGLB_DMA_SIZE >> 10, PC_SGLB_LISTS, nl, PC_SGLB_REC, PC_SGLB_REC_SIZE / 2 / 36, PC_SGLB_VERT, PC_SGLB_VERT_SIZE / 16,
                PC_SGLB_SHADE, PC_SGLB_QUEUE, PC_SGLB_QUEUE_SIZE >> 10);
     }
