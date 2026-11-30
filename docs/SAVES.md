@@ -92,11 +92,14 @@ The wide ids (WIDE_IDS.md) keep part of a unit's data outside the 0xB0 record, i
 spells' high bytes, later the classes' and the items'). A save carries it in the mod record, so the container stays format 1
 and a reader that doesn't know the key ignores it:
 
-`"wide": {"spells_unit": "<base64 of 240 bytes>"}`
+`"wide": {"spells_unit": "<base64 of 240 bytes>", "classes_unit": "<base64 of 60 bytes>"}`
 
 One entry per kind (`savewide.cpp`'s table, one line a kind: name, the plane's address, bytes per unit); the bytes are the
-plane's elements of the live units 0-59 (spells_unit: 60 units x 4 slots, element unit x 4 + slot of plane 0 of the spells'
-window 0x23100000, the high byte of the spell id). A kind whose bytes are all 0 is left out, and the whole `wide` key when every
+plane's elements of the save's 60 characters. The planes are indexed by the record's address, (record - 0x0602BAA0) / 0xB0,
+so character c (x002.c CHAR_REC(c) = 0x06033BE0 + 0xB0 c) is index 188 + c: spells_unit = plane 0 of the spells' window
+0x23100000, elements (188 + c) x 4 + slot (752-991: the high byte of a spell id); classes_unit = plane 0 of the classes' window
+0x23200000, bytes 188-247 (the high byte of the record's +0x78 class; wide ids phase 9). Monsters (indices 128-187) are
+refilled at each battle's set-up and are not kept. A kind whose bytes are all 0 is left out, and the whole `wide` key when every
 kind is, so a save of a game with no wide data is byte for byte the container written before (the check below). No key: the
 elements load as 0.
 

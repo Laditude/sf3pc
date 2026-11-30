@@ -1728,7 +1728,7 @@ slave buffers (not 65,535 polygons: the slave's counter shares that halfword). S
 **A save's PC-only unit state (30 Nov 2026, branch `savewide`).** The game C calls `pc_save_out(buf)` (X002's `x002_save`, once the
 file's data is in buf) and `pc_save_in(buf)` (`x002_load`, after the 60 records are unpacked); both are `PLATFORM_FN`s (`pc_*`),
 defined in `p0/src/savewide.cpp` as `extern "C" void (u32 buf)` on Saturn addresses. A generic table (kind name, base address, bytes
-per unit; today `spells_unit` at 0x23100000, 4 bytes, units 0-59 = 240 bytes) says which planes are state; a new kind is one line.
+per unit; `spells_unit`: plane 0 of 0x23100000, 4 bytes a character, `classes_unit`: plane 0 of 0x23200000, 1 byte; the characters are the plane indices 188-247, (record - 0x0602BAA0) / 0xB0) says which planes are state; a new kind is one line. (The first version kept indices 0-59, the wide_ids.h comment's "units 0-59" read as indices; fixed the same day, the check redone with the characters' elements.)
 The elements go in the container's mod record as `"wide"` (docs/SAVES.md "The wide key"; format stays 1). `bup.cpp` calls
 `savewide_read` / `savewide_write`: a BUP_Read only remembers which file went where, the planes are written at `pc_save_in` alone.
 

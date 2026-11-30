@@ -6,7 +6,7 @@ IMAGE / NAME: a player's S2 save (Work/saves/ExternalBackupRAM-Sc2-Ch1.bin, SFOR
 p5_story boot (the one Gabriel's room, Load, the save's scene), then the church's Save by the pad, then reads of the planes.
 SF3PC_SAVEWIDE_LOG=1 (test only) makes the program log its calls; the steps read that log.
 
-  S  (SYNTHETIC: spell hi bytes poked into plane 0 of units 0, 1, 5, 59 after the load) the church's Save: the file's container
+  S  (SYNTHETIC: spell hi bytes poked into characters 0, 1, 5, 59 (plane indices 188+) and class hi bytes into 0 and 59, after the load) the church's Save: the file's container
      carries "wide" (checks a: the key, c: the file list the Save shows read the existing file and left the planes alone);
   A  (a) the container from S alone in the folder, other bytes (SYNTHETIC) poked into the planes before the Load: after the
      game's Load the planes are S's values (restored, not merged); then Save again: the container still has them;
@@ -18,12 +18,18 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE)))
 import p5_story as P
 
-PLANE0 = 0x23100000
-NBYTES = 240
+# the kept bytes, as savewide.cpp's table: the 60 characters are the planes' indices 188-247 ((record - 0x0602BAA0) / 0xB0,
+# CHAR_REC(c) = 0x06033BE0 + 0xB0 c). Offsets below: 0-239 spells_unit (character c slot s: c * 4 + s), 240-299 classes_unit (c)
+CHAR0 = 188
+SPELLS0, CLASSES0 = 0x23100000 + CHAR0 * 4, 0x23200000 + CHAR0
+NSPELLS, NCLASSES = 240, 60
+
+
+def at(off): return SPELLS0 + off if off < NSPELLS else CLASSES0 + off - NSPELLS
 POKE_FRAME = 1500
 
 
-def planes(h): return bytes(h.read(PLANE0, NBYTES))
+def planes(h): return bytes(h.read(SPELLS0, NSPELLS)) + bytes(h.read(CLASSES0, NCLASSES))
 def nz(b): return {i: b[i] for i in range(len(b)) if b[i]}
 
 
@@ -34,8 +40,10 @@ def container_record(path):
 
 
 def container_planes(path):
-    m = re.search(r'"spells_unit": "([^"]+)"', container_record(path))
-    return base64.b64decode(m.group(1)) if m else None
+    rec = container_record(path)
+    ms, mc = (re.search(r'"%s": "([^"]+)"' % k, rec) for k in ('spells_unit', 'classes_unit'))
+    if not ms and not mc: return None
+    return (base64.b64decode(ms.group(1)) if ms else bytes(NSPELLS)) + (base64.b64decode(mc.group(1)) if mc else bytes(NCLASSES))
 
 
 class Run:
@@ -51,7 +59,7 @@ class Run:
         def tick(st, buttons=()):
             r = orig_tick(st, buttons)
             if st.h.frame == POKE_FRAME and run.pre:
-                for off, v in run.pre.items(): st.h.write(PLANE0 + off, bytes([v]))
+                for off, v in run.pre.items(): st.h.write(at(off), bytes([v]))
             if st.h.frame == POKE_FRAME + 4 and 'pre_seen' not in run.res:
                 run.res['pre_seen'] = nz(planes(st.h))
             return r
@@ -100,7 +108,7 @@ def church_save(st, res, poke=None):
     for _ in range(3): st.tick({'DOWN'})
     for _ in range(20): st.tick()
     if poke:
-        for off, v in poke.items(): h.write(PLANE0 + off, bytes([v]))
+        for off, v in poke.items(): h.write(at(off), bytes([v]))
     res['before_save'] = nz(planes(h))
     n0 = log_n()
     for i in range(20):
@@ -127,7 +135,7 @@ def main():
     shutil.rmtree(orig, ignore_errors=True)
     img, dev = P.M2.one_record(a.exe, a.save, a.record, os.path.join(a.out, 'one'))
     subprocess.run([a.exe, '--saves', orig, '--import-saves', img], capture_output=True, check=True)
-    SYN = {0: 0x01, 6: 0x02, 23: 0x03, 237: 0x7F}                    # units 0 slot 0, 1 slot 2, 5 slot 3, 59 slot 1
+    SYN = {0: 0x01, 6: 0x02, 23: 0x03, 237: 0x7F, 240: 0x01, 299: 0x02}   # spells: characters 0 slot 0, 1 slot 2, 5 slot 3, 59 slot 1; classes: 0, 59
     made = None
     if 'S' in a.steps:
         folder = os.path.join(a.out, 'S_folder'); shutil.rmtree(folder, ignore_errors=True); shutil.copytree(orig, folder)
@@ -143,7 +151,7 @@ def main():
         folder = os.path.join(a.out, 'A_folder'); shutil.rmtree(folder, ignore_errors=True)
         os.makedirs(os.path.join(folder, 'internal'))
         shutil.copyfile(made, os.path.join(folder, 'internal', os.path.basename(made)))
-        junk = {3: 0x55, 100: 0x66}
+        junk = {3: 0x55, 100: 0x66, 250: 0x44}
         r = Run(os.path.join(a.out, 'A'), a, folder, junk, lambda st, res: church_save(st, res)).go()
         new = [os.path.join(d, f) for d, _, fs in os.walk(os.path.join(a.out, 'A', 'saves')) for f in fs if f.endswith('.sf3sav')]
         r['container_planes'] = [nz(container_planes(p) or b'') for p in new]
@@ -152,7 +160,7 @@ def main():
         r['ok'] = good; rep['A'] = r; ok &= good
     if 'B' in a.steps:
         folder = os.path.join(a.out, 'B_folder'); shutil.rmtree(folder, ignore_errors=True); shutil.copytree(orig, folder)
-        junk = {0: 0x09, 77: 0x08}
+        junk = {0: 0x09, 77: 0x08, 241: 0x07}
         r = Run(os.path.join(a.out, 'B'), a, folder, junk, lambda st, res: church_save(st, res)).go()
         news = [os.path.join(d, f) for d, _, fs in os.walk(os.path.join(a.out, 'B', 'saves')) for f in fs
                 if f.endswith('.sf3sav') and 'imported' not in container_record(os.path.join(d, f))]

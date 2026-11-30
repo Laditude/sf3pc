@@ -10,13 +10,18 @@
 namespace {
 
 // ---- the table: the unit planes of the wide ids that hold save state (docs/WIDE_IDS.md) ----------------------------
-// name: the key in the "wide" object; base: the plane's address; per: bytes of one unit (units 0-59 are kept).
-// Adding a kind (the classes' unit plane in phase 9, the items' in phase 8) is one line.
-struct Kind { const char *name; u32 base; u32 per; };
+// name: the key in the "wide" object; plane: the plane's address; per: bytes of one unit. The planes are indexed by the record's
+// address, (record - 0x0602BAA0) / 0xB0 (wide_spells.h PC_SPELL_REC0): the save's 60 characters (x002.c CHAR_REC(c) =
+// 0x06033BE0 + 0xB0 c) are indices 188-247, the kept bytes; monsters (128-187) are refilled at each battle's set-up and the
+// scratch record (0x06030EF0) lies off the grid (the main session, 30 Nov). Adding a kind (the items' in phase 8) is one line.
+struct Kind { const char *name; u32 plane; u32 per; u32 base; };
 const u32 UNITS = 60;
+const u32 CHAR0 = (0x06033BE0u - 0x0602BAA0u) / 0xB0u;        // 188: the first character's index
 const Kind KINDS[] = {
-    {"spells_unit", 0x23100000u /* PC_IDX_SPELLS, sub-block 0 (SPELL_PL_UNIT) */, 4},   // unit * 4 + slot: the hi byte of a spell id
+    {"spells_unit", 0x23100000u /* PC_IDX_SPELLS sub-block 0, SPELL_PL_UNIT */, 4, 0x23100000u + CHAR0 * 4},   // index * 4 + slot: a spell id's hi byte
+    {"classes_unit", 0x23200000u /* PC_IDX_CLASSES sub-block 0 (wide ids phase 9) */, 1, 0x23200000u + CHAR0},  // index: the hi byte of +0x78's class
 };
+static_assert(CHAR0 == 188, "the characters' records start at index 188");
 
 size_t total(void)
 {
