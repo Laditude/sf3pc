@@ -38,6 +38,7 @@ groupshared uint tkey[TP];
 groupshared uint tcnt[TP];
 groupshared uint tdbg[TP];
 groupshared uint tdir[TP];     // the tile's plane values (PL_ON only)
+groupshared uint thd[TP];      // the HD plane colour of the winning line's dot (SG4d; commands with an HD image, PL_ON only)
 groupshared uint tflag[2];
 groupshared uint srng[4];      // per command (double-buffered): first chunk of lines reaching the tile, last + 1
 groupshared uint scmd[2 * CMD_WORDS];
@@ -131,6 +132,29 @@ void dot_item(Cmd c, uint mode, int i, uint s, int j, int tx0, int ty0, uint fl)
     if (in_q) emit(c, mode, q, sv, i, tx0, ty0, fl);
 }
 
+// SG4d, the HD pass: dot j of line i again, after all the command's lines went through the atomics: when this line's dot is the one
+// that won its framebuffer dot (replace, half transparency without a second hit), its HD plane colour is kept for the resolve
+void hd_item(Cmd c, int i, uint s, int j, int tx0, int ty0)
+{
+    Line L;
+    L.x0 = sl_x0[s]; L.y0 = sl_y0[s]; L.x1 = sl_x1[s]; L.y1 = sl_y1[s];
+    L.v = sl_v[s]; L.tc = sl_tc[s]; L.g0 = sl_g0[s]; L.g1 = sl_g1[s]; L.skip = false;
+    Walk w = make_walk(L, c.kind != K_LINES);
+    bool diag;
+    int2 p = walk_dot(w, j, diag);
+    int2 q = gap_before(p.x, p.y, w.sx, w.sy);
+    bool in_p = in_tile(p, tx0, ty0) && plot_ok(c, p.x, p.y), in_q = (c.flags & F_AA) != 0 && diag && in_tile(q, tx0, ty0) && plot_ok(c, q.x, q.y);
+    uint lk = ((uint)min(i, 65534) + 1);
+    uint ip = in_p ? (uint)((p.y - ty0) * TILE + (p.x - tx0)) : 0, iq = in_q ? (uint)((q.y - ty0) * TILE + (q.x - tx0)) : 0;
+    bool wp = in_p && (tkey[ip] >> 16) == lk, wq = in_q && (tkey[iq] >> 16) == lk;
+    if (!wp && !wq) return;
+    uint col, g;
+    if (!dot_colour(c, L, w, j, col, g)) return;
+    uint h24 = exact_hd(c, L, w, j, col, g);
+    if (wp) thd[ip] = h24;
+    if (wq) thd[iq] = h24;
+}
+
 // line i applied directly to the tile, one dot per thread (the order-dependent path)
 void seq_line(Cmd c, int i, int tx0, int ty0, uint gi)
 {
@@ -149,14 +173,15 @@ void seq_line(Cmd c, int i, int tx0, int ty0, uint gi)
             uint col, g;
             if (dot_colour(c, L, w, j, col, g)) {
                 uint s = shade_src(c.pmod, col, g);
+                uint h24 = exact_hd(c, L, w, j, col, g);
                 if (in_p) {
                     uint idx = (uint)((p.y - ty0) * TILE + (p.x - tx0));
-                    if ((p_plane & PL_ON) != 0) tdir[idx] = plane_dot(c.pmod, tpix[idx], tdir[idx], s, 0);
+                    if ((p_plane & PL_ON) != 0) tdir[idx] = plane_dot(c.pmod, tpix[idx], tdir[idx], s, h24);
                     tpix[idx] = apply_dot(c.pmod, tpix[idx], s);
                 }
                 if (in_q) {
                     uint idx = (uint)((q.y - ty0) * TILE + (q.x - tx0));
-                    if ((p_plane & PL_ON) != 0) tdir[idx] = plane_dot(c.pmod, tpix[idx], tdir[idx], s, 0);
+                    if ((p_plane & PL_ON) != 0) tdir[idx] = plane_dot(c.pmod, tpix[idx], tdir[idx], s, h24);
                     tpix[idx] = apply_dot(c.pmod, tpix[idx], s);
                 }
             }
@@ -169,10 +194,11 @@ void resolve(uint gi, uint mode, uint pmod, uint rec)
     uint key = tkey[gi], cnt = tcnt[gi], d = tpix[gi];
     if (p_debug != 0 && (key != 0 || cnt != 0)) tdbg[gi] = p_debug == 1 ? rec + 1 : key >> 16;
     if ((p_plane & PL_ON) != 0) {
-        // the plane follows the word (plane_dot): lines of the exact path carry no plane colour of their own
-        uint a = tdir[gi];
+        // the plane follows the word (plane_dot): lines of the exact path carry no plane colour of their own, except an HD image's
+        uint a = tdir[gi], h24 = thd[gi];
+        thd[gi] = 0;
         if (mode == M_SHADOW) { for (uint t = 0; t < min(cnt, 8u); t++) a = plane_dot(pmod & ~0x8006u, d, a, 0, 0); }
-        else if (mode != M_MSB && key != 0) a = plane_dot(pmod, d, a, key & 0xFFFF, 0);
+        else if (mode != M_MSB && key != 0) a = plane_dot(pmod, d, a, key & 0xFFFF, h24);
         tdir[gi] = a;
     }
     if (mode == M_MSB) { if (cnt != 0) d |= 0x8000; }
@@ -202,6 +228,7 @@ void main(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
         bool er = (uint)px >= p_er_x0 && (uint)px < p_er_x1 && (uint)py >= p_er_y0 && (uint)py < p_er_y1;
         tpix[d0] = er ? p_ewdr : 0;
         tdir[d0] = 0;
+        thd[d0] = 0;
         tkey[d0] = 0;
         tcnt[d0] = 0;
         tdbg[d0] = 0;
@@ -229,6 +256,9 @@ void main(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
         }
         GroupMemoryBarrierWithGroupSync();
         lo = (int)min(srng[b * 2], (uint)TN) * CH; hi = min((int)srng[b * 2 + 1] * CH, c.nlines) - 1;
+        // SG4d: a command with an HD image runs its lines a second time (pass 1) to put the winning dots' HD colours in thd
+        bool hdc = (p_plane & PL_ON) != 0 && c.thick != 0 && (c.flags & F_TEXTURED) != 0 && (mode == M_REPLACE || mode == M_HALF);
+        for (uint pass = 0; pass < (hdc ? 2u : 1u); pass++)
         for (int base = lo; base <= hi; base += TN) {
             // 2. line slots
             int i = base + (int)gi;
@@ -248,7 +278,7 @@ void main(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
             for (int k = (int)gi; k < nl * DOTS; k += TN) {
                 uint s = (uint)(k / DOTS);
                 int j = sl_jlo[s] + k % DOTS;
-                if (j <= sl_jhi[s]) dot_item(c, mode, base + (int)s, s, j, tx0, ty0, b);
+                if (j <= sl_jhi[s]) { if (pass == 0) dot_item(c, mode, base + (int)s, s, j, tx0, ty0, b); else hd_item(c, base + (int)s, s, j, tx0, ty0); }
             }
             GroupMemoryBarrierWithGroupSync();
         }
@@ -261,7 +291,7 @@ void main(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
         if (!fq)
             for (uint d1 = gi; d1 < TP; d1 += TN) {
                 if (!seq) resolve(d1, mode, c.pmod, scmd[b * CMD_WORDS + C_INDEX]);
-                else { tkey[d1] = 0; tcnt[d1] = 0; }
+                else { tkey[d1] = 0; tcnt[d1] = 0; thd[d1] = 0; }
             }
         GroupMemoryBarrierWithGroupSync();
         if (seq) {

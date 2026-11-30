@@ -10,6 +10,7 @@
 #include "vdp1_setup.h"
 #include "vdp2_setup.h"
 #include <SDL3/SDL.h>
+#include <list>
 #include <map>
 #include <string>
 #include <vector>
@@ -44,6 +45,10 @@ struct RenderOptions {
     const uint32_t *fpoly_hd = nullptr;
     HdFetch hd_fetch = nullptr;
     void *hd_ctx = nullptr;
+    // SG4d: the same for the exact path's textured commands: called once a textured command with its 32 bytes (as the list holds
+    // them) while the frame's records are made; returns the host texture id whose pack image replaces its colours (0: none).
+    // Needs hd_fetch; works with or without float polygons.
+    uint32_t (*hd_cmd)(void *ctx, const uint8_t *cmd) = nullptr;
 };
 
 // what the HD texture pool holds (GpuRenderer::hd_stats)
@@ -52,8 +57,9 @@ struct HdStats {
     uint64_t used_bytes = 0;        // pixels resident now
     uint32_t images = 0;            // images resident now
     uint64_t uploads = 0, upload_bytes = 0;     // images (and their bytes) uploaded in all
-    uint32_t resets = 0;            // times the pool was full and emptied
-    uint64_t pool_full = 0;         // polygon draws that fell back to the original because the pool was full
+    uint32_t resets = 0;            // times the pool was emptied (a new buffer)
+    uint64_t evicted = 0;           // images dropped for room (least recently used first; SG4d)
+    uint64_t pool_full = 0;         // draws that fell back to the original because no room could be made (all that is left is in use this frame)
     uint32_t table_bytes = 0;
 };
 
@@ -63,7 +69,7 @@ struct FrameInfo {
     uint32_t upload_bytes = 0;      // bytes uploaded (the memories' changed pages and the frame's own data)
     int out_w = 0, out_h = 0, base_w = 0, base_h = 0;
     bool mesh = false;
-    int fquads = 0, fquads_tex = 0, persp_polys = 0, hd_polys = 0;   // SG4c: float polygons; textured; perspective-mapped; drawn from an HD image
+    int fquads = 0, fquads_tex = 0, persp_polys = 0, hd_polys = 0, hd_cmds = 0;   // SG4c: float polygons; textured; perspective-mapped; drawn from an HD image; exact commands drawn from one
     bool plane = false;             // the 24-bit plane was on
 };
 
@@ -130,16 +136,25 @@ private:
     Vdp1Frame v1;
     Vdp2Frame v2;
     uint32_t plane_flags = 0;           // PL_* of the frame being rendered (0: the 24-bit plane is off)
-    // SG4c HD pool: ids resident (id -> table slot + 1), the table, the pool's fill, what is waiting for upload
-    std::map<uint32_t, uint32_t> hd_slot;
+    // SG4c/SG4d HD pool: the images resident (host id -> image), the table, the free spans, what is waiting for upload.
+    // An image is evicted (least recently used first) only when it was not used in the frame being made: that frame's records
+    // name its slot.
+    struct HdImg { uint32_t slot, first, words, last_use; std::list<uint32_t>::iterator lru; };
+    std::map<uint32_t, HdImg> hd_img;
+    std::list<uint32_t> hd_lru;         // ids, least recently used first
+    std::map<uint32_t, uint32_t> hd_free;   // free spans of the pool: first word -> words
+    std::vector<uint32_t> hd_free_slots;    // table slots (1-based) of evicted images
     std::vector<uint32_t> hd_tab;       // HD_TAB_WORDS a slot
     std::vector<uint32_t> hd_stage;     // pixels fetched this frame, waiting for the upload
     struct HdPending { uint32_t pool_word, stage_word, words; };
     std::vector<HdPending> hd_pending;
     std::map<uint32_t, bool> hd_none;   // ids with no image
-    uint32_t hd_used = 0;               // pool words in use
-    bool hd_reset_next = false, hd_tab_dirty = false;
+    uint32_t hd_frame = 0;              // frames made with HD on (an image used in this one is not evicted)
+    uint64_t hd_used_words = 0;
+    bool hd_tab_dirty = false;
     uint32_t hd_acquire(uint32_t id, const RenderOptions &o);
+    bool hd_alloc(uint32_t words, uint32_t &first);
+    void hd_evict_one();
     void hd_reset();
 
     SDL_GPUComputePipeline *make_compute(const unsigned char *dxil, size_t dxil_n, const unsigned char *spv, size_t spv_n,

@@ -50,6 +50,8 @@
 #include <thread>
 #include "plat.h"
 
+void texrep_finish(void);        // p0/src/texrep.cpp (SG4d)
+
 using namespace app;
 using namespace vdpgpu;
 
@@ -360,7 +362,7 @@ void load_settings(const std::string &path)
     s.sgl_enhanced = ini.geti("video.sgl_enhanced", 0) != 0;
     s.sgl_persp = ini.geti("video.sgl_persp", 0) != 0;
     s.sgl_color24 = ini.geti("video.sgl_color24", 0) != 0;
-    s.hd_pool_mb = std::clamp(ini.geti("video.hd_pool_mb", 128), 16, 2048);
+    s.hd_pool_mb = std::clamp(ini.geti("video.hd_pool_mb", 128), 1, 2048);
     s.sgl_limits = ini.geti("video.sgl_limits", 0) != 0;
     s.hd_pack = ini.get("video.hd_pack", "");
     {   // film_scaler = off | on (0 | 1 too)
@@ -391,7 +393,7 @@ void load_settings(const std::string &path)
     if (g_cl.sgl_enhanced >= 0) s.sgl_enhanced = g_cl.sgl_enhanced != 0;
     if (g_cl.sgl_persp >= 0) s.sgl_persp = g_cl.sgl_persp != 0;
     if (g_cl.sgl_color24 >= 0) s.sgl_color24 = g_cl.sgl_color24 != 0;
-    if (g_cl.hd_pool_mb > 0) s.hd_pool_mb = std::clamp(g_cl.hd_pool_mb, 16, 2048);
+    if (g_cl.hd_pool_mb > 0) s.hd_pool_mb = std::clamp(g_cl.hd_pool_mb, 1, 2048);
     if (!g_cl.hd_pack.empty()) s.hd_pack = g_cl.hd_pack;
     if (g_cl.film_scaler >= 0) s.film_scaler = g_cl.film_scaler != 0;
 }
@@ -625,9 +627,15 @@ bool enhanced_prepare(FrameOut *f, enh::List &L, std::shared_ptr<const enh::Fram
 // ---- SG4c: the window's HD texture service and the new switches' options per frame ----
 struct HdPath {
     hd::TexService svc;
-    bool on = false;                        // a pack is loaded and the enhanced 3D is on
+    bool on = false;                        // a pack is loaded (the window's own texture service)
     std::vector<u32> poly_hd;               // per float polygon: the host id of its pack image (0: none)
     u64 frames = 0, polys = 0, textured = 0, with_pack = 0;
+    // SG4d: the exact path's textured commands (sprites, distorted sprites), keyed as the renderer's records are made
+    const u8 *vram = nullptr, *cram = nullptr;
+    scene::TexCfg cfg;
+    u64 cmds = 0, cmds_tex = 0, cmds_pack = 0;
+    FILE *trace = nullptr;
+    u32 frame_no = 0;
     HdStats last;
     std::unordered_map<u64, std::pair<u64, u32>> kc;    // per texture key: the polygons drawn with it, its size (w << 16 | h)
 } g_hd;
@@ -640,16 +648,45 @@ bool hd_fetch_cb(void *, uint32_t id, HdTexture &out)
     return true;
 }
 
+// SG4d: a textured exact-path command's host id when the pack has its image (the renderer calls this while it makes the frame's records)
+uint32_t hd_cmd_cb(void *, const uint8_t *cmd)
+{
+    HdPath &H = g_hd;
+    scene::TexHandle h;
+    H.cmds++;
+    if (!H.svc.bind(cmd, H.vram, H.cram, H.cfg, h) || !h.host_id) return 0;
+    H.cmds_tex++;
+    if (H.trace) {      // test hook: SF3PC_HD_TRACE=FILE lists each keyed exact-path command: frame, key, size, command type, x, y
+        short x = (short)(cmd[0x0C] << 8 | cmd[0x0D]), y = (short)(cmd[0x0E] << 8 | cmd[0x0F]);
+        fprintf(H.trace, "%u %016llX %ux%u type %d at %d,%d\n", H.frame_no, (unsigned long long)h.key, h.w, h.h, (cmd[1] & 15), (x << 3) >> 3, (y << 3) >> 3);
+    }
+    auto &e = H.kc[h.key];
+    e.first++; e.second = (u32)h.w << 16 | h.h;
+    if (!H.svc.pack().has(h.key)) return 0;
+    H.cmds_pack++;
+    return h.host_id;
+}
+
+// a drawn frame's texture keys: the VRAM it was latched with (the diff makes the keys exact), its colour RAM and the sprite layer's mode
+void hd_begin(FrameOut *f)
+{
+    HdPath &H = g_hd;
+    H.vram = f->snap.vdp1_vram.data(); H.cram = f->snap.cram.data();
+    H.cfg = scene::TexCfg::from_regs(f->snap.reg(0xE0), f->snap.reg(0xE6), f->snap.reg(0x0E));
+    H.svc.begin_frame(f->frame, H.vram);
+    H.frames++;
+    H.frame_no = f->frame;
+    if (!H.trace && getenv("SF3PC_HD_TRACE")) H.trace = fopen(getenv("SF3PC_HD_TRACE"), "w");
+}
+
 // the texture key of each float polygon's record partner, looked up in the pack: poly_hd[i] = its host id when the pack has the image
 void hd_bind(FrameOut *f, const enh::List &L)
 {
     HdPath &H = g_hd;
     H.poly_hd.assign(L.polys.size(), 0);
     if (!H.on || !f->scene) return;
-    const u8 *vram = f->snap.vdp1_vram.data(), *cram = f->snap.cram.data();
-    scene::TexCfg cfg = scene::TexCfg::from_regs(f->snap.reg(0xE0), f->snap.reg(0xE6), f->snap.reg(0x0E));
-    H.svc.begin_frame(f->scene->serial, vram);
-    H.frames++;
+    const u8 *vram = H.vram, *cram = H.cram;
+    scene::TexCfg cfg = H.cfg;
     for (size_t i = 0; i < L.polys.size() && i < L.src_rec.size(); i++) {
         s32 r = L.src_rec[i];
         if (r < 0 || (size_t)r >= f->scene->recs.size()) continue;
@@ -671,10 +708,22 @@ void enhanced_extras(FrameOut *f, const enh::List &L, RenderOptions &o, bool per
     o.persp = persp;
     o.color24 = color24;
     if (hd && g_hd.on) {
+        hd_begin(f);
         hd_bind(f, L);
         o.fpoly_hd = g_hd.poly_hd.data();
         o.hd_fetch = hd_fetch_cb;
+        o.hd_cmd = hd_cmd_cb;               // SG4d: and the sprites of the exact list
     }
+}
+
+// SG4d: a frame drawn from the exact list (the VDP1 list or the scene list's): HD images for its sprites and distorted sprites. With
+// a pack loaded the 24-bit plane is on (the renderer's rule); the switch sgl_color24 only adds the Gouraud rounding.
+void hd_exact(FrameOut *f, RenderOptions &o)
+{
+    if (!g_hd.on) return;
+    hd_begin(f);
+    o.hd_fetch = hd_fetch_cb;
+    o.hd_cmd = hd_cmd_cb;
 }
 
 void enhanced_apply(FrameOut *f, RenderOptions &o)
@@ -846,9 +895,13 @@ void enhanced_check(GpuRenderer &g, FrameOut *f)
 // difference), and the dots that carry a plane colour. With --enh-pics DIR and --enh-pic-at, pictures at --enh-pic-scale.
 struct CmpPath {
     FILE *f = nullptr;
-    bool persp = false, c24 = false, hd = false;
+    bool persp = false, c24 = false, hd = false, hdx = false;      // hdx (SG4d): the VRAM's exact list, no float polygons: only the sprites take the pack
     u64 frames = 0, fb_same = 0, fb_dots = 0, pic_dots = 0, pic_same = 0, hist[5] = {};     // by max channel difference: 1-7, 8-15, 16-31, 32-63, 64+
-    u64 plane_dots = 0, plane_frames = 0, polys = 0, tex = 0, persp_polys = 0, hd_polys = 0, pics = 0;
+    u64 plane_dots = 0, plane_frames = 0, polys = 0, tex = 0, persp_polys = 0, hd_polys = 0, hd_cmds = 0, pics = 0;
+    // SG4d, --enh-compare with --hd-pool-mb: a second renderer with the default pool draws the same frame; its picture against this one's
+    GpuRenderer *ref = nullptr;
+    u64 ref_frames = 0, ref_same = 0, ref_dots = 0;
+    u64 crc = 0xCBF29CE484222325ull;      // SG4d: a hash of every compared picture (the 'with' side), to see that two runs drew the same pictures
     u32 next_pic = 0;
 } g_cmp;
 
@@ -874,14 +927,17 @@ void enhanced_compare(GpuRenderer &g, FrameOut *f)
     CmpPath &C = g_cmp;
     std::shared_ptr<const enh::Frame> fr;
     enh::List L;
-    if (!enhanced_prepare(f, L, fr)) return;
     vdpref::VdpSnapshot b = f->snap;
-    b.host_cmds = L.bytes.data(); b.host_slots = L.slots;
     RenderOptions oa, ob;
     oa.scale = ob.scale = 1;
-    oa.fpolys = ob.fpolys = L.polys.data();
-    oa.nfpolys = ob.nfpolys = (u32)L.polys.size();
-    enhanced_extras(f, L, ob, C.persp, C.c24, C.hd);
+    if (C.hdx) hd_exact(f, ob);                 // the list in VDP1's memory, the sprites only
+    else {
+        if (!enhanced_prepare(f, L, fr)) return;
+        b.host_cmds = L.bytes.data(); b.host_slots = L.slots;
+        oa.fpolys = ob.fpolys = L.polys.data();
+        oa.nfpolys = ob.nfpolys = (u32)L.polys.size();
+        enhanced_extras(f, L, ob, C.persp, C.c24, C.hd);
+    }
     std::vector<u16> fa, fbb;
     std::vector<u8> pa, pb;
     std::vector<u32> plane;
@@ -900,16 +956,27 @@ void enhanced_compare(GpuRenderer &g, FrameOut *f)
         pd++;
         h5[m < 8 ? 0 : m < 16 ? 1 : m < 32 ? 2 : m < 64 ? 3 : 4]++;
     }
+    if (C.ref) {
+        std::vector<u8> pr;
+        int rw = 0, rh = 0;
+        if (render_o(*C.ref, b, ob, nullptr, pr, rw, rh, nullptr, nullptr)) {
+            long dd = count_diff_rgb(pb, pr);
+            C.ref_frames++; C.ref_same += dd == 0; C.ref_dots += dd > 0 ? (u64)dd : 0;
+        }
+    }
     C.pic_dots += pd; C.pic_same += pd == 0;
+    u64 fh = 0xCBF29CE484222325ull;
+    for (size_t i = 0; i < pb.size(); i++) fh = (fh ^ pb[i]) * 0x100000001B3ull;
+    C.crc = (C.crc ^ fh) * 0x100000001B3ull;
     for (int k = 0; k < 5; k++) C.hist[k] += h5[k];
     u64 pl = 0;
     for (u32 v : plane) pl += v != 0;
     C.plane_dots += pl; C.plane_frames += pl != 0;
-    C.polys += (u64)ib.fquads; C.tex += (u64)ib.fquads_tex; C.persp_polys += (u64)ib.persp_polys; C.hd_polys += (u64)ib.hd_polys;
+    C.polys += (u64)ib.fquads; C.tex += (u64)ib.fquads_tex; C.persp_polys += (u64)ib.persp_polys; C.hd_polys += (u64)ib.hd_polys; C.hd_cmds += (u64)ib.hd_cmds;
     if (C.f)
-        fprintf(C.f, "%u polys %d (textured %d, persp %d, hd %d) fb dots %ld picture dots %llu (max diff <8: %llu, <16: %llu, <32: %llu, <64: %llu, more: %llu) plane dots %llu\n",
-                f->frame, ib.fquads, ib.fquads_tex, ib.persp_polys, ib.hd_polys, d, (unsigned long long)pd, (unsigned long long)h5[0],
-                (unsigned long long)h5[1], (unsigned long long)h5[2], (unsigned long long)h5[3], (unsigned long long)h5[4], (unsigned long long)pl);
+        fprintf(C.f, "%u polys %d (textured %d, persp %d, hd %d; exact commands from an HD image %d) fb dots %ld picture dots %llu (max diff <8: %llu, <16: %llu, <32: %llu, <64: %llu, more: %llu) plane dots %llu hash %016llX\n",
+                f->frame, ib.fquads, ib.fquads_tex, ib.persp_polys, ib.hd_polys, ib.hd_cmds, d, (unsigned long long)pd, (unsigned long long)h5[0],
+                (unsigned long long)h5[1], (unsigned long long)h5[2], (unsigned long long)h5[3], (unsigned long long)h5[4], (unsigned long long)pl, (unsigned long long)fh);
     while (!g_cl.enh_pics.empty() && C.next_pic < g_cl.enh_pic_at.size() && g_cl.enh_pic_at[C.next_pic] <= f->frame) {
         C.next_pic++;
         oa.scale = ob.scale = g_cl.enh_pic_scale;
@@ -935,14 +1002,16 @@ void compare_report(void)
 {
     CmpPath &C = g_cmp;
     if (!C.f) return;
-    char b[1100];
+    char b[1600];
     snprintf(b, sizeof b, "enhanced compare (%s, 1x): %llu frames; 16-bit frame buffer identical in %llu frames (%llu dots differ); picture identical in %llu frames, "
              "%llu dots differ (largest channel difference below 8: %llu, 8-15: %llu, 16-31: %llu, 32-63: %llu, 64 and more: %llu); the plane held %llu dots in %llu frames; "
-             "float polygons %llu (textured %llu, perspective-mapped %llu, from an HD image %llu); %llu pictures",
+             "float polygons %llu (textured %llu, perspective-mapped %llu, from an HD image %llu); exact-path commands from an HD image %llu; %llu pictures; picture hash %016llX; against the default pool: %llu frames, %llu identical, %llu dots differ",
              g_cl.enh_cmp.c_str(), (unsigned long long)C.frames, (unsigned long long)C.fb_same, (unsigned long long)C.fb_dots, (unsigned long long)C.pic_same,
              (unsigned long long)C.pic_dots, (unsigned long long)C.hist[0], (unsigned long long)C.hist[1], (unsigned long long)C.hist[2],
              (unsigned long long)C.hist[3], (unsigned long long)C.hist[4], (unsigned long long)C.plane_dots, (unsigned long long)C.plane_frames,
-             (unsigned long long)C.polys, (unsigned long long)C.tex, (unsigned long long)C.persp_polys, (unsigned long long)C.hd_polys, (unsigned long long)C.pics);
+             (unsigned long long)C.polys, (unsigned long long)C.tex, (unsigned long long)C.persp_polys, (unsigned long long)C.hd_polys,
+             (unsigned long long)C.hd_cmds, (unsigned long long)C.pics, (unsigned long long)C.crc,
+             (unsigned long long)C.ref_frames, (unsigned long long)C.ref_same, (unsigned long long)C.ref_dots);
     printf("sf3pc: %s\n", b);
     fprintf(C.f, "# %s\n", b);
     fclose(C.f);
@@ -953,15 +1022,18 @@ void hd_report(void)
 {
     HdPath &H = g_hd;
     if (!H.on) return;
+    if (H.trace) { fclose(H.trace); H.trace = nullptr; }
     const HdStats &s = H.last;
     const hd::PackStats &ps = H.svc.pack().stats;
     printf("sf3pc: HD pack %s: %zu entries; %llu frames, %llu marker polygons with a record, %llu textured (a host id), %llu with a pack image; "
+           "exact-path commands: %llu keyed, %llu textured, %llu with a pack image; "
            "images decoded %llu (evicted %llu, failed %llu); GPU pool %.1f MB, %.1f MB in use (%u images, table %u bytes), uploaded %llu images "
-           "(%.1f MB), pool emptied %u times, %llu draws fell back (pool full)\n",
+           "(%.1f MB), pool emptied %u times, %llu images dropped for room, %llu draws fell back (no room)\n",
            H.svc.pack().dir().c_str(), H.svc.pack().entries(), (unsigned long long)H.frames, (unsigned long long)H.polys,
-           (unsigned long long)H.textured, (unsigned long long)H.with_pack, (unsigned long long)ps.decoded, (unsigned long long)ps.evicted,
+           (unsigned long long)H.textured, (unsigned long long)H.with_pack, (unsigned long long)H.cmds, (unsigned long long)H.cmds_tex,
+           (unsigned long long)H.cmds_pack, (unsigned long long)ps.decoded, (unsigned long long)ps.evicted,
            (unsigned long long)ps.failed, (double)s.pool_bytes / 1048576.0, (double)s.used_bytes / 1048576.0, s.images, s.table_bytes,
-           (unsigned long long)s.uploads, (double)s.upload_bytes / 1048576.0, s.resets, (unsigned long long)s.pool_full);
+           (unsigned long long)s.uploads, (double)s.upload_bytes / 1048576.0, s.resets, (unsigned long long)s.evicted, (unsigned long long)s.pool_full);
     // the textures the enhanced polygons used most (for pack makers): key, size, polygons
     std::vector<std::pair<u64, u64>> top;
     for (auto &kv : H.kc) top.push_back({kv.second.first, kv.first});
@@ -998,6 +1070,7 @@ void scene_report(void)
 {
     sgltap_report();
     enhanced_report();                                    // the tap's totals (the process ends with _exit)
+    texrep_finish();                                      // SG4d: --tex-dump's manifest and the counting report (atexit never runs after _exit)
     if (g_set.scene_list)
         printf("sf3pc: scene list: %llu frames drawn from the scene list, %llu from VDP1's memory (%llu without a scene "
                "list, %llu whose list differed)\n", (unsigned long long)g_scene.drawn, (unsigned long long)g_scene.vdp1,
@@ -1196,20 +1269,27 @@ int frontend_run(const char *disc, void *(*start_game)(void))
     if (!g_cl.enh_cmp.empty()) {        // SG4c: --enh-compare MODE FILE
         const std::string &m = g_cl.enh_cmp;
         g_cmp.persp = m == "persp" || m == "all"; g_cmp.c24 = m == "color24" || m == "all"; g_cmp.hd = m == "hd" || m == "all";
-        if (!g_cmp.persp && !g_cmp.c24 && !g_cmp.hd) { fprintf(stderr, "sf3pc: --enh-compare MODE: persp, color24, hd or all\n"); return 1; }
+        g_cmp.hdx = m == "hdx";
+        if (!g_cmp.persp && !g_cmp.c24 && !g_cmp.hd && !g_cmp.hdx) { fprintf(stderr, "sf3pc: --enh-compare MODE: persp, color24, hd, hdx or all\n"); return 1; }
         g_cmp.f = fopen(g_cl.enh_cmp_file.c_str(), "w");
         if (!g_cmp.f) { fprintf(stderr, "sf3pc: --enh-compare: cannot write %s\n", g_cl.enh_cmp_file.c_str()); return 1; }
     }
     // the HD pack: the enhanced 3D's own texture service (this thread), else texrep.cpp's counting service on the game's thread (SG3b)
     if (!g_set.hd_pack.empty()) {
-        if (g_set.sgl_enhanced || g_cmp.f) {
+        {   // SG4d: the window always loads it itself: sprites and menus take HD images as well as the enhanced 3D
             std::string herr;
             if (!g_hd.svc.load_pack(g_set.hd_pack, herr)) { fprintf(stderr, "sf3pc: --hd-pack: %s\n", herr.c_str()); return 1; }
             g_hd.on = true;
-            printf("sf3pc: HD texture pack %s: %zu textures (drawn by the enhanced 3D)\n", g_set.hd_pack.c_str(), g_hd.svc.pack().entries());
-        } else { void texrep_pack_ini(const char *); texrep_pack_ini(g_set.hd_pack.c_str()); }
+            printf("sf3pc: HD texture pack %s: %zu textures\n", g_set.hd_pack.c_str(), g_hd.svc.pack().entries());
+        }
     }
     g.hd_pool_mb = (uint32_t)g_set.hd_pool_mb;
+    GpuRenderer gref;
+    if (g_cmp.f && g_cl.hd_pool_mb > 0) {       // SG4d: the same frames from a second renderer with the default 128 MB pool
+        if (!gref.init(g_set.driver.empty() ? nullptr : g_set.driver.c_str(), false, err)) { fprintf(stderr, "sf3pc: second renderer: %s\n", err.c_str()); return 1; }
+        gref.hd_pool_mb = 128;
+        g_cmp.ref = &gref;
+    }
     const bool enh_test = g_enh.chk || (!g_cl.enh_pics.empty() && g_cl.enh_cmp.empty());
     const bool cmp_test = g_cmp.f != nullptr;
     if ((g_set.sgl_enhanced || enh_test || cmp_test) && !g_set.scene_list) {
@@ -1353,6 +1433,8 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         if (f && cmp_test) enhanced_compare(g, cur);            // TEST (SG4c): the enhanced list without against with a new switch
         if (rerender && g_set.scene_list) scene_apply(cur);     // the exact back end: the scene list's VDP1 list
         if (rerender && g_set.sgl_enhanced) enhanced_apply(cur, o);    // SG4b: the float polygons over it
+        if (rerender && g_set.sgl_color24) o.color24 = true;
+        if (rerender && g_hd.on && !o.hd_cmd) hd_exact(cur, o);        // SG4d: HD images for the exact list's sprites (and, if no float frame, only those)
         if (rerender) { g.render(cmd, cur->snap, o, &fi); g_hd.last = g.hd_stats; }    // a repeat only presents the last frame again
         cur->snap.host_cmds = nullptr; cur->snap.host_slots = 0;    // the array is the scene list's scratch: one draw
         rerender = false;

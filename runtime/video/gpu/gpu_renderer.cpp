@@ -1,5 +1,6 @@
 // The GPU renderer (see gpu_renderer.h).
 #include "gpu_renderer.h"
+#include <iterator>
 #include "gpu_shared.h"
 #include "shaders_gen.h"
 #include <algorithm>
@@ -149,25 +150,31 @@ bool GpuRenderer::render(SDL_GPUCommandBuffer *cmd, const VdpSnapshot &s, const 
         so.scale = S; so.disp_w = v2.width; so.disp_h = v2.height; so.filter = o.texture_filter;
         so.vram_copies = o.vram_copies; so.cmd_copy = o.cmd_copy; so.max_cmds = o.max_cmds;
         so.fpolys = o.fpolys; so.nfpolys = o.nfpolys;
-        // SG4c: the 24-bit plane (Gouraud at 8 bits, HD textures) and the perspective-correct mapping; only with float polygons
-        bool hd_on = o.fpolys && o.fpoly_hd && o.hd_fetch;
+        // SG4c/SG4d: the 24-bit plane (Gouraud at 8 bits, HD textures) and the perspective-correct mapping. HD textures: the float
+        // polygons' (fpoly_hd) and the exact commands' (hd_cmd); the plane is on whenever either is
+        bool hd_on = o.hd_fetch && ((o.fpolys && o.fpoly_hd) || o.hd_cmd);
         plane_flags = 0;
-        if (o.fpolys && (o.color24 || hd_on)) {
-            plane_flags = PL_ON | (o.color24 ? PL_G24 : 0u) | (v2.fc[FC_SPMIXED] != 0 ? PL_RGB : 0u);
-        }
+        if (o.color24 || hd_on) plane_flags = PL_ON | (o.color24 ? PL_G24 : 0u) | (v2.fc[FC_SPMIXED] != 0 ? PL_RGB : 0u);
         so.persp = o.persp && o.fpolys;
         std::vector<uint32_t> hdslots;
         if (hd_on) {
             // the pool (one buffer, made once at its full size); a new one is empty
             if (!ensure_buf(B_HDPIX, hd_pool_mb * 0x100000u, RO)) return false;
             if (hd_pool_mb * 0x100000u < (HD_POOL_BASE + 0x10000) * 4u) return false;
-            if (bufs[B_HDPIX].fresh) { bufs[B_HDPIX].fresh = false; hd_reset_next = true; }
+            if (bufs[B_HDPIX].fresh) { bufs[B_HDPIX].fresh = false; hd_reset(); }
             hd_stats.pool_bytes = bufs[B_HDPIX].size;
-            if (hd_reset_next) hd_reset();
-            hdslots.assign(o.nfpolys, 0);
-            for (uint32_t i = 0; i < o.nfpolys; i++)
-                if (o.fpoly_hd[i]) hdslots[i] = hd_acquire(o.fpoly_hd[i], o);
-            so.fpoly_slot = hdslots.data();
+            hd_frame++;
+            if (o.fpolys && o.fpoly_hd) {
+                hdslots.assign(o.nfpolys, 0);
+                for (uint32_t i = 0; i < o.nfpolys; i++)
+                    if (o.fpoly_hd[i]) hdslots[i] = hd_acquire(o.fpoly_hd[i], o);
+                so.fpoly_slot = hdslots.data();
+            }
+            if (o.hd_cmd)
+                so.cmd_hd = [&](const uint8_t *c) -> uint32_t {
+                    uint32_t id = o.hd_cmd(o.hd_ctx, c);
+                    return id ? hd_acquire(id, o) : 0u;
+                };
         }
         vdp1_setup(s, so, v1);
     }
@@ -264,6 +271,8 @@ bool GpuRenderer::render(SDL_GPUCommandBuffer *cmd, const VdpSnapshot &s, const 
         hd_stats.table_bytes = (uint32_t)hd_tab.size() * 4u;
     }
     hd_tab_dirty = false;
+    hd_stats.used_bytes = hd_used_words * 4;
+    hd_stats.images = (uint32_t)hd_img.size();
     upload_bytes = total;
     if (!up || up_size < total) {
         if (up) SDL_ReleaseGPUTransferBuffer(dev, up);
@@ -314,43 +323,104 @@ bool GpuRenderer::render(SDL_GPUCommandBuffer *cmd, const VdpSnapshot &s, const 
         info->upload_bytes = upload_bytes;
         info->out_w = out_w; info->out_h = out_h; info->base_w = base_w; info->base_h = base_h;
         info->mesh = v1.has_mesh;
-        info->fquads = v1.n_fquad; info->fquads_tex = v1.n_fquad_tex; info->persp_polys = v1.n_persp; info->hd_polys = v1.n_hd;
+        info->fquads = v1.n_fquad; info->fquads_tex = v1.n_fquad_tex; info->persp_polys = v1.n_persp; info->hd_polys = v1.n_hd; info->hd_cmds = v1.n_hd_cmd;
         info->plane = plane_flags != 0;
     }
     return true;
 }
 
+// empty the pool: a new buffer (nothing in it is resident)
 void GpuRenderer::hd_reset()
 {
-    hd_slot.clear(); hd_tab.clear(); hd_none.clear(); hd_pending.clear(); hd_stage.clear();
-    hd_used = HD_POOL_BASE;
-    hd_reset_next = false;
+    hd_img.clear(); hd_lru.clear(); hd_free.clear(); hd_free_slots.clear(); hd_tab.clear(); hd_none.clear(); hd_pending.clear(); hd_stage.clear();
+    uint64_t cap = (uint64_t)bufs[B_HDPIX].size / 4;
+    hd_free[HD_POOL_BASE] = (uint32_t)(cap - HD_POOL_BASE);
+    hd_used_words = 0;
     hd_tab_dirty = true;
     hd_stats.used_bytes = 0; hd_stats.images = 0;
     hd_stats.resets++;
 }
 
-// the table slot + 1 of a host texture's HD image, fetched into the pool on first use (0: none, or the pool is full: the polygon
-// is drawn from VRAM, and the pool is emptied before the next frame)
+// drop the least recently used image that this frame has not used; its span returns to the free spans (merged with its neighbours)
+void GpuRenderer::hd_evict_one()
+{
+    for (auto lit = hd_lru.begin(); lit != hd_lru.end(); ++lit) {
+        auto it = hd_img.find(*lit);
+        if (it == hd_img.end()) continue;
+        if (it->second.last_use == hd_frame) return;        // the rest were used in this frame too (the list is in order of use)
+        const HdImg im = it->second;
+        uint32_t first = im.first, words = im.words;
+        auto nx = hd_free.lower_bound(first);
+        if (nx != hd_free.end() && first + words == nx->first) { words += nx->second; nx = hd_free.erase(nx); }
+        if (nx != hd_free.begin()) {
+            auto pv = std::prev(nx);
+            if (pv->first + pv->second == first) { first = pv->first; words += pv->second; hd_free.erase(pv); }
+        }
+        hd_free[first] = words;
+        uint32_t *e = &hd_tab[(im.slot - 1) * HD_TAB_WORDS];
+        e[0] = 0; e[1] = 0; e[2] = 0; e[3] = 1;
+        hd_free_slots.push_back(im.slot);
+        hd_used_words -= im.words;
+        hd_lru.erase(lit);
+        hd_img.erase(it);
+        hd_tab_dirty = true;
+        hd_stats.evicted++;
+        return;
+    }
+}
+
+// room for `words` pixels: the first free span that fits, evicting least recently used images until one does (false: none can)
+bool GpuRenderer::hd_alloc(uint32_t words, uint32_t &first)
+{
+    for (;;) {
+        for (auto it = hd_free.begin(); it != hd_free.end(); ++it)
+            if (it->second >= words) {
+                first = it->first;
+                uint32_t left = it->second - words;
+                hd_free.erase(it);
+                if (left) hd_free[first + words] = left;
+                return true;
+            }
+        size_t before = hd_img.size();
+        hd_evict_one();
+        if (hd_img.size() == before) return false;
+    }
+}
+
+// the table slot + 1 of a host texture's HD image: fetched into the pool on first use, kept while it is used; 0: none, or no room
+// (everything left in the pool is in use by this frame: the draw uses the original, and the image is tried again next frame)
 uint32_t GpuRenderer::hd_acquire(uint32_t id, const RenderOptions &o)
 {
-    auto it = hd_slot.find(id);
-    if (it != hd_slot.end()) return it->second;
+    auto it = hd_img.find(id);
+    if (it != hd_img.end()) {
+        HdImg &im = it->second;
+        if (im.last_use != hd_frame) { im.last_use = hd_frame; hd_lru.splice(hd_lru.end(), hd_lru, im.lru); }
+        return im.slot;
+    }
     if (hd_none.count(id)) return 0;
     HdTexture t;
     if (!o.hd_fetch(o.hd_ctx, id, t) || !t.rgba || !t.w || !t.h) { hd_none[id] = true; return 0; }
     uint64_t words = (uint64_t)t.w * t.h;
     uint64_t cap = (uint64_t)bufs[B_HDPIX].size / 4;
     if (words + HD_POOL_BASE > cap) { hd_none[id] = true; return 0; }
-    if (hd_used + words > cap || hd_tab.size() / HD_TAB_WORDS >= HD_TAB_SLOTS) { hd_reset_next = true; hd_stats.pool_full++; return 0; }
-    uint32_t slot = (uint32_t)(hd_tab.size() / HD_TAB_WORDS) + 1;
-    hd_tab.insert(hd_tab.end(), {hd_used, t.w, t.h, std::max(1u, t.scale)});
-    hd_pending.push_back({hd_used, (uint32_t)hd_stage.size(), (uint32_t)words});
+    uint32_t slot = 0;
+    if (!hd_free_slots.empty()) { slot = hd_free_slots.back(); hd_free_slots.pop_back(); }
+    else if (hd_tab.size() / HD_TAB_WORDS < HD_TAB_SLOTS) { slot = (uint32_t)(hd_tab.size() / HD_TAB_WORDS) + 1; hd_tab.insert(hd_tab.end(), {0, 0, 0, 1}); }
+    else {
+        hd_evict_one();                                      // the table is full: a slot comes with an eviction
+        if (hd_free_slots.empty()) { hd_stats.pool_full++; return 0; }
+        slot = hd_free_slots.back(); hd_free_slots.pop_back();
+    }
+    uint32_t first = 0;
+    if (!hd_alloc((uint32_t)words, first)) { hd_free_slots.push_back(slot); hd_stats.pool_full++; return 0; }
+    uint32_t *e = &hd_tab[(slot - 1) * HD_TAB_WORDS];
+    e[0] = first; e[1] = t.w; e[2] = t.h; e[3] = std::max(1u, t.scale);
+    hd_pending.push_back({first, (uint32_t)hd_stage.size(), (uint32_t)words});
     hd_stage.insert(hd_stage.end(), t.rgba, t.rgba + words);
-    hd_used += (uint32_t)words;
-    hd_slot[id] = slot;
+    hd_lru.push_back(id);
+    hd_img[id] = HdImg{slot, first, (uint32_t)words, hd_frame, std::prev(hd_lru.end())};
+    hd_used_words += words;
     hd_tab_dirty = true;
-    hd_stats.used_bytes = (uint64_t)(hd_used - HD_POOL_BASE) * 4; hd_stats.images = slot;
     return slot;
 }
 

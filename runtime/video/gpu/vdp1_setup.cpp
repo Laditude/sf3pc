@@ -205,6 +205,15 @@ struct Builder {
         add(r, cl(std::ceil(mnx)) - 1, cl(std::ceil(mny)) - 1, cl(std::floor(mxx)) + 1, cl(std::floor(mxy)) + 1);
     }
 
+    // SG4d: the HD slot + 1 of a textured exact command (0: none)
+    u32 cmd_hd(const u8 *c)
+    {
+        if (!o.cmd_hd) return 0;
+        u32 sl = o.cmd_hd(c);
+        if (sl) f.n_hd_cmd++;
+        return sl;
+    }
+
     void command(const u8 *c)
     {
         u16 ctrl = be16(c), pmod = be16(c + 4), colr = be16(c + 6), srca = be16(c + 8), size = be16(c + 10),
@@ -222,6 +231,7 @@ struct Builder {
             static const u16 zero[4] = {0, 0, 0, 0};    // the reference draws normal sprites with Gouraud value 0
             std::vector<u32> r = base_record(ctrl, pmod, colr, srca, tw, th, zero);
             r[C_FLAGS] = tex_flags;
+            r[XQ_HD] = cmd_hd(c);
             if (S == 1) {
                 r[C_KIND] = K_NORMAL;
                 r[C_XA] = (u32)x; r[C_YA] = (u32)y;
@@ -256,6 +266,7 @@ struct Builder {
             }
             std::vector<u32> r = base_record(ctrl, pmod, colr, srca, tw, th, g);
             r[C_FLAGS] = tex_flags;
+            r[XQ_HD] = cmd_hd(c);
             s32 xs[4] = {x0 + loc_x, x1 + loc_x, x1 + loc_x, x0 + loc_x}, ys[4] = {y0 + loc_y, y0 + loc_y, y1 + loc_y, y1 + loc_y};
             quad(r, xs, ys);
             return;
@@ -265,6 +276,7 @@ struct Builder {
             if (textured && (!tw || !th)) return;
             std::vector<u32> r = base_record(ctrl, pmod, colr, srca, tw, th, g);
             r[C_FLAGS] = textured ? tex_flags : 0u;
+            r[XQ_HD] = textured ? cmd_hd(c) : 0u;
             s32 xs[4], ys[4];
             for (int i = 0; i < 4; i++) { xs[i] = coord(c, 0x0C + 4 * i) + loc_x; ys[i] = coord(c, 0x0E + 4 * i) + loc_y; }
             quad(r, xs, ys);

@@ -64,6 +64,7 @@
 #define FQ_INVW2    C_N
 #define FQ_INVW3    C_THICK
 #define FQ_HD       C_ECOFF   // HD texture table slot + 1 (SG4c, HD_TAB_WORDS below); 0: the texture is read from VRAM
+#define XQ_HD       C_THICK   // K_QUAD / K_NORMAL (SG4d, the exact path's sprites): the same slot + 1 (C_THICK is only used by K_LINES)
 
 // SG4c: the 24-bit colour plane. One word a dot of the sprite layer at the internal resolution beside the 16-bit words (the
 // buffer fb24): 0 = the dot shows its 16-bit word's own colour; else bit 31 set and bits 23-0 the colour the dot shows

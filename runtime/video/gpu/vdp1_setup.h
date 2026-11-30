@@ -6,6 +6,7 @@
 #include "../ref/vdp_snapshot.h"
 #include "../enhanced/fpoly.h"
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <vector>
 
@@ -29,6 +30,9 @@ struct Vdp1SetupOptions {
     // the HD texture table slot + 1 (FQ_HD; null or 0: the texture is read from VRAM)
     bool persp = false;
     const uint32_t *fpoly_slot = nullptr;
+    // SG4d: HD textures for the exact path's textured commands (sprites, distorted sprites): called with a command's 32 bytes (as
+    // the list holds them), returns the HD texture table slot + 1 of its image (0: none). Null: none.
+    std::function<uint32_t(const uint8_t *)> cmd_hd;
 };
 
 struct Vdp1Frame {
@@ -46,7 +50,7 @@ struct Vdp1Frame {
     uint32_t eos = 0;
     int list_commands = 0;              // commands the list ran (all kinds)
     bool has_mesh = false;              // a drawn command uses mesh
-    int n_fquad = 0, n_fquad_tex = 0, n_persp = 0, n_hd = 0;   // SG4c: float polygons made; textured ones; with the perspective mapping; with an HD image
+    int n_fquad = 0, n_fquad_tex = 0, n_persp = 0, n_hd = 0, n_hd_cmd = 0;   // SG4c: float polygons made; textured ones; with the perspective mapping; with an HD image; SG4d: exact records with one
 };
 
 void vdp1_setup(const vdpref::VdpSnapshot &s, const Vdp1SetupOptions &o, Vdp1Frame &f);

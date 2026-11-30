@@ -143,6 +143,39 @@ uint fq_grd8(uint rgb, float3 gv)
     return o;
 }
 
+// SG4d: the HD colour of a dot of the exact path (K_QUAD / K_NORMAL: sprites, distorted sprites; slot in XQ_HD), as plane value
+// (PLANE_FLAG | 0x00BBGGRR; 0: the dot keeps its word's own colour). The dot's place in the texture is the continuous texel position
+// the scan line's walk gives its dot centre: along the line (ii + 1/2) * width / (dots), down the lines the same with the texel row
+// (the line records' continuous row). As with the float polygons the ORIGINAL texel decides whether the dot is drawn and gives its
+// 16-bit word (tcw: the texel's word, g: the Gouraud value of the dot); the HD pixel gives the colour, Gouraud at 8 bits on RGB dots.
+uint exact_hd(Cmd c, Line L, Walk w, int j, uint tcw, uint g)
+{
+    uint slot = c.thick;
+    if ((p_plane & PL_ON) == 0 || slot == 0 || (c.flags & F_TEXTURED) == 0) return 0;
+    float su, sv;
+    int u = dot_column(c, w, j);                  // the texel the original draws (VDP1's stepping rule)
+    if (c.kind == K_NORMAL) {
+        su = (float)u + 0.5f;
+        sv = (float)L.v + 0.5f;
+    } else {
+        int ii = (c.ctrl & 0x10) != 0 ? w.n - j : j;
+        if (hss_line(c.pmod, w.n, c.texw)) su = (float)u + 0.5f;                       // high-speed shrink: the texel it picked
+        else su = (float)(2 * ii + 1) * (float)c.texw / (float)(2 * w.n + 2);
+        sv = L.tc + 0.5f;
+        // without the texture filter the HD pixel lies inside the texel the original picked (the continuous position can fall in the
+        // next one where VDP1's rule steps otherwise): the picture then differs from the original only by what the image holds
+        if ((c.flags & F_FILTER) == 0) {
+            su = (float)u + clamp(su - (float)u, 0.0f, 0.999f);
+            sv = (float)L.v + clamp(sv - (float)L.v, 0.0f, 0.999f);
+        }
+    }
+    uint rgb = fq_hd(slot, (c.flags & F_FILTER) != 0, su / (float)c.texw, sv / (float)c.texh);
+    if (rgb == 0xFFFFFFFFu) return 0;
+    if ((c.pmod & 7) >= 4 && (tcw & 0x8000) != 0)
+        rgb = fq_grd8(rgb, float3((float)(g & 31), (float)((g >> 5) & 31), (float)((g >> 10) & 31)));
+    return PLANE_FLAG | rgb;
+}
+
 // the colour of one dot: false when the dot is not drawn by this polygon (outside, a transparent or end-code texel). d24: the
 // plane colour the dot has (0: none; see PL_ON)
 bool fq_dot(Cmd c, int2 px, out uint col, out uint g, out uint d24)

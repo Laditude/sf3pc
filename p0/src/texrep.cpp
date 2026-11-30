@@ -345,6 +345,13 @@ void texrep_dump(const char *dir)
     if (!g_svc->set_dump(dir, err)) fatal("--tex-dump: %s", err.c_str());
 }
 
+// SG4d: the report and the dump's manifest now, for a run that ends with _exit (a window run: the atexit hook never runs). Safe to
+// call twice (the report is written once). The game's thread must be parked or done.
+void texrep_finish(void)
+{
+    if (g_svc) write_report();
+}
+
 namespace {
 // the pack lookups of the run (per key, as a back end asks): what the pack answered
 void write_hd_summary(FILE *to)
