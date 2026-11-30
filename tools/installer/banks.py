@@ -120,8 +120,11 @@ import app_paths, server
 s = app_paths.load_settings()
 s['discs'] = dict(s.get('discs') or {})
 s['discs'].update({k: os.path.abspath(v) for k, v in discs.items()})
-tm = server.get_catalog().items.get(template) or {}
-sel = {'template': template, 'enabled': list(dict.fromkeys(tm.get('defaults') or [])), 'disabled': []}
+cat = server.get_catalog()
+tm = cat.items.get(template) or {}
+# (30 Nov 2026) "4MB only" mods (cart_only: the Saturn's RAM cartridge, e.g. RAMCART_CACHE) are Saturn-only: never on PC
+sel = {'template': template, 'enabled': [i for i in dict.fromkeys(tm.get('defaults') or [])
+                                         if not (cat.items.get(i) or {}).get('cart_only')], 'disabled': []}
 plan = server.make_plan(sel, s)
 print('PLAN ' + json.dumps({'template': plan.get('template'), 'recipe': plan.get('recipe'), 'switches': list(plan.get('switches') or [])}))
 '''

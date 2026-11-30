@@ -1,6 +1,7 @@
 {
  "about": "m3/tools/rt_switch.py's hand list (P8, docs/PC_NATIVE.md section 19). fixed: switches the PC build keeps compile-time everywhere (name: why); compile_time: {file, if (the #if line's condition), next (optional: the start of the first line after it), n (optional: which match), line (a hint only; blocks are found by condition), why, values (optional {switch: value})} sites kept compile-time (at today's values, or those given); an entry matching no block or several stops the build; variants: [file, function] written per combination even where an if would do.",
  "fixed": {
+  "RAMCART_CACHE": "Saturn only (SF3Sync 6baeab7e, the catalog's cart_only): 1ST caches the CD load queue's reads in the 4 MB RAM cartridge (0x22440000-0x227EFFFF, the RC_* macros); the PC reads from its own RAM copy of the disc, so the switch stays at options.h's 0 and --opt refuses another value",
   "CONFIG_PAGE": "the Saturn's own options page (X018): its table (x018_cfg's rows, CFG_ITEMS, the page's text) is built from the switches it lists at compile time; on PC the options are the program's own (the owner's redesigned config menu), so the page stays as options.h has it"
  },
  "compile_time": [
