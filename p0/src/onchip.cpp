@@ -109,7 +109,7 @@ void OnChip::dmac(int ch)
     u32 cd_port_pos(void);
     void cd_dma_landed(u32 to, u32 n, u32 port_pos_before);
     bool port = cd_is_port(sar) && dm == 1;
-    u32 port_pos = port ? cd_port_pos() : 0, dar0 = dar;
+    u32 port_pos = port ? cd_port_pos() : 0, dar0 = dar, sar0 = sar;
     u32 bytes = n * ts;
     if (ts == 16) {
         // 16-byte mode (measured against Beetle, 26 Nov 2026): TCR counts longwords, not 16-byte transfers (SGL sets
@@ -140,6 +140,8 @@ void OnChip::dmac(int ch)
     void code_written(u32 a, u32 n);             // slave.cpp: the interpreter's decoded code there is stale
     if (port) cd_dma_landed(dar0, bytes, port_pos);
     else code_written(dm == 2 ? dar : g32(b + 4), bytes);
+    { extern bool g_upreg_on; void upreg_dma(int, u32, u32, u32, bool);
+      if (g_upreg_on && !port) upreg_dma(2, sar0, dar0, bytes, dm == 1); }     // the upload registry (VDP1 VRAM writes)
     p32(b, sar); p32(b + 4, dar); p32(b + 8, 0);
     p32(b + 0xC, chcr | 2);
     if (chcr & 4) onchip_irq(cpu, (int)(g32(0x1A0 + ch * 8) & 0x7F), r[0xE2] & 0x0F);   // VCRDMA, IPRA bits 8-11

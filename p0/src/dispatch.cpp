@@ -392,6 +392,7 @@ void *(*g_test_pcfn)(u32 addr, void *f);
 void residency_load(int id, u32 pos, u32 to, u32 n)
 {
     if (!n) return;
+    { extern bool g_upreg_on; void upreg_load(int, u32, u32, u32); if (g_upreg_on) upreg_load(id, pos, to, n); }   // the upload registry
     to &= 0x1FFFFFFF;
     for (size_t k = 0; k < g_units.size(); k++) {
         Unit &m = g_units[k];

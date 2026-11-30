@@ -247,6 +247,7 @@ static void line_start(void)
         io_frame_end();
         if (g_sglcap_on) sglcap_vblank_in(g_frames);         // TEST HOOK: where VDP1 starts drawing, the list traced
         if (g_sgltap_on) sgltap_vblank_in(g_frames);         // the SGL tap: gate E0 (--sgl-check), its bookkeeping
+        { extern bool g_texrep_on; void texrep_vblank_in(u32); if (g_texrep_on) texrep_vblank_in(g_frames); }   // --tex-report (texrep.cpp)
         cd_frame();                                           // the CD block's periodic status report
         { void trv_frame(void); trv_frame(); }                 // the active scenario's translation values (transl_values.cpp)
         harness_frame(g_frames);

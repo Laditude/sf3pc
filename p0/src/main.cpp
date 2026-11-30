@@ -241,7 +241,7 @@ int main(int argc, char **argv)
     std::vector<std::string> imports, lists;
     int to = -1, from = -1, cart = -1, budget = -1, quick = -1;
     bool replace = false;
-    const char *sgl_cap = 0, *sgl_mode = 0, *sgl_frames = 0, *sgl_check = 0;
+    const char *sgl_cap = 0, *sgl_mode = 0, *sgl_frames = 0, *sgl_check = 0, *tex_report = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--saves") && i + 1 < argc) saves_dir = argv[++i];
         else if (!strcmp(argv[i], "--install-pointer") && i + 1 < argc) pointer_arg = argv[++i];
@@ -280,6 +280,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--sgl-mode") && i + 1 < argc) sgl_mode = argv[++i];
         else if (!strcmp(argv[i], "--sgl-frames") && i + 1 < argc) sgl_frames = argv[++i];
         else if (!strcmp(argv[i], "--sgl-check") && i + 1 < argc) sgl_check = argv[++i];   // TEST (sgltap.cpp: gate E0, the tap's cost)
+        else if (!strcmp(argv[i], "--tex-report") && i + 1 < argc) tex_report = argv[++i]; // TEST (texrep.cpp: texture content keys, SG3)
         else if (!strcmp(argv[i], "--vdp2") && i + 1 < argc) { vdp2 = argv[++i]; test_out = true; }
         else if (!strcmp(argv[i], "--layout")) layout = true;
         else if (!strcmp(argv[i], "--cart-check")) cart_check = true;
@@ -392,6 +393,8 @@ int main(int argc, char **argv)
     if (sgl_cap) sglcap_open(sgl_cap, sgl_mode, sgl_frames);
     void sgltap_check_open(const char *path);
     if (sgl_check) sgltap_check_open(sgl_check);
+    void texrep_open(const char *path);
+    if (tex_report) texrep_open(tex_report);
     sched_frames(frames, vdp2);
     test_out |= stop || dump_at || logic_log;
     bool play = false;

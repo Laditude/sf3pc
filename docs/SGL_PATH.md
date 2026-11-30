@@ -344,7 +344,7 @@ Sized in sessions as PLAN.md; every phase lands in the end architecture.
 | SG0 | This design, the capture spike | done | done | |
 | SG1 Stream tap, scene list | The platform's consumer of every stream type, the scene list per frame, mesh cache, the dispatcher-loop observer for attribution (no tracing), the frame state; handed over with the VDP2 snapshot | Gate E0's check passing on every frame of the nightly's quick runs | done (section 9) | |
 | SG2 Exact back end | The renderer takes the scene list; the VDP1 list built from it into the existing rasterisers (CPU and GPU); the VRAM latch kept as the check | Pixels and lists equal to today on the quick runs and the snapshot sets; GPU = CPU | done (section 9) | SG1 |
-| SG3 Textures | Upload registry, content keys, the decoded texture cache, HD lookup; host texture ids for new content | Every texture of the quick runs keyed stably across scenes; a replacement test | 2-3 | SG1 |
+| SG3 Textures | Upload registry, content keys, the decoded texture cache, HD lookup; host texture ids for new content | Every texture of the quick runs keyed stably across scenes; a replacement test | 2-3 (first half built: section 9.2) | SG1 |
 | SG4 Enhanced 3D | Float front end from the scene list; a graphics-pipeline back end (VDP1's colour modes, end codes, transparent dots, half transparency, shadow, mesh, MSB, Gouraud) into the sprite-layer target at Nx; perspective-correct, sub-dot, 24-bit Gouraud as switches | Gate E2's report on the quick runs; the owner's review | 5-8 | SG2, SG3 |
 | SG5 Exact consumer | Item 6's C natively as the scene list's exact consumer | Gate E1 on the nightly's runs; the interpreter off the 3D path | 2 | item 6 |
 | SG6 Limits | PC-raised builder limits; the original slave fed what fits; models past 512 points; textures past 512 KB in play | A scene with more than 1,500 polygons and a model past 512 points drawn; logic unchanged | 2-3 | SG4; game C; item 6 for the in-pipeline half |
@@ -473,3 +473,83 @@ in host memory.
   noise (E58: 0.26-0.35 ms setup, 1.0-1.25 ms a frame either way). The same 885 commands from VRAM and from the array:
   setup 0.253 vs 0.255 ms, whole GPU frame 1.050 vs 1.058 ms (E58), 0.334 vs 0.336 ms and 1.314 vs 1.311 ms (E40). The long
   lists: GPU frame 21-36 ms for 17,000 commands, 106 ms for 88,000 (setup 41 ms); the CPU reference 130-330 ms and 1.5 s.
+
+
+### 9.2 SG3 as built, first half: content keys (L8 `sg3`, 30 Nov 2026)
+
+**What.** Every texture the 3D path draws gets a stable identity by its content, found without the VRAM address. Nothing
+draws differently: the default path runs none of this (the report option off: no key, no hash, no cache; the only cost is
+a false test of two flags at each DMA, file load and V-blank).
+
+**Content key** (`runtime/video/scene/texkey.h/.cpp`, `TexKeyer`; consumer code, not the tap). Per textured command (types
+0-3, read from the scene frame's records, not skipped): CMDPMOD's colour mode, CMDSIZE's width and height, the texel block
+(CMDSRCA * 8; 4, 8 or 16 bits a dot; read with VRAM's 512 KB wrap as the rasteriser reads it) and the palette: modes 0 and
+2-4 (colour banks) the 16 / 64 / 128 / 256 colour RAM entries the dots lead to (found as the sprite layer's VDP2 setting
+resolves a dot: SPCTL's type mask, RAMCTL's mode, the sprite colour offset), mode 1 the 16-word look-up table in VRAM at
+CMDCOLR * 8, mode 5 none. The key is a 64-bit hash (own mixing function). It does not hold the address, CMDCOLR's bank
+number or CMDPMOD's draw bits, so the same texels at two places, or the same sprite with two banks that hold the same
+colours, are one key.
+
+Cost control: a per-draw table of (address, mode, size, palette) answers repeats at once (about 60 % of the commands); a
+persistent entry per texel block (address, size) keeps a copy of the bytes and its hash. A block seen in the previous
+drawing start is compared by 16 chunks of 16 bytes (the first, the last and 14 that move on each draw, so a change shows
+within a few draws); a block not seen last draw, a block up to 256 bytes, and every 16th draw of a block get a whole-block
+compare. A difference hashes again. Palettes (at most 1,024 bytes) are hashed per distinct palette per draw. The copies are
+bounded (48 MB, the oldest leave first).
+
+**Decoded cache** (`TexCache`, `tex_decode`): RGBA8 of an untransformed copy of the texture, keyed by (content key, CMDPMOD
+bits 7-6: transparent dots drawn, end codes off), LRU, 64 MB bound. VDP1's rules as the CPU reference applies them: dot code
+0 and the end code do not draw (unless the bits say), the second end code of a row ends the row; a dot value is then resolved
+as VDP2's sprite layer does (types 0-7, mixed RGB, colour RAM mode, colour offset); a resolved 0 is transparent. The GPU
+does not sample it. The key is not tied to the sprite layer's type, so a decode is right for the type in force when it was
+made.
+
+**Upload registry** (`p0/src/upreg.*`; hooks in io.cpp's SCU DMA, onchip.cpp's DMAC and dispatch.cpp's `residency_load`;
+active only with `--tex-report`). Every DMA into VDP1 VRAM is recorded {VRAM range, source address, V-blank, which unit}.
+Work RAM's provenance is kept as ranges of the file loads (`residency_load`: file id, offset), so an upload whose source
+bytes came straight from a disc file names the file and offset; a CD transfer straight into VRAM is recorded with its file.
+A 32-byte granule table gives the latest upload covering a VRAM byte. **Not seen: the game's own CPU writes into VRAM** (no
+hook there), and for uploads whose source was decompressed first the source address is known but not the file. A texture's
+entry at first sight says whether one upload covers its whole block.
+
+**Report** (`p0/src/texrep.cpp`; `--tex-report FILE`; `m2_runs.py --tex-report` writes `tex_report.txt` in each run): at each
+drawing start (the latch's moment, as gate E0) it keys the frame's textured commands, looks them up in the cache (a miss
+decodes) and checks the first 48 decodes of each colour mode against the CPU reference drawing an untransformed copy of the
+sprite (`Vdp1Ref` from a host command array: a system clip, a normal sprite at (0, 0), the end). It writes FILE (the report),
+`FILE.keys` (sorted key, mode, size: the stable part, to diff between runs) and `FILE.detail` (per key: addresses, scenes,
+draws, the upload that put the block in VRAM and its file). The sampled re-check is audited (a whole-block compare after
+every "same" sample, kept out of the cost).
+
+**Numbers** (the nightly's quick runs, `m2_runs.py --sgl-check --tex-report`; exe relinked on release_test's units; logs in
+`Work/sf3pc/limits/sg3/quick/`):
+
+| Run | Distinct keys | At more than one address | In more than one scene | Animated addresses (texels change within a scene) | Keys, mean / p99 a drawing start |
+|---|---|---|---|---|---|
+| opening to battle 1 (AI vs AI) | 7,304 | 3,299 | 380 | 687 | 25.9 / 96.1 us |
+| town_destonia | 846 | 75 | 141 | 53 | 12.9 / 48.1 us |
+| CD stall self-test | 6,447 | 2,079 | 323 | 571 | 34.1 / 153.8 us |
+| battle 13.4 | 9,166 | 5,198 | 89 | 973 | 62.0 / 190.2 us |
+
+Keys by mode (battle 13.4): 8 bank-4-bit, 503 table-4-bit, 4,560 8-bit, 4,095 RGB; no 6- or 7-bit textures in any run.
+Palette changes at a fixed place within a scene (colour cycling, fades): 22 to 907 places a run. The decoded cache holds 4 to
+47 MB. The decode check: 152 real textures a run (8 / 48 / 0 / 0 / 48 / 48 by mode), 392,648 dots each, 0 differ.
+**Stability: the `.keys` and `.detail` files of town_destonia and battle 13.4 are byte-identical in two runs** (the second
+without `--sgl-check`). Cost with the report on: keys 12.9-62 us mean a drawing start (median 8.7-45.9), plus 5-28 us for the
+cache lookups (a decode 5-16 us, 846-9,166 of them a run), on a machine shared with other jobs. Audit: 5 of 794,609 sampled
+"same" verdicts in battle 13.4 were stale (a block changed outside the sampled chunks; the whole-block compare followed
+within 16 draws); 0 in the other runs. Upload registry: 24-390 MB of DMA into VDP1 VRAM a run; of battle 13.4's 9,166 keys
+5,876 arrived whole by one DMA (4,830 SCU, 1,051 SH-2, 2 from the CD block directly), 3,283 were not seen (CPU writes), 4,008
+name a disc file (BTLENKEI.DAT, DAIDAI.MPD, X009.BIN ...).
+
+**Gates.** E0 on the quick runs with the option on: 21,302 of 21,303, 2,652 of 2,653, 16,284 of 16,285, 15,352 of 15,353
+equal, 0 differ (as hostlist's). The play checks and the renderer sets: see the handover
+`Work/runs/agents/2026-11-30_sg3_handover.md`.
+
+**Design for the second half (not built).** *Host texture ids for new content*: the key is the id's source. A texture past
+512 KB or an HD replacement gets a host id from a table (key -> id); the scene list's `TexRef` (section 3.2) carries {vram,
+w, h, mode, palette, key, host_id}; a replacement pack is a folder of files named by key, loaded by the enhanced back end.
+The exact back end and the original slave never see host ids. Content added past 512 KB reaches the game's texture table
+(GBR+60) through PC entries that hold a host id in place of a CG address. *HD lookup*: key the draw, find the pack file, draw
+the replacement over the same quad (the UV mapping stays the original's). *Open*: a texture whose texels the game writes by
+CPU is still keyed (the keyer reads VRAM), only its upload source is unknown; bank palettes depend on the sprite layer's
+type, which a pack tool must know.

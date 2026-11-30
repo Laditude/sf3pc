@@ -38,6 +38,8 @@ static int g_unknown_logged[4096];
 extern bool g_sglcap_on;                                // TEST HOOK (sglcap.cpp, --sgl-capture)
 void sglcap_copy(u32 src, u32 dst);
 extern bool g_sgltap_on;                                // the SGL tap (sgltap.cpp)
+extern bool g_upreg_on;                                 // the upload registry (upreg.cpp, --tex-report)
+void upreg_dma(int via, u32 src, u32 dst, u32 n, bool contiguous);
 void sgltap_list_dma(u32 table);
 
 u32 scu_ims(void) { return rd32(0x25FE00A0); }
@@ -76,7 +78,7 @@ static void scu_dma(int lv)
     auto run = [&](u32 src, u32 dst, u32 n) {
         if (!n) n = lv == 0 ? 0x100000 : 0x1000;
         bool port = cd_is_port(src);
-        u32 port_pos = port ? cd_port_pos() : 0, dst0 = dst;
+        u32 port_pos = port ? cd_port_pos() : 0, dst0 = dst, src0 = src;
         bool bbus = (dst & 0x1FFFFFFF) >= 0x05A00000 && (dst & 0x1FFFFFFF) < 0x05FF0000;
         if (!bbus) code_written(dst, n);
         // writes to the B-bus go in 16-bit units, wadd apart per unit: 2 is contiguous; elsewhere 4 is
@@ -89,6 +91,7 @@ static void scu_dma(int lv)
             src += radd ? 4 : 0;
         }
         if (port) cd_dma_landed(dst0, n, port_pos);         // which file's bytes went where (residency)
+        if (g_upreg_on && !port) upreg_dma(1, src0, dst0, n, bbus && wadd == 2);   // the upload registry (VDP1 VRAM writes)
         return std::pair<u32, u32>(src, dst);
     };
     if (md & 0x01000000) {                       // indirect: {count, write address, read address (bit 31: last)}

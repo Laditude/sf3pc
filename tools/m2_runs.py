@@ -332,6 +332,7 @@ def run_one(a, spec, exe):
     cmd += [f'--pc-arg={x}' for x in a.pc_arg]                  # every run's extra program arguments (e.g. --pc-arg=--ram-cart --pc-arg=0)
     e0 = a.sgl_check and not spec.get('exe')
     if e0: cmd += ['--pc-arg=--sgl-check', f'--pc-arg={os.path.join(d, "sgl_check.txt")}']
+    if a.tex_report and not spec.get('exe'): cmd += ['--pc-arg=--tex-report', f'--pc-arg={os.path.join(d, "tex_report.txt")}']
     t = time.time()
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=spec.get('timeout_s', 900), env=spec_env(spec))
@@ -442,6 +443,7 @@ def main():
     ap.add_argument('--slim', action='store_true', help="a passing run's logic logs and save folder removed (nightly)")
     ap.add_argument('--pc-arg', action='append', default=[], help="an extra program argument for every run (repeat per word)")
     ap.add_argument('--sgl-check', action='store_true', help="gate E0 of the SGL-level path in every run (nightly)")
+    ap.add_argument('--tex-report', action='store_true', help="the texture content-key stability report in every run (SG3: tex_report.txt, .keys, .detail)")
     ap.add_argument('--summarize', action='store_true', help="no runs: OUT_DIR's results classified and summed up again")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
