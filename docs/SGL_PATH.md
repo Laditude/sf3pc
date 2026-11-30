@@ -1187,3 +1187,117 @@ and the VRAM diff and keying of each frame run there too. A hitch of this kind i
 **Not done / next.** No mipmaps for HD minification; HD for the film player's frames and for VDP2 layers is not part of this (textures
 of VDP1 only); the gap-filling dot of a diagonal line step takes the HD colour of the dot after it, as the word does; Vulkan was run on the
 gate only (the window runs were D3D12).
+
+### 9.12 HD packs without hitches: decoding on worker threads, preload, the frame's upload budget (hdstream, 30 Nov 2026)
+
+9.11 found that a window run with a pack loaded drew 6-15 thousand of 40,000 frames, with a mean interval of 11-18 ms against 3.4 ms. The cause was
+measured first (below), then the pack's loading was taken off the render thread.
+
+**Where the time went** (`--hd-sync 1`, the old way: `hd_fetch` reads and decodes the PNG on the render thread when the image is first drawn; D3D12, scale 4,
+`sgl_enhanced` 1, no pacing; the build's own timers, printed as the `HD load:` line at the end of a run). It is the file read, not the decoding:
+
+| Run (old way, cold files) | Images loaded on the render thread | File read | PNG decode | Frames drawn (no pack: 37,504 / 11,475) |
+|---|---|---|---|---|
+| battle 13.4, identity pack | 453 | 88,711 ms | 13 ms | 6,158 |
+| battle 13.4, 4x pack | 453 | 119,410 ms | 76 ms | 5,262 |
+| town, identity pack | 152 | 18,327 ms | 7 ms | 6,132 |
+| town, 4x pack | 152 | 24,695 ms | 50 ms | 6,102 |
+
+The file read (`fopen` + `fread`, 60-260 ms a file) is 1,000 times the decode: on this machine the first read of a file is slow (the disk is shared with other jobs,
+and files written minutes before are scanned on first open). The same runs repeated with the files in the system cache (`r2_t_p4_sync`): 62 ms of read, 152 ms of decode,
+11,332 frames drawn, no hitch. So the hitch is the cold read, blocking the render thread; decoding is a smaller part (the first build, before the faster decoder, spent
+7.9 s decoding 15,099 images of the 4x battle pack on the render thread, 598 MB decoded in all against the 256 MB CPU cache). The VRAM diff and keying
+stay on the render thread: with a pack, 1.0-1.2 s (diff) + 0.4-0.5 s (exact commands) + 0.8-1.1 s (polygons) over the 40,000-frame battle run (about 0.07 ms a frame), 0.1-0.4 s in town.
+
+**What was built.**
+- `hd::HdPack` (hdpack.cpp) has decoder threads (`start_workers(n)`, below-normal priority). The render thread owns the cache; the workers read the file and decode
+  it (`png_decode`) and hand the image back through a queue; `poll(key, pending)` returns the image if it is cached, else queues it (requests are served before the preload's
+  queue) and answers `pending`. `TexService::hd_poll` is the service's call.
+- `HdFetch` (gpu_renderer.h) now returns 1 / 0 / -1 (the image / the pack has none / not ready). On -1 `hd_acquire` returns 0: the draw uses the original texture
+  and asks again next frame (`HdStats::pending`, no "none" is remembered). A pop-in of the HD image a few frames later is the whole visible effect.
+- A frame copies at most `GpuRenderer::hd_upload_budget_mb` (16) MB of ready images into the pool; the rest wait one frame (`budget_frames`: frames that spent it; 0 in every run below).
+- **Preload.** `[video] hd_preload` (`--hd-preload 0|1`): 1 queues the whole pack, in key order, on the workers when the window starts, the game running meanwhile, as much as fits
+  `hd_pool_mb` (the decoded sizes come from the manifest: w x h x scale^2 x 4); 0 is streaming (decode when first drawn). Empty = auto: 1 when the pack's decoded size fits `hd_pool_mb`, else 0.
+  With preload the decoded images stay in RAM (CPU cache `max(256 MB, hd_pool_mb + 16)`), streaming keeps at most 256 MB. Threads: `clamp(cores / 2, 2, 8)` (`--hd-threads N`);
+  they mostly wait for the disk.
+- **Faster PNG decoder** (png.cpp; the threads share it): inflate with a 10-bit table for the common codes and a 64-bit bit buffer, direct match copies, the row filter chosen once a
+  row, RGBA PNGs copied as words. Same output as before: 212 PNGs in 4 colour types x sizes 1x1-1024x512 x stored / fast / default / best, and the palette depths 1-8, plus both 4x packs
+  (9,575 files), equal to Python's PIL decode CRC for CRC (`...\v2\hdstream\pngtest\check.py`); a CPU-only decode of the whole 4x battle pack (156 Mpix) went from 5.6 s to 3.8 s
+  on one core, the town 4x pack from 0.75 s to 0.40 s. (`crc32_of` and the fixed-Huffman tables are now initialised once, `std::call_once`.)
+
+**Determinism (what the tests use).** `--hd-sync 1`, and automatically `--enh-compare`, `--sgl-enhanced-check` and `--enh-pics` (unless `--hd-sync 0` forces the threads), keep the old way: no
+threads, each image is read and decoded on the render thread when it is first drawn, no upload budget. Every frame then has its images the moment it is drawn, the same each run. (Preloading
+the whole pack before the first frame was the other option; it would make every test wait for the whole pack, and it is not needed.) Headless runs (no window) use texrep.cpp's counting service
+and are unchanged. The play checks, quick runs and the GPU gate run with no pack.
+
+**Numbers.** Window runs, D3D12 (RTX 3060 Ti), scale 4, `sgl_enhanced` 1, no pacing, battle 13.4 (40,000 frames) and town (11,500); `pk_b1`/`pk_t1` are the identity packs (a `--tex-dump` of the same
+run as a scale-1 pack: 8,729 / 846 images), `pk_b4`/`pk_t4` the SYNTHETIC 4x packs (every image up-scaled 4x, nearest; not art, never committed; 598 MB / 63 MB decoded, so
+the 128 MB pool holds only the images in use). "p4 auto" = no `hd_preload` set (the 598 MB battle pack does not fit 128 MB: streaming; the 63 MB town pack fits: preload). The machine was shared and loaded, so the
+runs differ from each other by more than the pack costs; the set below is the first (files cold), the second is the repeat (files in the system cache).
+Interval = time between drawn frames, not counting the first and the last frame. Logs and frames.csv: `...\v2\hdstream\r_*` and `r2_*`.
+
+First set (battle 13.4):
+
+| Run | Frames drawn | Interval mean / median / p95 / max (ms) | frame_gpu_ms median / p95 | Render thread: file read + decode (ms) | Workers: file read + decode (ms) | Draws that used the original (image not ready) |
+|---|---|---|---|---|---|---|
+| r_b_nop | 37504 | 3.15 / 2.75 / 5.77 / 444 | 1.704 / 2.680 | - | - | - |
+| r_b_p1_sync | 6158 | 16.47 / 1.91 / 3.71 / 14254 | 1.199 / 1.675 | 88711 + 13 | 0 + 0 | 0 |
+| r_b_p1_auto | 38777 | 4.00 / 3.82 / 5.81 / 3093 | 2.196 / 3.080 | 0 + 0 | 465036 + 122 | 45387 |
+| r_b_p4_sync | 5262 | 23.75 / 1.64 / 3.32 / 24016 | 1.143 / 1.752 | 119410 + 76 | 0 + 0 | 0 |
+| r_b_p4_auto | 38360 | 2.85 / 2.60 / 4.57 / 1994 | 1.968 / 2.641 | 0 + 0 | 766296 + 1379 | 2388281 |
+| r_b_p4_pre | 39488 | 2.79 / 2.57 / 4.87 / 164 | 2.024 / 2.817 | 0 + 0 | 2791 + 2170 | 22578 |
+| r_b_p4_str | 38015 | 2.66 / 2.42 / 4.35 / 1894 | 1.984 / 2.742 | 0 + 0 | 1400 + 1913 | 24198 |
+| r_b_p4_pre768 | 38832 | 2.32 / 2.25 / 3.49 / 177 | 1.959 / 2.672 | 0 + 0 | 306857 + 1339 | 14380 |
+
+First set (town):
+
+| Run | Frames drawn | Interval mean / median / p95 / max (ms) | frame_gpu_ms median / p95 | Render thread: file read + decode (ms) | Workers: file read + decode (ms) | Draws that used the original (image not ready) |
+|---|---|---|---|---|---|---|
+| r_t_nop | 11475 | 2.12 / 1.82 / 3.54 / 291 | 1.019 / 2.229 | - | - | - |
+| r_t_p1_sync | 6132 | 5.31 / 1.95 / 4.32 / 5305 | 1.248 / 2.682 | 18327 + 7 | 0 + 0 | 0 |
+| r_t_p1_auto | 9133 | 3.19 / 2.34 / 4.72 / 4230 | 1.419 / 3.096 | 0 + 0 | 76977 + 17 | 34 |
+| r_t_p4_sync | 6102 | 5.84 / 1.58 / 3.25 / 7717 | 1.149 / 1.803 | 24695 + 50 | 0 + 0 | 0 |
+| r_t_p4_auto | 10883 | 3.34 / 2.99 / 5.72 / 459 | 1.528 / 3.439 | 0 + 0 | 112423 + 166 | 113 |
+| r_t_p4_str | 9414 | 3.93 / 3.16 / 6.16 / 4641 | 1.585 / 3.501 | 0 + 0 | 104 + 227 | 1660 |
+
+Repeat (files warm):
+
+| Run | Frames drawn | Interval mean / median / p95 / max (ms) | frame_gpu_ms median / p95 | Render thread: file read + decode (ms) | Workers: file read + decode (ms) | Draws that used the original (image not ready) |
+|---|---|---|---|---|---|---|
+| r2_b_nop | 38971 | 2.79 / 2.33 / 4.81 / 989 | 1.574 / 2.387 | - | - | - |
+| r2_b_p4_pre | 39158 | 3.03 / 2.86 / 4.73 / 369 | 2.070 / 2.787 | 0 + 0 | 310299 + 1819 | 143085 |
+| r2_b_p4_str | 38885 | 2.43 / 2.32 / 3.94 / 358 | 1.976 / 2.714 | 0 + 0 | 1827 + 1780 | 24206 |
+
+| Run | Frames drawn | Interval mean / median / p95 / max (ms) | frame_gpu_ms median / p95 | Render thread: file read + decode (ms) | Workers: file read + decode (ms) | Draws that used the original (image not ready) |
+|---|---|---|---|---|---|---|
+| r2_t_nop | 10717 | 3.45 / 3.05 / 5.59 / 2196 | 1.371 / 2.945 | - | - | - |
+| r2_t_p4_sync | 11332 | 2.80 / 2.49 / 5.46 / 190 | 1.349 / 3.241 | 62 + 152 | 0 + 0 | 0 |
+| r2_t_p1_auto | 11343 | 2.49 / 2.21 / 4.27 / 113 | 1.353 / 2.988 | 0 + 0 | 101 + 32 | 0 |
+| r2_t_p4_auto | 11345 | 3.35 / 3.12 / 5.42 / 231 | 1.498 / 3.209 | 0 + 0 | 69 + 224 | 0 |
+| r2_t_p4_str | 11362 | 3.19 / 3.04 / 5.26 / 180 | 1.451 / 3.041 | 0 + 0 | 85 + 218 | 1608 |
+
+Reading them: with the old loading (`*_sync`) the cold files cost 18-119 s of render-thread time and the window drew 5-6 thousand frames (the 9.11 finding, reproduced); with the workers
+(`auto`, `pre`, `str`) the window draws 38-39 thousand of 40,000, within the run-to-run spread of the no-pack run (37.5-39.0 thousand), and the render thread spends 0 ms in file reads and decodes.
+What the pack still costs is the GPU's: `frame_gpu_ms` median about +0.3-0.5 ms (1.70 to 1.97-2.02 in the first set, 1.57 to 1.98-2.07 in the repeat: the second pass over the sprites that have an image,
+9.11, and the keying). The mean interval with a pack is 2.3-3.0 ms against 2.8-3.2 ms without in the same sets, i.e. the same within the noise. Single stalls of 2-5 s appear in a few runs, with and without
+a pack (the machine: the frame itself took 10-20 ms; 4,230 ms in `r_t_p1_auto`, 4,641 ms in `r_t_p4_str`, 2,196 ms in `r2_t_nop`).
+The workers' cost is the pop-in: "draws that used the original" counts the commands drawn from the original texture because the image was not ready. Streaming, 24 thousand in the battle runs
+(24,198 and 24,206), 1,608-1,660 in the town runs; preload reads files nobody has asked for yet and they compete with the asked-for ones, 14-143 thousand in the battle runs; 2.4 million when
+every file read took 85-260 ms (`r_b_p4_auto`, cold disk, 9,046 images asked for). With the files in the cache the town runs draw 0 such commands. Preload with a pool as big as the pack
+(`r_b_p4_pre768`, 768 MB pool, the whole 598 MB pack): 14,380 draws from the original, 38,832 frames, 1.3 s of worker decode, 307 s of thread time in file reads over 8 threads.
+
+**Checks** (the final exe, `...\v2\hdstream\build\sf3pc64.exe`, built after the last code edit):
+- Identity pack, `--enh-compare` (the pictures made with and without the pack, 16-bit words and picture): 16-bit words differ in **0** frames of all; every picture dot differs by less than 8.
+  battle `hd` 1,805 frames, 448 dots; town `hd` 1,876 frames, 292 dots; battle `hdx` (exact list only) 2,046 frames, 1,754 dots; town `hdx` 2,391 frames, 7,515 dots (`i_b i_t x_b x_t`). Fewer frames than 9.11's (2,985 and so on):
+  these are the old loading, cold reads again, so the window skipped more frames.
+- The same check with the threads on and nothing preloaded (`--hd-sync 0 --hd-preload 0`, so many draws use the original and the image arrives later; the identity pack makes both the same picture): battle 11,001 frames, 16-bit words differ in 0,
+  5,198,932 dots differ, all by less than 8 (`a_b`).
+- Pool check, `--hd-pool-mb 1` against the default 128 MB (second renderer, same frames, pictures compared): battle 2,337 frames all identical, town 2,668 all identical (`e_b e_t`; the 1 MB pool dropped images for room as in 9.11).
+- GPU = CPU gate (no pack, everything off): D3D12 **65 of 65**, Vulkan **65 of 65** (`gate_d3d12.log`, `gate_vulkan.log`).
+- Quick runs with `--sgl-check` (E0): 21,302/21,303, 2,652/2,653, 16,284/16,285, 15,352/15,353 equal, as before (`quick.log`).
+- Play checks PASS at 36,345 (p6b_s1_battle1), 2,850 (p6b_s2_save), 40,137 (p6b_s3_battle1), the expected frames for export d9c877af (`runs_us.log`).
+- The build is combined9's (export d9c877af) relinked (`--relink`) with this branch's platform.
+
+**Not done / next.** The pack is read file by file: one archive file, or ordering the preload by the scene's need (the preload is in key order; the draws that ask first are served first), would cut the cold-disk wait
+further. No upload of preloaded images ahead of use (they are copied to the pool when first drawn, within the frame's budget). HD for the film player and VDP2 layers is still not part of this.
+The runs here were on a shared machine; a quiet one would show the pack's GPU cost (+0.3-0.5 ms a frame) more cleanly. Vulkan was run on the gate only.
