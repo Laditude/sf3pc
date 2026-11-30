@@ -224,6 +224,7 @@ python -I p0/tools/be_rewrite.py Work/pc_p0/be_rewrite decomp/s3/1st.c decomp/s3
   reserved first doesn't help. RAM-L is therefore mapped at 0x20200000 only and `pc_memmap` (below) sends 0x002xxxxx
   there: every access of the game's C goes through the accessors, which add the MB's offset, so the game sees one RAM
   at both addresses.
+- **The PC stack, the overlay blocks and the split record (memguard).** The PC stack is 16 MB (0x0F000000-0x0FFFFFFF; was 1 MB). Its lowest 64 KB are an inaccessible guard page range (`VirtualProtect` PAGE_NOACCESS; `mprotect` off Windows), so an overflow faults at once with `PC STACK OVERFLOW` printed by a vectored handler, and nothing is checked per call. At exit the run prints `pc stack: N KB used of M KB` (the stack starts zeroed; the lowest touched word is found): HIGHWATER. An overlay data block is mapped at its real size from the install's BLOCK line (rounded up to 64 KB; the address table works in 1 MB steps), and the loader stops if it outgrows its room before the next block or the split record at 0x1CF00000. `units.py` gives each block its room (`BLOCK_ROOM_MB`, 1 MB by default) and fails the build if the blocks would reach 0x1CF00000. The split record keeps 512 KB (`SPLIT_TMP_ADDR` is 0x1CF80000; the build checks the record's size against 0x80000).
 - **The registers.** CD block, SCSP, VDP1, VDP2 with colour RAM and the SCU, and the SMPC / backup RAM (0x20100000)
   get a section too: their values live there in the Saturn's byte order (the VDP2 view reads them), but their MBs
   are marked in `pc_memmap`, so accesses go to `p0/src/io.cpp`. The signal areas (0x21000000 MINIT / SINIT), the
@@ -1656,7 +1657,7 @@ What changed (none of it changes a run's result; the census is `Work/sf3pc/limit
   unit's PC function addresses (4 bytes each, from `PCFN_REGION + PCFN_STEP * index`) may not pass its window (PCFN_STEP
   0x10000; the scenario layer `ov_banks` has the first 0x8000, its entry points are above, `pc_layer.STUB_OFFSET`); the layer's
   entry points are checked against the window's end too. `m3/tools/pc_layer.py`: the split battles' record (split.h
-  SPLIT_REC_MAX + the arming byte) must be smaller than SPLIT_TMP_ADDR - SPLIT_REC_ADDR (0x1000).
+  SPLIT_REC_MAX + the arming byte) must be smaller than SPLIT_TMP_ADDR - SPLIT_REC_ADDR (0x80000: the second place sits 512 KB above the record).
 - **`p0/src/kept.cpp`**: NTHUNK 512 -> 4096 kept SH-2 entry trampolines. The thunks come from `std::make_integer_sequence`
   (the old recursion would have passed the compiler's template depth at 4096). The report at the end of a run prints
   `kept SH-2 entry trampolines used: N of 4096`.

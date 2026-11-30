@@ -40,6 +40,8 @@ bool g_ramcart = true;                        // --ram-cart 0|1 (test): the 4 MB
 #include <sys/mman.h>
 #endif
 
+static u8 *g_stack_host;                       // the stack's host buffer (its lowest PC_STACK_GUARD bytes are inaccessible)
+
 static void *stack_alloc(u32 size)             // zeroed, page-aligned
 {
 #ifdef _WIN32
@@ -73,8 +75,7 @@ static void stack_report(void)
     u32 n = (PC_STACK_SIZE - PC_STACK_GUARD) / 4, i = 0;
     while (i < n && !w[i]) i++;
     u32 used = (n - i) * 4, tot = PC_STACK_SIZE - PC_STACK_GUARD;
-    fprintf(stderr, "pc stack: %u KB used of %u KB (high-water mark; guard %u KB below)
-", (used + 1023) >> 10, tot >> 10,
+    fprintf(stderr, "pc stack: %u KB used of %u KB (high-water mark; guard %u KB below)\n", (used + 1023) >> 10, tot >> 10,
             PC_STACK_GUARD >> 10);
 }
 
@@ -84,8 +85,7 @@ static LONG WINAPI stack_fault(EXCEPTION_POINTERS *e)
     if (e->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && e->ExceptionRecord->NumberParameters >= 2 &&
         in_guard((const void *)e->ExceptionRecord->ExceptionInformation[1]))
         fprintf(stderr, "sf3pc: PC STACK OVERFLOW: the game's escaping stack slots passed the bottom of the %u MB PC stack "
-                "(0x%08X); memmap.cpp PC_STACK_SIZE
-", PC_STACK_SIZE >> 20, PC_STACK_BASE);
+                "(0x%08X); memmap.cpp PC_STACK_SIZE\n", PC_STACK_SIZE >> 20, PC_STACK_BASE);
     return EXCEPTION_CONTINUE_SEARCH;
 }
 #endif
@@ -110,7 +110,6 @@ static Region REGIONS[] = {
     {"PC extension: the game's tables", PC_EXT_GAME_AT - 0x20000000, PC_EXT_GAME_AT, PC_EXT_GAME_SIZE, false, 0, true},
 };
 static const u32 PC_STACK_TOP = PC_STACK_BASE + PC_STACK_SIZE;
-static u8 *g_stack_host;                       // the stack's host buffer (its lowest PC_STACK_GUARD bytes are inaccessible)
 
 bool mem_init(char *why, size_t n)
 {
@@ -121,8 +120,7 @@ bool mem_init(char *why, size_t n)
         r.host = stk ? (u8 *)stack_alloc(r.size) : (u8 *)calloc(1, r.size);
         if (stk && r.host) {
             g_stack_host = r.host;
-            if (!stack_guard(r.host)) fprintf(stderr, "sf3pc: the PC stack's guard could not be set (no overflow check)
-");
+            if (!stack_guard(r.host)) fprintf(stderr, "sf3pc: the PC stack's guard could not be set (no overflow check)\n");
 #ifdef _WIN32
             AddVectoredExceptionHandler(1, stack_fault);
 #endif
