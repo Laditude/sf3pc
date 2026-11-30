@@ -56,6 +56,7 @@ bool g_active;                                    // the buffers are moved (this
 bool g_registered, g_logged_bad;
 u32 g_nlists_at;                                  // sgl_slv_nlists's address (the registry's dsyms)
 u64 g_applies, g_moves;
+u32 g_max_polys;                                  // the most polygons SGL queued in a frame (GBR+116 high half, read when the frame's DMA table is done)
 bool g_caps_logged;
 // the DMA path's counters
 u64 g_dma_tables, g_dma_entries, g_dma_max_entries, g_dma_drop_entries, g_dma_drop_bytes, g_dma_tables_dropping;
@@ -79,8 +80,8 @@ void report(void)
     const u32 half = PC_SGLB_REC_SIZE / 2;
     char b[700];
     int n = snprintf(b, sizeof b, "sf3pc: SGL PC buffers (--sgl-limits): %llu SSHON, %llu moves; high water: queue %lld bytes (the Saturn's: 48,000), "
-                     "vertex records %lld points (the Saturn's: 512)", (unsigned long long)g_applies, (unsigned long long)g_moves,
-                     (long long)(q + 1), (long long)((v + 16) / 16));
+                     "vertex records %lld points (the Saturn's: 512), most polygons queued in a frame %u (the Saturn's cap: 1,500)", (unsigned long long)g_applies, (unsigned long long)g_moves,
+                     (long long)(q + 1), (long long)((v + 16) / 16), g_max_polys);
     for (int h = 0; h < 2; h++) {
         // the slave's records go up from the half's base, the master's quads down from its top: look in each lower and upper half
         const u32 base = PC_SGLB_REC + h * half;
@@ -207,6 +208,7 @@ u32 sglbuf_dma_cap(void) { return rd32(SZ_DMA) / 12 + 16; }
 void sglbuf_dma_table_done(u32 entries, bool dropped)
 {
     g_dma_tables++;
+    { u32 c = rd16(0x060FFC74); if (c > g_max_polys) g_max_polys = c; }   // the frame's polygon count (GBR+116's high half) at its table
     g_dma_entries += entries;
     if (entries > g_dma_max_entries) g_dma_max_entries = entries;
     if (dropped) g_dma_tables_dropping++;
