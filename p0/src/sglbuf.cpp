@@ -43,7 +43,7 @@ const u32 ORIG[11] = {0x060FFC00, 0x06001E00, 0x060CC000, 0x060D0698, 0x060D0E98
                       0x060ED628, 0x060EE228, 0x25A78000, 0x060FA000, 0x060F9DA8};
 const u32 ORIG_SZ_DMA = 0x4698, ORIG_SZ_REC = 0x1A790;
 // The polygon cap with --sgl-limits 1. Not 65,535: the polygon cap is the high half of GBR+136 (0x060FFC88), and the SLAVE runs with the same GBR
-// (0x060FFC00; measured, docs/SGL_PATH.md 9.9), so its 'facing away' counter (1st_sgl7.c:611) adds one to that very halfword for every dropped
+// (0x060FFC00; measured, docs/SGL_PATH.md 9.10), so its 'facing away' counter (1st_sgl7.c:611) adds one to that very halfword for every dropped
 // polygon until the master writes the cap again. A cap of 65,535 wraps to 0 on the first culled polygon and every later polygon is dropped.
 // 32,767 leaves 32,768 culled polygons a frame; a frame holds at most 16,381 on VDP1 anyway.
 const u32 PC_CAP_POLYS_WIDE = 32767;
