@@ -89,6 +89,19 @@ struct FrameState {
     s32 window[2] = {};                                     // the screen window (GBR+140, +156)
 };
 
+// A textured command's texture as the platform identifies it (docs/SGL_PATH.md sections 3.2 and 9.7: the design's TexRef;
+// named TexHandle because texkey.h's TexRef is the parsed command). Filled by the consumer (runtime/video/hd/texsvc.h
+// TexService::bind) after the tap closes the frame, never by the tap: the exact back end and the original slave never see it.
+struct TexHandle {
+    u32 vram = 0;                                           // the texel block's byte address in VDP1 VRAM (where it is now)
+    u16 w = 0, h = 0;                                       // dots
+    u8 mode = 0;                                            // CMDPMOD colour mode 0-5
+    u8 variant = 0;                                         // CMDPMOD bit 6 (transparent dots drawn), bit 7 (end codes off)
+    u16 palette = 0;                                        // CMDCOLR (bank or look-up table address / 8): where, not what
+    u64 key = 0;                                            // the content key (0: not a textured command)
+    u32 host_id = 0;                                        // the host texture id for the key (0: none); stable within a run
+};
+
 struct SceneFrame {
     u32 serial = 0;                                         // frames closed since the start (type 4s)
     u32 vblank = 0, logic_frame = 0;                        // where it closed: the V-blank count, the game's counter
@@ -96,11 +109,17 @@ struct SceneFrame {
     std::vector<Entry> entries;                             // in submission order
     std::vector<Rec> recs;                                  // every entry's records
     u32 commands = 0, by_type[18] = {};                     // the stream's commands this frame, by type / 4
+    // the textures (filled by TexService::bind_frame: empty until a consumer binds them): one per entry of recs, the
+    // backdrop's apart; a command without a texture has host_id 0
+    std::vector<TexHandle> tex;
+    TexHandle backdrop_tex;
     void clear() {
         serial = vblank = logic_frame = 0;
         st = FrameState();
         entries.clear();
         recs.clear();
+        tex.clear();
+        backdrop_tex = TexHandle();
         commands = 0;
         for (u32 &n : by_type) n = 0;
     }

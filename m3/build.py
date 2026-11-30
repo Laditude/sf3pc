@@ -45,6 +45,9 @@ out and reported) instead of stopping.
 import os, re, sys, json, time, shutil, argparse, subprocess, importlib.util, concurrent.futures
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
+# the HD texture pack and texture service (SG3b): every .cpp of runtime/video/hd is part of the platform layer
+HD_SOURCES = [os.path.join(REPO, 'runtime', 'video', 'hd', f)
+              for f in sorted(os.listdir(os.path.join(REPO, 'runtime', 'video', 'hd'))) if f.endswith('.cpp')]
 _spec = importlib.util.spec_from_file_location('p0build', os.path.join(REPO, 'p0', 'build.py'))
 p0 = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(p0)
@@ -499,6 +502,7 @@ def link(a, out, env, g, t0, info, nopt, nunits=None):
                                                             os.path.join(sh2, 'sh2.cpp'),
                                                             os.path.join(REPO, 'runtime', 'video', 'scene', 'scene_exact.cpp'),
                                                             os.path.join(REPO, 'runtime', 'video', 'scene', 'texkey.cpp'),
+                                                            *HD_SOURCES,
                                                             os.path.join(out, 'units_reg.cpp'), os.path.join(out, 'opts.cpp'),
                                                             os.path.join(out, 'trv.cpp')]
     plat += [os.path.join(aud, 'sound.cpp'), os.path.join(aud, 'audio_out.cpp'), os.path.join(aud, 'scsp', 'scsp.cpp'),

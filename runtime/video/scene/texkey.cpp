@@ -88,11 +88,39 @@ u64 TexKeyer::hash_bytes(const u8 *p, size_t n, u64 seed)
     return mix64(h);
 }
 
-TexKeyer::TexKeyer(size_t max_bytes) : max_bytes_(max_bytes) { table_.resize(4096); }
+TexKeyer::TexKeyer(size_t max_entries) : max_entries_(max_entries)
+{
+    table_.resize(4096);
+    ptable_.resize(1024);
+    shadow_.assign(0x80000, 0);
+    chunk_stamp_.assign(2048, 0);
+}
 
 static u32 g_tok;       // draw counter shared by every keyer (one per process in practice)
 
-void TexKeyer::begin_frame(u32) { frame_ = ++g_tok; }
+// the VRAM diff: a changed 256-byte chunk is stamped with this drawing start and copied into the shadow
+void TexKeyer::begin_frame(u32, const u8 *vram)
+{
+    frame_ = ++g_tok;
+    u64 t0 = __rdtsc();
+    changed_.clear();
+    u8 *sh = shadow_.data();
+    for (u32 c = 0; c < 2048; c++) {
+        const u8 *a = vram + c * 256;
+        u8 *b = sh + c * 256;
+        __m128i acc = _mm_setzero_si128();
+        for (int i = 0; i < 16; i++)
+            acc = _mm_or_si128(acc, _mm_xor_si128(_mm_loadu_si128((const __m128i *)(a + i * 16)), _mm_loadu_si128((const __m128i *)(b + i * 16))));
+        if (_mm_movemask_epi8(_mm_cmpeq_epi8(acc, _mm_setzero_si128())) != 0xFFFF) {
+            memcpy(b, a, 256);
+            chunk_stamp_[c] = frame_;
+            changed_.push_back((u16)c);
+        }
+    }
+    stats.diffs++;
+    stats.diff_chunks += changed_.size();
+    stats.diff_ticks += __rdtsc() - t0;
+}
 
 u64 TexKeyer::texel_hash(const u8 *vram, const TexRef &r)
 {
@@ -107,50 +135,38 @@ u64 TexKeyer::texel_hash(const u8 *vram, const TexRef &r)
     u64 id = (u64)r.addr << 20 | n;
     auto it = ents_.find(id);
     if (it == ents_.end()) {
+        if (ents_.size() >= max_entries_) trim();
         Ent &e = ents_[id];
-        e.bytes.assign(p, p + n);
         e.hash = hash_bytes(p, n, 1);
-        e.last_frame = e.full_frame = frame_;
-        bytes_ += n;
+        e.last_frame = e.hash_frame = frame_;
+        if (audit_) { u64 t0 = __rdtsc(); e.copy.assign(p, p + n); audit_ticks += __rdtsc() - t0; }
         stats.first_seen++;
         stats.hashed_bytes += n;
-        if (bytes_ > max_bytes_) trim();
         return e.hash;
     }
     Ent &e = it->second;
     if (e.last_frame == frame_) return e.hash;          // another command of this frame (another colour mode or palette)
-    bool consecutive = e.last_frame + 1 == frame_;
-    bool full = !consecutive || frame_ - e.full_frame >= 16 || n <= 256;
-    bool same = true;
-    if (full) {
-        same = memcmp(p, e.bytes.data(), n) == 0;
-        stats.compared_bytes += n;
-        (same ? stats.full_ok : stats.full_changed)++;
-        e.full_frame = frame_;
-    } else {
-        // 16 chunks of 16 bytes: the first, the last and 14 at offsets that move on each frame, so a change anywhere shows
-        // within a few frames
-        const u32 span = n - 16;
-        u32 rot = (frame_ * 61u) % (n / 16);
-        for (int i = 0; i < 16 && same; i++) {
-            u32 o = i == 0 ? 0 : i == 1 ? span : (u32)(((u64)(i - 2) * span / 14 + (u64)rot * 16) % span);
-            same = memcmp(p + o, e.bytes.data() + o, 16) == 0;
-        }
-        stats.compared_bytes += 256;
-        (same ? stats.sample_ok : stats.sample_changed)++;
-        if (same && audit_) {
-            u64 t0 = __rdtsc();
-            stats.audit_checks++;
-            if (memcmp(p, e.bytes.data(), n) != 0) { stats.audit_stale++; same = false; }
-            audit_ticks += __rdtsc() - t0;
-        }
-    }
-    if (!same) {
-        memcpy(e.bytes.data(), p, n);
-        e.hash = hash_bytes(p, n, 1);
-        stats.hashed_bytes += n;
-    }
     e.last_frame = frame_;
+    // dirty exactly when a chunk of the block changed after the hash (the diff of every drawing start since saw it)
+    bool dirty = false;
+    u32 c0 = r.addr >> 8, c1 = (r.addr + n - 1) >> 8;
+    for (u32 c = c0; c <= c1 && !dirty; c++) dirty = chunk_stamp_[c & 2047] > e.hash_frame;
+    if (audit_) {                                       // check mode: the whole block against the bytes last hashed
+        u64 t0 = __rdtsc();
+        stats.audit_checks++;
+        stats.audit_bytes += n;
+        bool same = memcmp(p, e.copy.data(), n) == 0;
+        if (!dirty && !same) stats.audit_stale++;       // a clean verdict while the bytes differ: a missed change
+        if (dirty && same) stats.audit_dirty_same++;    // a chunk changed (a neighbour's bytes, or back again): same answer
+        if (!same) e.copy.assign(p, p + n);
+        audit_ticks += __rdtsc() - t0;
+    }
+    if (dirty) {
+        e.hash = hash_bytes(p, n, 1);
+        e.hash_frame = frame_;
+        stats.dirty++;
+        stats.hashed_bytes += n;
+    } else stats.clean++;
     return e.hash;
 }
 
@@ -160,32 +176,51 @@ void TexKeyer::trim()
     v.reserve(ents_.size());
     for (auto &kv : ents_) v.push_back({kv.second.last_frame, kv.first});
     std::sort(v.begin(), v.end());
-    for (auto &x : v) {
-        if (bytes_ <= max_bytes_ / 4 * 3) break;
-        auto it = ents_.find(x.second);
-        bytes_ -= it->second.bytes.size();
-        ents_.erase(it);
-        stats.evicted++;
-    }
+    for (size_t i = 0; i < v.size() / 2; i++) { ents_.erase(v[i].second); stats.evicted++; }
 }
 
-u64 TexKeyer::palette_hash(const TexRef &r, const u8 *vram, const u8 *cram, const TexCfg &cfg)
+// the resolved colour table of a mode 5 texture's dots through colour RAM (only when an RGB dot does not show as itself)
+u64 TexKeyer::cram_view_hash(const u8 *cram, const TexCfg &cfg)
 {
-    u8 buf[1024];
-    size_t n = 0;
-    if (r.mode == 5) return 0;
-    if (r.mode == 1) {                                  // the look-up table: 16 words in VDP1 VRAM
+    if (cram_view_stamp_ == frame_) return cram_view_;
+    u32 buf[2048];
+    u32 n = dot_mask(cfg) + 1;
+    for (u32 i = 0; i < n; i++) buf[i] = tex_resolve((u16)i, cram, cfg);
+    cram_view_ = hash_bytes((const u8 *)buf, n * 4, 3);
+    cram_view_stamp_ = frame_;
+    stats.pal_hashes++;
+    return cram_view_;
+}
+
+// the palette: the colours the dots show as (a key is one picture, whatever the sprite layer's setting)
+u64 TexKeyer::palette_hash(const TexRef &r, u32 colr_eff, const u8 *vram, const u8 *cram, const TexCfg &cfg)
+{
+    if (r.mode == 5) return cfg.spmixed ? 0x5A5A : cram_view_hash(cram, cfg);
+    // a palette answered once a drawing start
+    u32 pid = r.mode == 1 ? (u32)r.colr | 0x100000 : (colr_eff & 0xFFFFF) | (u32)r.mode << 24;
+    u32 pi = (u32)(mix64(pid) & (ptable_.size() - 1));
+    PSlot &ps = ptable_[pi];
+    if (ps.stamp == frame_ && ps.id == pid) return ps.hash;
+    u32 buf[256];
+    int n = 0;
+    if (r.mode == 1) {                                  // the look-up table: 16 words in VDP1 VRAM, each resolved
         u32 a = (u32)r.colr * 8;
-        for (int i = 0; i < 32; i++) buf[n++] = vram[(a + i) & VRAM_MASK];
-    } else {
-        u32 idx = bank_index(r, cfg), eb = cram_entry_bytes(cfg), em = cram_entry_mask(cfg);
-        for (int i = 0; i < mode_colours(r.mode); i++) {
-            const u8 *e = cram + ((idx + i) & em) * eb;
-            for (u32 k = 0; k < eb; k++) buf[n++] = e[k];
-        }
+        for (int i = 0; i < 16; i++) buf[n++] = tex_resolve((u16)(vram[(a + i * 2) & VRAM_MASK] << 8 | vram[(a + i * 2 + 1) & VRAM_MASK]), cram, cfg);
+    } else {                                            // a bank: the dots (CMDCOLR's bank | i)
+        int nc = mode_colours(r.mode);
+        u16 base = (u16)(r.colr & ~(u32)(nc - 1));
+        for (int i = 0; i < nc; i++) buf[n++] = tex_resolve((u16)(base | i), cram, cfg);
     }
     stats.pal_hashes++;
-    return hash_bytes(buf, n, 2);
+    u64 h = hash_bytes((const u8 *)buf, (size_t)n * 4, 2);
+    ps.stamp = frame_; ps.id = pid; ps.hash = h;
+    return h;
+}
+
+static inline u64 key_of(const TexKey &o, const TexRef &r)
+{
+    return mix64(o.texel_hash ^ rotl(o.pal_hash, 23) * 0xD6E8FEB86659FD93ull ^
+                 ((u64)r.mode << 56 | (u64)r.w << 40 | (u64)r.h << 24 | (u64)r.variant() << 20 | 2));
 }
 
 bool TexKeyer::key(const u8 *cmd, const u8 *vram, const u8 *cram, const TexCfg &cfg, TexKey &out)
@@ -194,33 +229,32 @@ bool TexKeyer::key(const u8 *cmd, const u8 *vram, const u8 *cram, const TexCfg &
     if (!tex_parse(cmd, r)) return false;
     stats.lookups++;
     u32 colr_eff = r.mode == 5 ? 0 : r.mode == 1 ? r.colr : bank_index(r, cfg);
-    u64 h = mix64((u64)r.addr << 32 | (u64)r.mode << 24 | colr_eff) ^ ((u64)r.w << 16 | r.h);
+    u64 h = mix64((u64)r.addr << 32 | (u64)r.mode << 24 | colr_eff) ^ ((u64)r.w << 16 | r.h | (u64)r.variant() << 40);
     size_t mask = table_.size() - 1, i = (size_t)(mix64(h) & mask);
     for (size_t probe = 0; probe < 16; probe++, i = (i + 1) & mask) {
         FSlot &s = table_[i];
         if (s.stamp != frame_) {                        // free for this frame: compute and keep
             out.ref = r;
             out.texel_hash = texel_hash(vram, r);
-            out.pal_hash = palette_hash(r, vram, cram, cfg);
-            out.key = mix64(out.texel_hash ^ rotl(out.pal_hash, 23) * 0xD6E8FEB86659FD93ull ^
-                            ((u64)r.mode << 56 | (u64)r.w << 40 | (u64)r.h << 24));
+            out.pal_hash = palette_hash(r, colr_eff, vram, cram, cfg);
+            out.key = key_of(out, r);
             s.stamp = frame_; s.addr = r.addr; s.mode = r.mode; s.colr = colr_eff; s.w = r.w; s.h = r.h; s.nbytes = r.nbytes;
+            s.var = r.variant();
             s.k = out;
             return true;
         }
-        if (s.addr == r.addr && s.mode == r.mode && s.colr == colr_eff && s.w == r.w && s.h == r.h) {
+        if (s.addr == r.addr && s.mode == r.mode && s.colr == colr_eff && s.w == r.w && s.h == r.h && s.var == r.variant()) {
             stats.frame_hits++;
             out = s.k;
-            out.ref = r;                                // (the command's own draw bits)
+            out.ref = r;                                // (the command's own bits)
             return true;
         }
     }
     // the probe ran out (a frame with thousands of textures): no table entry, the persistent entries still answer
     out.ref = r;
     out.texel_hash = texel_hash(vram, r);
-    out.pal_hash = palette_hash(r, vram, cram, cfg);
-    out.key = mix64(out.texel_hash ^ rotl(out.pal_hash, 23) * 0xD6E8FEB86659FD93ull ^
-                    ((u64)r.mode << 56 | (u64)r.w << 40 | (u64)r.h << 24));
+    out.pal_hash = palette_hash(r, colr_eff, vram, cram, cfg);
+    out.key = key_of(out, r);
     return true;
 }
 

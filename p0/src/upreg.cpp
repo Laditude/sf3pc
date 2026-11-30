@@ -123,8 +123,11 @@ bool upreg_find(u32 off, UpSrc *out)
     const Entry &e = g_ring[q & (RING - 1)];
     if (e.seq != q) return false;
     *out = e.u;
+    out->seq = e.seq;
     return true;
 }
+
+u64 upreg_seq(void) { return g_seq; }
 
 UpStats upreg_stats(void) { return g_st; }
 

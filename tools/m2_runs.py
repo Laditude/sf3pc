@@ -359,6 +359,8 @@ def run_one(a, spec, exe):
     e0 = a.sgl_check and not spec.get('exe')
     if e0: cmd += ['--pc-arg=--sgl-check', f'--pc-arg={os.path.join(d, "sgl_check.txt")}']
     if a.tex_report and not spec.get('exe'): cmd += ['--pc-arg=--tex-report', f'--pc-arg={os.path.join(d, "tex_report.txt")}']
+    if a.hd_pack and not spec.get('exe'): cmd += ['--pc-arg=--hd-pack', f'--pc-arg={a.hd_pack}']
+    if a.tex_dump and not spec.get('exe'): cmd += ['--pc-arg=--tex-dump', f'--pc-arg={os.path.join(d, "tex_dump")}']
     e1 = a.sgl_native_check and not spec.get('exe')           # (SG5) gate E1: SGL's slave as the game's C against the interpreter
     if e1: cmd += ['--pc-arg=--sgl-native-check', f'--pc-arg={os.path.join(d, "sgl_native_check.txt")}']
     if a.sgl_native and not spec.get('exe'): cmd += ['--pc-arg=--sgl-native', '--pc-arg=1']
@@ -482,6 +484,8 @@ def main():
     ap.add_argument('--slim', action='store_true', help="a passing run's logic logs and save folder removed (nightly)")
     ap.add_argument('--pc-arg', action='append', default=[], help="an extra program argument for every run (repeat per word)")
     ap.add_argument('--sgl-check', action='store_true', help="gate E0 of the SGL-level path in every run (nightly)")
+    ap.add_argument('--hd-pack', default=None, help="an HD texture pack folder in every run (SG3b: --hd-pack; lookups counted in the exit summary)")
+    ap.add_argument('--tex-dump', action='store_true', help="every run's textures as PNG by key in <run>/tex_dump (SG3b: --tex-dump)")
     ap.add_argument('--tex-report', action='store_true', help="the texture content-key stability report in every run (SG3: tex_report.txt, .keys, .detail)")
     ap.add_argument('--sgl-native-check', action='store_true', help="gate E1 (SG5): SGL's slave as the game's C against the interpreter, every signal")
     ap.add_argument('--sgl-native', action='store_true', help="every run with the native slave (--sgl-native 1)")

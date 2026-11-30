@@ -75,6 +75,7 @@ struct Settings {
     bool sgl_limits = false;        // SG6: the PC-raised drawing limits (the scene list's frame is trusted over VDP1's list)
     bool sgl_native = false;        // SGL's slave as the game's own C instead of the SH-2 interpreter (SG5)
     std::string driver, shots;
+    std::string hd_pack;            // SG3b: the HD texture pack folder (empty: none); --hd-pack wins
 } g_set;
 
 int index_of(const char *const *names, int n, const std::string &v, int def)
@@ -345,6 +346,7 @@ void load_settings(const std::string &path)
     s.scene_list = ini.geti("video.scene_list", 0) != 0;
     s.sgl_native = ini.geti("video.sgl_native", 0) != 0;
     s.sgl_limits = ini.geti("video.sgl_limits", 0) != 0;
+    s.hd_pack = ini.get("video.hd_pack", "");
     {   // film_scaler = off | on (0 | 1 too)
         std::string v = ini.get("video.film_scaler", "off");
         s.film_scaler = v == "on" || v == "1" || v == "true" || v == "yes";
@@ -758,6 +760,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
     }
     { void sglnat_set_ini(int); sglnat_set_ini(g_set.sgl_native ? 1 : 0); }       // (a command line --sgl-native wins)
     { void sglbuf_set_ini(int); sglbuf_set_ini(g_set.sgl_limits ? 1 : 0); }       // (a command line --sgl-limits wins)
+    if (!g_set.hd_pack.empty()) { void texrep_pack_ini(const char *); texrep_pack_ini(g_set.hd_pack.c_str()); }   // (SG3b; a command line --hd-pack wins)
     if (g_set.scene_list || g_scene.chk) sgltap_enable();      // the SGL tap (p0/src/sgltap.cpp) feeds the scene list
     if (g_set.scene_list) printf("sf3pc: the 3D from the SGL-level scene list (the exact back end)\n");
     latch_install();

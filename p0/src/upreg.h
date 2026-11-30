@@ -21,9 +21,12 @@ struct UpSrc {
     u8 via = 0;                 // 1 SCU DMA, 2 SH-2 DMAC, 3 CD block straight in
     int file = -1;              // the disc file the source bytes were loaded from (-1: not known)
     u32 file_off = 0;           // ... and the byte offset in it of the upload's first byte
+    u64 seq = 0;                // the upload's number (from 1): upreg_seq() at a later time tells which came after
 };
 // the latest upload that covers VDP1 VRAM byte `off` (granularity 32 bytes: an upload that touches the granule counts)
 bool upreg_find(u32 off, UpSrc *out);
+// the number of the latest upload (0: none yet)
+u64 upreg_seq(void);
 // totals for the report
 struct UpStats { u64 dmas = 0, vram_dmas = 0, bytes = 0, with_file = 0, loads = 0; };
 UpStats upreg_stats(void);

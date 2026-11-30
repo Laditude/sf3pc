@@ -13,6 +13,7 @@
 #include "upreg.h"
 #include "../../runtime/video/scene/scene_list.h"
 #include "../../runtime/video/scene/texkey.h"
+#include "../../runtime/video/hd/texsvc.h"
 #include "../../runtime/video/ref/vdp1_ref.h"
 #include <x86intrin.h>
 #include <algorithm>
@@ -26,6 +27,8 @@
 
 bool g_texrep_on;
 void texrep_open(const char *path);
+void texrep_pack(const char *dir);
+void texrep_dump(const char *dir);
 void texrep_vblank_in(u32 frame);
 
 namespace {
@@ -52,8 +55,12 @@ struct Slot {                           // one texel block address and shape / o
 
 FILE *g_out;
 std::string g_path;
+hd::TexService *g_svc;
 TexKeyer *g_keyer;
 TexCache *g_cache;
+u64 g_prev_seq;                         // the upload registry's number at the previous drawing start
+u64 g_chunks_cpu, g_chunks_dma, g_pages_cpu, g_pages_all, g_pages_cpu_max;
+std::vector<u64> g_t_diff;
 std::unordered_map<u64, KeyInfo> g_keys;
 std::unordered_map<u64, Slot> g_tex_slots, g_pal_slots;
 std::map<u32, u32> g_scene_draws;
@@ -134,10 +141,14 @@ void add_small(std::vector<u32> &v, u32 &n, u32 x)
     if (v.size() < 32) v.push_back(x);
 }
 
+void write_hd_summary(FILE *to);
+
 void write_report(void)
 {
-    if (g_reported || !g_out) return;
+    if (g_reported) return;
     g_reported = true;
+    if (g_svc) g_svc->finish();
+    if (!g_out) { write_hd_summary(stdout); return; }
     u64 ticks = __rdtsc() - g_tsc0;
     double ns = (double)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - g_clock0).count();
     g_tsc_ns = ticks ? ns / (double)ticks : 0;
@@ -175,14 +186,23 @@ void write_report(void)
          (unsigned long long)pal_slots, (unsigned long long)pal_changes);
     // the keyer
     const TexKeyStats &s = g_keyer->stats;
-    line("keyer: %llu lookups, %llu answered from the frame's table, %llu new blocks hashed, re-checks: %llu sampled same / "
-         "%llu sampled changed, %llu whole-block same / %llu whole-block changed; %.1f KB hashed, %.1f KB compared, %llu palette "
-         "hashes, %llu blocks evicted", (unsigned long long)s.lookups, (unsigned long long)s.frame_hits,
-         (unsigned long long)s.first_seen, (unsigned long long)s.sample_ok, (unsigned long long)s.sample_changed,
-         (unsigned long long)s.full_ok, (unsigned long long)s.full_changed, s.hashed_bytes / 1024.0, s.compared_bytes / 1024.0,
-         (unsigned long long)s.pal_hashes, (unsigned long long)s.evicted);
-    line("audit of the sampled re-check (whole-block compare after every 'same' sample, not in the cost): %llu checks, %llu "
-         "stale", (unsigned long long)s.audit_checks, (unsigned long long)s.audit_stale);
+    line("keyer: %llu lookups, %llu answered from the frame's table, %llu new blocks hashed, re-checks: %llu clean (no chunk changed "
+         "since the hash) / %llu dirty (hashed again); %.1f KB hashed, %llu palette hashes, %llu blocks evicted",
+         (unsigned long long)s.lookups, (unsigned long long)s.frame_hits, (unsigned long long)s.first_seen, (unsigned long long)s.clean,
+         (unsigned long long)s.dirty, s.hashed_bytes / 1024.0, (unsigned long long)s.pal_hashes, (unsigned long long)s.evicted);
+    line("exactness: VRAM diffed at each drawing start in 256-byte chunks: %llu diffs, %llu changed chunks (%.1f a drawing start); "
+         "%s", (unsigned long long)s.diffs, (unsigned long long)s.diff_chunks, s.diffs ? (double)s.diff_chunks / (double)s.diffs : 0.0,
+         stats(g_t_diff, g_tsc_ns, "diff time a drawing start").c_str());
+    line("  audit (check mode: a copy of each block as last hashed, whole-block compare at every first use in a drawing start): %llu "
+         "checks, %llu STALE (a clean verdict with changed bytes), %llu dirty verdicts whose bytes were the same; the whole-block "
+         "compares read %.1f MB (option (a)'s cost) and took %.1f ms in all (%.1f us a drawing start)", (unsigned long long)s.audit_checks,
+         (unsigned long long)s.audit_stale, (unsigned long long)s.audit_dirty_same, s.audit_bytes / 1048576.0, g_t_audit * g_tsc_ns / 1e6,
+         s.diffs ? g_t_audit * g_tsc_ns / 1000.0 / (double)s.diffs : 0.0);
+    line("  write tracking by page protection (option (b)) would fault on each 4 KB page a CPU write changes once a drawing start: "
+         "%llu changed chunks had no upload (DMA) recorded since the previous drawing start, %llu had one; pages (4 KB) with a CPU-only "
+         "change: %llu in all (%.1f a drawing start, max %llu) of %llu changed pages", (unsigned long long)g_chunks_cpu,
+         (unsigned long long)g_chunks_dma, (unsigned long long)g_pages_cpu, s.diffs ? (double)g_pages_cpu / (double)s.diffs : 0.0,
+         (unsigned long long)g_pages_cpu_max, (unsigned long long)g_pages_all);
     const TexCacheStats &c = g_cache->stats;
     line("decoded cache: %llu lookups, %llu hits, %llu decoded (%.1f MB decoded in all), %llu evicted, now %zu entries, %.1f MB",
          (unsigned long long)c.lookups, (unsigned long long)c.hits, (unsigned long long)c.inserted, c.decoded_bytes / 1048576.0,
@@ -192,6 +212,7 @@ void write_report(void)
          g_verify_mode[0], g_verify_mode[1], g_verify_mode[2], g_verify_mode[3], g_verify_mode[4], g_verify_mode[5],
          (unsigned long long)g_verify_dots, (unsigned long long)g_verify_bad);
     for (auto &m : g_verify_msgs) line("  %s", m.c_str());
+    if (g_svc) line("host texture ids: %zu (one a key, from 1, in order of first sight)", g_svc->ids().size());
     // uploads
     UpStats u = upreg_stats();
     u64 whole = 0, part = 0, none = 0, with_file = 0, via[4] = {};
@@ -274,14 +295,13 @@ void write_report(void)
 
 }  // namespace
 
-void texrep_open(const char *path)
+namespace {
+void texrep_enable(void)
 {
-    g_path = path;
-    g_out = fopen(path, "w");
-    if (!g_out) fatal("--tex-report: cannot write %s", path);
-    g_keyer = new TexKeyer();
-    g_cache = new TexCache();
-    g_keyer->set_audit(true);
+    if (g_svc) return;
+    g_svc = new hd::TexService();
+    g_keyer = &g_svc->keyer();
+    g_cache = &g_svc->cache();
     g_upreg_on = true;
     g_texrep_on = true;
     g_tsc0 = __rdtsc();
@@ -289,6 +309,66 @@ void texrep_open(const char *path)
     sgltap_enable();                      // the scene frames come from the tap
     atexit(write_report);
 }
+}  // namespace
+
+void texrep_open(const char *path)
+{
+    texrep_enable();
+    g_path = path;
+    g_out = fopen(path, "w");
+    if (!g_out) fatal("--tex-report: cannot write %s", path);
+    g_keyer->set_audit(true);
+}
+
+// --hd-pack DIR (the HD texture pack; the lookups are counted per key and reported at exit)
+void texrep_pack(const char *dir)
+{
+    texrep_enable();
+    std::string err;
+    if (!g_svc->load_pack(dir, err)) fatal("--hd-pack: %s", err.c_str());
+    printf("sf3pc: HD texture pack %s: %zu textures\n", dir, g_svc->pack().entries());
+    fflush(stdout);
+}
+
+// sf3pc.ini's video.hd_pack (the frontend calls it after reading the settings; --hd-pack on the command line wins)
+void texrep_pack_ini(const char *dir)
+{
+    if (g_svc && g_svc->pack_on()) return;
+    texrep_pack(dir);
+}
+
+// --tex-dump DIR (every texture keyed in the run as DIR/<key>.png and DIR/manifest.txt)
+void texrep_dump(const char *dir)
+{
+    texrep_enable();
+    std::string err;
+    if (!g_svc->set_dump(dir, err)) fatal("--tex-dump: %s", err.c_str());
+}
+
+namespace {
+// the pack lookups of the run (per key, as a back end asks): what the pack answered
+void write_hd_summary(FILE *to)
+{
+    if (!g_svc) return;
+    if (g_svc->dumped()) fprintf(to, "sf3pc: texture dump: %llu textures written\n", (unsigned long long)g_svc->dumped());
+    if (!g_svc->pack_on()) return;
+    const hd::PackStats &ps = g_svc->pack().stats;
+    u64 keys = 0, hit_keys = 0, cmds = 0, hit_cmds = 0;
+    for (auto &kv : g_svc->hit_info()) { keys++; cmds += kv.second.lookups; if (kv.second.hits) { hit_keys++; hit_cmds += kv.second.hits; } }
+    fprintf(to, "HD pack %s: %zu entries; %llu keys looked up (%llu textured commands), %llu keys found in the pack (%llu commands); "
+            "pack files decoded %llu, failed %llu, evicted %llu\n", g_svc->pack().dir().c_str(), g_svc->pack().entries(),
+            (unsigned long long)keys, (unsigned long long)cmds, (unsigned long long)hit_keys, (unsigned long long)hit_cmds,
+            (unsigned long long)ps.decoded, (unsigned long long)ps.failed, (unsigned long long)ps.evicted);
+    std::vector<std::pair<u64, hd::HitInfo>> v;
+    for (auto &kv : g_svc->hit_info()) if (kv.second.hits) v.push_back({kv.first, kv.second});
+    std::sort(v.begin(), v.end(), [](auto &a, auto &b) { return a.first < b.first; });
+    for (auto &p : v)
+        fprintf(to, "  hit key %016llX %ux%u: %llu of %llu lookups\n", (unsigned long long)p.first, p.second.w, p.second.h,
+                (unsigned long long)p.second.hits, (unsigned long long)p.second.lookups);
+    for (auto &w : g_svc->pack().warnings()) fprintf(to, "  pack warning: %s\n", w.c_str());
+    fflush(to);
+}
+}  // namespace
 
 void texrep_vblank_in(u32 frame)
 {
@@ -305,15 +385,35 @@ void texrep_vblank_in(u32 frame)
     static std::vector<TexKey> keys;
     keys.clear();
     u64 a0 = g_keyer->audit_ticks, t0 = __rdtsc();
-    g_keyer->begin_frame(frame);
-    auto one = [&](const u8 *cmd) {
-        u16 ctrl = (u16)(cmd[0] << 8 | cmd[1]);
-        if (ctrl & 0x8000 || (ctrl >> 12 & 4)) return;           // the end command; a skipped command draws nothing
+    g_keyer->begin_frame(frame, vram);
+    g_t_diff.push_back(__rdtsc() - t0 - (g_keyer->audit_ticks - a0));
+    {   // what write tracking would have to catch: chunks (256 bytes) changed since the previous drawing start, and whether an
+        // upload (DMA, CD transfer) the registry saw explains them (else the game's CPU wrote them)
+        static std::vector<u8> page_cpu(128), page_any(128);
+        std::fill(page_cpu.begin(), page_cpu.end(), 0);
+        std::fill(page_any.begin(), page_any.end(), 0);
+        for (u16 c : g_keyer->changed_chunks()) {
+            UpSrc us;
+            bool dma = upreg_find((u32)c * 256, &us) && us.seq > g_prev_seq;
+            (dma ? g_chunks_dma : g_chunks_cpu)++;
+            page_any[c >> 4] = 1;
+            if (!dma) page_cpu[c >> 4] = 1;
+        }
+        u64 pc = 0, pa = 0;
+        for (int i = 0; i < 128; i++) { pc += page_cpu[i]; pa += page_any[i]; }
+        g_pages_cpu += pc; g_pages_all += pa;
+        g_pages_cpu_max = std::max(g_pages_cpu_max, pc);
+        g_prev_seq = upreg_seq();
+    }
+    {
+        static TexHandle h;
         TexKey k;
-        if (g_keyer->key(cmd, vram, cram, cfg, k)) keys.push_back(k);
-    };
-    if (f->st.backdrop) one(f->st.backdrop_cmd.w);
-    for (const Rec &r : f->recs) one(r.w);
+        auto one = [&](const u8 *cmd) {
+            if (g_svc->bind(cmd, vram, cram, cfg, h, &k)) { keys.push_back(k); if (g_svc->pack_on()) g_svc->hd(h); }
+        };
+        if (f->st.backdrop) one(f->st.backdrop_cmd.w);
+        for (const Rec &r : f->recs) one(r.w);
+    }
     u64 t1 = __rdtsc();
     u64 audit = g_keyer->audit_ticks - a0;
     g_t_audit += audit;

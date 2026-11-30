@@ -241,7 +241,7 @@ int main(int argc, char **argv)
     std::vector<std::string> imports, lists;
     int to = -1, from = -1, cart = -1, budget = -1, quick = -1;
     bool replace = false;
-    const char *sgl_cap = 0, *sgl_mode = 0, *sgl_frames = 0, *sgl_check = 0, *tex_report = 0, *sgl_nat_check = 0;
+    const char *sgl_cap = 0, *sgl_mode = 0, *sgl_frames = 0, *sgl_check = 0, *tex_report = 0, *sgl_nat_check = 0, *hd_pack = 0, *tex_dump = 0;
     int sgl_native = -1;
     bool sgl_tap_selftest = false;
     for (int i = 1; i < argc; i++) {
@@ -283,6 +283,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--sgl-frames") && i + 1 < argc) sgl_frames = argv[++i];
         else if (!strcmp(argv[i], "--sgl-check") && i + 1 < argc) sgl_check = argv[++i];   // TEST (sgltap.cpp: gate E0, the tap's cost)
         else if (!strcmp(argv[i], "--tex-report") && i + 1 < argc) tex_report = argv[++i]; // TEST (texrep.cpp: texture content keys, SG3)
+        else if (!strcmp(argv[i], "--hd-pack") && i + 1 < argc) hd_pack = argv[++i];       // SG3b: the HD texture pack folder (texrep.cpp)
+        else if (!strcmp(argv[i], "--tex-dump") && i + 1 < argc) tex_dump = argv[++i];     // TEST/authoring: every texture as a PNG by key
         else if (!strcmp(argv[i], "--sgl-native") && i + 1 < argc) {   // SG5: SGL's slave as the game's C (sglnative.cpp)
             sgl_native = atoi(argv[++i]);
             if (sgl_native < 0 || sgl_native > 1) { fprintf(stderr, "sf3pc: --sgl-native is 0 or 1\n"); return 1; }
@@ -403,6 +405,9 @@ int main(int argc, char **argv)
     if (sgl_check) sgltap_check_open(sgl_check);
     void texrep_open(const char *path);
     if (tex_report) texrep_open(tex_report);
+    {   void texrep_pack(const char *), texrep_dump(const char *);
+        if (hd_pack) texrep_pack(hd_pack);
+        if (tex_dump) texrep_dump(tex_dump); }
     {   // SG5 (sglnative.cpp): the slave's C instead of the interpreter; the command line wins over sf3pc.ini's [video] sgl_native
         void sglnat_set(int), sglnat_cl(int), sglnat_check_open(const char *);
         if (sgl_native >= 0) { sglnat_cl(sgl_native); sglnat_set(sgl_native); }
