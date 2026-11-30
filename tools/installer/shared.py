@@ -12,8 +12,9 @@ import os, time
 DEFAULT_KIND = 'per-user'      # a record with no `kind` is from before portable installs: the per-user layout
 KNOWN_STEPS = ('identify', 'files:S1', 'files:S2', 'files:S3', 'files:PD', 'trv', 'pipeline:ports', 'pipeline:pd', 'banks', 'record')
 LOCK = 'sf3pc_install.lock'    # in the install folder, held by the process that runs an install there
-MAX_FOLDER = 100               # the longest install folder (characters): the builder's deepest file is about 133 characters below it, and
-                               # Windows' limit for a path is 260 unless the machine allows long paths
+MAX_FOLDER = 150               # the longest install folder (characters; 150 is what was tested). The builder's deepest file is about 133
+                               # characters below it, so a folder over SHORT_FOLDER is worked on in its extended-length form (long_path)
+SHORT_FOLDER = 100             # up to here the plain path is used, as it always was (the deepest file is then under Windows' 260)
 
 # what a folder may hold with no install record and still be an install folder: left by an install that stopped before
 # its record was saved, or the player's own files of the program (never a folder of anything else)
@@ -26,9 +27,56 @@ PROBLEM_TEXT = {
     'msg.folder_not_empty': '{folder} already holds other files ({others}) and no SF3PC install: choose an empty folder or a new one, '
                             'so nothing of yours is mixed with the install or removed by it',
     'msg.folder_too_long': '{folder} is too long a path ({n} characters; at most {max}): the install makes folders and files many levels '
-                           'below it, and Windows stops at about 260 characters. Choose a shorter folder, for example {example}',
+                           'below it, and the installer is tested to this length. Choose a shorter folder, for example {example}',
     'msg.running_here': 'An install is running in {folder} (process {pid}). Wait for it to end, or close it, then try again.',
 }
+
+
+EXT = '\\\\?\\'                  # the extended-length prefix: \\?\
+EXT_UNC = EXT + 'UNC\\'
+
+
+def long_path(p):
+    """P as an extended-length path (\\\\?\\C:\\... or \\\\?\\UNC\\...) on Windows: made absolute and normalised first (the
+    prefix switches Windows' own parsing off: no `..`, `/` or relative parts after it), and without Windows' 260-character
+    limit. Any other system, or a path that has the prefix already: the absolute path."""
+    p = os.path.abspath(p)
+    if os.name != 'nt' or p.startswith(EXT): return p
+    if p.startswith('\\\\'): return EXT_UNC + p[2:]
+    return EXT + p
+
+
+def plain_path(p):
+    """P without the extended-length prefix (for what people and the program read: the pointer, messages, shortcuts)"""
+    if p.startswith(EXT_UNC): return '\\\\' + p[len(EXT_UNC):]
+    if p.startswith(EXT): return p[len(EXT):]
+    return p
+
+
+_join = [None]
+
+
+def extended_join_on():
+    """Under an extended-length path Windows does not turn `/` into `\\` (a name like `_disc/track02.bin` or a record's
+    `banks/S1/X.BIN` joined on with os.path.join was fine in a plain path and is "Invalid argument" after the prefix). The
+    installer is a process of its own, so os.path.join here also normalises the separators of a result that starts with the
+    prefix (the SF3Sync modules it imports use the same function); every other path is joined as before. Idempotent."""
+    if _join[0] is not None: return
+    _join[0] = orig = os.path.join
+
+    def join(*a, **k):
+        r = orig(*a, **k)
+        return r.replace('/', '\\') if r.startswith(EXT) else r
+    os.path.join = join
+
+
+def work_folder(p):
+    """the install folder as the installer works on it: its plain absolute path, or its extended-length form when it is longer
+    than SHORT_FOLDER (every path made below it then carries the prefix)"""
+    p = os.path.abspath(plain_path(p))
+    if len(p) <= SHORT_FOLDER: return p
+    extended_join_on()
+    return long_path(p)
 
 
 def record_kind(rec):
@@ -45,7 +93,7 @@ def problem_parts(folder, has_record):
     """None when FOLDER may be installed into, else (wording key, {placeholders}): a drive root (the install would hash and
     write into the whole drive), a path too long for the builder's deep folders, or a folder that holds other things and no
     install record (the install would mix its files with them, and its clean-ups would not know what is whose)"""
-    folder = os.path.abspath(folder)
+    folder = os.path.abspath(plain_path(folder))
     if is_drive_root(folder):
         return 'msg.folder_is_drive', dict(folder=folder, example=os.path.join(folder, 'Shining Force III'))
     if len(folder) > MAX_FOLDER:

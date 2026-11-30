@@ -819,6 +819,7 @@ def write_pointer(folder, rec, arg=None, again=False):
     when this install has not written it yet, or when it still names this install or nothing; an install the player chose as the
     default since (the pointer names another folder) stays the default when this one is run again (a Try again), unless AGAIN
     (--set-default) asks for this one"""
+    folder = shared.plain_path(folder)          # (the program reads the pointer: no extended-length prefix)
     p = pointer_path(arg)
     if not again and rec.get('pointer_written') == p and os.path.isfile(p):
         try:
@@ -1018,7 +1019,7 @@ def shortcut_cmd(a):
 
 
 def install(a):
-    folder = os.path.abspath(a.folder)
+    folder = shared.work_folder(a.folder)
     problem = shared.folder_problem(folder, os.path.isfile(os.path.join(folder, RECORD)))
     if problem: raise SystemExit(problem)
     os.makedirs(folder, exist_ok=True)
@@ -1032,7 +1033,7 @@ def install_run(a):
     if getattr(a, 'normal_build', False):
         import banks
         banks.ALLOW_NORMAL_BUILD = True
-    folder = os.path.abspath(a.folder)
+    folder = shared.work_folder(a.folder)
     discs = dict(x.split('=', 1) for x in a.disc)
     for s in discs:
         if s not in SLOTS: raise SystemExit(f'--disc {s}=...: the slots are {", ".join(SLOTS)}')
@@ -1298,7 +1299,7 @@ def sig_diff(old, new):
 def upgrade(a):
     """re-run only the steps whose inputs changed (the discs' content hashes; the pipeline's tools and decomp SHA-1s) and
     keep the rest (their files are still checked by hash, as an install run again does), then the record again"""
-    folder = os.path.abspath(a.folder)
+    folder = shared.work_folder(a.folder)
     if not os.path.isfile(os.path.join(folder, RECORD)): raise SystemExit(f'{folder}: no {RECORD}')
     return locked(folder, upgrade_run, a, folder)
 
@@ -1540,7 +1541,7 @@ def saves_plan(a, exe):
 
 
 def verify(a):
-    folder = os.path.abspath(a.folder)
+    folder = shared.work_folder(a.folder)
     rec = load_record(folder)
     if not rec: raise SystemExit(f'{folder}: no {RECORD}')
     have = hash_tree(folder)

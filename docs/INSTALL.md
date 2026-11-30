@@ -800,9 +800,29 @@ O179: the three ORIGINAL discs (US S1, JP S2 Rev A, JP S3) stop at the specials 
 - *Cue files* are read as UTF-8 (with or without a byte order mark), else the system's code page, else Windows-1252
   (`discid.read_cue`). A `.cue` that names a file that is not there stops in one sentence naming it (`discid.missing_in_cue`), in
   `identify`, `cue_tracks` and so in the window's disc list.
-- *Long paths.* The install folder may be at most 100 characters (`shared.MAX_FOLDER`): the builder's deepest file sits about 133
-  characters below it and a Windows path stops at 260. The CLI and `/api/install` refuse longer folders, and the window says so while the
-  folder is typed (`/api/space` with `check`).
+- *Long folders (30 Nov 2026, branch `preflight`).* The install folder may be at most 150 characters (`shared.MAX_FOLDER`; it was 100).
+  The builder's deepest file sits about 133 characters below the folder (the longest in an owner install: 131, under `pipeline/banks/
+  build_work/...`) and a plain Windows path stops at 260. A folder over 100 characters (`shared.SHORT_FOLDER`) is therefore worked on
+  in its extended-length form (`shared.work_folder` -> `\\?\P:\...`, in `install`, `upgrade` and `verify`): every path the installer
+  makes below it carries the prefix, the pipeline's data folder (`SF3SYNC_BUILDER_DATA`) too, so the builder's Python reaches its deep
+  files. The prefix switches Windows' path parsing off (`/` is not turned into `\`), so `shared.extended_join_on` makes
+  `os.path.join` in the installer's own process turn `/` into `\` for a result with the prefix (names like `_disc/track02.bin`; any
+  other path is joined as before). The pointer, the shortcuts and the messages for people use the plain path (`shared.plain_path`). Folders of 100 characters or less
+  are worked on exactly as before. The CLI and `/api/install` refuse longer than 150, and the window says so while the folder is typed
+  (`/api/space` with `check`).
+  Tested (test 14, and a real install): a folder of 150 characters, the files of all three scenarios, `trv`, `verify` OK, the pointer plain;
+  ports and banks stubbed (`SF3PC_TEST_STEPS`), and the 131-character-deep builder path made and read by a child Python through the
+  prefix. NOT tested: the real ports and banks steps in such a folder (about an hour), whose child tools (the SH-2 compiler of a
+  normal build) were not written for extended paths; the test machine has Windows' LongPathsEnabled on (registry value 1), so it never
+  shows a plain path failing. The program: it finds its files by `fopen` on plain paths (no extended prefix, no `longPathAware`
+  manifest); the longest path it opens below the folder is 29 characters (`banks/...`), so a 150-character folder (179 in all) is
+  within 260 and `plat_win.cpp`'s wide buffers (`MAX_PATH * 4`) are enough; a folder over about 230 characters would need `\\?\` there.
+- *The directories' room (30 Nov 2026).* `banks.check_directories` (the `banks` step, before the layout is written) names each
+  directory of the built image with its entries, sectors and free bytes (`banks: directory S1: 1464 entries in 34 sector(s), 2708 bytes
+  free`; "full" under 48 bytes) and stops with the directory, the entry and the free bytes when a record area cannot hold its entries (an
+  entry crossing its sector or the area's end, an area shorter than its size) instead of a struct or index error further on. The same
+  discs' image: root 2,094, S1 2,708, S2 2,138 bytes free. A full directory is the builder's to make room for; the installer only
+  repoints extents. Test 28.
 - *`upgrade`* leaves the banks out only when asked (`--no-banks`, or the install's own record: `no_banks`, which `install` writes). A banks
   step that failed is tried again and keeps its reason; it is no longer rewritten as "waiting (--no-banks)".
 - *Window details.* The install folder, the images, the translation and the saves paths are made absolute by the server before the engine

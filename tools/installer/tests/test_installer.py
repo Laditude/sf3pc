@@ -621,25 +621,60 @@ def t12_cue(inst):
 
 
 def t14_long(inst):
-    """an install folder longer than 100 characters is refused, in the CLI and the window, in a plain sentence; 100 is fine"""
+    """an install folder longer than 150 characters is refused, in the CLI and the window, in a plain sentence; up to 150 works (101-150 through extended-length paths)"""
     m = load(inst)
     stub(m)
     srv = importlib.import_module('server')
     base = os.path.join(SCRATCH, 'long')
     pad = lambda total: os.path.join(base, 'x' * (total - len(base) - 1))
-    long_ = pad(101)
-    ok_ = pad(100)
-    check(14, '(set-up) the paths are 101 and 100 characters', len(long_) == 101 and len(ok_) == 100)
+    long_ = pad(151)
+    ok_ = pad(150)
+    mid = pad(101)
+    check(14, '(set-up) the paths are 151, 150 and 101 characters', len(long_) == 151 and len(ok_) == 150 and len(mid) == 101)
     rc, out = install(m, long_)
-    check(14, 'the CLI refuses 101 characters, says how long and what to do, and writes nothing', 'too long' in str(rc) and not os.path.exists(long_), str(rc)[:120])
+    check(14, 'the CLI refuses 151 characters, says how long and what to do, and writes nothing', 'too long' in str(rc) and not os.path.exists(long_), str(rc)[:120])
     try: srv.api('/api/install', dict(folder=long_, discs={'S3': img('S3.img')}), {}); said = ''
     except RuntimeError as e: said = str(e)
     except Exception as e: said = type(e).__name__
-    check(14, 'the window\'s install refuses it too', 'too long' in said, said[:100])
+    check(14, "the window's install refuses it too", 'too long' in said, said[:100])
     sp = srv.api('/api/space', dict(path=long_, check=True), {})
     check(14, 'and its space check says so while the folder is typed (the page shows it before Install)', 'too long' in (sp.get('problem') or ''), str(sp)[:100])
+    sp = srv.api('/api/space', dict(path=ok_, check=True), {})
+    check(14, "150 characters passes the window's check", not (sp.get('problem') or ''), str(sp)[:100])
     rc, out = install(m, ok_)
-    check(14, '100 characters is accepted', rc == 0, f'{rc} {out[-80:]}')
+    check(14, '150 characters is accepted and installs (every file by its extended-length path)', rc == 0 and os.path.isfile(os.path.join(ok_, 'S3', 'A.BIN')), f'{rc} {out[-80:]}')
+    import shared
+    sf = shared.work_folder(ok_)
+    check(14, 'the work folder of 150 characters is the extended-length form, a 100-character one the plain path',
+          sf.startswith(shared.EXT) and shared.plain_path(sf) == ok_ and shared.work_folder(pad(100)) == pad(100), sf[:40])
+    check(14, 'os.path.join under it turns / into backslash (a name like _disc/track02.bin)', os.path.join(sf, 'a/b', 'c/d').endswith(os.sep.join(['', 'a', 'b', 'c', 'd'])), os.path.join(sf, 'a/b'))
+    rc, out = run_main(m, ['verify', ok_])
+    check(14, 'verify of the 150-character install reads it back', rc == 0 and 'verify: OK' in out, f'{rc} {out[-100:]}')
+    rc, out = install(m, mid)
+    check(14, '101 characters is accepted too', rc == 0, f'{rc} {out[-80:]}')
+
+
+def t28_directory_room(inst):
+    """a built image's directory that cannot hold its entries is named with its free bytes (banks.check_directories)"""
+    m = load(inst)
+    import banks
+    def rec(off, ln, name): return dict(off=off, len=ln, name=name, lba=1, size=1, flags=0)
+    good = dict(data=bytearray(4096), size=4096, recs=[rec(0, 34, '.'), rec(34, 34, '..'), rec(68, 46, 'A.BIN'), rec(2048, 46, 'B.BIN')])
+    lines = []
+    room = banks.check_directories({'S1': good}, lines.append)
+    check(28, 'a directory is reported with its entries and free bytes', room['S1']['free'] == (2048 - 114) + (2048 - 46) and 'S1' in lines[0] and 'bytes free' in lines[0], f'{room} {lines}')
+    full = dict(data=bytearray(2048), size=2048, recs=[rec(0, 34, '.'), rec(34, 34, '..'), rec(68, 1950, 'BIG.BIN')])
+    lines = []
+    banks.check_directories({'': full}, lines.append)
+    check(28, 'a full directory says so ("root" ... full)', 'directory root' in lines[0] and 'full' in lines[0], str(lines))
+    over = dict(data=bytearray(2048), size=2048, recs=[rec(0, 34, '.'), rec(2040, 46, 'LATE.BIN')])
+    try: banks.check_directories({'S2': over}, lambda *a: None); said = ''
+    except RuntimeError as e: said = str(e)
+    check(28, 'an entry that runs past its sector stops the step naming the directory, the entry and the free bytes', 'S2' in said and 'LATE.BIN' in said and 'bytes free' in said, said)
+    short = dict(data=bytearray(1024), size=2048, recs=[rec(0, 34, '.')])
+    try: banks.check_directories({'S1': short}, lambda *a: None); said = ''
+    except RuntimeError as e: said = str(e)
+    check(28, 'an area shorter than its size stops it too', 'S1' in said and '1024 of its 2048' in said, said)
 
 
 def t18_upgrade_banks(inst):
@@ -948,7 +983,7 @@ def t27_preflight(inst):
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
-         23: t23_cleanups, 24: t24_pointer, 26: t26_shortcut, 27: t27_preflight, 99: t25_leftovers}
+         23: t23_cleanups, 24: t24_pointer, 26: t26_shortcut, 27: t27_preflight, 28: t28_directory_room, 99: t25_leftovers}
 
 
 def main():

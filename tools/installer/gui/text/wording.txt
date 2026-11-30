@@ -5,7 +5,7 @@ msg.dialog.disc_images	Disc images
 msg.dialog.no_dialog	The folder dialog could not be shown. Type the path instead.
 msg.folder_is_drive	{folder} is a whole drive: choose a folder of its own for the install (for example {example})
 msg.folder_not_empty	{folder} already holds other files ({others}) and no SF3PC install: choose an empty folder or a new one, so nothing of yours is mixed with the install or removed by it
-msg.folder_too_long	{folder} is too long a path ({n} characters; at most {max}): the install makes folders and files many levels below it, and Windows stops at about 260 characters. Choose a shorter folder, for example {example}
+msg.folder_too_long	{folder} is too long a path ({n} characters; at most {max}): the install makes folders and files many levels below it, and the installer is tested to this length. Choose a shorter folder, for example {example}
 msg.gb	{n} GB
 msg.mb	{n} MB
 msg.no_cue_files	No disc images (.cue files) found there.

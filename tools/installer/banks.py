@@ -443,6 +443,42 @@ def directories(img):
     return out, pvd
 
 
+def directory_room(dirs):
+    """{path: dict(entries, sectors, free, bad)} the room of each directory's record area as the built image has it (a record
+    never crosses a sector; the area's size is the image's): FREE is the bytes left after the last record of every sector (the
+    install only repoints the extents, so it adds no entries: the room is the builder's). BAD is the first fault in words, or None:
+    an area shorter than its size, or a record that runs past its sector or the area (the install would repoint the wrong bytes)"""
+    out = {}
+    for path, d in dirs.items():
+        data, size = d['data'], d['size']
+        name = path or 'the root directory'
+        bad = f'{name}: the image holds {len(data)} of its {size} bytes' if len(data) < size else None
+        ends = {}
+        for r in d['recs']:
+            sec = r['off'] // 2048
+            if bad is None and (r['len'] < 34 or (r['off'] + r['len'] - 1) // 2048 != sec or r['off'] + r['len'] > size):
+                bad = f'{name}: the entry "{r["name"]}" at byte {r["off"]} (length {r["len"]}) does not fit its record area of {size} bytes'
+            ends[sec] = max(ends.get(sec, 0), r['off'] + r['len'] - sec * 2048)
+        nsec = (size + 2047) // 2048
+        free = sum((min(2048, size - k * 2048)) - ends.get(k, 0) for k in range(nsec))
+        out[path] = dict(entries=len(d['recs']), sectors=nsec, free=free, bad=bad)
+    return out
+
+
+MIN_RECORD = 34 + 12 + 2           # a directory record with an 8.3 name and a version (and padding): the least room one more entry needs
+
+
+def check_directories(dirs, say):
+    """the built image's directories named with their room before the layout is written; a directory whose record area cannot hold
+    its entries stops the step with its name and free bytes (RuntimeError) instead of a struct or index error further on"""
+    room = directory_room(dirs)
+    for path, r in sorted(room.items(), key=lambda kv: (kv[0].count('/'), kv[0])):
+        say(f'  banks: directory {path or "root"}: {r["entries"]} entries in {r["sectors"]} sector(s), {r["free"]} bytes free'
+            + (' (full: no room for another entry; the builder makes the room)' if r['free'] < MIN_RECORD else ''))
+        if r['bad']: raise RuntimeError(f'directory {r["bad"]}; {r["free"]} bytes free in it (the builder gives a directory its room)')
+    return room
+
+
 # ---- the files' sources --------------------------------------------------------------------------------------------
 GAP = 64                                                       # differing runs this close are one block of the bank's
 
@@ -553,6 +589,7 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
     img = Image(tracks[0]['file'])
     ndata = tracks[0]['end']
     dirs, pvd = directories(img)
+    check_directories(dirs, say)
     film_end_s1 = 'FILM_END_S1' in r.get('switches', [])
     # the scene originals by their port names (the units' files), per scenario
     orig = {}
@@ -692,7 +729,8 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
                 sub = (path + '/' if path else '') + rr['name']
                 nl, ns = dir_at[sub], dirs[sub]['size']
             else:
-                nl, ns = new_place(src_of.get((path, rr['off'])), rr['lba'], rr['size'])
+                try: nl, ns = new_place(src_of.get((path, rr['off'])), rr['lba'], rr['size'])
+                except RuntimeError as ex: raise RuntimeError(f'directory {path or "root"}, entry {rr["name"]}: {ex}')
             struct.pack_into('<I', data, rr['off'] + 2, nl); struct.pack_into('>I', data, rr['off'] + 6, nl)
             struct.pack_into('<I', data, rr['off'] + 10, ns); struct.pack_into('>I', data, rr['off'] + 14, ns)
         o = dir_at[path] * 2048
