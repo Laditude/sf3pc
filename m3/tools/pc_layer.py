@@ -23,6 +23,17 @@ import os, re, ast, json
 ID_MACROS = ['BANK_FILE_S3', 'BANK_FILE_S1', 'BANK_FILE_S2', 'BANK_FILE_PD', 'CAMPSEL_FILE', 'SPEC_BLOCK_FILE',
              'MON_BANK_FILE', 'FILM_OPEN_N', 'FILM_OPEN_ID0', 'FILM_OPEN_ID1', 'FILM_OPEN_ID2', 'FILM_LOGO_N',
              'FILM_LOGO_ID0', 'FILM_LOGO_ID1', 'FILM_LOGO_ID2']
+# (30 Nov 2026) an #if on one of them reads the install's variable as 0: SF3Sync c591bf24's `#if BANK_FILE_S1` (S2, PD) made
+# every bank port set the -1 trap and a banked install hung at boot. SF3Sync's rule since d9c877af: such an #if names
+# PLATFORM_PC too. The generic program's build stops on one that does not (m3/build.py source, id_ifs)
+ID_IF = re.compile(r'^[ \t]*#[ \t]*(?:el)?if\b(?![^\n]*PLATFORM_PC)[^\n]*\b(?:' + '|'.join(ID_MACROS) + r')\b', re.M)
+
+
+def id_ifs(text):
+    """the #if / #elif lines of a C text that test an install id without PLATFORM_PC"""
+    return [m.group(0).strip() for m in ID_IF.finditer(text)]
+
+
 # where each one's default is (#ifndef NAME / #define NAME value)
 ID_HOMES = ['decomp/s3/banks.c', 'decomp/include/campsel.h', 'decomp/include/registry_specials.h',
             'decomp/include/registry_monsters.h', 'decomp/include/options.h']

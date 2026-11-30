@@ -269,6 +269,11 @@ def main():
     t_units = time.time() - t0
     # (P6) the generic program: the scenario layer a unit of it, the install's ids runtime values (m3/tools/pc_layer.py)
     generic = rt_map is not None
+    if generic:                                     # (the units' own C: source below) the headers' #if on install ids
+        hd = os.path.join(p0.ROOT, 'decomp', 'include')
+        bad = [f'{f}: {ln}' for f in sorted(os.listdir(hd)) if f.endswith('.h')
+               for ln in pc_layer.id_ifs(open(os.path.join(hd, f), encoding='utf-8', errors='replace').read())]
+        if bad: raise SystemExit(f'#if on an install id without PLATFORM_PC (reads 0 on PC): {bad}')
     nopt = gen_opts(out, preset, gates, fixed, pc_layer.opts_lines(p0.ROOT) if generic else None)
     allu_index = {u['name']: k for k, u in enumerate(man['units'])}
     pc_defs = pc_layer.generic_defines(p0.ROOT) if generic else []
@@ -294,6 +299,9 @@ def main():
     def source(u):
         """the unit's C, with P0's change to a copy where it applies (the SH return register in 1ST's clobber list)"""
         src = mapped(u['src'])
+        if generic:
+            bad = pc_layer.id_ifs(open(src, encoding='utf-8').read())
+            if bad: raise SystemExit(f'{os.path.basename(src)}: #if on an install id without PLATFORM_PC (reads 0 on PC): {bad}')
         for f, old, new, why in p0.PREP + (pc_layer.PREP if generic else []):
             if os.path.basename(src) == f:
                 s = open(src, encoding='utf-8').read()
