@@ -46,12 +46,20 @@ SECTION_USE = re.compile(r'(section\s*\(\s*"\.orig\.0x[0-9A-Fa-f]+)(")')
 DATA_AT_USE = re.compile(r'\bDATA_AT\s*\(\s*(0x[0-9A-Fa-f]+)\s*\)')
 NUM = re.compile(r'\b(0[xX][0-9A-Fa-f]+|\d+)[uUlL]*\b')
 DEFINED = re.compile(r'\bdefined\s*\(\s*(\w+)\s*\)|\bdefined\s+(\w+)')
-MAX_KEYS = 64
+# the two caps on a function's runtime variants (a refusal keeps the function compile-time and is printed, see CapRefused):
+# 256 combinations of its switch conditions, 2,000,000 switch-value tuples enumerated to find them (64 and 200,000 until
+# 30 Nov 2026; no function of the 940e0803 build reached either, so the generated code is the same)
+MAX_KEYS = 256
+MAX_VALUES = 2000000
 C_WORDS = {'sizeof', 'int', 'unsigned', 'long', 'char', 'short', 'u8', 'u16', 'u32', 's8', 's16', 's32'}
 
 
 class NotRuntime(Exception):
     pass
+
+
+class CapRefused(NotRuntime):
+    """a function refused because of MAX_KEYS or MAX_VALUES (the build log names it, never silently compile-time)"""
 
 
 def balanced_end(s, i):
@@ -874,6 +882,8 @@ class FileT:
                 return
             self.variants(fi, gs, var)
         except NotRuntime as e:
+            if isinstance(e, CapRefused):
+                print(f'rt_transform: CAP: {self.display}: {name} stays compile-time: {e}', flush=True)
             for g in gs: self.compile_time(g, f'{name}: {e}')
 
     def variants(self, fi, gs, var):
@@ -904,7 +914,7 @@ class FileT:
             if not self.ifable(g): raise NotRuntime('a group that is neither keyed nor an if')
         rts = [self.rtc('if', c) for c in conds]
         keys = self.reachable(conds)
-        if len(keys) > MAX_KEYS: raise NotRuntime(f'{len(keys)} combinations of {len(conds)} conditions')
+        if len(keys) > MAX_KEYS: raise CapRefused(f'{len(keys)} combinations of {len(conds)} conditions (more than {MAX_KEYS})')
         col = self.B[ol].find('{')
         if col < 0 or not self.B[cl].rstrip().endswith('}'):
             raise NotRuntime('the body\'s braces are not where the transform expects them')
@@ -1033,7 +1043,7 @@ class FileT:
             cand.append(sorted(v))
         total = 1
         for c in cand: total *= len(c)
-        if total > 200000: raise NotRuntime('too many switch values to enumerate')
+        if total > MAX_VALUES: raise CapRefused(f'too many switch values to enumerate ({total}, more than {MAX_VALUES})')
         keys = set()
         free = [i for i, p in enumerate(pure) if p is None]
         for vals in itertools.product(*cand):
