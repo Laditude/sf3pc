@@ -1646,3 +1646,39 @@ them per scenario (INSTALL.md "The translation's engine values"); this is the pr
   game's logic is the same as before (the nightly's quick runs pass).
 - The values are not in the game's save or state; they are inputs, like the switches.
 
+## 23. Limits: the census's class A items (30 Nov 2026, branch `rtcaps`)
+
+What changed (none of it changes a run's result; the census is `Work/sf3pc/limits/runtime_census.md`):
+
+- **Build guards** (Python only, no address moved). `m3/build.py`: the PC data region (from 0x18000000) must end at or below the
+  overlay block area (`units.py` BLOCK_AREA, 0x1C000000), so an overlap is a build error that names the size in KB; before, only
+  0x08000000 of region was allowed, which reaches past the block area. `m3/tools/ir_m3.py` (`--pcfn-end`, given by build.py): a
+  unit's PC function addresses (4 bytes each, from `PCFN_REGION + PCFN_STEP * index`) may not pass its window (PCFN_STEP
+  0x10000; the scenario layer `ov_banks` has the first 0x8000, its entry points are above, `pc_layer.STUB_OFFSET`); the layer's
+  entry points are checked against the window's end too. `m3/tools/pc_layer.py`: the split battles' record (split.h
+  SPLIT_REC_MAX + the arming byte) must be smaller than SPLIT_TMP_ADDR - SPLIT_REC_ADDR (0x1000).
+- **`p0/src/kept.cpp`**: NTHUNK 512 -> 4096 kept SH-2 entry trampolines. The thunks come from `std::make_integer_sequence`
+  (the old recursion would have passed the compiler's template depth at 4096). The report at the end of a run prints
+  `kept SH-2 entry trampolines used: N of 4096`.
+- **`p0/src/cdfile.cpp`**: `disc_file_at` answers from a table sorted by LBA (binary search), built when the layout loads
+  (a sweep keeps, for each stretch of sectors, the entry the old scan found first, so overlapping entries answer the same).
+  `SF3PC_DISC_AT_CHECK=1` runs the old scan beside it over every LBA at load and prints the result. layout.txt is read with
+  `std::string` lines and path/name buffers of the line's own length (no 1,024 / 512 / 128 limit). `EXT_ID` is 0x1000000
+  (every reader holds the id as an `int`; the game's own ids, BANK_FILE_* and the others, are root indexes and never EXT_IDs).
+- **`m3/tools/rt_transform.py`**: MAX_KEYS 64 -> 256 and the switch-value stop 200,000 -> 2,000,000, only after a measurement:
+  no function of the 940e0803 build (`rt/rt_sites.json`) was refused by either. A refusal by either cap now prints
+  `rt_transform: CAP: <file>: <function> stays compile-time: <reason>` in the build log.
+
+Checks (scratch `Work/sf3pc/limits/rtcaps/`): a full build of this branch and one of main 48a7cea on the same units and export:
+every `.ll` and `.m3.ll` of the 663 units equal (path header lines excluded; `s3_x039` differs only in its inline-asm `srcloc`
+numbers, which follow the output path's length), the `rt/` tree, `units_reg.cpp`, `opts.cpp`, `sf3_opts.h`, `trv.cpp` equal.
+Forced failures: a data region ending 8 KB past the block area stops with the new message; a synthetic unit with three
+address-taken functions fails in a 2-address window; a split.h with SPLIT_REC_MAX 5000 fails. The trampolines used by the three play
+checks: 18, 10 and 11 of 4,096. `disc_file_at` on the smoke install (257,519 LBAs, 1,204 root entries, 1,226 extents,
+2,374 table segments): equal to the scan at every LBA. The play checks PASS at 37,385 / 2,655 / 37,626 and the quick runs with
+`--sgl-check` PASS (E0 equal).
+
+Not changed (the census rows, for later): the CD block's 2,048-sector buffer (load timing), `transl_values.cpp`'s four banks and
+the installer's four slots (the game needs its fifth bank first), the installer's 100-character folder cap (a guard for
+Windows paths), original-disc subdirectories, the native sound driver's 1 MB data region (`DATA_BASE` map entry; build_drv.py
+already stops at 1 MB).
