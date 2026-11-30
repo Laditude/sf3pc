@@ -121,9 +121,10 @@ def runtime_transform(man, units_dir, rt_dir, force):
     """(P8, m3/tools/rt_switch.py) the transformed copy of the game C in rt_dir, made again when the C, the units or
     the transform changed: {original path: transformed path} and the gates' conditions"""
     tools = [os.path.join(HERE, 'tools', f) for f in ('rt_switch.py', 'rt_model.py', 'rt_cscan.py', 'rt_transform.py')]
+    pc_defs = pc_layer.generic_defines(p0.ROOT)           # (every unit of the generic program gets these: the transform must know them)
     key = dict(root=p0.ROOT, units=os.path.getmtime(os.path.join(units_dir, 'units.json')),
                tools=max(os.path.getmtime(t) for t in tools + [RT_HAND] if os.path.exists(t)),
-               decomp=newest([os.path.join(p0.ROOT, 'decomp')]))
+               decomp=newest([os.path.join(p0.ROOT, 'decomp')]), defines=pc_defs)
     stamp = os.path.join(rt_dir, 'stamp.json')
     if not force and os.path.exists(stamp) and json.load(open(stamp, encoding='utf-8')) == key:
         d = json.load(open(os.path.join(rt_dir, 'rt_sites.json'), encoding='utf-8'))
@@ -133,7 +134,7 @@ def runtime_transform(man, units_dir, rt_dir, force):
     paths, gates, sites = rts.transform_build(p0.ROOT, man['units'], rt_dir,
                                               force_variants=[tuple(x) for x in hand.get('variants', [])],
                                               force_ct=hand.get('compile_time', []),
-                                              fixed=sorted(hand.get('fixed', {})))
+                                              fixed=sorted(hand.get('fixed', {})), defines=pc_defs)
     paths = {os.path.normpath(k): v for k, v in paths.items()}
     json.dump(paths, open(os.path.join(rt_dir, 'paths.json'), 'w', encoding='utf-8'), indent=0)
     json.dump(dict(gates=gates, sites=sites), open(os.path.join(rt_dir, 'rt_sites.json'), 'w', encoding='utf-8'), indent=0)

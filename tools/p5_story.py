@@ -40,8 +40,9 @@ first and the Begin / Load / Erase / Copy menu follows (0x9D3), Begin opening th
 lines and farewell, then the fade into its first scene. The boot knows it from the game's message word (a wake-up id in scene
 1.1): then A is tapped through the lines and the menu (not Start), the list as above, A through the campaign's lines with
 the yes / no prompt (0x99E for S3, 0x9F3 for S2) answered No; S3's own room is scene 43.4, so S3's boot ends when the room's
-code is gone after its farewell. A save (--save) is Load in the menu, the cursor one to the left (LEFT), the version word's
-digit first set to the save's scenario (SYNTHETIC: this PC build's Load lists the word's digit only; logged). An older build
+code is gone after its farewell. A save (--save) is Load in the menu, the cursor one to the left (LEFT): the room's Load lists
+every scenario's games (x032's n 4 under OPT_SAVE_UNIFIED && BANK_ALL; the PC's -DBANK_ALL=1 reaches the switch transform
+since storyboot, m3/build.py runtime_transform). An older build
 (no wake-up id in the room) keeps the start above, unchanged.
 
 --disc CUE --standalone (P6): an image made by SF3Sync's builder (a Definitive Standalone S1 or S2; the PC program built
@@ -397,13 +398,6 @@ class Story:
                 f_menu = f
                 self.say(f"the room's menu (Begin / Load / Erase / Copy), version word {h.r32(GS):#x}, files counted for digit {(h.r32(GS) & 0xf0) >> 4}")
                 if self.a.save: chosen = f; self.say("Load: the menu's cursor one to the left, then A")
-            if self.a.save and one_room and f_menu is not None and f == f_menu + 10 and route in ('s1', 's2'):
-                # SYNTHETIC (what the game itself writes when the scenario is chosen in the Campaign select, campsel.c cs_word):
-                # the version word's digit the save's scenario. The room's Load lists the files of the word's digit (S3's here);
-                # the all-scenarios list (x032_fm_setup's OPT_SAVE_UNIFIED && BANK_ALL part, n 4) is not in this PC build
-                w = h.r32(GS)
-                h.write(GS, struct.pack('>I', (w & ~0xF0) | int(route[1]) << 4))
-                self.say(f'SYNTHETIC: the version word {w:#x} -> {h.r32(GS):#x} (the Load lists the digit files only in this build)')
             if self.a.shots and f_menu is not None and (f - f_menu) in (64, 160): self.shot(f'menu{f - f_menu}')
             if chosen is None:
                 if f_list is None and self.campsel_open():

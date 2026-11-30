@@ -132,10 +132,11 @@ def table(sv):
     return '\n'.join(lines)
 
 
-def transform_build(root, units, out, force_variants=(), force_ct=None, fixed=(), log=print):
+def transform_build(root, units, out, force_variants=(), force_ct=None, fixed=(), log=print, defines=()):
     """the build's copy of the game C, transformed (rt_transform.py), in OUT: decomp/ mirrored (every .c and .h; the
     68000 driver's left out) and the units' generated sources (units/src) in OUT/units_src. Returns the path map
-    {original: transformed}, the gates and the sites"""
+    {original: transformed}, the gates and the sites. DEFINES: the -D flags every unit gets besides its own (the generic
+    program's, pc_layer.generic_defines)"""
     import rt_transform as rtt, time
     t0 = time.time()
     files = c_files(root, skip=set())                       # (the 68000 driver's C too: runtime/audio/drv builds it)
@@ -150,8 +151,11 @@ def transform_build(root, units, out, force_variants=(), force_ct=None, fixed=()
             inc[src] = u.get('includes') or []
     model = Model(root, files + gen, inc, fixed)
     log(f'rt_switch: the model of {len(files)} decomp files and {len(gen)} generated sources ({time.time() - t0:.0f} s)')
-    cmdline = {m.group(1) for u in units for d in u.get('defines') or [] for m in [re.match(r'-D(\w+)', d)]
-               if m and not m.group(1).startswith('OPT_')}
+    # (30 Nov 2026) with the generic program's -D names too: without them a switch condition that also names one
+    # (x032's `OPT_SAVE_UNIFIED && BANK_ALL`, the all-in-one's every-scenario Load) folded it to 0 as a name no file
+    # defines, or to its #ifndef default (BANK_FILE_*: 0), though every unit is compiled with the PC's value
+    cmdline = {m.group(1) for d in [d for u in units for d in u.get('defines') or []] + list(defines)
+               for m in [re.match(r'-D(\w+)', d)] if m and not m.group(1).startswith('OPT_')}
     # two passes: the first learns which macros the transform makes always defined (and under what condition), so
     # that a file processed before the header defining one reads defined(M) right
     tr = rtt.Transform(model, force_variants, force_ct, cmdline)
