@@ -101,8 +101,7 @@ void caps_from_words(void)
     sgl_cap_polys = rd16(CAP_POLYS_W);
     if (!g_caps_logged) {
         g_caps_logged = true;
-        printf("sf3pc: SGL's caps from 1ST's words: %u points a mesh (0x%08X), %u polygons a frame (0x%08X)%s
-", sgl_cap_points, CAP_POINTS_W,
+        printf("sf3pc: SGL's caps from 1ST's words: %u points a mesh (0x%08X), %u polygons a frame (0x%08X)%s\n", sgl_cap_points, CAP_POINTS_W,
                sgl_cap_polys, CAP_POLYS_W, sgl_cap_points && sgl_cap_polys ? "" : " (a zero cap: 1ST's words are not there yet?)");
     }
 }
