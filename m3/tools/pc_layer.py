@@ -31,6 +31,7 @@ FIXED_DEFINES = ['-DBANK_ALL=1', '-DBANK_DIR_HIGH=1']
 # the layer's entry points' block in its unit's PC function range (ir_m3 numbers the unit's other PC functions from the
 # range's start)
 STUB_OFFSET = 0x8000
+PCFN_WINDOW = 0x10000                      # a unit's window of PC function addresses (build.py PCFN_STEP)
 SF3X_ROUTINES = ('file_load_cb', 'file_load_whole_cb', 'file_load', 'file_load_part', 'file_load_wait',
                  'file_load_part_wait', 'force_list', 'voice_play')
 SF3X_SOURCES = {'s2': 0, 's1': 1, 'pd': 2}                  # banks.h BANK_THUNK_S2 / _S1 / _PD (SF3X's source numbers)
@@ -71,8 +72,22 @@ SPLIT_REC_ADDR = 0x1CF00000
 SPLIT_TMP_ADDR = 0x1CF01000
 
 
+def check_split_record(root):
+    """the record and its arming byte (split.h: SPLIT_REC_MAX + 1) must end before SPLIT_TMP_ADDR (a build error, not a
+    silent overlap); the game's split.h is read, a root without it (no split battles) has nothing to check"""
+    p = os.path.join(root, 'decomp', 'include', 'split.h')
+    if not os.path.exists(p): return
+    m = re.search(r'^#define\s+SPLIT_REC_MAX\s+(\d+)', open(p, encoding='utf-8', errors='replace').read(), re.M)
+    if not m: raise SystemExit(f'pc_layer: {p} has no SPLIT_REC_MAX (the split record guard cannot check its size)')
+    need, room = int(m.group(1)) + 1, SPLIT_TMP_ADDR - SPLIT_REC_ADDR
+    if need >= room:
+        raise SystemExit(f"pc_layer: the split battles' record ({need} bytes with its arming byte) does not fit before "
+                         f'SPLIT_TMP_ADDR ({room} bytes: the record size must be < 0x1000)')
+
+
 def generic_defines(root):
     """the -D flags every unit of the generic program gets"""
+    check_split_record(root)
     return FIXED_DEFINES + [f'-DBANK_BUFFER_BYTES={buffer_bytes(root)}'] + [f'-D{n}=sf3_pc_id_{n}' for n in ID_MACROS] + [
         f'-DSPLIT_REC_ADDR=0x{SPLIT_REC_ADDR:08X}', f'-DSPLIT_TMP_ADDR=0x{SPLIT_TMP_ADDR:08X}']
 
@@ -95,6 +110,7 @@ def layer_map(module_cls, ll_lines, data_base, pcfn_base, root, gen_inc):
     for k, n in enumerate(stubs(root)):
         if n not in mod.fns: raise SystemExit(f'pc_layer: the layer defines no {n}')
         fns[n] = pcfn_base + STUB_OFFSET + 4 * k
+        if STUB_OFFSET + 4 * k + 4 > PCFN_WINDOW: raise SystemExit(f'pc_layer: the layer entry points pass its PC function window (0x{PCFN_WINDOW:X})')
     if 'bank_campaign' not in mod.places: raise SystemExit('pc_layer: the layer has no bank_campaign')
     camp = data_base + mod.places['bank_campaign'][0]
     os.makedirs(gen_inc, exist_ok=True)

@@ -248,7 +248,7 @@ def data_size(lines):
     return Module(lines).data_size
 
 
-def rewrite(lines, module, stats, syms=None, data_base=None, pcfn_base=None, bss_syms=(), layout=None):
+def rewrite(lines, module, stats, syms=None, data_base=None, pcfn_base=None, bss_syms=(), layout=None, pcfn_end=None):
     """LAYOUT (--layout, P6: a unit of a built image, m3/tools/image_units.py): where the image has the unit's code.
     remap {ORIG address: the image's address} (a relinked file: its functions laid out afresh), pins [ORIG addresses
     the image keeps callable too: a function or a jump there], fn_at {name: address} (an overlay linked normally: its
@@ -298,6 +298,9 @@ def rewrite(lines, module, stats, syms=None, data_base=None, pcfn_base=None, bss
             if a is not None: return a
             if name not in pcfn:
                 if pcfn_next[0] is None: raise SystemExit(f'{module}: {name} (no ORIG) is used as an address and no --pcfn-base')
+                if pcfn_end is not None and pcfn_next[0] + 4 > pcfn_end:
+                    raise SystemExit(f'{module}: more PC function addresses than the unit window holds ({(pcfn_end - pcfn_base) // 4} '
+                                     f'from 0x{pcfn_base:08X}): {name} would pass 0x{pcfn_end:08X} into the next window (build.py PCFN_STEP)')
                 pcfn[name] = pcfn_next[0]; pcfn_next[0] += 4
             return pcfn[name]
         if name in mod.places: return data_base + mod.places[name][0]
@@ -651,6 +654,7 @@ def main():
     ap.add_argument('--syms', help='the unit\'s symbol-address table (JSON {name: address})')
     ap.add_argument('--data-base', type=lambda x: int(x, 0))
     ap.add_argument('--pcfn-base', type=lambda x: int(x, 0))
+    ap.add_argument('--pcfn-end', type=lambda x: int(x, 0), help='the end of the unit PC function window (an error past it)')
     ap.add_argument('--bss-syms', help='START,END: the names an overlay\'s linker script gives its .bss bounds')
     ap.add_argument('--layout', help='a built image\'s layout of the unit (JSON: remap, pins, fn_at, data_at; rewrite()), '
                     'or the generic program\'s fixed PC addresses of a unit\'s functions (pcfn_at: the scenario layer)')
@@ -660,7 +664,7 @@ def main():
     syms = {k: int(v) for k, v in json.load(open(a.syms, encoding='utf-8')).items()} if a.syms else {}
     stats = collections.Counter()
     lay = json.load(open(a.layout, encoding='utf-8')) if a.layout else None
-    out = rewrite(lines, a.module, stats, syms, a.data_base, a.pcfn_base, a.bss_syms.split(',') if a.bss_syms else (), lay)
+    out = rewrite(lines, a.module, stats, syms, a.data_base, a.pcfn_base, a.bss_syms.split(',') if a.bss_syms else (), lay, a.pcfn_end)
     open(a.out, 'w', encoding='utf-8', newline='\n').write('\n'.join(out) + '\n')
     if a.stats:
         print(a.module + ': ' + ', '.join(f'{k} {v}' for k, v in sorted(stats.items())))

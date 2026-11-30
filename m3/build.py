@@ -57,6 +57,9 @@ _spec.loader.exec_module(rts)
 _spec = importlib.util.spec_from_file_location('pc_layer', os.path.join(HERE, 'tools', 'pc_layer.py'))
 pc_layer = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(pc_layer)
+_spec = importlib.util.spec_from_file_location('units_mod', os.path.join(HERE, 'tools', 'units.py'))
+units_mod = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(units_mod)
 _spec = importlib.util.spec_from_file_location('build_drv', os.path.join(REPO, 'runtime', 'audio', 'drv', 'build_drv.py'))
 build_drv = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(build_drv)
@@ -66,6 +69,7 @@ BOOT = ['s3_1st', 's3_x001', 's3_x002']
 DATA_REGION = 0x18000000                   # the PC data region (C-defined data of the units), outside the SH-2's space
 PCFN_REGION = 0x10000000                   # PC function addresses (functions with no ORIG() address used as values)
 PCFN_STEP = 0x10000
+BLOCK_AREA = units_mod.BLOCK_AREA          # the overlay data blocks' area (units.py): the PC data region ends below it
 
 
 def newest(paths):
@@ -349,7 +353,9 @@ def main():
         if n:
             bases[u['name']] = at
             at = (at + n + 0xFFF) & ~0xFFF
-    if at - DATA_REGION > 0x08000000: raise SystemExit('the PC data region is full')
+    if at > BLOCK_AREA:           # (the overlay data blocks start there, m3/tools/units.py: the region must end below them)
+        raise SystemExit(f'the PC data region is full: it ends at 0x{at:08X}, past the overlay block area '
+                         f'(0x{BLOCK_AREA:08X}): {(at - BLOCK_AREA + 1023) >> 10} KB too much')
 
     # 5-6. rewrite and objects
     def back(u):
@@ -357,7 +363,9 @@ def main():
         m3 = os.path.join(out, 'll', name + '.m3.ll')
         o = os.path.join(out, 'obj', name + '.o')
         cmd = [sys.executable, '-I', os.path.join(HERE, 'tools', 'ir_m3.py'), lls[name], m3, '--module', name,
-               '--pcfn-base', hex(PCFN_REGION + PCFN_STEP * index[name]), '--stats']
+               '--pcfn-base', hex(PCFN_REGION + PCFN_STEP * index[name]),
+               '--pcfn-end', hex(PCFN_REGION + PCFN_STEP * index[name] + (pc_layer.STUB_OFFSET if name == 'ov_banks' else PCFN_STEP)),
+               '--stats']
         if u.get('syms'): cmd += ['--syms', u['syms']]
         if name in bases: cmd += ['--data-base', hex(bases[name])]
         if len(u.get('bss_syms') or []) == 2 and not u.get('data_linked'): cmd += ['--bss-syms', ','.join(u['bss_syms'])]
