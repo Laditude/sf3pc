@@ -167,3 +167,35 @@ Nx detail is the point). One line per snapshot and scale: `NX,name,scale,odd dot
 `python -I tools/nxsummary.py before.csv after.csv` totals them per scale and lists the worst. The count is not zero on a correct picture
 (finer geometry: arrows, rotated sprites, text at its own angle; texture rows and columns the 1x shrink skips and Nx keeps): read it as a
 number to compare before and after a change, and look at the marked dots.
+
+## nxfix2: side edges, the 1x quad's lines, and the 1x dot's texel (Nx above 1x)
+
+The rule the exact path follows above 1x: **the Nx picture has what the 1x picture has, only finer, and nothing the 1x picture does not have.**
+`vdpgpu --nx` (above) measures it. Three artifacts seamfix left are fixed (all above 1x only; 1x is untouched, GPU = CPU 65 of 65):
+
+| What | Flag, switch | Where |
+|---|---|---|
+| Side edges: the cracks at building corners and walls, on the ends of the scan lines (the same crack as seamfix's, across the lines) | `F_SIDEFAT`, `VDPGPU_SIDEFAT=0` | `vdp1_common.hlsli` `line_setup` (`Line::ext`), `walk_dot` / `walk_range` (dots J = j + e0), `vdp1_setup.cpp` `quad` |
+| Dotted sloped edges and texture rows along them: the Nx lines ran along the ideal edge while the 1x lines run between end points rounded to whole dots (up to half a dot off, a whole dot in the middle of a long line) | `F_SNAP`, `VDPGPU_SNAP1X=0` | `line_setup` |
+| Texture rows and columns the 1x picture skips (a 64 x 7 bar drawn 6 rows high skips a row at 1x; at 4x its bright row showed) | `F_TEX1X`, `VDPGPU_TEX1X=0` (`=2`: also enlarged textures) | `line_setup`, `dot_column`, `exact_hd` |
+
+**Side edges.** An opaque non-rectangular quad's scan lines are extended along their own axis to the ends of the 1x blocks their end points lie in (a quad's
+vertex sits `(S - 1) / 2` dots into its block: the start gets that many extra dots, the end the rest of the block; the other way round on a line that runs toward
+smaller coordinates). The extra dots continue the same line (`k(j + amaj) = k(j) + amin`, so `walk_dot` works for dots before the first), the dot count `w.n` includes
+them, and texture columns, the Gouraud ramp and the filter position use the extended line (a 1:1 distorted sprite now has whole texels, as a rectangle does). A line's record
+(`LN_EXT`, `LN_C1`) carries the two extensions; the tile binning and `line_reaches` / `chunk_reaches` reach S dots further.
+
+**1x end points (`F_SNAP`).** A non-rectangular quad's Nx line `S * i1 + r` runs between the points `r / S` of the way from the 1x lines `i1` and `i1 + 1`
+end points (each at its 1x dot's centre), computed with the 1x edge rule (`quad_edge` on the quad's 1x vertices, recovered by `fdiv(v, S)`). The finer lines pass
+through the dots the 1x lines pass through.
+
+**Texel of the 1x dot (`F_TEX1X`).** When the 1x quad shrinks a texture (more texels than dots across a row or column), an Nx dot takes the texel its 1x dot takes:
+the row from the 1x line `i1` it lies in (`(ib + (S - 1) / 2) / S`, rectangles `ib / S`), `texh > n1 + 1`: `vdp1_step(i1, n1, texh)`; the column from the 1x dot index
+along the 1x line (`dot_column`: the 1x line's major-axis coordinate and steps in `LN_C1`, flags in `LN_EXT` bits 8-10), clamped to the line. Enlarged textures keep the
+dot-centre rule (whole texels at Nx); `VDPGPU_TEX1X=2` makes them follow the 1x dot too (the picture then has the 1x picture's texel steps at S times the dots). The
+end-code pass scans by dots when the column mapping is on (its columns can skip). HD images (`exact_hd`): the sample runs across the picked texel as the sub-dot runs
+across its 1x dot (rows through `Line::tc`), so it stays inside the texel the original picks. Texture filtering (RGB textures with `tex=1`) is not changed: its position is
+continuous, so the picture stays smooth.
+
+The check also got `--nx-fb` (with `--nx --out`: `NAME_fb1x.png`, `NAME_fbNx.png`, the VDP1 framebuffers) and `VDPGPU_NXPROBE=x0,x1,y0,y1` (with `VDPGPU_DEBUG=1`: the Nx dots' values and
+writer records). Numbers and crops: docs/SGL_PATH.md 9.14.

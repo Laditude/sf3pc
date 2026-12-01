@@ -604,6 +604,7 @@ int main(int argc, char **argv)
     std::vector<int> scales;
     bool nx = false;
     int nx_thresh = 16;
+    bool nx_fb = false;
     int time_n = 0, fuzz = 0, fuzz_cmds = 200, long_list = -1;
     uint32_t seed = 1;
     for (int i = 1; i < argc; i++) {
@@ -623,6 +624,7 @@ int main(int argc, char **argv)
         else if (a == "--mesh") mesh = true;
         else if (a == "--nx") nx = true;                                // the Nx check (see nx_odd_dots)
         else if (a == "--nx-thresh" && i + 1 < argc) nx_thresh = atoi(argv[++i]);
+        else if (a == "--nx-fb") nx_fb = true;                          // with --nx --out: the VDP1 framebuffers themselves (NAME_fb1x.png, NAME_fbNx.png)
         else if (a == "--time" && i + 1 < argc) time_n = atoi(argv[++i]);
         else if (a == "--fuzz" && i + 1 < argc) fuzz = atoi(argv[++i]);
         else if (a == "--long-list" && i + 1 < argc) long_list = atoi(argv[++i]);
@@ -778,15 +780,34 @@ int main(int argc, char **argv)
             for (int sc : sl) {
                 RenderOptions oh = o;
                 oh.scale = sc;
-                std::vector<u16> fn;
+                std::vector<u16> fn, fnhi;
                 int nfw = 0, nfh = 0;
-                if (!gpu_frame(g, s, oh, nullptr, nullptr) || !g.read_fb(fn, nfw, nfh, nullptr) || nfw < w * sc || nfh < h * sc) {
+                if (!gpu_frame(g, s, oh, nullptr, nullptr) || !g.read_fb(fn, nfw, nfh, &fnhi) || nfw < w * sc || nfh < h * sc) {
                     fprintf(stderr, "%s: Nx frame at %dx failed or has an unexpected size\n", name.c_str(), sc);
                     continue;
+                }
+                if (const char *pr = getenv("VDPGPU_NXPROBE")) {     // debugging: the Nx dots x0..x1,y0..y1 (1x dots, all their Nx dots): value and writer (VDPGPU_DEBUG=1: record + 1)
+                    int px0, px1, py0, py1;
+                    if (sscanf(pr, "%d,%d,%d,%d", &px0, &px1, &py0, &py1) == 4)
+                        for (int y = py0 * sc; y < (py1 + 1) * sc; y++) {
+                            fprintf(stderr, "  nx %d y %d:", sc, y);
+                            for (int x = px0 * sc; x < (px1 + 1) * sc; x++) fprintf(stderr, " %04X/%u", fn[(size_t)y * nfw + x], fnhi[(size_t)y * nfw + x]);
+                            fprintf(stderr, "\n");
+                        }
                 }
                 std::vector<u8> mark;
                 long odd = nx_odd_dots(gfb, w, h, fn, nfw, sc, nx_thresh, &mark);
                 printf("NX,%s,%d,%ld,%d\n", name.c_str(), sc, odd, w * h);
+                if (!out.empty() && nx_fb) {
+                    auto dump = [&](const std::vector<u16> &fbv, int stride, int pw, int ph, const std::string &fn_) {
+                        std::vector<u8> pc((size_t)pw * ph * 3);
+                        for (int y = 0; y < ph; y++)
+                            for (int x = 0; x < pw; x++) { int q[3]; fb_rgb(fbv, stride, x, y, q); for (int c = 0; c < 3; c++) pc[((size_t)y * pw + x) * 3 + c] = (u8)q[c]; }
+                        write_png(fn_.c_str(), pw, ph, pc.data());
+                    };
+                    dump(gfb, 512, w, h, out + "/" + name + "_fb1x.png");
+                    dump(fn, nfw, w * sc, h * sc, out + "/" + name + "_fb" + std::to_string(sc) + "x.png");
+                }
                 if (!out.empty() && odd) {
                     std::vector<u8> pic((size_t)w * h * 3);
                     for (int i = 0; i < w * h; i++) {

@@ -144,7 +144,12 @@ struct Line {
     float tc;           // stored texel row, continuous (filtering)
     uint g0, g1;        // Gouraud at the ends
     bool skip;          // wholly outside the system clip
+    uint ext;           // LN_EXT: dots added before (bits 0-3) and after (4-7) the line, and the 1x column mapping flags (bits 8-10)
+    uint c1;            // LN_C1: the 1x line's first major-axis coordinate (low 16 bits) and its steps (upper 16 bits)
 };
+
+// floor(a / b) for b > 0 with unsigned divisions only
+int fdiv(int a, int b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
 
 // the point of line i on a quad edge (the left edge A -> D or the right edge B -> C), with the Gouraud value there
 void quad_edge(int x0, int y0, int x1, int y1, uint ga, uint gb, int i, int n, out int ox, out int oy, out uint g)
@@ -157,7 +162,7 @@ void quad_edge(int x0, int y0, int x1, int y1, uint ga, uint gb, int i, int n, o
 Line line_setup(Cmd c, int i)
 {
     Line L;
-    L.v = 0; L.tc = 0;
+    L.v = 0; L.tc = 0; L.ext = 0; L.c1 = 0;
     bool hires = (c.flags & F_HIRES) != 0;
     if (c.kind == K_QUAD) {
         int n = c.n;
@@ -181,14 +186,77 @@ Line line_setup(Cmd c, int i)
         }
         quad_edge(c.xa, c.ya, c.xd, c.yd, c.g0, c.g3, ib, n, L.x0, L.y0, L.g0);
         quad_edge(c.xb, c.yb, c.xc, c.yc, c.g1, c.g2, ib, n, L.x1, L.y1, L.g1);
-        if (off != 0) {
+        if (off != 0 && (c.flags & F_SNAP) == 0) {
             if (abs(L.x1 - L.x0) >= abs(L.y1 - L.y0)) { L.y0 += off; L.y1 += off; }
             else { L.x0 += off; L.x1 += off; }
         }
+        if ((c.flags & F_SNAP) != 0) {
+            // the 1x quad's lines: Nx line S * i1 + r runs between the points r / S of the way from the 1x line i1's end points to line
+            // i1 + 1's (each at its 1x dot's centre, S * x + (S - 1) / 2), so the finer lines pass through the 1x dots the 1x lines
+            // pass through instead of the ideal edge, which the 1x end points round by up to half a dot
+            int S = (int)p_scale, a = (S - 1) / 2;
+            int xa1 = fdiv(c.xa, S), ya1 = fdiv(c.ya, S), xb1 = fdiv(c.xb, S), yb1 = fdiv(c.yb, S);
+            int xc1 = fdiv(c.xc, S), yc1 = fdiv(c.yc, S), xd1 = fdiv(c.xd, S), yd1 = fdiv(c.yd, S);
+            int n1 = max(max(abs(xd1 - xa1), abs(yd1 - ya1)), max(abs(xc1 - xb1), abs(yc1 - yb1)));
+            int j1 = min(ib / S, n1), r = ib - j1 * S, j2 = min(j1 + 1, n1);
+            int p0x, p0y, p1x, p1y, q0x, q0y, q1x, q1y;
+            uint gq;
+            quad_edge(xa1, ya1, xd1, yd1, 0, 0, j1, n1, p0x, p0y, gq);
+            quad_edge(xa1, ya1, xd1, yd1, 0, 0, j2, n1, p1x, p1y, gq);
+            quad_edge(xb1, yb1, xc1, yc1, 0, 0, j1, n1, q0x, q0y, gq);
+            quad_edge(xb1, yb1, xc1, yc1, 0, 0, j2, n1, q1x, q1y, gq);
+            L.x0 = S * p0x + a + (p1x - p0x) * r; L.y0 = S * p0y + a + (p1y - p0y) * r;
+            L.x1 = S * q0x + a + (q1x - q0x) * r; L.y1 = S * q0y + a + (q1y - q0y) * r;
+            if (off != 0) {
+                if (abs(L.x1 - L.x0) >= abs(L.y1 - L.y0)) { L.y0 += off; L.y1 += off; }
+                else { L.x0 += off; L.x1 += off; }
+            }
+        }
+        int ii = (c.ctrl & 0x20) != 0 ? n - ib : ib;    // a vertically flipped texture steps from the far end
         if ((c.flags & F_TEXTURED) != 0) {
-            int ii = (c.ctrl & 0x20) != 0 ? n - ib : ib;    // a vertically flipped texture steps from the far end
             L.v = tex_step(ii, n, c.texh, hires);
             L.tc = (float)(2 * ii + 1) * (float)c.texh / (float)(2 * n + 2) - 0.5f;
+        }
+        int ext0 = 0, ext1 = 0;
+        if ((c.flags & F_SIDEFAT) != 0) {
+            // the line also runs out to the ends of the 1x blocks its end points lie in: a quad's vertex sits (S - 1) / 2 dots into
+            // its block, so the line (whose direction along its major axis is sm) is extended by that at the start, by the rest of
+            // the block at the end (the other way round when it runs toward smaller coordinates)
+            int S1 = (int)p_scale - 1, a = S1 / 2;
+            bool xm = abs(L.x1 - L.x0) >= abs(L.y1 - L.y0);
+            bool neg = xm ? L.x1 < L.x0 : L.y1 < L.y0;
+            ext0 = neg ? S1 - a : a; ext1 = neg ? a : S1 - a;
+        }
+        L.ext = (uint)ext0 | ((uint)ext1 << 4);
+        if ((c.flags & F_TEX1X) != 0 && !((c.flags & F_FILTER) != 0 && ((c.pmod >> 3) & 7) == 5)) {
+            // the 1x picture: this line's 1x line and the 1x line it lies in. A texture the 1x quad shrinks (more texels than dots
+            // across) takes the texel row and column of the 1x dot (what 1x shows, only finer), not every texel
+            int S = (int)p_scale, a = (S - 1) / 2;
+            int xa1 = fdiv(c.xa, S), ya1 = fdiv(c.ya, S), xb1 = fdiv(c.xb, S), yb1 = fdiv(c.yb, S);
+            int xc1 = fdiv(c.xc, S), yc1 = fdiv(c.yc, S), xd1 = fdiv(c.xd, S), yd1 = fdiv(c.yd, S);
+            int n1 = max(max(abs(xd1 - xa1), abs(yd1 - ya1)), max(abs(xc1 - xb1), abs(yc1 - yb1)));
+            bool rect = (c.flags & F_RECT) != 0;
+            int i1 = clamp(rect ? ib / S : (ib + a) / S, 0, n1);
+            int ii1 = (c.ctrl & 0x20) != 0 ? n1 - i1 : i1;
+            if (c.texh > n1 + 1 || (c.flags & F_TEX1XALL) != 0) {
+                L.v = vdp1_step(ii1, n1, c.texh);
+                // inside the texel: the line's place in its 1x line's block (an HD image's sample stays in the texel the 1x dot takes)
+                float fr = (float)((rect ? ib : ib + a) - i1 * S) + 0.5f;
+                fr /= (float)S;
+                L.tc = (float)L.v - 0.5f + ((c.ctrl & 0x20) != 0 ? 1.0f - fr : fr);
+            }
+            int lx0, ly0, lx1, ly1, dx, dy;
+            uint gq;
+            quad_edge(xa1, ya1, xd1, yd1, 0, 0, i1, n1, lx0, ly0, gq);
+            quad_edge(xb1, yb1, xc1, yc1, 0, 0, i1, n1, lx1, ly1, gq);
+            dx = lx1 - lx0; dy = ly1 - ly0;
+            bool xm1 = abs(dx) >= abs(dy);
+            int nl1 = max(abs(dx), abs(dy));
+            if (c.texw > nl1 + 1 || (c.flags & F_TEX1XALL) != 0) {
+                bool neg1 = xm1 ? dx < 0 : dy < 0;
+                L.ext |= (LC_ON | (xm1 ? LC_XMAJ : 0u) | (neg1 ? LC_NEG : 0u)) << 8;
+                L.c1 = (uint)((xm1 ? lx0 : ly0) & 0xFFFF) | ((uint)nl1 << 16);
+            }
         }
     } else if (c.kind == K_NORMAL) {
         L.x0 = c.xa; L.y0 = c.ya + i; L.x1 = c.xa + c.texw - 1; L.y1 = L.y0;
@@ -215,8 +283,9 @@ Line line_setup(Cmd c, int i)
         L.x0 = ax * S + e0x; L.y0 = ay * S + e0y; L.x1 = bx * S + e1x; L.y1 = by * S + e1y;
         L.g0 = ga; L.g1 = gb;
     }
-    L.skip = (L.x0 < 0 && L.x1 < 0) || (L.y0 < 0 && L.y1 < 0) || (L.x0 > c.sysx1 && L.x1 > c.sysx1) ||
-             (L.y0 > c.sysy1 && L.y1 > c.sysy1);
+    int m = (L.ext & 0xFF) != 0 ? 8 : 0;      // extended lines reach up to S - 1 dots past their end points
+    L.skip = (L.x0 < -m && L.x1 < -m) || (L.y0 < -m && L.y1 < -m) || (L.x0 > c.sysx1 + m && L.x1 > c.sysx1 + m) ||
+             (L.y0 > c.sysy1 + m && L.y1 > c.sysy1 + m);
     return L;
 }
 
@@ -233,6 +302,7 @@ Line load_line(Cmd c, int i)
     L.v = (int)(v & 0x7FFFFFFF); L.skip = (v >> 31) != 0;
     L.g0 = g & 0xFFFF; L.g1 = g >> 16;
     L.tc = asfloat(lines[b + LN_TC]);
+    L.ext = lines[b + LN_EXT]; L.c1 = lines[b + LN_C1];
     return L;
 }
 #endif
@@ -241,9 +311,12 @@ Line load_line(Cmd c, int i)
 // k(j) = floor((2 * amin * j + amaj - late) / (2 * amaj)) (late: line_late); r(j), the remainder of that division,
 // says whether the step into dot j moved the minor axis too (r(j) < 2 * amin).
 struct Walk {
-    int m0, n0, sm, sn, amaj, amin, n, late;
+    int m0, n0, sm, sn, amaj, amin, n, late;   // n: the last dot's index (the line's steps plus its extension)
     bool xmaj;
     int sx, sy;
+    int e0, nl;         // dots before the line's first (F_SIDEFAT), the line's own steps
+    uint cf;            // LC_* (the 1x column mapping)
+    int cm0, cn;        // the 1x line: its first dot's major-axis coordinate and steps
 };
 
 Walk make_walk(Line L, bool quad_line)
@@ -257,19 +330,28 @@ Walk make_walk(Line L, bool quad_line)
     if (w.xmaj) { w.m0 = L.x0; w.n0 = L.y0; w.sm = w.sx; w.sn = w.sy; w.amaj = adx; w.amin = ady; }
     else { w.m0 = L.y0; w.n0 = L.x0; w.sm = w.sy; w.sn = w.sx; w.amaj = ady; w.amin = adx; }
     w.late = line_late(quad_line, w.xmaj, w.sx, w.sy);
+    w.nl = w.n;
+    w.e0 = (int)(L.ext & 15);
+    w.n += w.e0 + (int)((L.ext >> 4) & 15);
+    w.cf = (L.ext >> 8) & 7;
+    w.cm0 = ((int)(L.c1 << 16)) >> 16;
+    w.cn = (int)(L.c1 >> 16);
     return w;
 }
 
-// dot j's position, and whether the step into it was diagonal (a gap dot before it)
-int2 walk_dot(Walk w, int j, out bool diag)
+// dot J's position, and whether the step into it was diagonal (a gap dot before it). Dot J is the line's dot J - e0 (the dots
+// before the line's first, F_SIDEFAT, continue the same line: k(j + amaj) = k(j) + amin)
+int2 walk_dot(Walk w, int J, out bool diag)
 {
     diag = false;
-    int k = 0;
+    int k = 0, j = J - w.e0;
     if (w.amaj > 0) {
         uint q, r;
-        divmod_wide(2u * (uint)w.amin, (uint)j, (uint)(w.amaj - w.late), 2u * (uint)w.amaj, q, r);
-        k = (int)q;
-        diag = j > 0 && r < 2u * (uint)w.amin;
+        int t = 0, jj = j;
+        if (j < 0) { t = (-j + w.amaj - 1) / w.amaj; jj = j + t * w.amaj; }
+        divmod_wide(2u * (uint)w.amin, (uint)jj, (uint)(w.amaj - w.late), 2u * (uint)w.amaj, q, r);
+        k = (int)q - t * w.amin;
+        diag = J > 0 && r < 2u * (uint)w.amin;
     }
     int m = w.m0 + w.sm * j, nn = w.n0 + w.sn * k;
     return w.xmaj ? int2(m, nn) : int2(nn, m);
@@ -286,19 +368,18 @@ void walk_range(Walk w, int bx0, int bx1, int by0, int by1, out int jlo, out int
     int K0, K1;
     if (w.sn > 0) { K0 = lo_n - w.n0; K1 = hi_n - w.n0; }
     else { K0 = w.n0 - hi_n; K1 = w.n0 - lo_n; }
-    jlo = max(jlo, 0); jhi = min(jhi, w.n);
-    if (K1 < 0) { jhi = -1; return; }
+    jlo = max(jlo, -w.e0); jhi = min(jhi, w.n - w.e0);      // in j (the line's own index); J = j + e0 at the end
     if (w.amin == 0 || w.amaj == 0) {
-        if (K0 > 0) jhi = -1;
+        if (K0 > 0 || K1 < 0) { jlo = 1; jhi = -1; return; }
+        jlo += w.e0; jhi += w.e0;
         return;
     }
     // k(j) >= K  <=>  j >= ((2K - 1) * amaj + late) / (2 * amin); float bounds, widened by two (positions are exact)
-    if (K0 > 0) {
-        float jf = ((2.0f * (float)K0 - 1.0f) * (float)w.amaj + (float)w.late) / (2.0f * (float)w.amin);
-        jlo = max(jlo, (int)min(floor(jf) - 2.0f, 1.0e9f));
-    }
+    float jf = ((2.0f * (float)K0 - 1.0f) * (float)w.amaj + (float)w.late) / (2.0f * (float)w.amin);
+    jlo = max(jlo, (int)clamp(floor(jf) - 2.0f, -1.0e9f, 1.0e9f));
     float jf1 = ((2.0f * (float)(K1 + 1) - 1.0f) * (float)w.amaj + (float)w.late) / (2.0f * (float)w.amin);
-    jhi = min(jhi, (int)min(ceil(jf1) + 2.0f, 1.0e9f));
+    jhi = min(jhi, (int)clamp(ceil(jf1) + 2.0f, -1.0e9f, 1.0e9f));
+    jlo += w.e0; jhi += w.e0;
 }
 
 // The stored texel column dot j reads: texel columns step along the line; a horizontally flipped texture steps from
@@ -307,6 +388,16 @@ int dot_column(Cmd c, Walk w, int j)
 {
     if (c.kind == K_NORMAL) return (c.ctrl & 0x10) != 0 ? c.texw - 1 - j : j;
     bool hires = (c.flags & F_HIRES) != 0;
+    if ((w.cf & LC_ON) != 0) {
+        // above 1x, a texture the 1x line shrinks: the column of the 1x dot this dot lies in (F_TEX1X)
+        bool dg;
+        int2 p = walk_dot(w, j, dg);
+        int d = fdiv((w.cf & LC_XMAJ) != 0 ? p.x : p.y, (int)p_scale) - w.cm0;
+        int c1 = clamp((w.cf & LC_NEG) != 0 ? -d : d, 0, w.cn);
+        int ii1 = (c.ctrl & 0x10) != 0 ? w.cn - c1 : c1;
+        if (hss_line(c.pmod, w.cn, c.texw)) return 2 * vdp1_step(ii1, w.cn, c.texw / 2) + (int)p_eos;
+        return vdp1_step(ii1, w.cn, c.texw);
+    }
     int ii = (c.ctrl & 0x10) != 0 ? w.n - j : j;
     if (hss_line(c.pmod, w.n, c.texw)) return 2 * tex_step(ii, w.n, c.texw / 2, hires) + (int)p_eos;
     return tex_step(ii, w.n, c.texw, hires);

@@ -141,6 +141,11 @@ struct Builder {
             r[C_FLAGS] |= F_EDGEFAT;
             r[C_NLINES] += (u32)(2 * (S / 2));
         }
+        // the same quads' scan lines also run out to the ends of the 1x blocks their end points lie in (the side edges)
+        if (S > 1 && !rect1 && !rect2 && opaque && o.side_fat) { fat = S; r[C_FLAGS] |= F_SIDEFAT; }
+        if (S > 1 && (rect1 || rect2)) r[C_FLAGS] |= F_RECT;
+        else if (S > 1 && o.snap_1x) r[C_FLAGS] |= F_SNAP;
+        if (S > 1 && o.tex_1x && (r[C_FLAGS] & F_TEXTURED)) r[C_FLAGS] |= F_TEX1X | (o.tex_1x_all ? F_TEX1XALL : 0u);
         add(r, std::min({X[0], X[1], X[2], X[3]}) - fat, std::min({Y[0], Y[1], Y[2], Y[3]}) - fat,
             std::max({X[0], X[1], X[2], X[3]}) + fat, std::max({Y[0], Y[1], Y[2], Y[3]}) + fat);
     }
@@ -377,7 +382,7 @@ struct Builder {
         tx0 = bb[4 * r] / T; tx1 = bb[4 * r + 2] / T;
         const u32 *c = &f.cmds[r * CMD_WORDS];
         if (c[C_KIND] != K_QUAD && c[C_KIND] != K_FQUAD) return;
-        const double mg = (c[C_FLAGS] & F_EDGEFAT) ? (double)S : 0.0;      // the shifted edge lines reach S dots further
+        const double mg = (c[C_FLAGS] & (F_EDGEFAT | F_SIDEFAT)) ? (double)S : 0.0;      // the shifted edge lines reach S dots further
         double ylo = ty * T - 1.5 - mg, yhi = ty * T + T + 0.5 + mg;
         double px[4], py[4];
         for (int i = 0; i < 4; i++) { px[i] = (s32)c[C_XA + 2 * i]; py[i] = (s32)c[C_YA + 2 * i]; }
@@ -457,6 +462,9 @@ void vdp1_setup(const VdpSnapshot &s, const Vdp1SetupOptions &o, Vdp1Frame &f)
     f.ewdr = s.v1.ewdr;
     Vdp1SetupOptions oo = o;
     if (const char *ef = getenv("VDPGPU_EDGEFAT")) oo.edge_fat = atoi(ef) != 0;
+    if (const char *ef = getenv("VDPGPU_SNAP1X")) oo.snap_1x = atoi(ef) != 0;
+    if (const char *ef = getenv("VDPGPU_SIDEFAT")) oo.side_fat = atoi(ef) != 0;
+    if (const char *ef = getenv("VDPGPU_TEX1X")) { oo.tex_1x = atoi(ef) != 0; oo.tex_1x_all = atoi(ef) == 2; }
     Builder b(s, oo, f);
     b.run();
     b.bin();

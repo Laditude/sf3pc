@@ -31,7 +31,7 @@ void main(uint3 id : SV_DispatchThreadID)
     Walk w = make_walk(L, c.kind != K_LINES);
     int endj = w.n + 1;
     if (!L.skip) {
-        if (w.n + 1 >= c.texw) {
+        if (w.n + 1 >= c.texw && (w.cf & LC_ON) == 0) {
             int u0 = dot_column(c, w, 0), u1 = dot_column(c, w, w.n);
             int du = u1 >= u0 ? 1 : -1, ecs = 0, u2 = -1;
             for (int u = u0; ; u += du) {

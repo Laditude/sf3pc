@@ -53,6 +53,8 @@ groupshared int sl_v[TN];
 groupshared uint sl_g0[TN];
 groupshared uint sl_g1[TN];
 groupshared float sl_tc[TN];
+groupshared uint sl_ext[TN];
+groupshared uint sl_c1[TN];
 #include "vdp1_fquad.hlsli"
 
 bool in_tile(int2 p, int tx0, int ty0) { return p.x >= tx0 && p.y >= ty0 && p.x < tx0 + TILE && p.y < ty0 + TILE; }
@@ -81,8 +83,9 @@ uint dot_src(Cmd c, uint mode, uint col, uint g)
 
 bool line_reaches(Line L, int tx0, int ty0)
 {
-    return !(L.skip || max(L.x0, L.x1) < tx0 - 1 || min(L.x0, L.x1) > tx0 + TILE ||
-             max(L.y0, L.y1) < ty0 - 1 || min(L.y0, L.y1) > ty0 + TILE);
+    int m = (L.ext & 0xFF) != 0 ? 8 : 0;      // a line extended at its ends (F_SIDEFAT) reaches up to S - 1 dots further
+    return !(L.skip || max(L.x0, L.x1) < tx0 - 1 - m || min(L.x0, L.x1) > tx0 + TILE + m ||
+             max(L.y0, L.y1) < ty0 - 1 - m || min(L.y0, L.y1) > ty0 + TILE + m);
 }
 
 // the dots of line i that can touch the tile: [jlo, jhi] (empty when jlo > jhi)
@@ -108,7 +111,7 @@ bool chunk_reaches(Cmd c, int i0, int i1, int tx0, int ty0)
         x0 = min(min(a.x0, b.x0), min(a.x1, b.x1)); x1 = max(max(a.x0, b.x0), max(a.x1, b.x1));
         y0 = min(min(a.y0, b.y0), min(a.y1, b.y1)); y1 = max(max(a.y0, b.y0), max(a.y1, b.y1));
     }
-    if ((c.flags & F_EDGEFAT) != 0) { x0 -= (int)p_scale; x1 += (int)p_scale; y0 -= (int)p_scale; y1 += (int)p_scale; }   // the shifted edge lines come last
+    if ((c.flags & (F_EDGEFAT | F_SIDEFAT)) != 0) { x0 -= (int)p_scale; x1 += (int)p_scale; y0 -= (int)p_scale; y1 += (int)p_scale; }   // the shifted edge lines come last
     return !(x1 < tx0 - 1 || x0 > tx0 + TILE || y1 < ty0 - 1 || y0 > ty0 + TILE);
 }
 
@@ -117,7 +120,7 @@ void dot_item(Cmd c, uint mode, int i, uint s, int j, int tx0, int ty0, uint fl)
 {
     Line L;
     L.x0 = sl_x0[s]; L.y0 = sl_y0[s]; L.x1 = sl_x1[s]; L.y1 = sl_y1[s];
-    L.v = sl_v[s]; L.tc = sl_tc[s]; L.g0 = sl_g0[s]; L.g1 = sl_g1[s]; L.skip = false;
+    L.v = sl_v[s]; L.tc = sl_tc[s]; L.g0 = sl_g0[s]; L.g1 = sl_g1[s]; L.skip = false; L.ext = sl_ext[s]; L.c1 = sl_c1[s];
     Walk w = make_walk(L, c.kind != K_LINES);
     bool diag;
     int2 p = walk_dot(w, j, diag);
@@ -139,7 +142,7 @@ void hd_item(Cmd c, int i, uint s, int j, int tx0, int ty0)
 {
     Line L;
     L.x0 = sl_x0[s]; L.y0 = sl_y0[s]; L.x1 = sl_x1[s]; L.y1 = sl_y1[s];
-    L.v = sl_v[s]; L.tc = sl_tc[s]; L.g0 = sl_g0[s]; L.g1 = sl_g1[s]; L.skip = false;
+    L.v = sl_v[s]; L.tc = sl_tc[s]; L.g0 = sl_g0[s]; L.g1 = sl_g1[s]; L.skip = false; L.ext = sl_ext[s]; L.c1 = sl_c1[s];
     Walk w = make_walk(L, c.kind != K_LINES);
     bool diag;
     int2 p = walk_dot(w, j, diag);
@@ -269,7 +272,7 @@ void main(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
                 Walk w = make_walk(L, c.kind != K_LINES);
                 line_span(c, i, L, w, tx0, ty0, jlo, jhi);
                 sl_x0[gi] = L.x0; sl_y0[gi] = L.y0; sl_x1[gi] = L.x1; sl_y1[gi] = L.y1;
-                sl_v[gi] = L.v; sl_tc[gi] = L.tc; sl_g0[gi] = L.g0; sl_g1[gi] = L.g1;
+                sl_v[gi] = L.v; sl_tc[gi] = L.tc; sl_g0[gi] = L.g0; sl_g1[gi] = L.g1; sl_ext[gi] = L.ext; sl_c1[gi] = L.c1;
             }
             sl_jlo[gi] = jlo;
             sl_jhi[gi] = jhi;

@@ -55,6 +55,11 @@
 #define F_FILTER    16u  // bilinear texture filtering (RGB textures, above 1x or when asked)
 #define F_ENDCODE   32u  // K_FQUAD: the texture holds end codes and they are on (the dot's row is scanned for them)
 #define F_EDGEFAT   128u // K_QUAD above 1x: the first and the last scan line also drawn as S / 2 copies shifted outward (a whole 1x dot thick), see vdp1_common.hlsli line_setup
+#define F_SIDEFAT   512u // K_QUAD above 1x: every scan line also drawn out to the ends of the 1x blocks its end points lie in (the quad's side edges cover whole 1x dots), see vdp1_common.hlsli line_setup
+#define F_SNAP      2048u // K_QUAD above 1x, not a rectangle: the scan lines' end points lie between the 1x quad's end points (the 1x line's dot centres), not on the ideal edge
+#define F_TEX1XALL  4096u // with F_TEX1X: also textures the 1x quad enlarges take their 1x dot's texel (experiment, VDPGPU_TEX1X=2)
+#define F_RECT      256u // K_QUAD above 1x: an axis-aligned rectangle (its vertices are at block edges, not centres)
+#define F_TEX1X     1024u // K_QUAD above 1x: a texture the 1x picture shrinks takes the texel its 1x dot takes (rows: line_setup, columns: dot_column), not every texel
 #define F_PERSP     64u  // K_FQUAD: (s, t) perspective-correct by the four 1 / w (a textured polygon whose corners are coplanar; SG4c)
 
 // K_FQUAD record: the words the other kinds use for lines are free, so the float polygon fits the same 32
@@ -92,7 +97,12 @@
 #define LN_V        4   // the stored texel row; bit 31: the line lies wholly outside the system clip
 #define LN_G        5   // Gouraud at the ends (5:5:5 each, the last in the upper half)
 #define LN_TC       6   // the texel row, continuous (texture filtering; float bits)
-#define LN_WORDS    7
+#define LN_EXT      7   // bits 0-3: dots added before the line's first dot (F_SIDEFAT), 4-7: after its last; bits 8-10: the 1x column mapping (LC_* below)
+#define LN_C1       8   // the 1x line the dots lie in, for the column mapping: its first dot's major-axis coordinate (low 16 bits, signed) and its steps (upper 16 bits)
+#define LN_WORDS    9
+#define LC_ON       1u  // texel columns by the 1x dot (a texture the 1x line shrinks)
+#define LC_XMAJ     2u  // the 1x line's major axis is x
+#define LC_NEG      4u  // ... and runs toward smaller coordinates
 
 // end-code table: per line of a command that can meet end codes, the first dot not drawn
 #define EC_NONE     0xFFFFFFFFu

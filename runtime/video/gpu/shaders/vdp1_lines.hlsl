@@ -26,4 +26,5 @@ void main(uint3 id : SV_DispatchThreadID)
     lines_out[b + LN_V] = (uint)L.v | (L.skip ? 0x80000000u : 0u);
     lines_out[b + LN_G] = (L.g0 & 0xFFFF) | (L.g1 << 16);
     lines_out[b + LN_TC] = asuint(L.tc);
+    lines_out[b + LN_EXT] = L.ext; lines_out[b + LN_C1] = L.c1;
 }

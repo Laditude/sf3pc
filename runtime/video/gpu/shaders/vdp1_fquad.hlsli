@@ -164,7 +164,16 @@ uint exact_hd(Cmd c, Line L, Walk w, int j, uint tcw, uint g)
         sv = L.tc + 0.5f;
         // without the texture filter the HD pixel lies inside the texel the original picked (the continuous position can fall in the
         // next one where VDP1's rule steps otherwise): the picture then differs from the original only by what the image holds
-        if ((c.flags & F_FILTER) == 0) {
+        if ((w.cf & LC_ON) != 0) {
+            // columns by the 1x dot (F_TEX1X): the sample runs across the picked texel as the sub-dot runs across its 1x dot
+            bool dg;
+            int2 p = walk_dot(w, j, dg);
+            int pm = (w.cf & LC_XMAJ) != 0 ? p.x : p.y;
+            float fr = ((float)(pm - fdiv(pm, (int)p_scale) * (int)p_scale) + 0.5f) / (float)p_scale;
+            bool inv = ((w.cf & LC_NEG) != 0) != ((c.ctrl & 0x10) != 0);
+            su = (float)u + (inv ? 1.0f - fr : fr);
+        }
+        if ((c.flags & F_FILTER) == 0 || (w.cf & LC_ON) != 0) {
             su = (float)u + clamp(su - (float)u, 0.0f, 0.999f);
             sv = (float)L.v + clamp(sv - (float)L.v, 0.0f, 0.999f);
         }
