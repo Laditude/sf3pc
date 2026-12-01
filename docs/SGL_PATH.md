@@ -1347,3 +1347,54 @@ what is marked is the same finer detail as in the exact path. Six frames of one 
 E0 equal 21,302/21,303, 2,652/2,653, 16,284/16,285, 15,352/15,353 (as before). Not fixed: the same crack on the two side edges of a quad (the lines' ends), dotted
 edges along staircases, and texture rows the 1x shrink skips (a design choice); crops and counts in the seamfix handover.
 
+
+### 9.14 Nx above 1x follows the 1x picture: side edges, the 1x quad's lines, the 1x dot's texel (nxfix2, 1 Dec 2026)
+
+**The rule** (the exact path above 1x): the Nx picture has what the 1x picture has, only finer, and nothing the 1x picture does not have. 1x is unchanged
+(GPU = CPU 65 of 65). Three artifacts that 9.13 listed as not fixed are fixed; the code and the switches are in the gpu README ("nxfix2").
+
+1. **Side-edge cracks** (vertical dotted lines at building corners and walls; `20_W_runs_s03900_state`, `42_S3jp_ki_no_Jashinguu_Japan_state6`): the crack of 9.13 on the two
+   edges that end the scan lines. `F_SIDEFAT`: an opaque non-rectangular quad's scan lines are extended along their own axis to the ends of the 1x blocks their end points
+   lie in; the extra dots continue the same line, and the texture columns, the Gouraud ramp and the filter position use the extended line, so a 1:1 distorted sprite gets
+   whole texels as a rectangle does. (Extending the line itself, not drawing copies sideways, kept the columns and the Gouraud right.)
+2. **Dotted sloped edges** (roof edges in `20_W_runs_s03900_state`, the dais edge in `42_...`): the cause was not the staircase of the edge but the lines' end points. A 1x scan
+   line runs between two end points rounded to whole dots, up to half a dot off the ideal edge, and the line between them up to a whole dot off in the middle of a long
+   line; the Nx lines ran along the ideal edge, so texture bands and edges sat up to a dot away from the 1x ones (a 1x dot with no colour like it in its neighbourhood). `F_SNAP`:
+   Nx line `S * i1 + r` runs between the points `r / S` of the way from the 1x lines' end points (at their dots' centres): the finer lines pass through the dots the 1x lines
+   pass through. Rectangles are unchanged (their vertices are on dot edges).
+3. **Texture rows and columns the 1x picture skips** (a 64 x 7 bar drawn 6 rows high; the HUD's name bar at 4x): `F_TEX1X`: when the 1x quad shrinks the texture (more texels
+   than dots across the row or the column), an Nx dot takes the texel its 1x dot takes (row of the 1x line it lies in, column by the 1x dot along the 1x line). Enlarged
+   textures are not changed (dot-centre rule, whole texels at Nx). **Open for the owner**: `VDPGPU_TEX1X=2` makes enlarged textures follow the 1x dot as well; the
+   picture then has the 1x picture's texel steps at S times the dots, and the Nx check drops by half again (numbers below). HD images keep their sample inside the picked
+   texel (the position runs across it as the sub-dot runs across its 1x dot). RGB textures with texture filtering (`tex=1`) keep their continuous position (smooth).
+
+**Nx check** (D3D12, 65 snapshots of the vdp_ref batch, `vdpgpu --nx --scales 2,4`; "before" = 3eac951, seamfix's final code):
+
+| | snapshots with odd dots | total odd dots | worst |
+|---|---|---|---|
+| 2x before | 51 | 8,298 | 799 (`42_S3jp_ki_no_Jashinguu_Japan_state6`) |
+| 2x after | 48 | 2,408 | 258 (`20_W_runs_s03900_state`) |
+| 4x before | 51 | 7,987 | 828 (`42_...state6`) |
+| 4x after | 48 | 2,095 | 272 (`20_W_runs_s03900_state`) |
+| 2x / 4x with `VDPGPU_TEX1X=2` | 48 / 46 | 1,146 / 774 | 63 / 59 |
+| 2x / 4x with `--filter` (tex=1) before | 51 | 2,924 / 2,676 | 544 / 520 |
+| 2x / 4x with `--filter` after | 48 | 1,815 / 1,581 | 268 / 245 |
+
+Steps (4x, total odd dots): seamfix's code 7,987; side edges + 1x texels 2,464; with the 1x end points 2,095. With each alone (2x, before the end points):
+1x texels only 3,684 (without the side edges), side edges only 7,460 (without the texels). Snapshot 44: 254 -> 19 (2x), 244 -> 20 (4x). seamfix's three that
+got worse at 4x (`64_S2jp_ta_Miko_Japan_Rev_A_state130`, `45_S3v25_GS_9203_V1_001_state11`, `40_W_runs_sc48_load_state`): 280 -> 72, 191 -> 27, 185 -> 27 (their
+values before seamfix's own fix: 227, 120, 118). Snapshots whose count rose: 2x 2 (`59_S2t24_Scenario_2_Rev_A_T24_state78` 49 -> 57, `05_S2jp_reta_...state3` 78 -> 79), 4x 6 (the worst:
+`29_W_runs_f025300_state` 138 -> 158, `59_...state78` 28 -> 35), all by under 21 dots; the per-snapshot list is in the nxfix2 handover. The mean absolute difference between the
+box-reduced Nx framebuffer and the 1x one over the batch fell from 3.21 to 2.03 (4x), 3.30 to 2.23 (2x), and no snapshot's rose. Black dots (nothing drawn) where 1x has a colour: 171,743 -> 101,221 (4x).
+Cost: the 1x frame is unchanged; Nx frames of the exact path got 5-11 % longer (`--time`, minimum of 30: 4x 2.15-2.43 ms against 2.42-2.46, 8x 7.6 against 8.5 ms).
+
+What stays in the count: finer geometry (rotated sprites, text, arrows), enlarged textures whose texel steps the 1x rule puts up to half a texel away, and the tex=1 pictures.
+**Look at** the left walls of foreshortened buildings in `20_W_runs_s03900_state`: they now show the 1x picture's coarse texel stripes (the 1x skips most texel columns there)
+at Nx too, as the rule says; with the old rule they were smooth and had texels the 1x does not show. If that is not wanted, `VDPGPU_TEX1X=0` turns the rule off.
+
+**Tools**: `vdpgpu --nx --nx-fb --out DIR` also writes the VDP1 framebuffers (`NAME_fb1x.png`, `NAME_fbNx.png`); `VDPGPU_NXPROBE=x0,x1,y0,y1` (with `VDPGPU_DEBUG=1`) prints the Nx
+dots of those 1x dots with the writing record.
+
+**Checks on the final code** (4ecae17 + docs): GPU = CPU at 1x D3D12 65 of 65, Vulkan 65 of 65 (`--pick-vram --pick-fb --pick-vram-split --pick-vram-cmd`); full build = combined9's relinked with the
+new shaders; play checks PASS at 36,345 / 2,850 / 40,137 (export d9c877af); quick runs with `--sgl-check` E0 equal 21,302/21,303, 2,652/2,653, 16,284/16,285, 15,352/15,353 (as before).
+Crops (before | after at 2x, 4x and tex=1) and the per-snapshot list are in the nxfix2 handover; game graphics, not committed.
