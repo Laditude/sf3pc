@@ -106,7 +106,7 @@ private:
     std::vector<Done> done_;
     std::atomic<size_t> done_n_{0};
     bool stop_ = false;
-    uint64_t decoded_total_ = 0, decoded_mip_total_ = 0;
+    uint64_t decoded_total_ = 0;
     bool mips_ = false;
     uint32_t mip_min_scale_ = 1;
     uint64_t entry_bytes(const PackEntry &e) const;
