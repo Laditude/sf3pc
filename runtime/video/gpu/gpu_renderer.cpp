@@ -311,11 +311,12 @@ bool GpuRenderer::render(SDL_GPUCommandBuffer *cmd, const VdpSnapshot &s, const 
 
     int skip = getenv("VDPGPU_SKIP") ? atoi(getenv("VDPGPU_SKIP")) : 0;     // profiling: 1 skips VDP1, 2 skips VDP2
     if (!o.fb_override && skip != 1) run_vdp1(cmd, 0);
-    if (skip != 2) run_vdp2(cmd, 0, o.texture_filter ? 1u : 0u);
+    const uint32_t flt = o.texture_filter ? vdp2_filter_layers(v2.fc) : 0u;
+    if (skip != 2) run_vdp2(cmd, 0, flt);
     last_mesh_blend = o.mesh_transparency && v1.has_mesh && !o.fb_override;
     if (last_mesh_blend) {
         run_vdp1(cmd, 1);
-        run_vdp2(cmd, 1, o.texture_filter ? 1u : 0u);
+        run_vdp2(cmd, 1, flt);
     }
     if (info) {
         info->cpu_ms = cpu_ms;
@@ -519,7 +520,7 @@ void GpuRenderer::run_vdp2(SDL_GPUCommandBuffer *cmd, int which, uint32_t filter
     SDL_zero(Q);
     Q.scale = (uint32_t)(out_w / std::max(1, base_w)); Q.out_w = (uint32_t)out_w; Q.out_h = (uint32_t)out_h;
     Q.fb_w = (uint32_t)fb_w; Q.fb_h = (uint32_t)fb_h; Q.filter = filter; Q.plane = plane_flags & PL_ON;
-    if (Q.scale > 1 && !filter && which == 0 && !(getenv("VDPGPU_SKIP") && atoi(getenv("VDPGPU_SKIP")) == 8)) {
+    if (Q.scale > 1 && filter != 0x1Fu && which == 0 && !(getenv("VDPGPU_SKIP") && atoi(getenv("VDPGPU_SKIP")) == 8)) {
         // above 1x: the 1x pre-pass (per 1x dot: flat scroll screens' dots, the rotation screen's position)
         SDL_GPUStorageBufferReadWriteBinding rw;
         SDL_zero(rw);

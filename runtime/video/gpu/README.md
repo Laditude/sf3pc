@@ -211,3 +211,13 @@ continuous, so the picture stays smooth.
 
 The check also got `--nx-fb` (with `--nx --out`: `NAME_fb1x.png`, `NAME_fbNx.png`, the VDP1 framebuffers) and `VDPGPU_NXPROBE=x0,x1,y0,y1` (with `VDPGPU_DEBUG=1`: the Nx dots' values and
 writer records). Numbers and crops: docs/SGL_PATH.md 9.14.
+
+## r23: 2D and 3D told apart (texture filtering, the 1x texel rule)
+
+`VdpSnapshot::cmd_cls` (one byte per list slot: `CMD_FROM_SGL3D` for the records SGL's slave made for an object, `CMD_FROM_2D` for every other
+command, 0 unknown) is filled by the window from the SGL tap's scene list (`scene::ExactList::cls`, `enh::List::cls`). `vdp1_setup` uses it per
+command: texture filtering (`F_FILTER`) is not set on a 2D command, and the 1x texel rule above 1x (`F_TEX1X`, nxfix2) is not set on a 3D one, so walls,
+floors and models sample finely while windows, the HUD and sprites keep the Saturn's texels. VDP2: `vdp2_filter_layers` gives the layers texture
+filtering applies to (NBG0 and RBG0; bit n of `Q.filter`), the cell layers' windows and text stay sharp. No classes (a Beetle snapshot, a frame without a
+scene list): the command is drawn as before r23. Test hooks: `VDPGPU_CLS=0` ignores the classes, `VDPGPU_FLT=<hex>` sets the filtered VDP2 layers
+(`1F` = all, as before r23); `vdpgpu` reads `NAME.cls` beside `NAME.vdps` (sf3pc's `--dump-frames`). docs/SGL_PATH.md 9.17.

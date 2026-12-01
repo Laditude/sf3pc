@@ -20,6 +20,7 @@ struct Vdp1SetupOptions {
     bool side_fat = true;   // above 1x: the side edges too (F_SIDEFAT; VDPGPU_SIDEFAT=0 turns it off)
     int tex_1x_all = 0;     // 1: also enlarged textures (VDPGPU_TEX1X=2)
     bool tex_1x = true;     // above 1x: textures the 1x picture shrinks take the texel the 1x dot takes (F_TEX1X; VDPGPU_TEX1X=0 turns it off)
+    bool use_cls = true;    // the command classes of the snapshot (VdpSnapshot::cmd_cls) apply: filtering and the 1x texel rule by where a command comes from (docs/SGL_PATH.md 9.17; VDPGPU_CLS=0 ignores them, for comparisons)
     bool edge_fat = true;   // above 1x: the edge lines of opaque non-rectangular quads cover whole 1x dots (F_EDGEFAT; the environment variable VDPGPU_EDGEFAT=0 turns it off, for comparisons)
     // the replay's test oracles only (the emulator's VRAM timing, vdpreplay --pick-vram-split/--pick-vram-cmd/--max-cmds):
     // extra VDP1 VRAM copies; per command address, the copy (1-based) its words and data come from, or (second = true)

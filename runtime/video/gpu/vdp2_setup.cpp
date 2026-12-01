@@ -3,6 +3,7 @@
 #include "vdp2_setup.h"
 #include "gpu_shared.h"
 #include <algorithm>
+#include <cstdlib>
 
 namespace vdpgpu {
 using namespace vdpref;
@@ -274,6 +275,16 @@ void vdp2_setup(const VdpSnapshot &s, Vdp2Frame &f)
             put64(r + 8, dX); put64(r + 10, dY); put64(r + 12, ka);
         }
     }
+}
+
+// What the game puts on each layer (measured over the 65 renderer states and the window runs' frames, docs/SGL_PATH.md 9.17): NBG0 the pictures
+// (battle sky, event scenes, portraits, the SEGA logo), NBG1 the window panels and their text (X003's cells), NBG2 the system error text,
+// NBG3 nothing seen, RBG0 the ground and the event rooms' backgrounds. Filtering is for NBG0 and RBG0; the cell layers' text and windows stay sharp.
+uint32_t vdp2_filter_layers(const std::vector<uint32_t> &fc)
+{
+    (void)fc;
+    const char *e = getenv("VDPGPU_FLT");     // test hook (comparisons): the layer mask, hex; 1F = every layer (the behaviour before r23)
+    return e ? (uint32_t)strtoul(e, nullptr, 16) & 0x1F : 0x11u;
 }
 
 }  // namespace vdpgpu

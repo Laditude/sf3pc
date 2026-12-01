@@ -370,16 +370,23 @@ void build_list(const scene::SceneFrame &f, const Frame &fr, List &out)
     }
     u32 n = (u32)fr.items.size();
     out.bytes.assign((size_t)(3 + 1 + 2 + n + 1) * 32, 0);
+    out.cls.assign((size_t)(3 + 1 + 2 + n + 1), scene::CLS_2D);
+    static thread_local std::vector<u8> rcls;               // a record's class: its entry's kind (the slave's polygons of an object are 3D)
+    rcls.assign(f.recs.size(), scene::CLS_2D);
+    for (const scene::Entry &e : f.entries)
+        if (e.kind == scene::OBJECT)
+            for (u32 q = 0; q < e.rec_count && e.rec_first + q < rcls.size(); q++) rcls[e.rec_first + q] = scene::CLS_3D;
     u8 *b = out.bytes.data();
     u32 k = 0;
-    auto put = [&](const Rec &r) { memcpy(b + 32 * k++, r.w, 32); };
+    auto put = [&](const Rec &r, u8 c = scene::CLS_2D) { out.cls[k] = c; memcpy(b + 32 * k++, r.w, 32); };
     for (const Rec &h : f.st.head) put(h);
     if (f.st.backdrop) put(f.st.backdrop_cmd);
     for (u32 i = 0; i < n; i++) {
         if (i == fr.split && f.st.mid) { put(f.st.mid_cmd[0]); put(f.st.mid_cmd[1]); }
         const Item &it = fr.items[i];
-        if (it.rec >= 0) { put(f.recs[it.rec]); out.exact++; continue; }
+        if (it.rec >= 0) { put(f.recs[it.rec], rcls[it.rec]); out.exact++; continue; }
         const Poly &p = fr.polys[it.poly];
+        out.cls[k] = scene::CLS_3D;                         // a marker stands for a float polygon of an object
         u8 *m = b + 32 * k++;
         FPoly fp;
         int lead = 0;
@@ -418,6 +425,7 @@ void build_list(const scene::SceneFrame &f, const Frame &fr, List &out)
     k++;
     out.slots = k;
     out.bytes.resize((size_t)k * 32);
+    out.cls.resize(k);
 }
 
 // ---- the platform's hook ----

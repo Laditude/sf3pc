@@ -1540,3 +1540,57 @@ The 16-bit frame buffer is identical in every frame of all three runs.
 **Gates on the final code** (exe from export d9c877af's units relinked, `Work/sf3pc/v2/hdxdots/`): GPU = CPU 65 of 65 on D3D12 and Vulkan; the Nx csv (2x and 4x) byte-identical to
 combined15's (nxfix2's 2,408 / 2,095); quick runs with `--sgl-check` E0 equal 21,302/21,303, 2,652/2,653, 16,284/16,285, 15,352/15,353, 3,914/3,915; play checks p6b_s1_battle1 PASS at 36,345,
 p6b_s2_save 2,850, p6b_s3_battle1 40,137.
+
+
+### 9.17 2D and 3D told apart: texture filtering and the 1x texel rule (r23, 1 Dec 2026)
+
+**What the owner decided.** R2 (a): texture filtering is for 3D textures and backgrounds only; characters, text, windows and the HUD stay sharp. R3 (a): above 1x
+windows, the HUD and sprites keep the Saturn's texels (nxfix2, 9.14 item 3); 3D surfaces (walls, floors, models) are sampled finely again, as before nxfix2, so steep
+walls look smooth. Both are the defaults of the existing settings (`texture_filter`, the scale): no new switch.
+
+**The signal: where a command was made, from the SGL tap.** The command words cannot tell (sg4d: window borders are distorted sprites, command type 2, the same as 3D quads).
+The tap knows the stream command that made each record (section 9, SG1, `scene::Entry::kind`): an OBJECT entry (stream type 20: SGL's own 3D output, the slave projecting a model's polygons)
+is 3D; PRIM2D (type 40, the master's ready 2D commands: windows and their borders, text, the HUD, field characters, shadows), SPRITE (types 24 / 28), SGL's head commands, the
+backdrop and the mid commands are 2D. Why this one: it is the game's own builder, not a guess from the picture or the command; type 20 is the only path through the slave's
+projection; and gate E0 already proves the list rebuilt from the scene list equals VDP1's list slot for slot, so a class per slot is exact for the frame being drawn.
+Built: `scene::ExactList::cls` and `enh::List::cls` (a class per list slot, `scene_list.h` `CLS_2D` / `CLS_3D`; the float polygons' markers are 3D); the window hands them to the
+renderer as `VdpSnapshot::cmd_cls` (slot k = the command at address 32 k, in VRAM and in a host list alike; `CMD_FROM_2D`, `CMD_FROM_SGL3D`, 0 = unknown); `vdp1_setup` reads
+the class per command. With the scene list on, `scene_apply` / `enhanced_apply` hand over the list they use. With it off (the default), `class_apply` (frontend.cpp) rebuilds the list
+from the scene frame and compares it with the latched VRAM list (`exact_compare`); equal: its classes apply; different, or no scene frame: no classes. The window now always enables the
+tap (`sgltap_enable`, as the scene list or `--sgl-check` did), because the classes need it; it is only read when the scale is above 1 or texture filtering is on. Cost: the tap's own
+(section 9, "Cost": tens of microseconds a frame) plus the list rebuild and compare (5.6-8.1 us, same place). **Unknown class = the command is drawn exactly as before r23** (Beetle snapshots, a
+frame without a scene list, the boot's first frame): nothing changes there, and the 65-snapshot gates cannot move.
+
+**VDP1.** Texture filtering (`F_FILTER`) is not set on a command whose class is 2D (sprites, windows, text, HUD, characters stay sharp); it is set on 3D and unknown ones. The 1x texel
+rule above 1x (`F_TEX1X`) is not set on a 3D command (its texture is sampled by the dot's centre, finely); it stays on 2D and unknown ones, so the HUD's name bar keeps the Saturn's rows
+and columns (no white line). Side edges and the 1x end points (`F_SIDEFAT`, `F_SNAP`) stay for 3D (geometry, not sampling).
+
+**VDP2.** `vdp2_filter_layers` (vdp2_setup.cpp) gives the filtered layers as a mask, bit n NBG n, bit 4 RBG0 (`Q.filter`; compose and the 1x pre-pass are per layer now: the pre-pass
+runs unless every layer is filtered, unfiltered layers still take its results). The rotation screen counts as 3D (as asked). For the normal scroll screens I measured what the game puts
+on each over the 65 renderer states (one layer on at a time, the dots it changes) and the window runs' frames (town church, battle 13.4; scratch `Work/sf3pc/v2/r23/lay*`):
+NBG0 the **pictures** (battle sky, event scenes, portraits, the SEGA logo), NBG1 the **window panels and their text** (X003's cells; the "Select record to load" panel, the battle
+HP boxes' shading, dialogue boxes), NBG2 the **system error text** (the CD error screen), NBG3 never seen on. RBG0 in event scenes is a background picture, in battles and the field the
+ground. **Choice: NBG0 and RBG0 are filtered; NBG1-3 stay sharp.** Reason: the text and windows are on NBG1 and NBG2, in every game I have a state of (S1, S2, S3, PD states all agree);
+NBG0 holds only pictures, which are the "backgrounds" the owner wants smooth. Fixed by layer number, not by a register test, because the layer use is the game's own (X003 and 1ST).
+If a build ever puts text on NBG0, this is where to change it.
+
+**A finding in main (fixed by this).** With texture filtering on, main filtered the 2D VDP1 commands too, and in the PC run's frames their transparent dots came out opaque black: VDP2 behind
+them (the battle ground and sky, the church's floor reflections) was hidden (battle frame 14000: ground and sky black at 2x with the filter on; `VDPGPU_CLS=0 VDPGPU_FLT=11` gives the same
+black, so it is not VDP2's filter). With the 2D commands unfiltered the VDP2 backgrounds show and are smooth. I did not isolate the one command.
+
+**Checks** (exe = main 73a05d2 + this branch on the combined17 units, export 431d4a4f; scratch `Work/sf3pc/v2/r23/`):
+- GPU = CPU at 1x (`vdpgpu --dir ... --pick-vram --pick-fb --pick-vram-split --pick-vram-cmd`): D3D12 65 of 65, `--driver vulkan` 65 of 65.
+- Nx check on the 65 snapshots (`--nx --scales 2,4`, no classes): the csv is the same as nxfix2's: 2x 2,408 odd dots (48 snapshots, worst 258), 4x 2,095 (48, worst 272).
+- Nx check on real classified frames (`--dump-frames`: 28 town and 39 battle frames of the quick runs, 2x and 4x; `NAME.cls` beside `NAME.vdps`; VDPGPU_CLS=0 = main): total odd dots
+  2x 1,523 -> 4,876 (worst 147 -> 755, town frame 9200), 4x 1,216 -> 3,863 (worst 136 -> 649). They rise because the count measures distance from the 1x picture and the 3D surfaces now
+  deliberately differ from it (finer); none of the rise is in 2D: the dots of the HUD name bar and the HUD boxes differ from main in 0 places (VDP1 frame buffer, 2x and 4x, battle frames
+  14000 and 20000; frame 20000's lower-left box 135 dots at 4x where a 3D model overlaps it). Steep walls and floors: crops in the review pictures (below).
+- Play checks: PASS p6b_s1_battle1 at 35,825, p6b_s2_save 2,850, p6b_s3_battle1 34,065 (as on 431d4a4f).
+- Quick set with `--sgl-check`: E0 equal 21,163/21,164 (opening, end 44,656), 2,652/2,653 (town), 16,210/16,211 (selftest), 15,245/15,246 (battle 13.4), 3,914/3,915 (shop_destonia, plan at 8,782).
+- A window run (town, 2x, `texture_filter = 1`, scene list off) with the classes: see the handover.
+
+**Review pictures** (2x; game graphics, not committed): `Work/sf3pc/v2/r23/review/1_texture_filtering/` (before / after with the filter on: sprites and windows sharp, 3D smooth; the battle's ground and sky
+back) and `.../2_wall_and_hud_bar/` (1x, main, after: steep walls smooth, the HUD name bar unchanged), each with a README.
+
+**Tools.** `sf3pc --dump-frames DIR --shot-at N,N...` (test) writes `DIR/fNNNNN.vdps` and `.cls` for the frames drawn; `vdpgpu` reads the `.cls` beside a `.vdps`. Environment hooks: `VDPGPU_CLS=0` ignores
+the classes, `VDPGPU_FLT=<hex>` sets the filtered VDP2 layers (1F = all, the behaviour before r23).

@@ -17,4 +17,8 @@ struct Vdp2Frame {
 
 void vdp2_setup(const vdpref::VdpSnapshot &s, Vdp2Frame &f);
 
+// The layers texture filtering applies to (docs/SGL_PATH.md 9.17): bit n NBG n, bit 4 the rotation screen. Filtering is for the
+// backgrounds and the 3D ground, not for the 2D layers (text, windows).
+uint32_t vdp2_filter_layers(const std::vector<uint32_t> &fc);
+
 }  // namespace vdpgpu

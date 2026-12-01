@@ -88,6 +88,11 @@ struct Entry {
                                                             // and count (words[1], words[2])
 };
 
+// Where a record comes from, as a command class (the same values as vdpref::CMD_FROM_2D / CMD_FROM_SGL3D, vdp_snapshot.h):
+// the slave's polygons of an OBJECT entry (type 20: SGL's own 3D output, walls, floors, models) are 3D; every other record (PRIM2D: the
+// master's ready 2D commands; SPRITE; the head, backdrop and mid commands) is 2D.
+enum : u8 { CLS_2D = 1, CLS_3D = 2 };
+
 // the frame state: what the slave adds to the list besides the entries' records, and the projection and light
 struct FrameState {
     Rec head[3] = {};                                       // VDP1 0x25C00000: SGL's system clip, the user clip and the

@@ -32,9 +32,16 @@ void exact_build(const SceneFrame &f, ExactList &out)
     static thread_local std::vector<u32> idx, tmp;
     u32 n = (u32)f.recs.size();
     out.bytes.resize((size_t)(3 + 1 + 2 + n + 1) * 32);
+    out.cls.assign((size_t)(3 + 1 + 2 + n + 1), CLS_2D);
+    // a record's class: its entry's kind (the slave's polygons of an object are 3D; the master's ready commands are not)
+    static thread_local std::vector<u8> rcls;
+    rcls.assign(n, CLS_2D);
+    for (const Entry &e : f.entries)
+        if (e.kind == OBJECT)
+            for (u32 k = 0; k < e.rec_count && e.rec_first + k < n; k++) rcls[e.rec_first + k] = CLS_3D;
     u8 *p = out.bytes.data();
     u32 k = 0;
-    auto put = [&](const Rec &r) { memcpy(p + 32 * k++, r.w, 32); };
+    auto put = [&](const Rec &r, u8 c = CLS_2D) { out.cls[k] = c; memcpy(p + 32 * k++, r.w, 32); };
     for (const Rec &h : f.st.head) put(h);
     if (f.st.backdrop) put(f.st.backdrop_cmd);
     for (u8 g = 0; g < 2; g++) {
@@ -44,13 +51,14 @@ void exact_build(const SceneFrame &f, ExactList &out)
             put(f.st.mid_cmd[1]);
         }
         sorted_group(f, g, idx, tmp);
-        for (u32 i : idx) put(f.recs[i]);
+        for (u32 i : idx) put(f.recs[i], rcls[i]);
     }
     memset(p + 32 * k, 0, 32);
     p[32 * k] = 0x80;                                       // the end command
     k++;
     out.slots = k;
     out.bytes.resize((size_t)k * 32);
+    out.cls.resize(k);
 }
 
 ExactMatch exact_compare(const ExactList &l, const u8 *vram)

@@ -17,6 +17,8 @@ using u32 = uint32_t;
 using s32 = int32_t;
 using s64 = int64_t;
 
+enum : u8 { CMD_UNKNOWN = 0, CMD_FROM_2D = 1, CMD_FROM_SGL3D = 2 };
+
 struct Vdp1Regs {
     u16 tvmr = 0, fbcr = 0, ptmr = 0, ewdr = 0, ewlr = 0, ewrr = 0;
 };
@@ -37,6 +39,14 @@ struct VdpSnapshot {
     // walked in vdp1_vram as always.
     const u8 *host_cmds = nullptr;
     u32 host_slots = 0;
+    // Where each command of the list comes from (docs/SGL_PATH.md 9.17): one byte per 32-byte slot (slot k = the command at
+    // address 32 * k, in VRAM and in a host list alike), CMD_FROM_SGL3D for a polygon SGL's slave made from a 3D object (walls,
+    // floors, models), CMD_FROM_2D for every other command (the master's ready 2D commands: windows, text, the HUD, characters;
+    // sprites; SGL's own head and backdrop), 0 where nothing is known (a snapshot without the SGL stream, a list the stream
+    // does not explain). The renderer filters textures and samples them finely only for the 3D ones; a command with no
+    // class is drawn as it was before the split. Valid for one draw, like host_cmds; copies of the snapshot copy the pointer.
+    const u8 *cmd_cls = nullptr;
+    u32 cmd_cls_slots = 0;
     int fb_draw = 0;                // the buffer VDP1 draws into; the other one is on screen
     int ref_w = 0, ref_h = 0;       // optional reference frame (RGB, 8 bits per channel)
     std::vector<u8> ref_rgb;

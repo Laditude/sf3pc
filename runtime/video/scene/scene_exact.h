@@ -18,6 +18,7 @@ namespace scene {
 struct ExactList {
     std::vector<u8> bytes;          // the list from VDP1 VRAM 0x25C00000 (Saturn order)
     u32 slots = 0;                  // 32-byte commands, the end command included
+    std::vector<u8> cls;            // per slot: CLS_3D for the records of OBJECT entries, CLS_2D for all others (scene_list.h)
 };
 
 void exact_build(const SceneFrame &f, ExactList &out);

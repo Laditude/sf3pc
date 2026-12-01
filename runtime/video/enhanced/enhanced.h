@@ -125,6 +125,7 @@ void front_build(const scene::SceneFrame &f, const Reader &r, Frame &out);
 struct List {
     std::vector<u8> bytes;                  // 32-byte commands, Saturn byte order (VdpSnapshot::host_cmds)
     u32 slots = 0;                          // including the end command
+    std::vector<u8> cls;                    // per slot: scene::CLS_3D for markers and the records of OBJECT entries, scene::CLS_2D for the others
     std::vector<FPoly> polys;               // markers' polygons
     std::vector<u32> src_poly;              // per FPoly: its index in Frame::polys (reports)
     std::vector<s32> src_rec;               // per FPoly: its record partner in SceneFrame::recs, or -1 (SG4c: the texture handle's source)

@@ -23,6 +23,7 @@ struct Builder {
     const u8 *dv;                       // the current command's data VRAM (vram, or an oracle copy)
     u32 vbase = 0;                      // its byte offset in the GPU's VRAM buffer
     int S;
+    u8 cls = CMD_UNKNOWN;               // the current command's class (VdpSnapshot::cmd_cls; CMD_UNKNOWN without one or when use_cls is off)
     // list state
     s32 sys_x1 = 319, sys_y1 = 239, usr_x0 = 0, usr_y0 = 0, usr_x1 = 319, usr_y1 = 239, loc_x = 0, loc_y = 0;
     std::vector<int> bb;                // per record: x0, y0, x1, y1 (clipped, inclusive)
@@ -146,7 +147,8 @@ struct Builder {
         if (S > 1 && !rect1 && !rect2 && opaque && o.side_fat) { fat = S; r[C_FLAGS] |= F_SIDEFAT; }
         if (S > 1 && (rect1 || rect2)) r[C_FLAGS] |= F_RECT;
         else if (S > 1 && o.snap_1x) r[C_FLAGS] |= F_SNAP;
-        if (S > 1 && o.tex_1x && (r[C_FLAGS] & F_TEXTURED)) r[C_FLAGS] |= F_TEX1X | (o.tex_1x_all ? F_TEX1XALL : 0u);
+        // the Saturn's texels (the 1x dot's own) for everything but SGL's 3D output; walls, floors and models sample finely
+        if (S > 1 && o.tex_1x && (r[C_FLAGS] & F_TEXTURED) && cls != CMD_FROM_SGL3D) r[C_FLAGS] |= F_TEX1X | (o.tex_1x_all ? F_TEX1XALL : 0u);
         add(r, std::min({X[0], X[1], X[2], X[3]}) - fat, std::min({Y[0], Y[1], Y[2], Y[3]}) - fat,
             std::max({X[0], X[1], X[2], X[3]}) + fat, std::max({Y[0], Y[1], Y[2], Y[3]}) + fat);
     }
@@ -241,7 +243,8 @@ struct Builder {
         u16 g[4] = {0, 0, 0, 0};
         if ((pmod & 7) >= 4)
             for (int i = 0; i < 4; i++) g[i] = rd16((u32)grda * 8 + 2 * i);
-        u32 tex_flags = F_TEXTURED | (o.filter ? F_FILTER : 0u);
+        // texture filtering: 3D textures only; a command known to come from the 2D side (sprites, windows, text, the HUD) stays sharp
+        u32 tex_flags = F_TEXTURED | (o.filter && cls != CMD_FROM_2D ? F_FILTER : 0u);
         switch (cmd) {
         case 0: {               // normal sprite
             if (!tw || !th) return;
@@ -353,6 +356,7 @@ struct Builder {
             if (!(jp & 4)) {
                 if (f.list_commands >= o.max_cmds) break;
                 f.list_commands++;
+                cls = s.cmd_cls && o.use_cls && (a >> 5) < s.cmd_cls_slots && !(a & 31) ? s.cmd_cls[a >> 5] : (u8)CMD_UNKNOWN;
                 auto ov = o.cmd_copy.find(a);
                 int ci = ov == o.cmd_copy.end() ? 0 : ov->second.first;
                 if (ci > 0 && ci <= (int)o.vram_copies.size()) {
@@ -466,6 +470,7 @@ void vdp1_setup(const VdpSnapshot &s, const Vdp1SetupOptions &o, Vdp1Frame &f)
     if (const char *ef = getenv("VDPGPU_EDGEFAT")) oo.edge_fat = atoi(ef) != 0;
     if (const char *ef = getenv("VDPGPU_SNAP1X")) oo.snap_1x = atoi(ef) != 0;
     if (const char *ef = getenv("VDPGPU_SIDEFAT")) oo.side_fat = atoi(ef) != 0;
+    if (const char *ef = getenv("VDPGPU_CLS")) oo.use_cls = atoi(ef) != 0;
     if (const char *ef = getenv("VDPGPU_TEX1X")) { oo.tex_1x = atoi(ef) != 0; oo.tex_1x_all = atoi(ef) == 2; }
     Builder b(s, oo, f);
     b.run();

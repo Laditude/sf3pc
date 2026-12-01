@@ -7,7 +7,7 @@
 // dot (X, Y) covers; the scroll screens are sampled at the output dot's centre ((k + 1/2) / S past the 1x dot's left
 // edge, which is where the hardware samples), so planes and rotation get the extra detail while windows, line
 // parameters and the back screen stay per 1x dot and line. At 1x every sample is the hardware's integer one.
-// q_filter adds bilinear filtering of the scroll screens' colours.
+// q_filter adds bilinear filtering of the scroll screens' colours: bit n for NBG n, bit 4 for the rotation screen (docs/SGL_PATH.md 9.17).
 #include "vdp2_common.hlsli"
 
 RWTexture2D<unorm float4> outtex : register(u0, space1);
@@ -62,9 +62,8 @@ void main(uint3 id : SV_DispatchThreadID)
     bool spmixed = fc[FC_SPMIXED] != 0;
     bool sw = fc[FC_SPWINEN] != 0 && sptype >= 2 && sptype < 8 && (p & 0x8000) != 0 && !(spmixed && (p & 0x8000) != 0);
 
-    bool filt = q_filter != 0;
-    // above 1x without filtering: the 1x pre-pass's results (vdp2_prep.hlsl) where they hold for every output dot
-    bool use_prep = S > 1 && !filt && q_pad0 == 0;     // (q_pad0: the pre-pass skipped, timing only)
+    // above 1x: the 1x pre-pass's results (vdp2_prep.hlsl) where they hold for every output dot, for the layers that are not filtered
+    bool use_prep = S > 1 && q_filter != 0x1F && q_pad0 == 0;     // (q_pad0: the pre-pass skipped, timing only)
     uint pb = ((uint)y * fc[FC_WIDTH] + (uint)x) * PR_WORDS;
     Dot layer[6];
     [unroll] for (int li = 0; li < 6; li++) layer[li] = no_dot();
@@ -74,7 +73,8 @@ void main(uint3 id : SV_DispatchThreadID)
         if (LY(n, LY_ON) == 0 || LY(n, LY_PRIO) == 0) continue;
         uint wctl = LY(n, LY_WCTL);
         if (wctl != 0 && masked(wctl, x, sw, win)) continue;
-        if (use_prep) {
+        bool filt = ((q_filter >> n) & 1) != 0;
+        if (use_prep && !filt) {
             uint pw = prep[pb + PR_NBG(n)];
             if ((pw & PR_FLAT) != 0) {
                 if ((pw & PR_ON) != 0) {
@@ -104,12 +104,14 @@ void main(uint3 id : SV_DispatchThreadID)
     // rotation screen
     if (LY(4, LY_ON) != 0 && LY(4, LY_PRIO) != 0) {
         Rot r0;
-        uint rflags = use_prep ? prep[pb + PR_RFLAGS] : 0u;
-        if (use_prep) { r0.transparent = (rflags & 2) != 0; r0.k = 0; r0.X = i64(0, 0); r0.Y = i64(0, 0); }
+        bool filt = (q_filter & 16) != 0;
+        bool rprep = use_prep && !filt;
+        uint rflags = rprep ? prep[pb + PR_RFLAGS] : 0u;
+        if (rprep) { r0.transparent = (rflags & 2) != 0; r0.k = 0; r0.X = i64(0, 0); r0.Y = i64(0, 0); }
         else r0 = rot_eval(x, y);
         if (!r0.transparent) {
             float ox = 0, oy = 0;
-            if (use_prep) {
+            if (rprep) {
                 // the pre-pass's position and changes, weighted as below
                 float ax = fxo + 0.5f, ay = fyo + 0.5f;
                 ox += ax * asfloat(prep[pb + PR_RDXX]);

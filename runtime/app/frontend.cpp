@@ -5,7 +5,7 @@
 //   sf3pc64 DISC.cue [--config FILE] [--input-map FILE] [--scale N] [--vsync 0|1] [--pacing 0|1]
 //                    [--mode windowed|borderless|fullscreen] [--size WxH] [--driver direct3d12|vulkan]
 //                    [--shots DIR] [--shot-at N[,N...]] [--frame-log FILE] [--virtual-pad FILE] [--no-save]
-//                    [--scene-list 0|1] [--scene-check FILE]
+//                    [--scene-list 0|1] [--scene-check FILE] [--dump-frames DIR]
 //
 // --config / --input-map: the settings and pad mapping files (default sf3pc.ini and input.ini next to the program,
 // written with the defaults in defaults/ when missing). --shot-at: a screenshot of the first frame drawn at or after
@@ -20,6 +20,7 @@
 // virtual gamepad pressed by a script, so the whole gamepad path runs (SDL's gamepad state, the mapping file, the SMPC):
 // lines "FRAME[-LAST] BUTTONS", BUTTONS SDL gamepad button names (south, east, start, dpdown, ...) joined by + or
 // spaces, held while the game's newest frame is in the range. --no-save: hotkey changes are not written back.
+// --dump-frames DIR (test): with --shot-at, each frame's snapshot (.vdps) and which commands come from SGL's 3D output (.cls) for vdpgpu.
 // --scene-list: sf3pc.ini's video.scene_list for this run (1: the 3D drawn from the SGL-level scene list by the exact
 // back end, runtime/video/scene; 0: from VDP1's memory). --scene-check FILE (test): for every new frame the window
 // draws, the exact back end's list against the latched one, then at 1x the GPU's VDP1 frame buffer and picture from the
@@ -78,6 +79,7 @@ struct CmdLine {
     int enh_pic_scale = 4;
     bool no_save = false;
     std::vector<u32> shot_at;
+    std::string dump_dir;                   // --dump-frames DIR (test, r23): each --shot-at frame's snapshot (.vdps) and command classes (.cls)
 } g_cl;
 
 struct Settings {
@@ -493,6 +495,8 @@ struct ScenePath {
     u64 c_frames = 0, c_none = 0, c_differ = 0, c_path_fb = 0, c_path_pic = 0, c_cpu_fb = 0, c_cpu_pic = 0;
 } g_scene;
 
+void class_hand_over(FrameOut *f, const std::vector<u8> &cls);      // (r23, below)
+
 // the exact back end for the frame about to be drawn: the scene list's VDP1 list over the latched one when they agree
 void scene_apply(FrameOut *f)
 {
@@ -522,8 +526,9 @@ void scene_apply(FrameOut *f)
         g_scene.host++;
         g_scene.host_long += m.too_long;
         g_scene.host_lim += !m.too_long && !m.equal && g_cl.scene_host == 0;   // (not equal to VDP1's, by sgl_limits)
+        class_hand_over(f, g_scene.list.cls);
     }
-    else if (use == scene::ExactUse::FROM_VRAM) g_scene.drawn++;
+    else if (use == scene::ExactUse::FROM_VRAM) { g_scene.drawn++; class_hand_over(f, g_scene.list.cls); }
     else {
         g_scene.vdp1++;
         if (g_scene.differ++ < 5)
@@ -626,6 +631,66 @@ struct EnhPath {
     u32 next_pic = 0;
     u64 pics = 0;
 } g_enh;
+
+// r23 (docs/SGL_PATH.md 9.17): where each command of the frame's list comes from, for the renderer's 2D / 3D split (filtering and
+// the 1x texel rule apply by it). The scene list's own frames hand their list's classes over in scene_apply / enhanced_apply; with
+// the scene list off the VDP1 path's list is the same list when the tap's rebuilt list equals it, slot for slot (gate E0), and then
+// the rebuilt list's classes are the latched list's. A list the stream does not explain (a frame without a scene list, the first
+// boot frame, a list that differs) has no classes: the renderer draws it as before the split.
+scene::ExactList g_cls_list;
+u64 g_cls_frames = 0, g_cls_none = 0;
+
+void class_hand_over(FrameOut *f, const std::vector<u8> &cls)
+{
+    f->snap.cmd_cls = cls.data();
+    f->snap.cmd_cls_slots = (u32)cls.size();
+}
+
+void class_apply(FrameOut *f)
+{
+    if (!f->scene) { g_cls_none++; return; }
+    scene::exact_build(*f->scene, g_cls_list);
+    if (!scene::exact_compare(g_cls_list, f->snap.vdp1_vram.data()).equal) { g_cls_none++; return; }
+    class_hand_over(f, g_cls_list.cls);
+    g_cls_frames++;
+}
+
+// TEST (--dump-frames DIR, with --shot-at): the first frame drawn at or after each --shot-at frame, as the renderer had it, written as
+// DIR/fNNNNN.vdps (the snapshot format tools/vdpsnap.py describes: VDP1 and VDP2 memories, colour RAM, registers) and, when the frame has
+// command classes, DIR/fNNNNN.cls (one byte per 32-byte slot of the list: 1 = 2D, 2 = SGL 3D). vdpgpu reads the .cls beside the .vdps.
+// Frames drawn from the host list (past VDP1's room) are skipped: their list is not in the VRAM copy.
+size_t g_dump_next = 0;
+void dump_frame(FrameOut *f)
+{
+    if (g_dump_next >= g_cl.shot_at.size() || g_cl.shot_at[g_dump_next] > f->frame) return;
+    while (g_dump_next < g_cl.shot_at.size() && g_cl.shot_at[g_dump_next] <= f->frame) g_dump_next++;
+    if (f->snap.host_cmds) { printf("sf3pc: dump: frame %u is drawn from the host list: skipped\n", f->frame); return; }
+    SDL_CreateDirectory(g_cl.dump_dir.c_str());
+    char nm[64];
+    snprintf(nm, sizeof nm, "/f%05u", f->frame);
+    std::string base = g_cl.dump_dir + nm;
+    const vdpref::VdpSnapshot &s = f->snap;
+    std::vector<u8> out;
+    auto le32 = [&](u32 v) { for (int i = 0; i < 4; i++) out.push_back((u8)(v >> (8 * i))); };
+    auto block = [&](const char *tag, const u8 *d, size_t n) {
+        out.insert(out.end(), tag, tag + 4); le32((u32)n); out.insert(out.end(), d, d + n);
+        while (out.size() % 4) out.push_back(0);
+    };
+    std::string meta = fmt("tvmr=%d\nfbcr=%d\nptmr=%d\newdr=%d\newlr=%d\newrr=%d\nfb_draw=%d\n", s.v1.tvmr, s.v1.fbcr, s.v1.ptmr, s.v1.ewdr,
+                           s.v1.ewlr, s.v1.ewrr, s.fb_draw);
+    out.insert(out.end(), "SF3VDPS1", "SF3VDPS1" + 8);
+    le32(5);
+    block("V1RM", s.vdp1_vram.data(), s.vdp1_vram.size());
+    block("V2RM", s.vdp2_vram.data(), s.vdp2_vram.size());
+    block("V2CR", s.cram.data(), s.cram.size());
+    block("V2RG", s.vdp2_regs.data(), s.vdp2_regs.size());
+    block("META", (const u8 *)meta.data(), meta.size());
+    if (FILE *fp = fopen((base + ".vdps").c_str(), "wb")) { fwrite(out.data(), 1, out.size(), fp); fclose(fp); }
+    if (s.cmd_cls) {
+        if (FILE *fp = fopen((base + ".cls").c_str(), "wb")) { fwrite(s.cmd_cls, 1, s.cmd_cls_slots, fp); fclose(fp); }
+    }
+    printf("sf3pc: dump: frame %u -> %s.vdps%s\n", f->frame, base.c_str(), s.cmd_cls ? " + .cls" : " (no classes)");
+}
 
 // the enhanced frame for a scene frame: the marker list and its float polygons
 bool enhanced_prepare(FrameOut *f, enh::List &L, std::shared_ptr<const enh::Frame> &fr)
@@ -767,6 +832,7 @@ void enhanced_apply(FrameOut *f, RenderOptions &o)
     if (!enhanced_prepare(f, g_enh.list, fr)) { g_enh.none++; return; }
     f->snap.host_cmds = g_enh.list.bytes.data();            // the renderer's commands; textures and tables: the latch
     f->snap.host_slots = g_enh.list.slots;
+    class_hand_over(f, g_enh.list.cls);
     o.fpolys = g_enh.list.polys.data();
     o.nfpolys = (u32)g_enh.list.polys.size();
     enhanced_extras(f, g_enh.list, o, g_set.sgl_persp, g_set.sgl_color24, true);
@@ -1251,6 +1317,7 @@ int frontend_arg(int argc, char **argv, int i)
     if (a == "--driver" && v) { g_cl.driver = n; return 2; }
     if (a == "--shots" && v) { g_cl.shots = n; return 2; }
     if (a == "--shot-at" && v) { g_cl.shot_at = parse_frames(n); return 2; }
+    if (a == "--dump-frames" && v) { g_cl.dump_dir = n; return 2; }
     if (a == "--frame-log" && v) { g_cl.frame_log = n; return 2; }
     if (a == "--virtual-pad" && v) { g_cl.vpad = n; return 2; }
     if (a == "--no-save") { g_cl.no_save = true; return 1; }
@@ -1413,7 +1480,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         }
     }
     if (g_set.sgl_enhanced || enh_test || cmp_test) enh::enhanced_set(true);        // the float front end runs at each frame's close
-    if (g_set.scene_list || g_scene.chk) sgltap_enable();      // the SGL tap (p0/src/sgltap.cpp) feeds the scene list
+    sgltap_enable();      // the SGL tap (p0/src/sgltap.cpp) feeds the scene list, and (r23) tells the renderer which commands are SGL's 3D output
     if (g_set.scene_list) printf("sf3pc: the 3D from the SGL-level scene list (%s)\n", g_set.sgl_enhanced ? "the float polygons: sgl_enhanced" : "the exact back end");
     latch_install();
     g_fe_finish = on_finish;
@@ -1548,11 +1615,14 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         if (f && enh_test) enhanced_check(g, cur);              // TEST: the exact list against the enhanced list, at 1x
         if (f && cmp_test) enhanced_compare(g, cur);            // TEST (SG4c): the enhanced list without against with a new switch
         if (rerender && g_set.scene_list) scene_apply(cur);     // the exact back end: the scene list's VDP1 list
+        else if (rerender && (g_set.scale > 1 || g_set.tex || !g_cl.dump_dir.empty())) class_apply(cur);      // r23: the 2D / 3D classes of VDP1's own list
         if (rerender && g_set.sgl_enhanced) enhanced_apply(cur, o);    // SG4b: the float polygons over it
         if (rerender && g_set.sgl_color24) o.color24 = true;
         if (rerender && g_hd.on && !o.hd_cmd) hd_exact(cur, o);        // SG4d: HD images for the exact list's sprites (and, if no float frame, only those)
         if (rerender) { g.render(cmd, cur->snap, o, &fi); g_hd.last = g.hd_stats; }    // a repeat only presents the last frame again
+        if (rerender && !g_cl.dump_dir.empty()) dump_frame(cur);   // TEST (r23): the frame as the renderer had it
         cur->snap.host_cmds = nullptr; cur->snap.host_slots = 0;    // the array is the scene list's scratch: one draw
+        cur->snap.cmd_cls = nullptr; cur->snap.cmd_cls_slots = 0;
         rerender = false;
         g.present(cmd, target, tw, th, po);
         SDL_GPUBlitInfo bi;

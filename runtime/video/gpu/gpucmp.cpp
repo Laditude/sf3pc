@@ -674,6 +674,18 @@ int main(int argc, char **argv)
         VdpSnapshot s;
         if (!load_snapshot(path.c_str(), s, err)) { fprintf(stderr, "%s: %s\n", path.c_str(), err.c_str()); continue; }
         std::string name = std::filesystem::path(path).stem().string();
+        // r23: the command classes beside the snapshot (NAME.cls, one byte per list slot: 1 = 2D, 2 = SGL 3D; sf3pc's --dump-frames)
+        std::vector<u8> cls;
+        if (job.second < 0) {
+            FILE *cf = fopen(std::filesystem::path(path).replace_extension(".cls").string().c_str(), "rb");
+            if (cf) {
+                u8 buf[4096];
+                size_t got;
+                while ((got = fread(buf, 1, sizeof buf, cf)) > 0) cls.insert(cls.end(), buf, buf + got);
+                fclose(cf);
+                s.cmd_cls = cls.data(); s.cmd_cls_slots = (u32)cls.size();
+            }
+        }
         if (job.second >= 0) {
             name = "fuzz_" + std::to_string(seed + (uint32_t)job.second);
             fuzz_vram(s, seed + (uint32_t)job.second, fuzz_cmds);
