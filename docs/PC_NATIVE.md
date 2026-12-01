@@ -1887,3 +1887,105 @@ Checks (export e8ec782d, full build, `Work/sf3pc/wide/wide6`):
 - The data side's pitfalls (not triggered): a town above DEAL_LISTS / HAGGLE_LISTS's length reads past those tables; a row
   above 40 with a list entry of 0 reads past SHOP_LISTS, as the original does for ids over 140.
 
+
+## 27. Wide spell and class ids on PC (1 Dec 2026, branch `wide79`; SF3Sync 4d864eeb, wide ids phases 7 and 9)
+
+The game C of phases 7 and 9 widens the spell id (`OPT_WIDE_SPELLS`, `wide_spells.h`: SPELL_UGET*/UPUT, SPELL_XGET/XPUT,
+SPELL_ITEM, SPELL_ICON_OFS, `spell_t`, `pc_spell_fx_id`; X007's sites added by phase 9) and the class id plus the tiers
+(`OPT_WIDE_CLASSES`, `wide_classes.h`: CLS_REC/PUT/NAME, the tier tests, CLS_PROMO1, CLS_ROW_*, CLS_START, CLS_TRY/UNDO). On PC
+both are runtime flags (`--opt WIDE_SPELLS,WIDE_CLASSES`); the planes are in the SPELLS window 0x23100000 and the CLASSES
+window 0x23200000 (section 24); the tables for ids above the original's are `PC_SZ_SPELL_ROWS` 0x242E9000 (20 B a spell),
+`PC_SZ_FX_SPELL` 0x24048000 (s16) and `PC_SZ_SPELL_ICONS` 0x24429000. Build: full, export 4d864eeb, units from 78d7cdfc
+(`Work/sf3pc/wide/wide79`). **The planes are big-endian words, like all of the game's memory** (`PC_IDX_U16` is read by lowered
+C): a test or a data file writes `012E`, not `2E01`. (A little-endian poke of CLASS_PL_PROMO was read as class 11,775 and the
+promotion panel asked for message 0x19F + 11,775: a block past the message table, a wild read and a text loop that never ends;
+the original's `x003_open` has no bound on `msg / 256`. The data side must write the planes big-endian.)
+
+### 27.1 idsites recall (`tools/idsites/idsites.py recall`, now spells and classes too)
+
+Ground truth added for the two kinds: the header's accessor macros with the switch off, the `WIDE_SEL(KIND, ...)` lines, `spell_t` /
+`class_t` locals that are not plain declarations, and the `pc_spell_*` / `pc_cls_*` calls. Lines inside `#ifdef PLATFORM_PC` blocks are
+"not compiled" in the checker's configuration and are not counted. A second table per kind: the checker's own sites by file, converted
+(on or beside a converted line) or left narrow (`leftover_<kind>.csv`), to hold against the "stays narrow" columns of WIDE_IDS.md
+sections 7 and 8. Export 4d864eeb (monsters, specials and shops: the earlier runs, rerun on this export):
+
+| Kind | Line-level found | Notes |
+|---|---|---|
+| spells | **60 of 74 (81.1%)** | 11 lines not compiled (PLATFORM_PC blocks). Misses: pointer walks `SPELL_UGET(p)` in x012 `x012_unit_spells` and `x012_spells_type` (the checker does not follow `p = record + 0x24`), the HR_SP / HR_LV pair copies through `*(spell_t *)` in `x012_compact_lists` and `x012_ai_heal` (8 lines), `SPELL_UPUT(&r[36 + k * 2], sp)` in x031 and x033 `level_up`, and `x013_fx_code`'s `WIDE_SEL(SPELLS, pair[0], (u8)pair[0])` |
+| classes | **59 of 59 (100%)** | 6 lines not compiled |
+| monsters | 57 of 57 | 62 of 62 at e8ec782d: five `MON_ID` lines became `CLS_NAME`, which the classes row counts; additions 7 of 14 as before |
+| specials | 14 of 15 | as before |
+| shops | 3 of 4 | as before |
+
+X007 is found: 21 spell lines converted (`x007_entry_reach`, `x007_target_pick`, `x007_player_turn`) and 1 left narrow (3152: `act[1]`
+is already s16, the documented row); 14 class lines converted. The per-file split matches WIDE_IDS.md: every module with zero converted
+spell lines is in the section 7 not-converted list (x018, x019, x026, x045, x046, splitbtl, bprep, banks, bestiary, the scenes, pd/x026,
+pd/x032; x044 is converted by its PLATFORM_PC block, which is not counted), and the class modules with zero converted lines are in the
+section 8 list. **Not in the section 8 list, but narrow readers of the class byte** (a class name or number shown from record +0x78; wrong
+only for a class above 255): X022 `x022_join_force` and `x022_join_force2` (571, 586, 591: the class as a message argument), X025
+`x025_page_draw` 327 and X035 `x035_panel` 249 (message 0x19F + class), `bank_s1_x022_join` in banks.c 420, and 1ST's
+`s1st_debug_number` (debug text).
+
+### 27.2 widecheck, data unchanged (`tools/widecheck.py`, WIDE_SPELLS + WIDE_CLASSES on against off, `--cpu-budget 16`)
+
+ALL EQUAL. Logic records: the quick set opening 22,721, town 2,778, selftest 19,532, battle 13.4 19,216, shop 4,044; church_promote 3,434
+(a second promotion; the character is level 1 after it) and item_field 1,101; and four new real-play runs: wide79_magic 1,416 (Gracia's
+Aura from the battle menu), wide79_item 1,415 (an item with a use spell; TEST WRITE: item 84 poked into an empty slot), wide79_levelup
+1,603 (the same battle played by A taps: Kate levels up 16 to 17, EXP 76 to 14) and wide79_field_magic 888 (the field menu's Magic: the
+spell list, Aura "cannot use"). The control (both sides with the switches at 0) is ALL EQUAL on the same runs. Together they cover
+promotions, level ups, EXP, a player turn that opens the spell menu (`x011_spell_pick`, `x007_entry_reach`, `x007_target_pick`) and the
+item menu (`x011_item_menu`, `x011_item_pick`, `x007_target_pick` on an item), and the field magic menu.
+
+The two battle menu runs (`tools/m2_inputs/wide79_magic.txt`, `wide79_item.txt`) are macros (`--macro`, p0/src/macro.cpp) from the
+owner's Ch7 save SFORCE33_11 (the final battle, scene 32.1; the save stays in Work, never committed): A taps until the command menu is
+open (the menu record 0x0606F440 holds icon handles instead of 0x80000000, so the press comes at the same game moment at any CPU budget;
+a frame-counted schedule cast the spell at budget 1 and attacked at 16), then LEFT (Magic) or RIGHT (Item) and A presses.
+`tools/m2_runs.py` now substitutes `{repo}` / `{work}` in a run's `pc_args`.
+
+### 27.3 SYNTHETIC checks (labelled in the run names, the macros' headers and the logs; the pokes are test writes)
+
+Switches on, `--cpu-budget 16`, logs in `Work/sf3pc/wide/wide79/syn3` (all seven PASS). The class rows of the battle module X033 are an
+overlay that comes back from the disc at a level up, so the battle run changes only plane bytes (class 332 = byte 76 + hi 1); the church
+runs poke the resident rows (class 300 = byte 44 + hi 1). Planes and tables are written as big-endian words.
+- **class 332 clone** (`wide79_syn_class332`): Kate (character 40, class 76, tier 2) with her record hi byte 1 (CLASS_PL_UNIT[228]), her
+  X033 row hi byte 1 (CLASS_PL_ROW[123]) and CLASS_PL_TIER[332] = 3: the logic log equals `wide79_levelup`'s record for record (1,603),
+  so the level up (16 to 17, the same HP and stat gains), the EXP and `x033_class_row` took the class from the planes. (A first try with
+  the row's class byte poked, which the disc's rows undo, gave a level up with no stat gains: `x033_class_row` found no row.)
+- **class 300, second promotion** (`wide79_syn_class300_p2`, the Dormant church SFORCE33_08): Donhort (record 32, class 33, level 21) made
+  class 300 (record byte 44 + CLASS_PL_UNIT[220] = 1, CLASS_PL_TIER[300] = 2), his X033 row (class byte 44, CLASS_PL_ROW[44] = 1) and
+  second-promotion row 32 (class byte 44, CLASS_PL_P2[64] = 1; next class 301: byte 45, CLASS_PL_P2[65] = 1; the row of class 301: byte 45,
+  CLASS_PL_ROW[115] = 1, CLASS_PL_TIER[301] = 3). The priest offered the promotion (`x024_can_promote` through P2_CLS and P2_NEXT), the
+  panel showed both classes with the gains of the row, and the promotion made the record class 301 (byte 45, level 1). The class
+  panel's text is message 0x19F + class: the game's own message 0x2CB reads "BTL321" and 0x2CC "BTL322" (debug labels, not class names:
+  the data side's names for ids above 255; no fault).
+- **first promotion to 301** (`wide79_syn_class301_p1`, the Destonia church SFORCE33_06): Kate made class 5, level 10 (tier 0),
+  CLASS_PL_PROMO[5] = 301 + 1, her row of class 37 made class 301: the panel offered the first promotion (not class + 32) and the record
+  became class 301.
+- **spell 300, battle menu** (`wide79_syn_spell300`): Gracia's slot 0 = byte 44, level 1, SPELL_PL_UNIT[876] = 1; a row of my own at
+  `PC_SZ_SPELL_ROWS + 300 * 20` (a heal of one unit, 6 MP) and `PC_SZ_FX_SPELL[300]` = block 3. The spell list shows it, the reach
+  (`x007_entry_reach`) and the target pick (`x007_target_pick`, the size from the PC row) run, `x007_player_turn` takes `act[1]` = 300,
+  and the cast costs the row's MP (83 to 77; the real Aura's 18 in the control).
+- **spell 300, field menu** (`wide79_syn_spell300_field`): listed in the Magic menu with the PC row's MP (6; its name is message
+  0x4D2 + 300, "the hold's key": the data side's); using it says "cannot use": `x008_field_effect` compares the original ids (a "stays
+  narrow" row of section 7), the same answer the real Aura gives with nobody hurt.
+- **spell 300, AI** (`wide79_syn_spell300_ai`): the only spell of an AI-controlled Gracia (an attack row of my own): the AI evaluates it
+  (`x012_ai_magic` and `x012_castable` run) and does not pick it in 4,000 frames, as it picks none of her real spells in the control
+  (it attacks). **An AI cast was not arranged.**
+- **save and reload** (`tools/saves/savewide_check.py --steps SABRL`, the church's own Save by the pad, S2 save SFORCE32_04; steps R and L
+  are new): character 5's record made class 300 and spell 300 (record bytes class 44, slot id 44 level 3, both hi bytes 1). The Save wrote
+  `spells_unit` and `classes_unit` (plane offsets 20 and 245); a new run with that container alone and other bytes poked into the planes
+  before the Load got exactly the file's planes back (restored, not merged) and the record bytes, so class 300 and spell 300 level 3 are
+  there after the Load, and a second Save carries them again. Steps S, A and B pass as before.
+
+### 27.4 Gates on the final exe
+
+Quick set with `--sgl-check` (five runs, E0 equal): opening 21,302/21,303 at 41,895, town 2,652/2,653 at 11,499, selftest 16,284/16,285
+at 39,279, battle 13.4 15,352/15,353 at 40,000, shop_destonia 3,914/3,915 (plan at 8,782). Play checks: p6b_s1_battle1 36,345,
+p6b_s2_save 2,850, p6b_s3_battle1 40,137: exactly the expected numbers, no shift.
+
+### 27.5 Not done, and pitfalls for the data side
+
+- A spell's name and description (messages 0x4D2 + id, 0x35C + id) and a class's name (0x19F + id) above the original range read other
+  messages of the game; a new id needs its own text. A new spell needs its `PC_SZ_FX_SPELL` block (an unfilled entry is block 0) and its
+  row (an unfilled row is zeros); `x013_split_spell`, the healers' EXP and `x013_spell_heal`'s cap compare original ids.
+- Unit records copied elsewhere (splitbtl, bprep) do not carry the hi bytes; the planes' unit index is the record's address.

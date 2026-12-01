@@ -1,0 +1,64 @@
+# wide79 (docs/PC_NATIVE.md 27): the real battle, no changes: Gracia (record 31) attacks, Kate (character 40, class 76) levels up 16 to 17 (the control of wide79_syn_class332).
+# The owner's Ch7 save SFORCE33_11 (the final battle, scene 32.1) from the title; the force is player controlled until an "ai on" step.
+until 06024600 1 == 2 3000
+wait 120
+press START 8 8
+until 06024600 1 == 0 3000
+wait 300
+press START 8 8
+until 06030C60 4 == 00010001 3000
+tapuntil A 150 06030C60 2 == 0020 6000
+mark battle_loaded
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+wait 15
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+wait 300
+end

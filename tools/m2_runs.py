@@ -366,7 +366,7 @@ def run_one(a, spec, exe):
         res['save'] = f'{os.path.basename(subst(spec["save"]))} {spec["record"]}'
     if spec.get('seed'): cmd += ['--seed', spec['seed']]
     if spec.get('ai_from'): cmd += ['--ai-from', str(spec['ai_from'])]
-    cmd += [f'--pc-arg={x}' for x in spec.get('pc_args', [])]
+    cmd += [f'--pc-arg={subst(x)}' for x in spec.get('pc_args', [])]       # ({repo} / {work} in a path)
     cmd += [f'--pc-arg={x}' for x in a.pc_arg]                  # every run's extra program arguments (e.g. --pc-arg=--ram-cart --pc-arg=0)
     e0 = a.sgl_check and not spec.get('exe')
     if e0: cmd += ['--pc-arg=--sgl-check', f'--pc-arg={os.path.join(d, "sgl_check.txt")}']

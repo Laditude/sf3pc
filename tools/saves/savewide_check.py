@@ -10,6 +10,10 @@ SF3PC_SAVEWIDE_LOG=1 (test only) makes the program log its calls; the steps read
      carries "wide" (checks a: the key, c: the file list the Save shows read the existing file and left the planes alone);
   A  (a) the container from S alone in the folder, other bytes (SYNTHETIC) poked into the planes before the Load: after the
      game's Load the planes are S's values (restored, not merged); then Save again: the container still has them;
+  R  (SYNTHETIC, wide79: PC_NATIVE.md 27) character 5's record made class 300 and spell 300 (class byte 44 + hi 1, slot 0 byte 44 level 3 +
+     hi 1, written into the record and the planes after the load), then the church's Save: the container carries both planes;
+  L  (SYNTHETIC) that container alone: after the game's Load the record bytes are the file's (class byte 44, slot 44 / level 3) and the
+     planes bring the hi bytes back (class 300, spell 300 in slot 0, level 3); a second Save keeps them.
   B  (b, d) the player's original container (no key) alone, bytes (SYNTHETIC) poked before the Load: after the Load every
      element is 0; then Save: the new container has no wide key and its mod record is the default one (d).
 Writes OUT_DIR/savewide.json and exits 0 when every check holds."""
@@ -95,7 +99,18 @@ class Run:
         return self.res
 
 
-def church_save(st, res, poke=None):
+REC5 = 0x06033BE0 + 5 * 0xB0           # character 5's record (plane index 193)
+RPOKE = {REC5 + 0x78: b',', REC5 + 0x24: b',', REC5 + 0x25: b''}     # class byte 44; spell slot 0: id 44, level 3
+
+
+def rec5(h):
+    """character 5's class byte, spell slot 0 (id, level), and the planes' hi bytes of both: what R makes and L must see again"""
+    r = bytes(h.read(REC5, 0xB0))
+    pl = planes(h)
+    return dict(class_byte=r[0x78], spell_id=r[0x24], spell_lvl=r[0x25], class_hi=pl[NSPELLS + 5], spell_hi=pl[5 * 4])
+
+
+def church_save(st, res, poke=None, rec=None):
     """the Save of Saraband's church by the pad: C through the priest's lines to the icon menu, DOWN to Save, then C until the
     program has written (the log's 'write 0x' line)"""
     h = st.h
@@ -109,7 +124,10 @@ def church_save(st, res, poke=None):
     for _ in range(20): st.tick()
     if poke:
         for off, v in poke.items(): h.write(at(off), bytes([v]))
+    if rec:
+        for a_, v_ in rec.items(): h.write(a_, v_)
     res['before_save'] = nz(planes(h))
+    res['rec5_before_save'] = rec5(h)
     n0 = log_n()
     for i in range(20):
         for _ in range(3): st.tick({'C'})
@@ -118,13 +136,14 @@ def church_save(st, res, poke=None):
     for _ in range(60): st.tick()
     res['saved'] = log_n() > n0
     res['after_save'] = nz(planes(h))
+    res['rec5_after_save'] = rec5(h)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('out'); ap.add_argument('--exe', required=True); ap.add_argument('--disc', required=True)
     ap.add_argument('--save', required=True); ap.add_argument('--record', required=True)
-    ap.add_argument('--steps', default='SAB')
+    ap.add_argument('--steps', default='SAB', help='S A B (the planes), R L (SYNTHETIC: a record made class 300 / spell 300)')
     a = ap.parse_args()
     a.exe, a.out = os.path.abspath(a.exe), os.path.abspath(a.out)
     os.makedirs(a.out, exist_ok=True)
@@ -158,6 +177,32 @@ def main():
         good = (r['pre_seen'] == junk and r['after_load'] == SYN and r['saved'] and r['after_save'] == SYN
                 and all(c == SYN for c in r['container_planes']))
         r['ok'] = good; rep['A'] = r; ok &= good
+    WANT = dict(class_byte=44, spell_id=44, spell_lvl=3, class_hi=1, spell_hi=1)
+    if 'R' in a.steps:
+        folder = os.path.join(a.out, 'R_folder'); shutil.rmtree(folder, ignore_errors=True); shutil.copytree(orig, folder)
+        r = Run(os.path.join(a.out, 'R'), a, folder, None,
+                lambda st, res: church_save(st, res, {NSPELLS + 5: 1, 5 * 4: 1}, RPOKE)).go()
+        new = [os.path.join(d, f) for d, _, fs in os.walk(os.path.join(a.out, 'R', 'saves')) for f in fs
+               if f.endswith('.sf3sav') and 'imported' not in container_record(os.path.join(d, f))]
+        made_r = new[0] if new else None
+        r['container'] = made_r
+        r['container_planes'] = nz(container_planes(made_r)) if made_r and container_planes(made_r) else None
+        r['ok'] = (r['saved'] and r['rec5_before_save'] == WANT and r['container_planes'] == {NSPELLS + 5: 1, 5 * 4: 1})
+        rep['R'] = r; ok &= r['ok']
+        made = made_r
+        if 'L' in a.steps and made_r:
+            folder = os.path.join(a.out, 'L_folder'); shutil.rmtree(folder, ignore_errors=True)
+            os.makedirs(os.path.join(folder, 'internal'))
+            shutil.copyfile(made_r, os.path.join(folder, 'internal', os.path.basename(made_r)))
+            junk = {44: 0x66, 250: 0x44}                          # other plane bytes poked before the Load: restored, not merged
+            r2 = Run(os.path.join(a.out, 'L'), a, folder, junk, lambda st, res: church_save(st, res)).go()
+            new = [os.path.join(d, f) for d, _, fs in os.walk(os.path.join(a.out, 'L', 'saves')) for f in fs if f.endswith('.sf3sav')]
+            r2['container_planes'] = [nz(container_planes(p) or b'') for p in new]
+            r2['rec5_after_load'] = None
+            good = (r2['pre_seen'] == junk and r2['after_load'] == {NSPELLS + 5: 1, 5 * 4: 1} and r2['saved']
+                    and r2['rec5_before_save'] == WANT and r2['rec5_after_save'] == WANT
+                    and all(c == {NSPELLS + 5: 1, 5 * 4: 1} for c in r2['container_planes']))
+            r2['ok'] = good; rep['L'] = r2; ok &= good
     if 'B' in a.steps:
         folder = os.path.join(a.out, 'B_folder'); shutil.rmtree(folder, ignore_errors=True); shutil.copytree(orig, folder)
         junk = {0: 0x09, 77: 0x08, 241: 0x07}

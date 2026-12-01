@@ -123,6 +123,14 @@ the checker reports the kind on its line (one line either side) or, for a replac
 `--docs`, the doc CSVs are checked too: their changed rows, and all their C rows that are sites (function level, as
 the CSVs' lines may have moved).
 
+Kinds with an accessor header of their own (`--kinds`, default all five: monsters, specials, shops, spells, classes; the last two
+since wide ids phases 7 and 9, `wide_spells.h` / `wide_classes.h`) take their ground truth from the header: its accessor macros
+(`SPELL_UGET*`, `SPELL_UPUT`, `SPELL_XGET/XPUT`, `SPELL_ITEM`, `SPELL_ICON_OFS`; `CLS_REC/PUT/NAME`, the tier tests, `CLS_PROMO1`,
+`CLS_ROW_*`, `CLS_START`, `CLS_TRY/UNDO`), the `WIDE_SEL(KIND, ...)` lines, and (`EXT[kind]['extra']`) the `spell_t` / `class_t` locals
+that are not plain declarations and the `pc_spell_*` / `pc_cls_*` calls. Lines in `#ifdef PLATFORM_PC` blocks are not compiled in the
+checker's configuration and are listed as not counted. These two kinds also write the other direction: the checker's sites by file,
+on a converted line or left narrow (`recall.md`, `leftover_<kind>.csv`), to be held against the docs' "stays narrow" tables.
+
 ## Limits
 
 - Flow is textual within a function (an assignment replaces a variable's facts; branches are not joined), and the

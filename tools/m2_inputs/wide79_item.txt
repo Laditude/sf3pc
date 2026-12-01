@@ -1,0 +1,29 @@
+# wide79 (docs/PC_NATIVE.md 27): an item with a use spell from the battle menu (x011_item_menu, x011_item_pick, x007_target_pick on an item).
+# TEST WRITE (the log says so): item 84 (a consumable with a use spell) put into Gracia's empty slot 0 (record +48) while her command menu is open.
+# The owner's Ch7 save SFORCE33_11 (the final battle, scene 32.1) from the title; the force is player controlled.
+# The first turn is Gracia's (record 31, 0x06035130); the command ring: A Attack, LEFT Magic, RIGHT Item, DOWN Stay.
+
+until 06024600 1 == 2 3000
+wait 120
+press START 8 8
+until 06024600 1 == 0 3000
+wait 300
+press START 8 8
+until 06030C60 4 == 00010001 3000
+tapuntil A 150 06030C60 2 == 0020 6000
+mark battle_loaded
+# A taps every 20 frames (the opening lines; the first one in Gracia's move loop confirms her place) until the command menu is
+# open (the menu record 0x0606F440 holds icon handles instead of 0x80000000): the same game moment at any CPU budget
+tapuntil A 20 0606F440 4 < 80000000 3000
+mark menu_open
+wait 30
+poke 06035160 2 0054
+press RIGHT 3 20
+press A 3 40
+wait 60
+press A 3 50
+press A 3 50
+press A 3 50
+press A 3 50
+wait 400
+end

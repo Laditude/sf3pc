@@ -1,0 +1,69 @@
+# wide79 SYNTHETIC (docs/PC_NATIVE.md 27): class 332 (byte 76 + hi 1) for Kate, a clone of class 76: CLASS_PL_UNIT[228] = 1 (record 188 + 40), CLASS_PL_ROW[123] = 1 (X033's row of Kate and class 76),
+# CLASS_PL_TIER[332] = 3 (tier 2 + 1). Only plane bytes are poked: X033 is an overlay, its rows come back from the disc at a level-up. Same inputs as wide79_levelup:
+# the logic log must equal it record for record (it does).
+# The owner's Ch7 save SFORCE33_11 (the final battle, scene 32.1) from the title; the force is player controlled until an "ai on" step.
+until 06024600 1 == 2 3000
+wait 120
+press START 8 8
+until 06024600 1 == 0 3000
+wait 300
+press START 8 8
+until 06030C60 4 == 00010001 3000
+tapuntil A 150 06030C60 2 == 0020 6000
+mark battle_loaded
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+wait 15
+poke 2326007B 1 01
+poke 2322014C 1 03
+poke 232000E4 1 01
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+press A 3 17
+wait 300
+end

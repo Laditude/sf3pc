@@ -586,9 +586,21 @@ EXT = {
     # definition: the scan itself never defines it), the switch off
     'shops': dict(switches=('OPT_WIDE_SHOPS',), header='wide_ids.h', sites_csv='', manual_csv='',
                   defines={'PLATFORM_PC': 1}),
+    # wide spell ids (phase 7, X007 added by phase 9) and wide classes (phase 9): the header's accessor macros (SPELL_UGET*, SPELL_UPUT,
+    # SPELL_XGET/XPUT, SPELL_ITEM, SPELL_ICON_OFS; CLS_REC/PUT/NAME, the tier tests, CLS_PROMO1, CLS_ROW_*, CLS_START, CLS_TRY/UNDO), the
+    # WIDE_SEL(KIND, ...) lines, and `extra` (the typed locals spell_t / class_t that are not plain declarations, the pc_* helper calls).
+    # The configuration is the generic one (switch off, PLATFORM_PC not defined: the accessors read as the original expressions).
+    'spells': dict(switches=('OPT_WIDE_SPELLS',), header='wide_spells.h', sites_csv='', manual_csv='',
+                   extra=r'\bspell_t\b|\bpc_spell_\w+\s*\(|\bWIDE_SEL\s*\(\s*SPELLS\b'),
+    'classes': dict(switches=('OPT_WIDE_CLASSES',), header='wide_classes.h', sites_csv='', manual_csv='',
+                    extra=r'\bclass_t\b|\bpc_cls_\w+\s*\(|\bWIDE_SEL\s*\(\s*CLASSES\b'),
 }
 LAYOUT_RE = re.compile(r'^\s*(HELPER\(|ORIG\(|__attribute__|#|\{|\}|$|(const\s+)?(static\s+)?(u8|s8|u16|s16|u32|s32|int|'
                        r'char|short|byte|word|dword|uint)\s*\**\s*\w+(\[[^\]]*\])?\s*(,\s*\**\s*\w+(\[[^\]]*\])?\s*)*;)')
+
+# a declaration of a typed local (spell_t / class_t: with or without an initialiser) or a function header taking one: not a site
+DECL_RE = re.compile(r'^\s*(?:(?:static|inline|const)\s+|__attribute__\(\(\w+\)\)\s*)*(?:spell_t|class_t)|'
+                     r'^[^;={]*\)\s*$')
 
 
 def header_macros(root, header):
@@ -620,6 +632,7 @@ def ground_truth(root, kind, prog):
     mac_re = re.compile(r'\b(' + '|'.join(sorted(expr_macros, key=len, reverse=True)) + r')\s*\(') if expr_macros else None
     cmac_re = re.compile(r'\b(' + '|'.join(sorted(const_macros, key=len, reverse=True)) + r')\s*\(') if const_macros else None
     sw_re = re.compile(r'\b(' + '|'.join(ext['switches']) + r')\b')
+    extra_re = re.compile(ext['extra']) if ext.get('extra') else None
     byrel = {fu.rel: fu for fu in prog.files}
     gt = []
     for p in A.source_files(root):
@@ -628,7 +641,8 @@ def ground_truth(root, kind, prog):
         rel = os.path.relpath(p, root).replace('\\', '/')
         fu = byrel.get(rel)
         raw = open(p, encoding='utf-8', errors='replace').read()
-        if not sw_re.search(raw) and not (mac_re and mac_re.search(raw)) and not (cmac_re and cmac_re.search(raw)):
+        if (not sw_re.search(raw) and not (mac_re and mac_re.search(raw)) and not (cmac_re and cmac_re.search(raw))
+                and not (extra_re and extra_re.search(raw))):
             continue
         text = A.C.strip_comments(raw).split('\n')
         active = fu.active if fu is not None else set()
@@ -672,6 +686,9 @@ def ground_truth(root, kind, prog):
             note = '' if i in active else 'not compiled in this configuration'
             if mac_re and mac_re.search(s):
                 gt.append((rel, 'accessor', i, i, fn, [i] if not note else [], note))
+            elif extra_re and extra_re.search(s) and fn and not LAYOUT_RE.match(s) and not DECL_RE.match(s):
+                # a typed local (spell_t / class_t) that is not a plain declaration, a pc_* helper call, a WIDE_SEL line
+                gt.append((rel, 'accessor', i, i, fn, [i] if not note else [], note))
             elif (cmac_re and cmac_re.search(s)) or sw_re.search(s):
                 if fn:
                     gt.append((rel, 'addition', i, i, fn, [], note))
@@ -698,6 +715,41 @@ def ground_truth_shops(root, prog):
     return gt
 
 
+def leftover_report(a, kind, sites, acc, gt, L):
+    """The other direction (kinds with accessors in a header: spells, classes): the checker's sites of the kind that are NOT on
+    a converted line (an accessor, a typed local, a switch block, one line either side), by module: what the C left narrow.
+    leftover_<kind>.csv has them; the per-module counts go into recall.md (WIDE_IDS.md's "stays narrow" columns are the
+    expected content)."""
+    if kind not in ('spells', 'classes'):
+        return
+    conv = collections.defaultdict(set)
+    for (rel, how, l0, l1, fn, lines, note) in gt:
+        for l in range(l0, l1 + 1):
+            conv[rel].add(l)
+    per = collections.defaultdict(lambda: [0, 0, set()])
+    rows = []
+    for s in sites:
+        if s.kind not in acc:
+            continue
+        on = any((s.line + d) in conv.get(s.file, ()) for d in (-1, 0, 1))
+        per[s.file][0 if on else 1] += 1
+        if not on:
+            per[s.file][2].add(s.func)
+            rows.append((s.file, s.line, s.func, s.conf, s.what))
+    with open(os.path.join(a.out, 'leftover_%s.csv' % kind), 'w', newline='', encoding='utf-8') as f:
+        w = csv.writer(f)
+        w.writerow(['file', 'line', 'function', 'conf', 'what'])
+        for r in sorted(set(rows)):
+            w.writerow(r)
+    L.append('')
+    L.append('Sites the checker reports for %s, by file: on a converted line / left narrow (the CSV `leftover_%s.csv` lists the '
+             'left ones; their functions):' % (kind, kind))
+    L.append('')
+    for fl in sorted(per):
+        on, off, fns = per[fl]
+        L.append('- %s: %d converted, %d left narrow%s' % (fl, on, off, (' (%d functions)' % len(fns)) if off else ''))
+
+
 def func_of(fu, line):
     if fu is None:
         return None
@@ -721,12 +773,13 @@ def cmd_recall(a):
          'the checker reports the kind on it or one line either side (a statement over two lines). Lines that are '
          'only declarations, attributes or braces are not sites.', '']
     summary = {}
-    for kind in ('monsters', 'specials', 'shops'):
+    for kind in a.kinds.split(',') if a.kinds else ('monsters', 'specials', 'shops', 'spells', 'classes'):
         over = {s: 0 for s in EXT[kind]['switches']}
         over.update(EXT[kind].get('defines', {}))
         prog = A.Program(a.root, 'on', a.units, log=log, overrides=over)
         facts, sites = A.analyse(prog, rounds=a.rounds, log=log)
-        acc = {'monsters': ('monsters', 'classes'), 'specials': ('specials',), 'shops': ('shops',)}[kind]
+        acc = {'monsters': ('monsters', 'classes'), 'specials': ('specials',), 'shops': ('shops',),
+               'spells': ('spells',), 'classes': ('classes',)}[kind]
         have = collections.defaultdict(set)
         have_fn = collections.defaultdict(set)
         for s in sites:
@@ -779,6 +832,7 @@ def cmd_recall(a):
             for rel, how, l0, l1, fn, found, note in miss[:80]:
                 L.append('- %s:%d%s %s (%s): `%s`' % (rel, l0, ('-%d' % l1) if l1 != l0 else '', fn or '-', how,
                                                       raw_cache[rel][l0 - 1].strip()[:110]))
+        leftover_report(a, kind, sites, acc, gt, L)
         dl = docs_recall(a.docs, kind, have_fn, have, prog) if a.docs else None
         if dl:
             L.append('')

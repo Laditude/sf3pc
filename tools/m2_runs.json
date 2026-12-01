@@ -999,6 +999,180 @@
    "beetle": false,
    "timeout_s": 1800,
    "until_required": true
+  },
+  {
+   "name": "wide79_magic",
+   "what": "wide79: the owner's final-battle save (SFORCE33_11), player controlled: Gracia casts a real spell from the battle menu (menu, reach, target pick, the cast)",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch7.bin",
+   "record": "SFORCE33_11",
+   "script": "{repo}/tools/m2_inputs/empty.txt",
+   "pc_args": [
+    "--macro",
+    "{repo}/tools/m2_inputs/wide79_magic.txt"
+   ],
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 5000,
+   "quick": false,
+   "beetle": false
+  },
+  {
+   "name": "wide79_item",
+   "what": "wide79: the same turn, an item with a use spell (TEST WRITE: item 84 poked into her empty slot) from the battle menu",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch7.bin",
+   "record": "SFORCE33_11",
+   "script": "{repo}/tools/m2_inputs/empty.txt",
+   "pc_args": [
+    "--macro",
+    "{repo}/tools/m2_inputs/wide79_item.txt"
+   ],
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 5000,
+   "quick": false,
+   "beetle": false
+  },
+  {
+   "name": "wide79_levelup",
+   "what": "wide79 (switches on): the real final battle played by taps, Kate levels up 16 to 17 (the control of wide79_syn_class332)",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch7.bin",
+   "record": "SFORCE33_11",
+   "script": "{repo}/tools/m2_inputs/empty.txt",
+   "pc_args": [
+    "--macro",
+    "{repo}/tools/m2_inputs/wide79_levelup.txt"
+   ],
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 8000,
+   "quick": false,
+   "beetle": false
+  },
+  {
+   "name": "wide79_syn_class332",
+   "what": "SYNTHETIC wide79: Kate is class 332 (record byte 76 + hi 1, her class row and the tier by plane bytes), a clone of class 76: the logic log equals wide79_levelup's",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch7.bin",
+   "record": "SFORCE33_11",
+   "script": "{repo}/tools/m2_inputs/empty.txt",
+   "pc_args": [
+    "--macro",
+    "{repo}/tools/m2_inputs/wide79_syn_class332.txt",
+    "--opt",
+    "WIDE_SPELLS,WIDE_CLASSES"
+   ],
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 8000,
+   "quick": false,
+   "beetle": false
+  },
+  {
+   "name": "wide79_syn_spell300",
+   "what": "SYNTHETIC wide79: spell 300 in Gracia's slot 0 (a row of our own at PC_SZ_SPELL_ROWS + 300 * 20), cast from the battle menu: MP 83 to 77",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch7.bin",
+   "record": "SFORCE33_11",
+   "script": "{repo}/tools/m2_inputs/empty.txt",
+   "pc_args": [
+    "--macro",
+    "{repo}/tools/m2_inputs/wide79_syn_spell300.txt",
+    "--opt",
+    "WIDE_SPELLS,WIDE_CLASSES"
+   ],
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 8000,
+   "quick": false,
+   "beetle": false
+  },
+  {
+   "name": "wide79_syn_spell300_ai",
+   "what": "SYNTHETIC wide79: spell 300 the only spell of an AI-controlled Gracia (evaluated, not cast, as with her real spells)",
+   "save": "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch7.bin",
+   "record": "SFORCE33_11",
+   "script": "{repo}/tools/m2_inputs/empty.txt",
+   "pc_args": [
+    "--macro",
+    "{repo}/tools/m2_inputs/wide79_syn_spell300_ai.txt",
+    "--opt",
+    "WIDE_SPELLS,WIDE_CLASSES"
+   ],
+   "seed": "1AD5FE49@0602BBB4",
+   "frames": 8000,
+   "quick": false,
+   "beetle": false
+  },
+  {
+   "name": "wide79_field_magic",
+   "what": "wide79 (switches on): the Destonia church save, the field menu's Magic for Gracia: the spell list, Aura (nobody hurt: cannot use)",
+   "story": [
+    "--save",
+    "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch1.bin",
+    "--record",
+    "SFORCE33_06",
+    "--shots",
+    "--logic",
+    "--pc-arg=--cpu-budget",
+    "--pc-arg=16",
+    "--plan",
+    "press A 10; wait 40; press LEFT 10; wait 30; press A 10; wait 40; press DOWN 10; wait 30; press A 10; wait 40; shot list; press A 10; wait 40; press A 10; wait 60; shot after; back"
+   ],
+   "quick": false,
+   "timeout_s": 1800
+  },
+  {
+   "name": "wide79_syn_spell300_field",
+   "what": "SYNTHETIC wide79: spell 300 in Gracia's slot 0 in the field menu's Magic: listed with the MP of the PC row (6); using it says cannot use (the field effects compare the original ids)",
+   "story": [
+    "--save",
+    "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch1.bin",
+    "--record",
+    "SFORCE33_06",
+    "--shots",
+    "--logic",
+    "--pc-arg=--cpu-budget",
+    "--pc-arg=16",
+    "--pc-arg=--opt",
+    "--pc-arg=WIDE_SPELLS,WIDE_CLASSES",
+    "--plan",
+    "poke 06035154 2C01; poke 2310036C 01; poke 242EA770 0202050030020600300206003002060030020600; poke 24048258 0003; press A 10; wait 40; press LEFT 10; wait 30; press A 10; wait 40; press DOWN 10; wait 30; press A 10; wait 40; shot list; press A 10; wait 40; shot pick; press A 10; wait 60; shot after; back"
+   ],
+   "quick": false,
+   "timeout_s": 1800
+  },
+  {
+   "name": "wide79_syn_class300_p2",
+   "what": "SYNTHETIC wide79: the Dormant church (SFORCE33_08): Donhort (record 32) is class 300 (byte 44 + hi 1, tier 1 by plane, its X033 row and second-promotion row 32 by byte + plane); the priest promotes him to class 301 (byte 45 + hi 1) by the P2 table",
+   "story": [
+    "--save",
+    "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch6.bin",
+    "--record",
+    "SFORCE33_08",
+    "--shots",
+    "--logic",
+    "--pc-arg=--cpu-budget",
+    "--pc-arg=16",
+    "--pc-arg=--opt",
+    "--pc-arg=WIDE_SPELLS,WIDE_CLASSES",
+    "--plan",
+    "place cell 31; wait 150; poke 06035258 2C; poke 232000DC 01; poke 2322012C 02; poke 0607A555 2C; poke 2326002C 01; poke 0028E275 2C; poke 23280040 01; poke 0028E276 2D; poke 23280041 01; poke 0607C772 2D; poke 23260073 01; poke 2322012D 03; peek k0 060351E0 0xB0; press RIGHT 10; wait 20; press A 10; wait 150; shot list; press DOWN 10; press DOWN 10; wait 30; press A 10; wait 150; shot panel; press C 10; wait 400; shot blessing; peek k1 060351E0 0xB0; press C 10; wait 200; press C 10; wait 200; shot after; peek k2 060351E0 0xB0; back"
+   ],
+   "quick": false,
+   "timeout_s": 1800
+  },
+  {
+   "name": "wide79_syn_class301_p1",
+   "what": "SYNTHETIC wide79: the Destonia church (SFORCE33_06): Kate (record 40) made class 5 level 10 (tier 0); CLASS_PL_PROMO[5] = 301 and her X033 row (class 37) made class 301: the priest's first promotion gives class 301",
+   "story": [
+    "--save",
+    "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch1.bin",
+    "--record",
+    "SFORCE33_06",
+    "--shots",
+    "--logic",
+    "--pc-arg=--cpu-budget",
+    "--pc-arg=16",
+    "--pc-arg=--opt",
+    "--pc-arg=WIDE_SPELLS,WIDE_CLASSES",
+    "--plan",
+    "place cell 31; wait 150; poke 06035773 0A; poke 060357D8 05; poke 0607AEF1 2D; poke 23260040 01; poke 2324000A 012E; peek k0 06035760 0xB0; press RIGHT 10; wait 20; press A 10; wait 150; press DOWN 10; press DOWN 10; press DOWN 10; wait 30; shot list; press A 10; wait 150; shot panel; press C 10; wait 400; shot blessing; press C 10; wait 200; peek k1 06035760 0xB0; press C 10; wait 200; shot after; peek k2 06035760 0xB0; back"
+   ],
+   "quick": false,
+   "timeout_s": 1800
   }
  ]
 }
