@@ -55,6 +55,7 @@ void texrep_finish(void);        // p0/src/texrep.cpp (SG4d)
 
 using namespace app;
 using namespace vdpgpu;
+namespace vdpgpu { extern uint32_t g_dbg_rec; extern int g_dbg_override; }
 
 namespace {
 
@@ -686,7 +687,9 @@ uint32_t hd_cmd_cb(void *, const uint8_t *cmd)
     H.cmds_tex++;
     if (H.trace) {      // test hook: SF3PC_HD_TRACE=FILE lists each keyed exact-path command: frame, key, size, command type, x, y
         short x = (short)(cmd[0x0C] << 8 | cmd[0x0D]), y = (short)(cmd[0x0E] << 8 | cmd[0x0F]);
-        fprintf(H.trace, "%u %016llX %ux%u type %d at %d,%d\n", H.frame_no, (unsigned long long)h.key, h.w, h.h, (cmd[1] & 15), (x << 3) >> 3, (y << 3) >> 3);
+        fprintf(H.trace, "%u %016llX %ux%u type %d at %d,%d rec %u", H.frame_no, (unsigned long long)h.key, h.w, h.h, (cmd[1] & 15), (x << 3) >> 3, (y << 3) >> 3, vdpgpu::g_dbg_rec);
+        for (int k = 0; k < 32; k++) fprintf(H.trace, "%s%02X", k == 0 ? " cmd " : (k & 1) ? "" : " ", cmd[k]);   // hdxdots: the command itself
+        fprintf(H.trace, "\n");
     }
     auto &e = H.kc[h.key];
     e.first++; e.second = (u32)h.w << 16 | h.h;
@@ -927,6 +930,7 @@ void enhanced_check(GpuRenderer &g, FrameOut *f)
 // difference), and the dots that carry a plane colour. With --enh-pics DIR and --enh-pic-at, pictures at --enh-pic-scale.
 struct CmpPath {
     FILE *f = nullptr;
+    FILE *dots = nullptr;
     bool persp = false, c24 = false, hd = false, hdx = false;      // hdx (SG4d): the VRAM's exact list, no float polygons: only the sprites take the pack
     u64 frames = 0, fb_same = 0, fb_dots = 0, pic_dots = 0, pic_same = 0, hist[5] = {};     // by max channel difference: 1-7, 8-15, 16-31, 32-63, 64+
     u64 plane_dots = 0, plane_frames = 0, polys = 0, tex = 0, persp_polys = 0, hd_polys = 0, hd_cmds = 0, pics = 0;
@@ -981,12 +985,41 @@ void enhanced_compare(GpuRenderer &g, FrameOut *f)
     C.fb_dots += d > 0 ? (u64)d : 0;
     C.fb_same += d == 0;
     u64 pd = 0, h5[5] = {};
+    std::vector<size_t> dot_at;
+    std::vector<u16> dbg_hi, dbg_tmp;       // hdxdots hook (VDPGPU_DEBUG=1): the record + 1 of the dot's last writer
+    int dbg_w = 0, dbg_h = 0;
+    if (C.dots) g.read_fb(dbg_tmp, dbg_w, dbg_h, &dbg_hi);
     for (size_t i = 0; i + 2 < pa.size() && i < pb.size(); i += 3) {
         int m = 0;
         for (int k = 0; k < 3; k++) m = std::max(m, std::abs((int)pa[i + k] - (int)pb[i + k]));
         if (!m) continue;
         pd++;
+        if (m >= 8 && C.dots) {      // hdxdots test hook: SF3PC_HDX_DOTS=FILE lists the dots at 8 and more: frame x y diff, rgb without, rgb with
+            size_t dd = i / 3;
+            int dx = (int)(dd % (size_t)w), dy = (int)(dd / (size_t)w);
+            unsigned rec = dbg_hi.empty() ? 0u : dbg_hi[(size_t)dy * dbg_w + dx];
+            fprintf(C.dots, "%u %d %d %d %02X%02X%02X %02X%02X%02X rec %u", f->frame, dx, dy, m,
+                    pa[i], pa[i + 1], pa[i + 2], pb[i], pb[i + 1], pb[i + 2], rec);
+            dot_at.push_back(i);
+            fprintf(C.dots, "\n");
+        }
         h5[m < 8 ? 0 : m < 16 ? 1 : m < 32 ? 2 : m < 64 ? 3 : 4]++;
+    }
+    if (C.dots && !dot_at.empty()) {     // the same frame in the shader's debug modes 5-8 (the HD texel, the original texel, the Gouraud value, column/row/dot)
+        for (int mode = 5; mode <= 8; mode++) {
+            std::vector<u8> pm;
+            int mw = 0, mh = 0;
+            g_dbg_override = mode;
+            bool ok = render_o(g, b, ob, nullptr, pm, mw, mh, nullptr, nullptr);
+            g_dbg_override = -1;
+            if (!ok) continue;
+            fprintf(C.dots, "# %u mode %d:", f->frame, mode);
+            for (size_t i : dot_at) {
+                size_t dd = i / 3;
+                fprintf(C.dots, " %d,%d=%02X%02X%02X", (int)(dd % (size_t)w), (int)(dd / (size_t)w), pm[i], pm[i + 1], pm[i + 2]);
+            }
+            fprintf(C.dots, "\n");
+        }
     }
     if (C.ref) {
         std::vector<u8> pr;
@@ -1048,6 +1081,7 @@ void compare_report(void)
     fprintf(C.f, "# %s\n", b);
     fclose(C.f);
     C.f = nullptr;
+    if (C.dots) { fclose(C.dots); C.dots = nullptr; }
 }
 
 void hd_report(void)
@@ -1316,6 +1350,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
     }
     if (!g_cl.enh_cmp.empty()) {        // SG4c: --enh-compare MODE FILE
         const std::string &m = g_cl.enh_cmp;
+        if (getenv("SF3PC_HDX_DOTS")) g_cmp.dots = fopen(getenv("SF3PC_HDX_DOTS"), "w");
         g_cmp.persp = m == "persp" || m == "all"; g_cmp.c24 = m == "color24" || m == "all"; g_cmp.hd = m == "hd" || m == "all";
         g_cmp.hdx = m == "hdx";
         if (!g_cmp.persp && !g_cmp.c24 && !g_cmp.hd && !g_cmp.hdx) { fprintf(stderr, "sf3pc: --enh-compare MODE: persp, color24, hd, hdx or all\n"); return 1; }

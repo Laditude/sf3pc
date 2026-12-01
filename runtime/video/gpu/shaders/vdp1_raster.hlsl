@@ -196,7 +196,7 @@ void seq_line(Cmd c, int i, int tx0, int ty0, uint gi)
 void resolve(uint gi, uint mode, uint pmod, uint rec)
 {
     uint key = tkey[gi], cnt = tcnt[gi], d = tpix[gi];
-    if (p_debug != 0 && (key != 0 || cnt != 0)) tdbg[gi] = p_debug == 1 ? rec + 1 : key >> 16;
+    if (p_debug != 0 && (key != 0 || cnt != 0)) tdbg[gi] = (p_debug == 1 || p_debug >= 5) ? rec + 1 : key >> 16;
     if ((p_plane & PL_ON) != 0) {
         // the plane follows the word (plane_dot): lines of the exact path carry no plane colour of their own, except an HD image's
         uint a = tdir[gi], h24 = thd[gi];

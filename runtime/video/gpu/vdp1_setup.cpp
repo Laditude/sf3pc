@@ -10,6 +10,7 @@
 #include <tuple>
 
 namespace vdpgpu {
+uint32_t g_dbg_rec = 0;     // hdxdots test hook: the record index of the command cmd_hd is called for (the trace prints it)
 using namespace vdpref;
 
 namespace {
@@ -225,6 +226,7 @@ struct Builder {
     u32 cmd_hd(const u8 *c)
     {
         if (!o.cmd_hd) return 0;
+        g_dbg_rec = (u32)(f.cmds.size() / CMD_WORDS);
         u32 sl = o.cmd_hd(c);
         if (sl) f.n_hd_cmd++;
         return sl;

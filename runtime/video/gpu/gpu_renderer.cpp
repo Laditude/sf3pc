@@ -12,6 +12,7 @@
 
 namespace vdpgpu {
 using namespace vdpref;
+int g_dbg_override = -1;     // hdxdots test hook: when >= 0 it replaces VDPGPU_DEBUG (the compare re-renders a frame in the shader's debug modes 5-8)
 
 namespace {
 struct Vdp1Params {
@@ -454,6 +455,7 @@ void GpuRenderer::run_vdp1(SDL_GPUCommandBuffer *cmd, uint32_t mesh_parity)
     P.mesh_parity = mesh_parity;
     P.ec_lines = (uint32_t)v1.ec_line_cmd.size();
     if (const char *d = getenv("VDPGPU_DEBUG")) P.pad[0] = (uint32_t)atoi(d);
+    if (g_dbg_override >= 0) P.pad[0] = (uint32_t)g_dbg_override;
     uint32_t nrec = (uint32_t)(v1.cmds.size() / CMD_WORDS), nlines = v1.line_base.empty() ? 0u : v1.line_base.back();
     P.pad[1] = nlines; P.pad[2] = nrec; P.pad[3] = plane_flags;
     if (nlines && mesh_parity == 0) {

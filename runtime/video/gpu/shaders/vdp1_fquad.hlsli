@@ -217,9 +217,12 @@ uint exact_hd(Cmd c, Line L, Walk w, int j, uint tcw, uint g)
             bool inv = ((w.cf & LC_NEG) != 0) != ((c.ctrl & 0x10) != 0);
             su = (float)u + (inv ? 1.0f - fr : fr);
         }
+        // (hdxdots: kept strictly inside, by 0.002 of the texel: a position exactly on the texel's edge, divided by the texture size and multiplied by
+        // the image size again, can round to just below the integer and pick the texel before (a row or a column off); 0.002 of a texel is
+        // inside the first pixel up to a scale of 500)
         if ((c.flags & F_FILTER) == 0 || (w.cf & LC_ON) != 0) {
-            su = (float)u + clamp(su - (float)u, 0.0f, 0.999f);
-            sv = (float)L.v + clamp(sv - (float)L.v, 0.0f, 0.999f);
+            su = (float)u + clamp(su - (float)u, 0.002f, 0.998f);
+            sv = (float)L.v + clamp(sv - (float)L.v, 0.002f, 0.998f);
         }
     }
     // hdmip: the dot spans texw / (dots on the line) texels along the line, texh / (lines) down the lines; a sample that stays in the texel the
@@ -228,6 +231,12 @@ uint exact_hd(Cmd c, Line L, Walk w, int j, uint tcw, uint g)
     if (c.kind == K_QUAD && fq_hd_levels(slot) > 1) fp = max((float)c.texw / (float)(w.n + 1), (float)c.texh / (float)(c.n + 1));
     bool bound = (c.flags & F_FILTER) == 0 || (w.cf & LC_ON) != 0;
     uint rgb = fq_hd(slot, (c.flags & F_FILTER) != 0, su / (float)c.texw, sv / (float)c.texh, fp, bound);
+    if (p_debug >= 5) {     // hdxdots test hook (the compare re-renders in these modes): 5 the HD texel, 6 the original texel's word, 7 the Gouraud value, 8 the column, row, dot
+        if (p_debug == 5) return PLANE_FLAG | (rgb == 0xFFFFFFFFu ? 0xFF00FFu : rgb);
+        if (p_debug == 6) return PLANE_FLAG | word_rgb(tcw);
+        if (p_debug == 7) return PLANE_FLAG | word_rgb(g);
+        return PLANE_FLAG | (uint)u | ((uint)L.v << 8) | (((uint)j & 255u) << 16);
+    }
     if (rgb == 0xFFFFFFFFu) return 0;
     if ((c.pmod & 7) >= 4 && (tcw & 0x8000) != 0)
         rgb = fq_grd8(rgb, float3((float)(g & 31), (float)((g >> 5) & 31), (float)((g >> 10) & 31)));

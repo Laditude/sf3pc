@@ -1506,3 +1506,37 @@ No error lines in the Vulkan runs' output (no validation layer was on).
 
 **Not done:** anisotropic filtering (the longer axis picks the level, so far slanted ground is blurrier than it needs to be); the dot just outside a polygon's edge is extrapolated and clamped, so the footprint of edge dots is a little
 small; mips for film and VDP2 layers; 8x; a real art pack (synthetic packs only); a moving-camera shimmer run.
+
+### 9.16 The exact path's HD sample on a texel's edge (hdxdots, 1 Dec 2026)
+
+**What was seen.** The scale-1 identity pack (an HD image equal to each original texture) in the exact path (`--enh-compare hdx`) left the 16-bit frame buffer identical, but the 24-bit plane
+differed by 8 or more in a few dots (battle 13.4, intro frames 12,500-16,300; hdmip's run: 130 dots of 168,824; nxfix2's build 674). With an identity pack every dot must stay below 8 (the
+5-to-8-bit rounding).
+
+**Cause.** `exact_hd` (vdp1_fquad.hlsli) keeps the sample inside the texel the original picked: `su = u + clamp(su - u, 0, 0.999)`, and the same for the row. When the continuous position falls
+outside that texel the clamp sets it to exactly 0, the texel's edge. The sample is then passed as `su / texw` and `fq_hd_at` multiplies it by the image width again; in 32-bit float
+`(v / texh) * h` can come out just below the integer (v = 5, texh = 25: 5/25 is not exact), the floor picks the texel before, and the dot shows the neighbouring row (or column) of the HD image. It
+only happens for some (row, texture height) pairs and only on dots whose position was clamped, so it was rare, and it hit sprites with strong contrast between rows (the intro's 16 x 25 Gouraud
+distorted sprites, flipped or not). The word path, the Gouraud value and the texel it picked were all right.
+
+**How it was found.** Test hooks (no effect without their environment variables): `SF3PC_HD_TRACE` lines now carry the record index and the command's 32 bytes; `SF3PC_HDX_DOTS=FILE` (with
+`--enh-compare`; `VDPGPU_DEBUG=1` for the record of each dot's last writer) lists the dots at 8 and more (frame, x, y, difference, colour without, colour with, record) and then the same frame
+re-rendered in shader debug modes 5-8 (`vdpgpu::g_dbg_override`): the HD texel before Gouraud, the original texel's word, the Gouraud value, the column / row / dot. In all 116 dots of the
+first debug run the HD texel was not the original texel (the row before it), the Gouraud values were equal.
+
+**Fix.** The clamp keeps the sample 0.002 of a texel inside: `clamp(su - u, 0.002, 0.998)` (the same for the row). No float edge case reaches the neighbour; 0.002 of a texel is inside the
+first pixel of an image up to scale 500. Only positions that were clamped change; the float path, the 16-bit words and everything without a pack are untouched.
+
+**Numbers** (window runs, 1x, identity pack, the final code; the window skips frames, so the frame counts differ run to run):
+
+| Run | Frames compared | Picture dots that differ | 8 and more before | 8 and more after |
+|---|---|---|---|---|
+| battle 13.4, `hdx` (pk_b1) | 2,506 | 415,451 | 959 dots in a 3,859-frame run (194 / 241 / 200 / 324 in the 8, 16, 32, 64 classes); hdmip 130; nxfix2 674 | **0** (largest below 8) |
+| town, `hdx` (pk_t1) | 3,102 | 6,556 | 0 | 0 |
+| town, enhanced `hd` (pk_t1) | 3,757 | 19,168 | 0 | 0 |
+
+The 16-bit frame buffer is identical in every frame of all three runs.
+
+**Gates on the final code** (exe from export d9c877af's units relinked, `Work/sf3pc/v2/hdxdots/`): GPU = CPU 65 of 65 on D3D12 and Vulkan; the Nx csv (2x and 4x) byte-identical to
+combined15's (nxfix2's 2,408 / 2,095); quick runs with `--sgl-check` E0 equal 21,302/21,303, 2,652/2,653, 16,284/16,285, 15,352/15,353, 3,914/3,915; play checks p6b_s1_battle1 PASS at 36,345,
+p6b_s2_save 2,850, p6b_s3_battle1 40,137.
