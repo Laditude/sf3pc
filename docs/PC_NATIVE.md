@@ -1777,6 +1777,70 @@ limit (character files hold several models in fixed strides; the script grows on
 16,284/16,285 (39,279), 15,352/15,353 (40,000), as before. Play checks (`release_test/runs_us.json`, `--set all`): p6b_s1_battle1 36,345,
 p6b_s2_save 2,850, p6b_s3_battle1 40,137, as before. See the handover `Work/runs/agents/2026-11-30_crash512after_handover.md` for every number.
 
+## 24.3 Wide ids phase 4: the object pool, the view window, the effect slots (1 Dec 2026, branch `wide4`)
+
+**What.** Export 7e59f50a (the game's phase 4, "46b, PC sizes"; `decomp/include/pc_sizes.h`, `docs/PC_SIZES.md`) reads three platform variables, all
+`HOST_VAR`s in `m3/tools/ir_m3.py`, defined in `p0/src/game_abi.cpp`, set from the command line before the game starts (`main.cpp`):
+
+| Variable | Meaning | 0 means | Switch (test; off by default) |
+|---|---|---|---|
+| `pc_objects` | the objects X005's pool holds (`PC_SZ_OBJECTS` 0x24000000, 116 bytes each) | 80 (at most 256) | `--pc-objects N` |
+| `pc_view_blocks` | W: the blocks across X006's view window (each block 4 x 4 cells), W x W block places | 8 (1 to 16) | `--pc-view-blocks N` |
+| `pc_fx_slots_own` | the effect slot tables `PC_SZ_FX_SPELL` (65,536 s16) and `PC_SZ_FX_SPECIAL` (1,024 s16) | 0 = the game fills them at each X014 / X044 `models_init` with the Saturn's wrap; 1 = the platform's data, the game leaves them | `--pc-fx-slots-own 0|1` |
+
+`--pc-size NAME=V` (`objects`, `view_blocks`, `fx_slots_own`) is the generic form of the same three. **The defaults stay 0, the game's own values, as
+PLACEHOLDERS:** what the PC ships (a wider pool, a window above 8 blocks, a platform effect table) is the owner's choice (the SF3PC question sheet,
+rows S3 and P3, not answered). Nothing in the build sets them; a bad value is refused at the command line (`fx_slots_own` above 1).
+
+**The view window's room (what the PC must give for W above 8).**
+- *VDP1 texture room: nothing beyond the 512 KB.* The "atlas" (handle 0x100, `x006_map_load`'s `s1st_handle_layout(0x100, 4W, 32W, 2, ...)`) is not a
+  texture: it is the cell Gouraud table. `x006_cell_textures` writes each polygon attribute's +8 word (SGL's `gstb`, the Gouraud table address in
+  8-byte units) as `base + cell`, one 8-byte table (four 15-bit colours) a cell, 4W x 4W cells, so **128 W W bytes**: W 8 8,192 bytes (32 blocks of the
+  heap), W 10 12,800 (50), W 12 18,432 (72), W 16 32,768 (128). The map is 16 x 16 blocks, so 16 is the most it can be. It is allocated from 1ST's
+  texture heap (`s1st_tex_alloc`, 1,805 blocks of 256 bytes from 0x25C0C300, first fit) at each map load, after the map's own textures. The platform
+  has nothing to add: the room is the heap's. What it must watch is that a run of 128 blocks is free at the load. `--pc-atlas-watch` (test) logs, each
+  time the atlas's blocks change, its size and address and the heap's free blocks and longest free run. Measured at W 16 (below): 501 to 641 blocks free
+  before the atlas, 128 needed. A load that found no room would leave `*0x060489CC` zero (`s1st_tex_set` answers 0); nothing has.
+- *SGL's room: yes.* Every block in the window is drawn (16 polygons each): W 10 queues 1,600 polygons a frame, W 12 2,304, W 16 4,096, past SGL's 1,500
+  (`sgl_cap_polys`) and the Saturn's slave buffers. So **a window above 8 blocks sets `--sgl-limits 1`** (the PC-sized buffers and caps, SGL_PATH.md 9.5)
+  unless the command line gave `--sgl-limits` itself (`main.cpp`, after the arguments; a line says so). The commands then stay under VDP1's 16,381
+  (W 16: the most in one SCU DMA table 4,098) and past that the host-array path of 9.1 would draw them.
+- Inert at W 8: nothing is read or written for it; the logic and the picture are the game's.
+
+**Test switches for the checks** (`p0/src/harness.cpp`, all test only, off by default, SYNTHETIC where the line says): `--pc-obj-watch` (the pool's slots in use
+and the highest, reported at the end), `--pc-obj-log` (each change), `--pc-obj-fill FRAME` (at the end of FRAME every free slot below 80 gets an idle
+paused record, script word 0x0604156C: what the game then allocates lands past 80), `--pc-atlas-watch`, `--pc-fx-set FRAME:spell|special:ID:BLOCK[,...]`
+(the platform writes one slot of the effect tables at the end of FRAME), `--pc-fx-probe FRAME:K[,...]` (calls X014's `x014_effect_slot` with K at the end of
+FRAME and prints the block; K = ID | 0x4000000 sets X013's noted spell word 0x231E0000 to ID first and passes the low byte, the path of a spell
+above the original's count with `--opt WIDE_SPELLS`).
+
+**Checks** (export 7e59f50a; the program `Work/sf3pc/wide/wide4/build`; logs in `Work/sf3pc/wide/wide4/runs`; the opening battle 1 and battle 13.4 are the quick set's).
+Logic = the sequence of game-logic states of the run (`--logic`, lockstep's ranges), compared state for state (`logiccmp.py`).
+- *Gates at the defaults (all three variables 0).* Quick runs with `--sgl-check`: E0 equal 21,163/21,164, 2,652/2,653, 16,210/16,211, 15,245/15,246 (the one left in
+  each has no scene list), 0 differ. The end frames moved from the previous export's (78d7cdfc, run on the same machine: 41,895 / 11,499 / 39,279 and E0 21,302 / 2,652 /
+  16,284 / 15,352): 44,656 / 11,499 / 39,157. Play checks 35,825 / 2,850 / 34,065 (before: 36,345 / 2,850 / 40,137). **A timing shift, not logic:** with
+  `--cpu-budget 16` (no counted work moves a frame boundary) the old and the new program give the same end frames (opening battle 39,716, battle 13.4 40,000, play checks
+  34,665 / 2,831 / 32,505) and the same 22,721 and 19,216 logic states, state for state. At the Saturn's budget the new export counts more work per frame (loop bounds
+  read through `pc_objects_now()`, the window arithmetic, and `x014_fx_fill`: 65,536 + 1,024 halfword writes at every combat's `models_init`), which moves the frames.
+- *(a) objects.* Natural use: at most 27 of 256 slots (opening battle 1). SYNTHETIC (`--pc-obj-fill 30949`, one frame after X005 cleared the pool for a scene, every free
+  slot below 80 given an idle paused record): with `--pc-objects 256` the scene's objects land in slots 80-96, the pool peaks at 97 in use, no fault, the logic equals the
+  unfilled run's (14,526 states over 34,000 frames). With the Saturn's 80 the same scene finds no free object: `x005_obj_alloc` answers 0 and the game reads address 0xC
+  (an unmapped read at frame 30,953, as on the Saturn), the logic parts at once (SGL's random state, state 12,859).
+- *(b) the window.* W 16 and W 10, `--cpu-budget 16`, opening battle 1 and battle 13.4: no fault, no unmapped read, logic equal to W 8 state for state, the same end frames;
+  SGL queued 4,096 polygons (W 16) and 1,600 (W 10) in a frame, most entries in one SCU DMA table 4,098, 0 dropped. The atlas: 128 (W 16) or 50 (W 10) blocks at
+  0x25C55500 / 0x25C4C900, the heap 501 and 641 blocks free before it (1,805 in all). W 16 at the Saturn's budget also passes (opening battle 40,815). Quick runs at W 16 with `--sgl-check` (budget 1): E0 equal 21,351/21,352, 2,652/2,653, 18,592/18,593, 14,932/14,933; `selftest_cd_stall` reports FAULT only because its expected CD-stall hang did
+  not happen at the moved timing (it played on to 44.2). *A glitch:* in a town view (S3 scene 5.1) W 10, 12 and 16 draw coloured patches of the extra blocks' polygons into the letterbox bars; W 8 never reaches them (a clip to the
+  3D viewport is needed before shipping W above 8). Pictures: see
+  the handover (`Work/sf3pc/wide/wide4/pictures`).
+- *(c) effect slots.* SYNTHETIC platform data (`--pc-fx-set`, `--pc-fx-probe`; special descriptor word 0x821A reads `PC_SZ_FX_SPECIAL[0x21A]`, spell 300 with
+  `--opt WIDE_SPELLS` reads `PC_SZ_FX_SPELL[300]`): with `--pc-fx-slots-own 1` and both slots set to block 41 at frame 5,000 (before the battle) every probe in the battle
+  answers 41, and after writing 25 and 34 back at frame 33,500 the probe answers 25 and 34 (the game's own values). With `--pc-fx-slots-own 0` the game's fill
+  at the combat's start replaced the frame-5,000 writes (probes 25 and 34, the Saturn's wrap), and a write after it (frame 33,500) shows (41, 41). The logic of all
+  of these equals the control's (the blocks are only probed).
+- *The effect-type key.* A special's slot is keyed by its effect descriptor's low byte, the type, and the PC table by `descriptor & 0x3FF`. X013's table E (216
+  entries) holds 34 distinct types, all 0-36 (the Saturn's 37 slots), and variants (high byte) 0-10; the slot ignores the variant, so nothing runs out. 1,024 entries
+  cover 256 types x 4 variants; a type above 36 needs a new EFFECT.BIN block (69 blocks, 0-68, now), not a wider key. Spells have 65,536 slots.
+
 ## 25. The story runs' boot in the one Gabriel's room (30 Nov 2026, branch `storyboot`)
 
 Since SF3Sync 16c2678b (DECISIONS round 52) the boot is: power-on, the title, Start, S3's Gabriel's room (scene 1.1) where S1's five
