@@ -125,6 +125,7 @@ void find_dsym(void)
 bool sglnat_wants_native(void);                   // sglnative.cpp: the native slave is on (and not the E1 check)
 
 void sglbuf_cl(int v) { g_cl = v; g_on = v != 0; }
+bool sglbuf_cl_given(void) { return g_cl >= 0; }   // --sgl-limits on the command line (main.cpp: a view window above 8 blocks sets it when absent)
 void sglbuf_set_ini(int v) { if (g_cl < 0) g_on = v != 0; }
 bool sglbuf_on(void) { return g_on; }
 bool sglbuf_active(void) { return g_active; }

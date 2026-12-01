@@ -25,6 +25,12 @@ u32 sgl_cap_polys = 0;
 // (wide ids phase 2, 47b; decomp/include/sf3.h) the polygons one combat model may have, X014's and X044's colour records a side:
 // 0 = the Saturn's 512; the game clamps it to PC_MODEL_POLYS_MAX (640). Set with the caps (sglbuf.cpp)
 u32 pc_model_polys = 0;
+// (wide ids phase 4, 46b; decomp/include/pc_sizes.h) the table sizes the game reads by name, set before the game starts
+// (main.cpp: --pc-size NAME=V, or --pc-objects / --pc-view-blocks / --pc-fx-slots-own). 0 = the game's own value. PLACEHOLDERS:
+// what the PC ships is the owner's choice (the SF3PC question sheet, rows S3 and P3); today every default is 0
+u32 pc_objects = 0;          // X005's object pool: 0 = 80, at most 256
+u32 pc_view_blocks = 0;      // the field map's window, blocks across: 0 = 8, 1 to 16 (above 8: see pc_atlas.cpp, the atlas room)
+u32 pc_fx_slots_own = 0;     // 0 = the game fills the effect slot tables at each models_init, 1 = the platform's data
 void sf3_pc_trap(u32 n) { fatal("trapa #%u in the game's C (the original's stop for what must not happen)", n); }
 // (P8) a function the runtime-switch transform wrote once per combination of its switch conditions met a combination
 // it did not expect (m3/tools/rt_transform.py; the id is a CRC-32 of the file and the function's name)
@@ -72,4 +78,13 @@ extern "C" void pc_memset(u32 dst, u8 v, u32 n)
     pc_cyc_pending += 4 * ((n + 3) / 4);
     if (plain(dst, n)) { memset(sat_ptr(dst), v, n); return; }
     for (u32 i = 0; i < n; i++) bus_wr8(dst + i, v);
+}
+
+// --pc-size NAME=V (and the three named switches): sets one of the variables above. Returns false for a name or value it does not know
+extern "C" bool pc_size_set(const char *name, unsigned long v)
+{
+    if (!strcmp(name, "objects") || !strcmp(name, "pc_objects")) { pc_objects = (u32)v; return v <= 0xFFFF; }
+    if (!strcmp(name, "view_blocks") || !strcmp(name, "pc_view_blocks")) { pc_view_blocks = (u32)v; return v <= 0xFFFF; }
+    if (!strcmp(name, "fx_slots_own") || !strcmp(name, "pc_fx_slots_own")) { pc_fx_slots_own = (u32)v; return v <= 1; }
+    return false;
 }

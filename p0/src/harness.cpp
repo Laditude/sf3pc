@@ -316,9 +316,133 @@ static void control_stop(u32 frame)
     }
 }
 
+
+// --pc-obj-watch / --pc-obj-fill FRAME (test only; wide ids phase 4, X005's object pool): the watch counts, every frame, the slots in use of
+// the pool (the base is the game's own export-27 word 0x0603CA44, N slots = pc_objects, 0 = 80) and where the highest used slot is; the
+// fill (SYNTHETIC: not a state the game makes) writes, at the end of FRAME, an idle record into every free slot below 80 (script word
+// 0x0604156C, the paused byte +99 set: it runs nothing), so what the game allocates afterwards lands past 80 when the pool is wider
+extern "C" u32 pc_objects;
+static bool g_obj_watch;
+static u32 g_obj_fill_frame;
+static u32 g_obj_max_used, g_obj_hi_slot, g_obj_hi_frame, g_obj_frames, g_obj_pool_n, g_obj_last_used = 0xFFFFFFFFu, g_obj_log_n;
+static bool g_obj_log;
+void harness_obj_log(void) { g_obj_log = true; g_obj_watch = true; }   // --pc-obj-log: every change of the slots in use (the first 600)
+void harness_obj_watch(void) { g_obj_watch = true; }
+void harness_obj_fill(const char *frame) { g_obj_fill_frame = (u32)strtoul(frame, 0, 10); g_obj_watch = true; }
+static void obj_frame(u32 frame)
+{
+    if (!g_obj_watch) return;
+    u32 base = rd32(0x0603CA44), n = pc_objects == 0 ? 80 : (pc_objects > 256 ? 256 : pc_objects);
+    if (!mem_mapped(base) || !mem_mapped(base + 116 * n - 1)) return;
+    if (g_obj_fill_frame && frame == g_obj_fill_frame) {
+        u32 k = 0;
+        for (u32 i = 0; i < 80 && i < n; i++)
+            if (!rd32(base + 116 * i)) { wr32(base + 116 * i, 0x0604156C); wr8(base + 116 * i + 99, 1); k++; }
+        printf("sf3pc: --pc-obj-fill: frame %u, %u free slots below 80 filled (SYNTHETIC)%s", frame, k, "\n");
+    }
+    u32 used = 0, hi = 0;
+    for (u32 i = 0; i < n; i++)
+        if (rd32(base + 116 * i)) { used++; hi = i + 1; }
+    if (g_obj_log && used != g_obj_last_used && g_obj_log_n++ < 600) printf("sf3pc: objects: frame %u: %u slots in use, highest used slot number %u%s", frame, used, hi, "\n");
+    g_obj_last_used = used;
+    g_obj_pool_n = n; g_obj_frames++;
+    if (used > g_obj_max_used) g_obj_max_used = used;
+    if (hi > g_obj_hi_slot) { g_obj_hi_slot = hi; g_obj_hi_frame = frame; }
+}
+static void obj_report(void)
+{
+    if (g_obj_watch)
+        printf("sf3pc: objects: pool of %u, most slots in use %u, highest used slot number %u (first reached at frame %u), %u frames watched%s",
+               g_obj_pool_n, g_obj_max_used, g_obj_hi_slot, g_obj_hi_frame, g_obj_frames, "\n");
+}
+
+
+
+// --pc-fx-set FRAME:spell|special:ID:BLOCK[,...] and --pc-fx-probe FRAME:K[,...] (test only; wide ids phase 4, the effect slot tables): the set writes
+// the platform's data for one slot (PC_SZ_FX_SPELL 0x24048000 / PC_SZ_FX_SPECIAL 0x24068000, a block number a s16) at the end of FRAME, SYNTHETIC; the
+// probe calls X014's x014_effect_slot (0x06098F28, resident in a combat) with K and prints the block it answers. A spell above the original's
+// count (OPT_WIDE_SPELLS) takes its full id from X013's noted word (0x231E0000): K = id | 0x4000000 sets that word to id first, then calls with the byte
+struct FxSet { u32 frame, kind, id, block; };
+struct FxProbe { u32 frame, k; };
+static std::vector<FxSet> g_fx_sets;
+static std::vector<FxProbe> g_fx_probes;
+void harness_fx_set(const char *list)
+{
+    for (const char *p = list; *p;) {
+        char *e;
+        FxSet f;
+        f.frame = strtoul(p, &e, 10);
+        f.kind = e[1] == 's' && e[2] == 'p' && e[3] == 'e' && e[4] == 'l' ? 0 : 1;
+        e = strchr(e + 1, ':');
+        if (!e) break;
+        f.id = strtoul(e + 1, &e, 0);
+        f.block = strtoul(e + 1, &e, 0);
+        g_fx_sets.push_back(f);
+        p = *e ? e + 1 : e;
+    }
+}
+void harness_fx_probe(const char *list)
+{
+    for (const char *p = list; *p;) {
+        char *e;
+        FxProbe f;
+        f.frame = strtoul(p, &e, 10);
+        f.k = strtoul(e + 1, &e, 0);
+        g_fx_probes.push_back(f);
+        p = *e ? e + 1 : e;
+    }
+}
+static void fx_frame(u32 frame)
+{
+    for (const FxSet &f : g_fx_sets)
+        if (f.frame == frame) {
+            u32 at = (f.kind ? 0x24068000u : 0x24048000u) + 2 * f.id;
+            printf("sf3pc: --pc-fx-set: frame %u, %s slot %u: block %d -> %u (SYNTHETIC)%s", frame, f.kind ? "special" : "spell", f.id, (s16)rd16(at), f.block, "\n");
+            wr16(at, (u16)f.block);
+        }
+    for (const FxProbe &f : g_fx_probes)
+        if (f.frame == frame) {
+            typedef s32 (*fn_t)(s32);
+            fn_t fn = (fn_t)pc_fn(0x06098F28);
+            if (!fn) { printf("sf3pc: --pc-fx-probe: frame %u: X014 is not resident%s", frame, "\n"); continue; }
+            u32 k = f.k;
+            if (k & 0x4000000u) { wr16(0x231E0000u, (u16)(k & 0xFFFF)); k &= 0xFF; }
+            printf("sf3pc: --pc-fx-probe: frame %u, effect slot (word 0x%X) = block %d%s", frame, f.k, fn((s32)k), "\n");
+        }
+}
+
+extern "C" u32 pc_view_blocks;
+
+// --pc-atlas-watch (test only; wide ids phase 4, the view window's atlas): X006's cell atlas (texture handle 0x100: 4W x 4W cells of 8 bytes, 128 W W bytes)
+// is allocated from 1ST's texture heap (TEX_MAP 0x06028320: 0x70D blocks of 256 bytes from 0x25C0C300, -1 free). Every frame its blocks are counted; when
+// the count changes it logs the atlas's size, where it is, and the heap's free blocks and longest free run. A scene that finds no room would show 0 blocks
+// with the window's header (the heap's longest run before the allocation is the one that matters; it is logged at each change too)
+static bool g_atlas_watch;
+void harness_atlas_watch(void) { g_atlas_watch = true; }
+static u32 g_atlas_last = 0xFFFFFFFFu, g_atlas_free_before, g_atlas_run_before, g_atlas_max_blocks, g_atlas_changes;
+static void atlas_frame(u32 frame)
+{
+    if (!g_atlas_watch) return;
+    u32 n100 = 0, free_n = 0, run = 0, best = 0;
+    for (u32 i = 0; i < 0x70D; i++) {
+        s16 v = (s16)rd16(0x06028320 + 2 * i);
+        if (v == 0x100) n100++;
+        if (v == -1) { free_n++; run++; if (run > best) best = run; } else run = 0;
+    }
+    if (n100 != g_atlas_last) {
+        if (n100) { g_atlas_changes++; if (n100 > g_atlas_max_blocks) g_atlas_max_blocks = n100; }
+        printf("sf3pc: --pc-atlas-watch: frame %u: the atlas (handle 0x100) holds %u blocks (%u bytes) at 0x%08X; texture heap: %u of 1805 blocks free, longest free run %u blocks (%u bytes); window W = %u%s",
+               frame, n100, n100 * 256, rd32(0x060489CC), free_n, best, best * 256, pc_view_blocks ? pc_view_blocks : 8u, "\n");
+        g_atlas_last = n100;
+    }
+}
+
 // the V-blank-in that ends frame `frame` (sched.cpp)
 void harness_frame(u32 frame)
 {
+    obj_frame(frame);
+    atlas_frame(frame);
+    fx_frame(frame);
     for (const Poke &k : g_pokes)
         if (k.frame == frame) wr32(k.addr, k.value);
     ai_flags(frame);
@@ -404,6 +528,7 @@ void harness_hash_frame(u32 frame)
 
 void harness_close(void)
 {
+    obj_report();
     if (g_logic) { fclose(g_logic); g_logic = 0; }
     if (g_hash) { fclose(g_hash); g_hash = 0; }
 }

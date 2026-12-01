@@ -59,6 +59,8 @@
 #include <string>
 #include <vector>
 #include "plat.h"
+extern "C" u32 pc_view_blocks;
+extern "C" bool pc_size_set(const char *, unsigned long);   // game_abi.cpp: --pc-size (wide ids phase 4)
 
 void sched_frames(u32 n, const char *vdp2_dir);
 void trace_last(int n);
@@ -298,6 +300,21 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--layout")) layout = true;
         else if (!strcmp(argv[i], "--cart-check")) cart_check = true;
         else if (!strcmp(argv[i], "--ram-cart") && i + 1 < argc) { extern bool g_ramcart; g_ramcart = atoi(argv[++i]) != 0; }   // TEST: the 4 MB RAM cartridge + extension region (M3; default 1)
+        else if ((!strcmp(argv[i], "--pc-size") || !strcmp(argv[i], "--pc-objects") || !strcmp(argv[i], "--pc-view-blocks") ||
+                  !strcmp(argv[i], "--pc-fx-slots-own")) && i + 1 < argc) {     // TEST (wide ids phase 4): the table sizes; default off (0 = the game's own)
+            std::string nm = argv[i], val = argv[i + 1];
+            if (nm == "--pc-size") { size_t e = val.find('='); if (e == std::string::npos) { fprintf(stderr, "sf3pc: --pc-size NAME=V\n"); return 1; } nm = val.substr(0, e); val = val.substr(e + 1); }
+            else nm = nm.substr(5);
+            for (auto &c : nm) if (c == '-') c = '_';
+            if (!pc_size_set(nm.c_str(), strtoul(val.c_str(), 0, 0))) { fprintf(stderr, "sf3pc: --pc-size: unknown name or value out of range: %s=%s\n", nm.c_str(), val.c_str()); return 1; }
+            i++;
+        }
+        else if (!strcmp(argv[i], "--pc-fx-set") && i + 1 < argc) { void harness_fx_set(const char *); harness_fx_set(argv[++i]); }       // TEST, SYNTHETIC (harness.cpp)
+        else if (!strcmp(argv[i], "--pc-fx-probe") && i + 1 < argc) { void harness_fx_probe(const char *); harness_fx_probe(argv[++i]); }   // TEST (harness.cpp)
+        else if (!strcmp(argv[i], "--pc-atlas-watch")) { void harness_atlas_watch(void); harness_atlas_watch(); }   // TEST (harness.cpp): the cell atlas's room
+        else if (!strcmp(argv[i], "--pc-obj-log")) { void harness_obj_log(void); harness_obj_log(); }   // TEST (harness.cpp): every change of X005's slots in use
+        else if (!strcmp(argv[i], "--pc-obj-watch")) { void harness_obj_watch(void); harness_obj_watch(); }   // TEST (harness.cpp): X005's pool use
+        else if (!strcmp(argv[i], "--pc-obj-fill") && i + 1 < argc) { void harness_obj_fill(const char *); harness_obj_fill(argv[++i]); }   // TEST, SYNTHETIC
         else if (!strcmp(argv[i], "--dump-at") && i + 1 < argc) dump_at = argv[++i];
         else if (!strcmp(argv[i], "--logic-log") && i + 1 < argc) logic_log = argv[++i];
         else if (!strcmp(argv[i], "--logic") && i + 1 < argc) logic = argv[++i];
@@ -333,6 +350,23 @@ int main(int argc, char **argv)
 #endif
         else if (argv[i][0] == '-' && argv[i][1] == '-') { fprintf(stderr, "sf3pc: unknown option %s\n", argv[i]); return 1; }
         else disc = argv[i];
+    }
+    // (wide ids phase 4) a view window above 8 blocks draws W x W x 16 map polygons (4,096 at 16, past SGL's 1,500 a frame): it needs the PC-sized
+    // slave buffers and caps (sglbuf.cpp, --sgl-limits 1), so they come with it unless the command line said --sgl-limits itself
+    {
+        bool sglbuf_cl_given(void);
+        if (pc_view_blocks > 8 && !sglbuf_cl_given()) {
+            printf("sf3pc: --pc-view-blocks %u: the window's %u map polygons a frame need the PC-sized SGL buffers: --sgl-limits 1 is set\n", pc_view_blocks,
+                   (pc_view_blocks > 16 ? 16 : pc_view_blocks) * (pc_view_blocks > 16 ? 16 : pc_view_blocks) * 16);
+#ifdef SF3PC_FRONTEND
+            char a0[] = "--sgl-limits", a1[] = "1";
+            char *fa[] = {a0, a1};
+            frontend_arg(2, fa, 0);
+#else
+            void sglbuf_cl(int);
+            sglbuf_cl(1);
+#endif
+        }
     }
     // the save folder and the cartridge: the command line, else sf3pc.ini's [saves], else the defaults
     {
