@@ -1105,6 +1105,8 @@ The game side can lift this by giving the slave's counter its own word (request 
   so 1,500 was not reached; a defender over 512 polygons and a points mesh over 512 wait for phase 2.
 - `sglbuf`'s exit line now has "most polygons queued in a frame" (GBR+116's high half read when the frame's DMA table is done: a floor).
 
+- Since export 78d7cdfc (phase 2) a combat model may have up to `pc_model_polys` polygons (0 = 512 with `--sgl-limits 0`, 640 with 1): the defender crash is gone (PC_NATIVE.md 24.2). SYNTHETIC scene with the monsters at 700 and the characters padded to their rooms: SGL queued 1,513 polygons in a frame at limits 1 (over the Saturn's 1,500), E0 equal, E1 1,742,718/1,742,718 equal, DMA drops 0.
+
 ### 9.11 HD textures complete: exact-path sprites, the pool's LRU eviction, the dump's manifest, Vulkan (sg4d, 30 Nov 2026)
 
 9.9 drew pack images only on the enhanced path's float polygons. Now every textured command the GPU renderer draws can take one: normal,

@@ -1734,6 +1734,49 @@ The elements go in the container's mod record as `"wide"` (docs/SAVES.md "The wi
 
 Checks (`tools/saves/savewide_check.py`, the church's own Save by the pad, S2 save SFORCE32_04; the pokes are SYNTHETIC; export c2846288, program `Work/sf3pc/wide/savewide/build`): (a) spell hi bytes 1, 2, 3, 0x7F poked into units 0, 1, 5, 59: the Save stored them (`pc_save_out`, BUP_Write 18,876 bytes, `"wide": {"spells_unit": ...}`, the file list's reads left the planes as poked), a new run with that container alone and other bytes poked before the room's Load: after the Load the planes are exactly the file's (restored, not merged), and a second Save carries them again; (b) the player's original container (no key) with bytes poked before the Load: every element 0 after it, `pc_save_in` logs "no wide key: zeros"; (c) the in-game Save's file list (BUP_Read of the existing file, no `pc_save_in`) did not change the planes; (d) a Save with all-zero planes writes the default record, `{"format": 1, ..., "mods": []}` with no `wide`. The load buffer in every case was the start of the data area (SAVE_BUF 0x0609075C); the "buf inside the data area" case is by containment in the code and was not met in these runs. Quick runs with `--sgl-check`: opening_battle1_ai 21,302/21,303 at 41,895, town_destonia 2,652/2,653 at 11,499, selftest_cd_stall 16,284/16,285 at 39,279, battle_s13_4_ch3_02 15,352/15,353 at 40,000 (E0 equal, as before); play checks p6b_s1_battle1 36,345, p6b_s2_save 2,850, p6b_s3_battle1 40,137 (unchanged).
 
+## 24.2 The combat model above 512 polygons: `pc_model_polys` and the after-runs (30 Nov 2026, branch `modelpolys`)
+
+**What.** Since export 78d7cdfc (the game's wide ids phase 2, "47b") the combat code has a PC variable `pc_model_polys` (`decomp/include/sf3.h`):
+the polygons a combat model may have, 0 meaning the Saturn's 512, clamped by the game to `PC_MODEL_POLYS_MAX` 640. The game then points the
+gouraud records (`PC_SZ_GOU_RECS` 0x2478E000) and the shade table (`PC_SZ_GOU_SHADE` 0x24791000) into the PC size range instead of X014's part
+pool (0x060B8000), and a polygon past the limit shares the side's last record. The platform's part (commit 09535c6): `pc_model_polys` is a host
+variable (`HOST_VAR` in `m3/tools/ir_m3.py`, defined in `p0/src/game_abi.cpp`), set in `sglbuf_apply` at SSHON: `--sgl-limits 0` gives 0 (512),
+`--sgl-limits 1` gives 0xFFFF (the game clamps it to 640). Not saved in any state.
+
+**Before (the Saturn's crash, reproduced on the PC by the crash512 agent).** A defender with 513 or 516 polygons: first fault at frame 30,103,
+the pools at 0x060B0000 and 0x060B8000-0x060B8CBF overwritten (first unexplained write 0x060B4A31, lowest hit 0x060B033A); the Monk and Pegasus at
+704: faults at 30,103 and 38,756.
+
+**After (SYNTHETIC models: crash512's `pad_model.py` copies polygons so they are drawn twice; battle 1 of S3, opening_battle1_ai, AI both sides, 45,000
+frames; export 78d7cdfc; the program `Work/sf3pc/wide/crash512after/build`).** Every run below is SYNTHETIC except the control; both limits give the same
+outcome in every run, so a polygon past the cap sharing the last record already stops the crash at `--sgl-limits 0`.
+
+| Defender model(s) | `--sgl-limits 1` and `0` |
+|---|---|
+| none (control) | PASS, battle 4.1 lost at frame 41,895 |
+| Masked Monk 513, 516, 600, 700 polygons | PASS, 41,895 (no fault, no unmapped read) |
+| Pegasus 704 (over the 640 clamp) alone | PASS, 41,895 |
+| Pegasus 704 + Monk 700 | PASS, 41,895 |
+| Monk and Pegasus at 640 | PASS, 41,895 |
+| every monster model padded to 640 | PASS, 41,895 |
+| Monk 704 + Pegasus 704 (with or without padded points) | FAULT at 30,309-30,310: the Monk's mesh chunk is 32,820 bytes, past the game's 0x8000 byte limit for a mesh (`pad_model.py` warns); a model of 700 polygons (32,692 bytes, under it) passes. A fault of the file size, not of the polygon count |
+
+**The write check.** Dumps of battle 1 (`--dump-at`, frames 30,000-30,125) of the control (512) against the Monk at 513, `--sgl-limits 1`: identical
+to frame 30,090; from 30,100 only 29 bytes of the pool 0x060B0000-0x060BFFFF differ: pointer low bytes +0x20 (one polygon and its attribute, as before,
+two of them carrying into the next byte), and 0x060B4A31 (0 -> 1). That byte, the one the crash512 agent could not explain, is the model's polygon
+count as a halfword in a record (0x0200 -> 0x0201). Nothing in 0x060B8000-0x060B8CBF changes, 0x060B033A is equal. At `--sgl-limits 0` the same
+(also 0x060B4A0F, 0x80 -> 0, one more byte of the shared last record) and the run passes.
+
+**Above 1,500 polygons (SYNTHETIC, `--sgl-limits 1`).** The most polygons SGL queued in a frame (sglbuf's exit line): control 1,218; Monk 513 1,310;
+Monk 600 1,397; Monk and Pegasus 640 1,437; Pegasus 704 1,468; Monk 700 1,497; every monster at 700 (or the biggest that keeps the mesh under 0x8000
+bytes) and the force's character models padded as far as their files' rooms allow: **1,513**, PASS at 41,895, E0 equal (18,802 of 18,803 draw starts),
+DMA drops 0 (most entries in one table 1,058); E1 (`--sgl-native-check`) 1,742,718 of 1,742,718 signals equal; at `--sgl-limits 0` the same image passes at 41,895 with E0 equal (SGL then holds the 1,500 cap). Padding the character files past their rooms (or to 560 / 640) faults at frame 30,085 whatever the
+limit (character files hold several models in fixed strides; the script grows only the first); those images were not used.
+
+**Controls (exe = this branch + 78d7cdfc).** Quick runs `--sgl-check`, `--sgl-limits 0` and `1`: E0 21,302/21,303 (41,895), 2,652/2,653 (11,499),
+16,284/16,285 (39,279), 15,352/15,353 (40,000), as before. Play checks (`release_test/runs_us.json`, `--set all`): p6b_s1_battle1 36,345,
+p6b_s2_save 2,850, p6b_s3_battle1 40,137, as before. See the handover `Work/runs/agents/2026-11-30_crash512after_handover.md` for every number.
+
 ## 25. The story runs' boot in the one Gabriel's room (30 Nov 2026, branch `storyboot`)
 
 Since SF3Sync 16c2678b (DECISIONS round 52) the boot is: power-on, the title, Start, S3's Gabriel's room (scene 1.1) where S1's five
