@@ -1303,3 +1303,47 @@ every file read took 85-260 ms (`r_b_p4_auto`, cold disk, 9,046 images asked for
 **Not done / next.** The pack is read file by file: one archive file, or ordering the preload by the scene's need (the preload is in key order; the draws that ask first are served first), would cut the cold-disk wait
 further. No upload of preloaded images ahead of use (they are copied to the pool when first drawn, within the frame's budget). HD for the film player and VDP2 layers is still not part of this.
 The runs here were on a shared machine; a quiet one would show the pack's GPU cost (+0.3-0.5 ms a frame) more cleanly. Vulkan was run on the gate only.
+
+### 9.13 Cracks between quads above 1x in the exact path, and the Nx check (seamfix, 1 Dec 2026)
+
+**What the exact path does above 1x** (`vdp1_setup.cpp` `Builder::quad`): a rectangle (sprites, windows, bars) covers the scaled blocks of the dots it
+covered; any other quad (3D geometry as distorted sprites) keeps its vertices at the dots' block centres, `v * S + (S - 1) / 2`, and each of its
+scan lines is one dot thick. **The bug**: two such quads whose shared edges are one dot apart at 1x (they touch) are S - 1 dots apart at Nx, so
+whatever is below shows through between them: in the `44_S3jp_eki_no_Jashinguu_Japan_state` snapshot the lower edge of command 448 (quad
+(167,198) (239,222) (250,205) (179,184)) and the upper edge of command 454 ((167,214) (238,238) (239,222) (167,199)), x 167-239, under the crates;
+dotted blue at 2x, solid at 4x and 8x, black with texture filtering (the layer below, then the back screen).
+Not CRT, mesh or the output filters, and not the texture edge (the quads' own pixels were right).
+
+**Fix**: `F_EDGEFAT` (gpu_shared.h): an opaque (replace-like, not half transparency / shadow / MSB-on) non-rectangular quad above 1x has `S / 2` lines
+after its own, copies of its first and last scan line moved outward along the minor axis by 1 .. (S - 1) / 2 dots one way or 1 .. S - 1 - (S - 1) / 2
+the other (the edge line stands at the centre of its block of 1x dots), so every edge covers the whole block as at 1x. The first try drew
+S - 1 copies both ways: the copies moving inward overwrote the interior with the edge's texel row (window shadows grew thick); outward only is
+what shipped. Bounding box and tile binning grow by S. 1x is unchanged. Off with `VDPGPU_EDGEFAT=0`. (The enhanced path's float polygons share exact
+vertices between neighbours and are drawn by coverage; see below.)
+
+**The Nx check** (`vdpgpu --nx`, gpu README): the VDP1 framebuffer at Nx, box-reduced, against the 1x framebuffer: dots outside the range of
+the 3 x 3 neighbourhood by more than 16 (8-bit units). `tools/nxsummary.py` totals and ranks. Over the 65 snapshots of the vdp_ref batch, D3D12:
+
+| | snapshots with odd dots | total odd dots | worst snapshot |
+|---|---|---|---|
+| 2x before | 51 | 8,533 | 838 (`42_S3jp_ki_no_Jashinguu_Japan_state6`) |
+| 2x after | 51 | 8,306 | 801 (same) |
+| 4x before | 51 | 8,527 | 910 (same) |
+| 4x after | 51 | 7,993 | 832 (same) |
+
+Snapshot 44 (the crack): 267 -> 254 at 2x, 299 -> 244 at 4x (the crack was about 55 dots at 4x). The count is not zero on a correct picture: finer geometry
+(rotated sprites, text, arrows), texture rows and columns the 1x shrink skips and Nx keeps (for example a bright row of a 64 x 7 bar texture drawn in 6 rows at
+1x: row 2 is skipped at 1x and shows at 4x), the same for the HUD's bars. Not fixed (the Nx rule of 9.x: texel steps by dot centres), listed for the owner.
+Some snapshots got slightly worse with the fix (4x: `64_S2jp_ta_Miko_Japan_Rev_A_state130` 227 -> 277, `45_S3v25_GS_9203_V1_001_state11` 120 -> ~190,
+`40_W_runs_sc48_load_state` 118 -> ~185): the top edge of the counters in town, where an edge that is a slope of the staircase in 1x gets a solid
+row at Nx where 1x had a dotted one.
+
+**Enhanced path** (`sgl_enhanced` 1): window runs of battle 13.4 at 4x and 1x, shots at frames 16720, 20000, 24000, 28000, 32000, 36000 (both shots box-reduced to 320 x 240,
+the same neighbourhood test, threshold 16): odd dots 90 / 116 / 159 / 0 / 114 / 0 enhanced against 148 / 172 / 201 / 0 / 186 / 0 with the exact path (the two
+frames at 0 are almost black). No crack or line along a polygon edge in the enhanced pictures (float polygons share exact vertices and are drawn by coverage);
+what is marked is the same finer detail as in the exact path. Six frames of one battle, not a sweep.
+
+**Checks on the final code**: GPU = CPU at 1x D3D12 65 of 65, Vulkan 65 of 65; play checks PASS at 36,345 / 2,850 / 40,137 (export d9c877af); quick runs with `--sgl-check`
+E0 equal 21,302/21,303, 2,652/2,653, 16,284/16,285, 15,352/15,353 (as before). Not fixed: the same crack on the two side edges of a quad (the lines' ends), dotted
+edges along staircases, and texture rows the 1x shrink skips (a design choice); crops and counts in the seamfix handover.
+

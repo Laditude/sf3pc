@@ -144,3 +144,26 @@ decoded yet. On -1 `hd_acquire` returns 0 for that draw (the original texture) a
 "none" (`HdStats::pending`). `GpuRenderer::hd_upload_budget_mb` (0 = no limit, the default) caps the MB of new images copied into the pool
 in one frame; images past it wait for the next frame. `HdStats::acquire_us` / `fetch_us` are the time in `hd_acquire` and in the callback.
 The decoding itself is the pack's (runtime/video/hd/hdpack.*: worker threads). docs/SGL_PATH.md 9.12.
+
+## seamfix: cracks between quads above 1x, and the Nx check
+
+**The artifact.** In the exact path above 1x a quad that is not a rectangle (3D geometry as distorted sprites) has its vertices at the block
+centres, `v * S + (S - 1) / 2`, and every scan line is one dot thick. Two quads whose shared edges lie a dot apart at 1x (the edge of one at row
+y, the edge of the other at y + 1: they touch) lie S - 1 dots apart at Nx: a crack through which whatever is drawn below shows (in
+`44_S3jp_eki_no_Jashinguu_Japan_state`: the lower edge of command 448 and the upper edge of command 454 under the crates; dotted at 2x, solid
+at 4x and 8x, black with texture filtering). Nothing caught it: the gate compares at 1x only.
+
+**The fix** (`F_EDGEFAT`, `vdp1_setup.cpp` `Builder::quad`, `vdp1_common.hlsli` `line_setup`): an opaque (replace-like) non-rectangular quad above 1x
+gets `S / 2` more lines after its own, copies of its first and its last scan line moved outward (away from the other edge) along the minor
+axis, so each edge covers its whole block of 1x dots as at 1x (outward only: copies moved inward overwrote the interior with the edge's texel
+row). The bounding box and the tile binning grow by S. Half transparency, shadow and MSB-on quads, rectangles and the 1x path are unchanged
+(1x: GPU = CPU 65 of 65). Environment `VDPGPU_EDGEFAT=0` turns it off (for comparisons).
+
+**The Nx check** (`vdpgpu --nx [--nx-thresh T] [--scales 2,4] [--out DIR]`): per snapshot and scale it renders the VDP1 framebuffer at 1x and
+at Nx, box-reduces the Nx one to 1x and counts the 1x dots whose value (3 channels of 5 bits, x 8) lies outside the range over the 3 x 3 dots
+around it in the 1x framebuffer by more than T (default 16). An edge that moved by a dot or was drawn finer blends colours that are all in the
+neighbourhood; a crack that shows the layer below, or a stray dot of a colour the 1x frame has nowhere near, is not. VDP2 is left out (its
+Nx detail is the point). One line per snapshot and scale: `NX,name,scale,odd dots,dots`; with `--out` a picture `NAME_nxS.png` marks them in red.
+`python -I tools/nxsummary.py before.csv after.csv` totals them per scale and lists the worst. The count is not zero on a correct picture
+(finer geometry: arrows, rotated sprites, text at its own angle; texture rows and columns the 1x shrink skips and Nx keeps): read it as a
+number to compare before and after a change, and look at the marked dots.
