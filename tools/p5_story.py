@@ -932,6 +932,12 @@ class Story:
                 self.h.write(int(a_, 16), bytes.fromhex(hx.replace(' ', '')))   # the sidecar planes, SYNTHETIC runs only)
                 self.say(f'  POKE (test write) {a_} <- {hx}')
                 self.events.append(dict(step=step, frame=self.h.frame, result='poked'))
+            elif kind == 'peekp':                              # TEST: peekp NAME ADDR OFF LEN: the word at ADDR is a pointer; LEN bytes at pointer + OFF
+                nm, a_, off, ln = arg.split()
+                p_ = self.h.r32(int(a_, 16)) + int(off, 0)
+                v = self.h.read(p_, int(ln, 0)).hex()
+                self.say(f'  PEEK {nm} {p_:08X}+{ln} = {v}')
+                self.events.append(dict(step=step, frame=self.h.frame, peek=nm, addr=f'{p_:08X}', hex=v))
             elif kind == 'peek':                               # TEST: peek NAME ADDR LEN: the bytes read now, logged and in the events
                 nm, a_, ln = arg.split()
                 v = self.h.read(int(a_, 16), int(ln, 0)).hex()

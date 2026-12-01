@@ -1803,3 +1803,23 @@ Checks (the install `release_test/smoke_us`, export d9c877af, the program `limit
 PASS at 36,345, p6b_s2_save PASS at 2,850 (the room's own Load, no write), p6b_s3_battle1 PASS at 40,137; the quick runs' E0 and end
 frames unchanged (21,302/21,303 at 41,895; 2,652/2,653 at 11,499; 16,284/16,285 at 39,279; 15,352/15,353 at 40,000); the old
 program (`v2/sg4c/build`, export 940e0803) PASS at 37,385 / 2,655 / 37,626. The runs file is unchanged.
+
+## 26. Wide shop ids on PC (1 Dec 2026, branch `wide6`; SF3Sync e8ec782d, wide ids phase 6)
+
+The game C of phase 6 widens the shop id (`OPT_WIDE_SHOPS`, X023: `WIDE_SEL` accessors and the `x023_wide_*` helpers; the
+SHOPS window 0x23600000-0x236FFFFF, sub-blocks 0 and 1 u16, 2 and 3 u32, data the install fills). On PC the switch is a
+runtime flag (`--opt WIDE_SHOPS`) and the window lies in the mapped, zero-filled game part of the extension region.
+
+Checks (export e8ec782d, full build, `Work/sf3pc/wide/wide6`):
+- widecheck WIDE_SHOPS on against off, data unchanged, over the quick set plus `shop_destonia` (the Destonia weapon shop:
+  a weapon sold, one bought; now in the quick set): ALL EQUAL (opening 22,721, town 2,778, selftest 19,532, battle 13.4
+  19,216, shop 4,044 logic records); the control (switch at 0 on both sides) ALL EQUAL.
+- SYNTHETIC (`--test-shop-id NEW[@ORIG]`, p0/src/shoptest.cpp, a test-only option: the shop id a scene passes to
+  `x023_weapon_shop` / `x023_item_shop` replaced, logged "SYNTHETIC shop id"; with p5_story's poke/peek plan steps for the
+  sidecar planes and a list-table row): shop id 1000 (row 41+, town 3) and id 300 with an empty sidecar, switch on, and id
+  300 switch off: all four plans run through (enter, buy, leave) without a fault.
+- idsites recall for shops: 3 of 4 accessor lines found; the miss is x023.c:1425 x023_list's `WIDE_SEL(SHOPS,
+  SHOP_LISTS[k], ...)`; additions at function level 2 of 3. (Monsters 62/62, specials 14/15 unchanged.)
+- The data side's pitfalls (not triggered): a town above DEAL_LISTS / HAGGLE_LISTS's length reads past those tables; a row
+  above 40 with a list entry of 0 reads past SHOP_LISTS, as the original does for ids over 140.
+

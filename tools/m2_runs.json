@@ -594,7 +594,7 @@
     "--plan",
     "warp 1; warp 4; place cell 31; wait 120; press LEFT 10; press A 10; wait 60; press A 10; wait 60; press A 10; wait 90; press C 10; wait 120; shot a_sold; press C 10; wait 90; press B 10; wait 60; press B 10; wait 90; press UP 10; press A 10; wait 90; press A 10; wait 90; press A 10; wait 120; shot d_bought; press B 10; wait 120; back"
    ],
-   "quick": false,
+   "quick": true,
    "timeout_s": 1800
   },
   {
