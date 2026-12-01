@@ -68,6 +68,7 @@ struct CmdLine {
     int scene_host = 0, scene_time = 0, sgl_limits = -1;
     int scale = 0, vsync = -1, pacing = -1, w = 0, h = 0, scene_list = -1, film_scaler = -1, sgl_enhanced = -1;
     int sgl_persp = -1, sgl_color24 = -1, hd_pool_mb = 0;     // SG4c: --sgl-persp, --sgl-color24, --hd-pool-mb
+    int hd_mipmaps = -1;                    // hdmip: --hd-mipmaps 0|1
     int hd_preload = -1, hd_sync = -1, hd_threads = 0, hd_budget_mb = -1;   // hdstream: --hd-preload 0|1, --hd-sync 0|1, --hd-threads N, --hd-upload-mb N
     std::string hd_pack;                    // --hd-pack DIR (main.cpp hands it over; the window's own texture service loads it)
     std::string enh_cmp, enh_cmp_file;      // --enh-compare MODE FILE (test): the enhanced picture with the SG4c switch MODE (persp | color24 | hd | all) against without
@@ -89,6 +90,7 @@ struct Settings {
     bool sgl_persp = false;         // SG4c: perspective-correct texture mapping of the float polygons (needs sgl_enhanced)
     bool sgl_color24 = false;       // SG4c: Gouraud at 8 bits in the 24-bit colour plane (needs sgl_enhanced)
     int hd_pool_mb = 128;           // SG4c: the GPU pixel pool of the HD textures
+    int hd_mipmaps = 1;             // hdmip: mip levels for the HD images, chosen by the screen footprint (1 on, 0 off)
     int hd_preload = -1;            // hdstream: -1 auto (decode the pack ahead when it fits the pool), 0 stream only, 1 decode ahead what fits
     bool sgl_native = false;        // SGL's slave as the game's own C instead of the SH-2 interpreter (SG5)
     std::string driver, shots;
@@ -366,6 +368,7 @@ void load_settings(const std::string &path)
     s.sgl_persp = ini.geti("video.sgl_persp", 0) != 0;
     s.sgl_color24 = ini.geti("video.sgl_color24", 0) != 0;
     s.hd_pool_mb = std::clamp(ini.geti("video.hd_pool_mb", 128), 1, 2048);
+    s.hd_mipmaps = ini.geti("video.hd_mipmaps", 1) != 0;
     {   // hd_preload: empty = auto, 0 | 1
         std::string v = ini.get("video.hd_preload", "");
         s.hd_preload = v.empty() ? -1 : (atoi(v.c_str()) != 0 || v == "on" || v == "true" || v == "yes") ? 1 : 0;
@@ -403,6 +406,7 @@ void load_settings(const std::string &path)
     if (g_cl.hd_pool_mb > 0) s.hd_pool_mb = std::clamp(g_cl.hd_pool_mb, 1, 2048);
     if (!g_cl.hd_pack.empty()) s.hd_pack = g_cl.hd_pack;
     if (g_cl.hd_preload >= 0) s.hd_preload = g_cl.hd_preload;
+    if (g_cl.hd_mipmaps >= 0) s.hd_mipmaps = g_cl.hd_mipmaps;
     if (g_cl.film_scaler >= 0) s.film_scaler = g_cl.film_scaler != 0;
 }
 
@@ -665,7 +669,7 @@ int hd_fetch_cb(void *, uint32_t id, HdTexture &out)
     const hd::HdImage *im = g_hd.svc.hd_poll(g_hd.svc.ids().key_of(id), pending);
     if (pending) return -1;
     if (!im || im->rgba.empty()) return 0;
-    out.w = im->w; out.h = im->h; out.scale = im->scale; out.rgba = im->rgba.data();
+    out.w = im->w; out.h = im->h; out.scale = im->scale; out.levels = im->levels; out.rgba = im->rgba.data();
     return 1;
 }
 
@@ -1066,11 +1070,11 @@ void hd_report(void)
         const hd::PackStats &p = H.svc.pack().stats;
         printf("sf3pc: HD load: %s, %d decoder threads; pack files on the render thread: read %.1f ms, decoded %.1f ms (%llu images); on the workers: read %.1f ms, decoded %.1f ms; "
                "render thread in pack lookups %.1f ms; texture keying: VRAM diff %.1f ms, exact commands %.1f ms, polygons %.1f ms; "
-               "renderer: HD acquire %.1f ms (of it fetch %.1f ms), %llu draws used the original for an image not ready or past the frame's "
+               "mip chains: %s, %llu images with levels (%.1f MB of them); renderer: HD acquire %.1f ms (of it fetch %.1f ms), %llu draws used the original for an image not ready or past the frame's "
                "budget, %u frames spent the budget; %llu images still outstanding; preloaded %llu, requested %llu\n",
                H.async ? "workers" : "render thread", H.threads, (double)p.sync_io_us / 1000.0, (double)p.sync_decode_us / 1000.0, (unsigned long long)(H.async ? 0 : p.decoded),
                (double)p.worker_io_us / 1000.0, (double)p.worker_decode_us / 1000.0, (double)p.call_us / 1000.0, (double)H.begin_us / 1000.0, (double)H.bind_us / 1000.0,
-               (double)H.fpoly_bind_us / 1000.0, (double)s.acquire_us / 1000.0, (double)s.fetch_us / 1000.0, (unsigned long long)s.pending,
+               (double)H.fpoly_bind_us / 1000.0, H.svc.pack().mipmaps() ? "on" : "off", (unsigned long long)p.mipped, (double)p.mip_words * 4.0 / 1048576.0, (double)s.acquire_us / 1000.0, (double)s.fetch_us / 1000.0, (unsigned long long)s.pending,
                s.budget_frames, (unsigned long long)H.svc.pack().outstanding(), (unsigned long long)p.preloaded, (unsigned long long)p.queued);
     }
     // the textures the enhanced polygons used most (for pack makers): key, size, polygons
@@ -1226,6 +1230,7 @@ int frontend_arg(int argc, char **argv, int i)
     if (a == "--sgl-persp" && v) { g_cl.sgl_persp = atoi(n); return 2; }
     if (a == "--sgl-color24" && v) { g_cl.sgl_color24 = atoi(n); return 2; }
     if (a == "--hd-pool-mb" && v) { g_cl.hd_pool_mb = atoi(n); return 2; }
+    if (a == "--hd-mipmaps" && v) { g_cl.hd_mipmaps = atoi(n) != 0; return 2; }
     if (a == "--hd-preload" && v) { g_cl.hd_preload = atoi(n) != 0; return 2; }
     if (a == "--hd-sync" && v) { g_cl.hd_sync = atoi(n); return 2; }
     if (a == "--hd-threads" && v) { g_cl.hd_threads = std::clamp(atoi(n), 0, 16); return 2; }
@@ -1348,6 +1353,11 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         // until an image is ready the original texture is drawn.
         bool sync = g_cl.hd_sync > 0 || ((g_cmp.f || enh_test || !g_cl.enh_pics.empty()) && g_cl.hd_sync != 0);
         hd::HdPack &pk = g_hd.svc.pack();
+        {   // hdmip: the mip chains are built as the images are decoded; images of a scale below 2 get none (a scale-1 image holds no more than the original does); SF3PC_HD_MIP_MINSCALE=N (test) changes that
+            const char *ms = getenv("SF3PC_HD_MIP_MINSCALE");
+            pk.set_mipmaps(g_set.hd_mipmaps != 0, ms ? (uint32_t)std::max(1, atoi(ms)) : 2u);
+            printf("sf3pc: HD mipmaps %s\n", g_set.hd_mipmaps ? "on" : "off");
+        }
         const uint64_t pool = (uint64_t)g_set.hd_pool_mb << 20;
         const bool fits = pk.decoded_bytes() <= pool;
         if (!sync) {

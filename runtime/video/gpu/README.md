@@ -145,6 +145,18 @@ decoded yet. On -1 `hd_acquire` returns 0 for that draw (the original texture) a
 in one frame; images past it wait for the next frame. `HdStats::acquire_us` / `fetch_us` are the time in `hd_acquire` and in the callback.
 The decoding itself is the pack's (runtime/video/hd/hdpack.*: worker threads). docs/SGL_PATH.md 9.12.
 
+## hdmip: mip levels for HD images
+
+`HdTexture::levels` (hd::HdImage::levels) says how many levels `rgba` holds: level 0 (w x h), then each level ceil(half) a side down to 1 x 1 (`hd::mip_dim`,
+`mip_build`, built by the pack's decoding thread when `[video] hd_mipmaps = 1`; images of a scale below 2 get none). `hd_acquire` counts the whole chain in the pool
+(`words`) and writes `scale | levels << 8` into the table's fourth word. In the shader `fq_hd(slot, filt, sf, tf, fp, bound)` takes `fp`, how many ORIGINAL texels one
+internal dot spans (0: no mips): the float path (`fq_dot`) gets it from the map's (s, t) one dot to the right and one down (the same function, persp or bilinear),
+the exact path (`exact_hd`, K_QUAD only) from `texw / (dots on the line)` and `texh / (lines)`. The level is `log2(fp * scale)` (HD pixels a dot spans), clamped to the chain,
+and the two levels around it are blended (each sampled as level 0: nearest, or the opaque pixels' bilinear blend). `bound` (the exact path without the texture filter, or with
+the 1x column mapping: the sample must stay in the texel the original picks, F_TEX1X) stops the level at `log2(scale)`, where one pixel is the whole texel (power-of-two scales;
+other scales get level 0 there). A level's block with no opaque pixel is clear and the dot keeps its original colour, as at level 0. Level 0 alone (no chain, `fp` 0 or
+`lod <= 0`) is the old code path. docs/SGL_PATH.md 9.15.
+
 ## seamfix: cracks between quads above 1x, and the Nx check
 
 **The artifact.** In the exact path above 1x a quad that is not a rectangle (3D geometry as distorted sprites) has its vertices at the block

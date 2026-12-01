@@ -83,7 +83,7 @@
 
 // HD textures: one buffer (the pool; SDL's D3D12 allows 8 read-only storage buffers a shader). Its first HD_POOL_BASE words are
 // the table, HD_TAB_WORDS a slot: the image's first pixel (a word index in the buffer), its width and height in pixels, its scale
-// (pixels per original dot). The images follow, R | G << 8 | B << 16 | A << 24 per pixel, row by row.
+// (pixels per original dot, bits 0-7; bits 8-15: the mip levels held, hdmip, 1 or 0 for none). The images follow, R | G << 8 | B << 16 | A << 24 per pixel, row by row; a mip chain follows the image's level 0 (level k: ceil(level k-1 / 2) a side, down to 1 x 1).
 #define HD_TAB_WORDS 4
 #define HD_TAB_SLOTS 8192
 #define HD_POOL_BASE (HD_TAB_SLOTS * HD_TAB_WORDS)

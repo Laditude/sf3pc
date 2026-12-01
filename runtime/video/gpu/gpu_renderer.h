@@ -21,7 +21,8 @@ namespace vdpgpu {
 // to an original dot. The pointer need only live until the call returns (the renderer copies what it keeps).
 struct HdTexture {
     uint32_t w = 0, h = 0, scale = 1;
-    const uint32_t *rgba = nullptr;
+    uint32_t levels = 1;            // hdmip: mip levels after level 0 in rgba: level k is ceil(prev / 2) a side, down to 1 x 1 (hd::mip_dim)
+    const uint32_t *rgba = nullptr; // w * h pixels of level 0, then the other levels (levels > 1)
 };
 // returns 1: `out` is the image; 0: the pack has none (the renderer remembers that); -1: not ready yet (still being decoded: the draw uses the
 // original now and the renderer asks again in a later frame)

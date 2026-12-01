@@ -1400,3 +1400,109 @@ dots of those 1x dots with the writing record.
 **Checks on the final code** (4ecae17 + docs): GPU = CPU at 1x D3D12 65 of 65, Vulkan 65 of 65 (`--pick-vram --pick-fb --pick-vram-split --pick-vram-cmd`); full build = combined9's relinked with the
 new shaders; play checks PASS at 36,345 / 2,850 / 40,137 (export d9c877af); quick runs with `--sgl-check` E0 equal 21,302/21,303, 2,652/2,653, 16,284/16,285, 15,352/15,353 (as before).
 Crops (before | after at 2x, 4x and tex=1) and the per-snapshot list are in the nxfix2 handover; game graphics, not committed.
+
+
+### 9.15 Mip levels for HD pack images (hdmip, 1 Dec 2026)
+
+**Why.** A pack image drawn much smaller than its own size (a 4x pack's texture on a far-away polygon, a shrunk sprite, or a 4x pack shown at 2x or 1x) was sampled nearest (or
+bilinear with the texture filter): one pixel of the block it covers, so the picture grains and shimmers as the camera moves. Now each image can carry its smaller versions (mip levels)
+and the shader takes the level that matches the screen footprint.
+
+**Switch.** `[video] hd_mipmaps = 1|0`, `--hd-mipmaps 0|1` (the command line wins); default **1**. 0: no chain is built or uploaded; the pictures and the pool are exactly those of 9.12.
+Images of a scale below 2 get no chain by default (a scale-1 pack holds no more than the original does; see the identity check). `SF3PC_HD_MIP_MINSCALE=1` (test) gives them one.
+
+**Chain** (`hd::mip_build`, hdpack.cpp). Built when an image is decoded, on the decoding thread (the worker threads when they run; the render thread never builds one). Level k is
+ceil(level k-1 / 2) a side, down to 1 x 1. A dot is the mean of the opaque dots (alpha > 0) of its 2 x 2 block, in the stored 8-bit values (no gamma step); a block with no opaque dot
+is alpha 0, otherwise the alpha is the block's largest. So a clear dot never bleeds its colour into a level, and a fully clear block stays clear: the shader then keeps the dot's
+original colour, as at level 0. The chain follows level 0 in `HdImage::rgba` (`levels`), in the pool (`hd_acquire` counts all the words; the table's fourth word is
+`scale | levels << 8`) and in the CPU cache (`HdImage::bytes()`; the preload's size test uses it too).
+
+**Level choice** (`fq_hd` in vdp1_fquad.hlsli). A compute shader has no derivatives, so the footprint is computed: `fp` = how many original texels one internal dot spans.
+- Float path (`fq_dot`, sg4b's K_FQUAD): the map's (s, t) one dot to the right and one dot down, by the same function the dot used (perspective or bilinear), as texel vectors;
+  `fp` is the longer. The level is `log2(fp * scale)` (pack pixels a dot spans), clamped to the chain; the two nearest levels are blended (each sampled as level 0 is: nearest, or the opaque
+  pixels' bilinear blend with the texture filter), so there is no jump where the level changes.
+- Exact path (`exact_hd`, K_QUAD sprites; K_NORMAL is never minified): `fp = max(texw / dots on the line, texh / lines)`. The HD sample must stay inside the texel the original picks
+  (9.14, F_TEX1X; also without it the sample is clamped into the picked texel unless the texture filter is on without the 1x mapping), so the level stops at `log2(scale)`, where one
+  pixel is the whole texel. Blocks of a power-of-two scale never straddle a texel; other scales get level 0 here. A 4x image shrunk at 1x thus shows the texel's mean colour, not one of
+  its 16 pixels, and a sprite is never sampled outside its texel.
+- `lod <= 0` (the common case at 4x with a 4x pack: a polygon about as large as its image) is the 9.11 code, bit for bit.
+- The original texel still decides drawn or not and gives the 16-bit word, in every case.
+
+**Identity pack** (a `--tex-dump` of the run as a scale-1 pack; 1x window runs, `--enh-compare hd` for the float path and `hdx` for the exact path; the 16-bit words were equal in every frame of every run):
+
+| Run | Frames | Picture dots that differ | Channel difference |
+|---|---|---|---|
+| float, town, scale-1 images WITH chains (`SF3PC_HD_MIP_MINSCALE=1`), `i_t` | 2,120 | 3,618,242 | 2,932,696 below 8; 523,228 8-15; 144,432 16-31; 16,795 32-63; 1,091 64+ |
+| float, battle 13.4, same, `i_b` | 1,786 | 561,916 | 353,699 below 8; 131,125 8-15; 61,175 16-31; 14,257 32-63; 1,660 64+ |
+| exact, town, same, `x_t` | 2,859 | 9,498 | all below 8 |
+| exact, battle, same, `x_b` | 2,315 | 110,706 | 110,685 below 8; 21 at 16+ in one frame (15,923) |
+| exact at 4x, town, same, shots at 3000 / 5000 / 7000 / 9000, with the pack against without | 4 pictures | 0 / 0 / 0 / 0 | |
+| **default build** (no chain for scale 1), float, town, `f_i_t` | 3,001 | 12,496 | all below 8 |
+| default build, exact, battle, `f_x_b` | 2,851 | 168,824 | 168,694 below 8; 130 above |
+
+Where the texture is minified, a scale-1 image with a chain on a float polygon (a far wall, ground in the distance) is sampled from a level, so it is smoother than the original's single
+texel: the feature at work, and only there (the 16-bit words are the same; polygons that are not minified are the old code). The exact path cannot change (`bound` stops the level at
+log2(1) = 0). So with chains the float identity check is NOT exact, which is why the default builds none for scale 1: the identity pack is then exact again (below 8, as in 9.11 / 9.12).
+The 130 dots of 8 or more in `f_x_b` are not the mips (those images have no chain): the same run with nxfix2's build (bb6eafb, no mips code), `base_x_b`, has 674 such dots in 3,239 frames, all in
+battle intro frames 12,500-16,300 (an older difference of the exact path with an HD image against none; not looked at further).
+
+**Pool.** Chains cost a third more (1/4 + 1/16 + ... of level 0). It is in `hd_pool_mb` (the report's `GPU pool ... in use`) and in the RAM cache. Synthetic 4x packs (scale 4, nearest up-scale of the dumps: NOT art), window at 4x, no pacing:
+
+| Run | Pack decoded | Pool in use at the end | Images | Uploaded in all | Dropped for room |
+|---|---|---|---|---|---|
+| town, no mips | 62.9 MB | 62.1 MB | 836 | 62.1 MB | 0 |
+| town, mips | 83.9 MB | 83.0 MB | 832 | 83.0 MB | 0 |
+| battle 13.4, no mips (streaming) | 597.6 MB | 124.8 MB | 4,643 | 142.5 MB | 151 |
+| battle 13.4, mips (streaming) | 797.1 MB | 72.3 MB | 576 | 338.6 MB | 6,420 |
+
+The town pack fits the 128 MB pool with its chains. The battle's working set (about 125 MB without chains) no longer fits with them: the pool drops and reloads least recently used images
+(6,420 drops, 2.4 times the bytes uploaded; no hitch in the frame times below). **A 4x pack of the battle wants `hd_pool_mb` of 256 or more with mips**, or `hd_mipmaps = 0`.
+sg4d's pool check (a 1 MB pool against the default 128 MB, `--enh-compare hd`, identity pack with chains forced): town 3,083 of 3,083 frames identical, battle 1,938 of 1,938 (`e_t`, `e_b`).
+
+**Shimmer.** Definition: consecutive game frames k, k+1 (`--pacing 1`, so none is skipped; the pack preloaded, so no image pops in). M = the dots where the run without mips and the run with mips differ
+by more than 16 in any channel (the region mips change). In M: the dot changes between k and k+1 in each run (sum of the largest channel difference) and the high-frequency energy (sum of adjacent-dot
+differences; lower = smoother). Battle 13.4, 4x pack, frames 16,100-16,106 (map view), 19,000-19,006 and 20,000-20,006 (`flick.py`, `hf.py`):
+
+| Scale | M, dots a frame | Frame-to-frame change in M: no mips | mips | Dots of M that changed by more than 16 | Energy in M, mips / no mips |
+|---|---|---|---|---|---|
+| 4x | 1,500-7,300 (0.1-0.6 % of the picture) | 320 | 219 | 0 / 0 | 0.27 |
+| 2x | 5,500-34,000 (1-7 %) | 1,288 | 604 | 0 / 0 | 0.33 |
+
+**The camera does not move over the minified polygons in these frames**, so there is almost nothing to shimmer and the counts are tiny in both runs (with mips about half to two thirds of the change). What
+the numbers do show is the smoothing: at 2x with a 4x pack the energy in M falls to a third. At 1x with a 4x pack the picture changes a lot (frame 16,100: 556,160 screenshot dots differ), the sample
+being the mean of the 4 x 4 block, as a 1x display wants. **At 4x with a 4x pack mips change only 0.1-0.6 % of the picture** (far polygons whose texels are denser than one per 1x dot): the gain there is small by
+design, and larger the further the display is below the pack's scale. A run with the camera moving over distant ground was not found in these frames; it would measure the flicker properly. Picture pairs (phone-sized,
+no mips above, mips below): `Work/sf3pc/v2/hdmip/review/` (game graphics, not committed).
+
+**Frame time** (window, no pacing, no vsync, 4x, enhanced, D3D12, RTX 3060 Ti on a shared machine; 20,100 battle frames, 11,500 town; the pack decoded by workers as in 9.12, the battle pack streaming, the town pack preloaded).
+Frames drawn / interval median, p95 (ms) / `frame_gpu_ms` median, p95:
+
+| | Battle 13.4 | Town |
+|---|---|---|
+| no pack | 19,965 / 1.88, 2.87 / 1.322, 1.974 | 11,499 / 1.68, 2.85 / 1.025, 2.289 |
+| 4x pack, no mips | 18,261 / 2.02, 2.91 / 1.785, 2.759 | 11,275 / 1.64, 2.97 / 1.290, 2.873 |
+| 4x pack, mips | 18,764 / 2.05, 3.04 / 1.832, 2.953 | 11,017 / 1.67, 3.17 / 1.279, 3.088 |
+
+Chains cost about 0.05 ms median on the GPU in the battle (two more map evaluations a dot on float polygons that have an image with levels; two fetches instead of one), none in the town, and nothing visible in the
+interval (the pack itself costs about 0.45 ms, 9.12). The run to run spread on this shared machine is of that size (the battle no-mips run has a 1.5 s stall, the town mips run 117 ms).
+
+**Vulkan window runs** (SDL GPU, Vulkan; until now Vulkan had run only the 65-snapshot gate). The same runs with `--driver vulkan`, no pack and 4x pack with mips:
+
+| | Battle 13.4 | Town |
+|---|---|---|
+| no pack | 19,770 / 1.90, 3.08 / 1.287, 1.851 | 11,119 / 1.60, 2.88 / 0.887, 2.061 |
+| 4x pack, mips | 19,863 / 2.07, 3.05 / 1.625, 2.438 | 11,250 / 1.68, 2.78 / 1.109, 2.662 |
+
+Vulkan draws as many frames as D3D12 (within the spread) and its GPU time is a little lower (no pack 1.29 against 1.32 ms battle, 0.89 against 1.03 town; 4x pack with mips 1.63 against 1.83 and 1.11 against 1.28).
+Pictures at the same frames, 4x, enhanced (`cmpd.py`): D3D12 against Vulkan, no pack, battle frames 16,100 / 16,150 / 17,000 / 19,000 / 20,000: 0, 0, 2 (one channel step of 8), 0, 0 dots differ; town 3,000 / 5,000 / 7,000 / 9,000 /
+11,000: 0, 0, 0, 2 (one differs by 31), 0; the town with the identity pack the same. Identity pack against no pack on Vulkan: battle 544 / 936 / 1,488 dots (frames 16,100 / 19,000 / 20,000, all below 8), town 0, 0, 0, 0, 24 (below 8), as on D3D12.
+No error lines in the Vulkan runs' output (no validation layer was on).
+
+**Gates on the final code** (full build = combined9's, copied, `m3\build.py --relink`, SF3SYNC_ROOT = d9c877af; a copied `gen\shaders_gen.h` has a newer time than the shaders and the build keeps it: delete it to get the new shaders):
+- GPU = CPU at 1x (`--pick-vram --pick-fb --pick-vram-split --pick-vram-cmd`): D3D12 65 of 65, Vulkan 65 of 65.
+- Nx check (`vdpgpu --nx --scales 2,4 --nx-fb`, nxsummary): the csv is byte-identical to nxfix2's final (`t2.csv`): 2x 48 snapshots with odd dots, 2,408 in all, worst 258; 4x 48, 2,095, worst 272 (nxfix2's numbers).
+- Quick runs with `--sgl-check`: E0 equal 21,302/21,303, 2,652/2,653, 16,284/16,285, 15,352/15,353 (the CD stall self-test's HANG line as always).
+- Play checks: p6b_s1_battle1 PASS at 36,345, p6b_s2_save 2,850, p6b_s3_battle1 40,137 (export d9c877af).
+
+**Not done:** anisotropic filtering (the longer axis picks the level, so far slanted ground is blurrier than it needs to be); the dot just outside a polygon's edge is extrapolated and clamped, so the footprint of edge dots is a little
+small; mips for film and VDP2 layers; 8x; a real art pack (synthetic packs only); a moving-camera shimmer run.

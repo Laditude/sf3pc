@@ -105,10 +105,8 @@ bool fq_uv(float2 A, float2 B, float2 C, float2 D, float2 p, out float s, out fl
 
 // the HD image's colour (0x00BBGGRR) at the dot's place (sf, tf in 0..1 over the texture, flips applied): nearest, or the opaque
 // pixels' bilinear blend with the texture filter
-uint fq_hd(uint slot, bool filt, float sf, float tf)
+uint fq_hd_at(uint off, uint w, uint h, bool filt, float sf, float tf)
 {
-    uint e = (slot - 1) * HD_TAB_WORDS;
-    uint off = hd_pix[e], w = hd_pix[e + 1], h = hd_pix[e + 2];
     float fu = sf * (float)w, fv = tf * (float)h;
     uint nx = (uint)clamp((int)floor(fu), 0, (int)w - 1), ny = (uint)clamp((int)floor(fv), 0, (int)h - 1);
     uint npx = hd_pix[off + ny * w + nx];
@@ -129,6 +127,52 @@ uint fq_hd(uint slot, bool filt, float sf, float tf)
     uint r = (uint)clamp(acc[0] / wsum + 0.5f, 0.0f, 255.0f), g = (uint)clamp(acc[1] / wsum + 0.5f, 0.0f, 255.0f),
          b = (uint)clamp(acc[2] / wsum + 0.5f, 0.0f, 255.0f);
     return r | (g << 8) | (b << 16);
+}
+
+// hdmip: the number of mip levels the slot's image holds (1: none)
+uint fq_hd_levels(uint slot) { return max(hd_pix[(slot - 1) * HD_TAB_WORDS + 3] >> 8, 1u); }
+
+// The HD image's colour at the dot's place, with mip levels. fp: how many ORIGINAL texels one internal dot spans (the larger of its width
+// and height along the texture; 0: no mips); the level is log2 of that in the image's own pixels (fp * scale), blended between the two
+// levels it lies between (each sampled as at level 0: nearest, or the opaque pixels' bilinear blend). bound: the sample must stay inside
+// the original texel the dot picks (the exact path without filtering, F_TEX1X): the level stops at the one whose pixel is the whole texel
+// (log2 scale, for a power-of-two scale; else no mips there), whose pixels never straddle a texel. A level's block with no opaque pixel is
+// clear (0xFFFFFFFF as at level 0); beside a clear level the other one is taken whole. Level 0 alone is the old code, bit for bit.
+uint fq_hd(uint slot, bool filt, float sf, float tf, float fp, bool bound)
+{
+    uint e = (slot - 1) * HD_TAB_WORDS;
+    uint off = hd_pix[e], w = hd_pix[e + 1], h = hd_pix[e + 2], meta = hd_pix[e + 3];
+    uint levels = max(meta >> 8, 1u), scale = max(meta & 255u, 1u);
+    float lod = 0;
+    if (levels > 1 && fp > 0) {
+        lod = log2(fp * (float)scale);
+        float mx = (float)(levels - 1);
+        if (bound) {
+            float ls = round(log2((float)scale));
+            mx = min(mx, (exp2(ls) == (float)scale) ? ls : 0.0f);
+        }
+        lod = clamp(lod, 0.0f, mx);
+    }
+    if (lod <= 0) return fq_hd_at(off, w, h, filt, sf, tf);
+    int lo = (int)floor(lod);
+    float fr = lod - (float)lo;
+    int hi = fr > 0 ? lo + 1 : lo;
+    uint ca = 0xFFFFFFFFu, cb = 0xFFFFFFFFu;
+    uint lw = w, lh = h, lo_off = off;
+    [loop] for (int k = 0; k <= hi; k++) {
+        if (k == lo) ca = fq_hd_at(lo_off, lw, lh, filt, sf, tf);
+        if (k == hi) { cb = fq_hd_at(lo_off, lw, lh, filt, sf, tf); break; }
+        lo_off += lw * lh;
+        lw = max((lw + 1) / 2, 1u); lh = max((lh + 1) / 2, 1u);
+    }
+    if (hi == lo || cb == 0xFFFFFFFFu) return ca;
+    if (ca == 0xFFFFFFFFu) return cb;
+    uint o = 0;
+    [unroll] for (int ch = 0; ch < 3; ch++) {
+        float v = lerp((float)((ca >> (8 * ch)) & 255), (float)((cb >> (8 * ch)) & 255), fr);
+        o |= (uint)clamp(floor(v + 0.5f), 0.0f, 255.0f) << (8 * ch);
+    }
+    return o;
 }
 
 // Gouraud at 8 bits: the colour (0x00BBGGRR) moved by (value - 16) steps of 8 a channel, as the 5-bit rule moves a word's channel
@@ -178,7 +222,12 @@ uint exact_hd(Cmd c, Line L, Walk w, int j, uint tcw, uint g)
             sv = (float)L.v + clamp(sv - (float)L.v, 0.0f, 0.999f);
         }
     }
-    uint rgb = fq_hd(slot, (c.flags & F_FILTER) != 0, su / (float)c.texw, sv / (float)c.texh);
+    // hdmip: the dot spans texw / (dots on the line) texels along the line, texh / (lines) down the lines; a sample that stays in the texel the
+    // original picks (everything but the texture filter without the 1x mapping) takes its level only up to the texel's own pixel
+    float fp = 0;
+    if (c.kind == K_QUAD && fq_hd_levels(slot) > 1) fp = max((float)c.texw / (float)(w.n + 1), (float)c.texh / (float)(c.n + 1));
+    bool bound = (c.flags & F_FILTER) == 0 || (w.cf & LC_ON) != 0;
+    uint rgb = fq_hd(slot, (c.flags & F_FILTER) != 0, su / (float)c.texw, sv / (float)c.texh, fp, bound);
     if (rgb == 0xFFFFFFFFu) return 0;
     if ((c.pmod & 7) >= 4 && (tcw & 0x8000) != 0)
         rgb = fq_grd8(rgb, float3((float)(g & 31), (float)((g >> 5) & 31), (float)((g >> 10) & 31)));
@@ -197,10 +246,8 @@ bool fq_dot(Cmd c, int2 px, out uint col, out uint g, out uint d24)
     if (!in1 && !fq_tri(A, C, D, p)) return false;
     float s, t;
     bool ok = false;
-    if ((c.flags & F_PERSP) != 0) {
-        float4 iw = float4(asfloat(c.g2), asfloat(c.g3), asfloat((uint)c.n), asfloat((uint)c.thick));
-        ok = fq_persp(A, B, C, D, iw, p, !in1, s, t);
-    }
+    float4 iw = float4(asfloat(c.g2), asfloat(c.g3), asfloat((uint)c.n), asfloat((uint)c.thick));
+    if ((c.flags & F_PERSP) != 0) ok = fq_persp(A, B, C, D, iw, p, !in1, s, t);
     if (!ok && !fq_uv(A, B, C, D, p, s, t)) return false;
     // Gouraud: the corner values blended, rounded to 5 bits per channel
     uint gab = c.g0, gcd = c.g1;
@@ -257,7 +304,21 @@ bool fq_dot(Cmd c, int2 px, out uint col, out uint g, out uint d24)
         // the colour in the plane: an HD texel (the original texel stays the 16-bit word), else an RGB dot's Gouraud at 8 bits
         bool rgb_word = (tc & 0x8000) != 0;
         if (c.ecoff != 0 && c.ecoff != EC_NONE) {
-            uint rgb = fq_hd(c.ecoff, filt, hsf, tf);
+            // hdmip: the dot's footprint in texels, from the map's (s, t) one dot to the right and one dot down
+            float fp = 0;
+            if (fq_hd_levels(c.ecoff) > 1) {
+                float s1, t1, s2, t2;
+                bool o1 = false, o2 = false;
+                if ((c.flags & F_PERSP) != 0) {
+                    o1 = fq_persp(A, B, C, D, iw, p + float2(1, 0), !in1, s1, t1);
+                    o2 = fq_persp(A, B, C, D, iw, p + float2(0, 1), !in1, s2, t2);
+                }
+                if (!o1 && !fq_uv(A, B, C, D, p + float2(1, 0), s1, t1)) { s1 = s; t1 = t; }
+                if (!o2 && !fq_uv(A, B, C, D, p + float2(0, 1), s2, t2)) { s2 = s; t2 = t; }
+                float2 dx = float2((s1 - s) * (float)c.texw, (t1 - t) * (float)c.texh), dy = float2((s2 - s) * (float)c.texw, (t2 - t) * (float)c.texh);
+                fp = max(length(dx), length(dy));
+            }
+            uint rgb = fq_hd(c.ecoff, filt, hsf, tf, fp, false);
             if (rgb != 0xFFFFFFFFu) {
                 if (shaded && rgb_word) rgb = fq_grd8(rgb, gu);
                 d24 = PLANE_FLAG | rgb;

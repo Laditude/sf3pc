@@ -19,6 +19,76 @@ std::string key_name(uint64_t key)
     return b;
 }
 
+uint32_t mip_dim(uint32_t d, uint32_t level)
+{
+    for (uint32_t i = 0; i < level; i++) d = std::max(1u, (d + 1) / 2);
+    return d;
+}
+
+uint32_t mip_levels(uint32_t w, uint32_t h)
+{
+    uint32_t n = 1;
+    while (w > 1 || h > 1) { w = std::max(1u, (w + 1) / 2); h = std::max(1u, (h + 1) / 2); n++; }
+    return n;
+}
+
+uint64_t mip_words(uint32_t w, uint32_t h, uint32_t levels)
+{
+    uint64_t t = 0;
+    for (uint32_t k = 0; k < levels; k++) { t += (uint64_t)w * h; w = std::max(1u, (w + 1) / 2); h = std::max(1u, (h + 1) / 2); }
+    return t;
+}
+
+uint32_t mip_build(std::vector<uint32_t> &rgba, uint32_t w, uint32_t h)
+{
+    const uint32_t n = mip_levels(w, h);
+    rgba.reserve(mip_words(w, h, n));
+    size_t src = 0;
+    uint32_t sw = w, sh = h;
+    for (uint32_t k = 1; k < n; k++) {
+        const uint32_t dw = std::max(1u, (sw + 1) / 2), dh = std::max(1u, (sh + 1) / 2);
+        const size_t dst = rgba.size();
+        rgba.resize(dst + (size_t)dw * dh);
+        for (uint32_t y = 0; y < dh; y++)
+            for (uint32_t x = 0; x < dw; x++) {
+                uint32_t sr = 0, sg = 0, sb = 0, cnt = 0, amax = 0;
+                for (uint32_t j = 0; j < 2; j++) {
+                    const uint32_t yy = 2 * y + j;
+                    if (yy >= sh) continue;
+                    for (uint32_t i = 0; i < 2; i++) {
+                        const uint32_t xx = 2 * x + i;
+                        if (xx >= sw) continue;
+                        const uint32_t px = rgba[src + (size_t)yy * sw + xx];
+                        const uint32_t a = px >> 24;
+                        if (!a) continue;                       // a clear dot adds no colour
+                        sr += px & 255; sg += (px >> 8) & 255; sb += (px >> 16) & 255; cnt++;
+                        amax = std::max(amax, a);
+                    }
+                }
+                uint32_t o = 0;
+                if (cnt) o = ((sr + cnt / 2) / cnt) | (((sg + cnt / 2) / cnt) << 8) | (((sb + cnt / 2) / cnt) << 16) | (amax << 24);
+                rgba[dst + (size_t)y * dw + x] = o;
+            }
+        src = dst; sw = dw; sh = dh;
+    }
+    return n;
+}
+
+uint64_t HdPack::entry_bytes(const PackEntry &e) const
+{
+    const uint32_t w = e.w * e.scale, h = e.h * e.scale;
+    if (mips_ && e.scale >= mip_min_scale_) return mip_words(w, h, mip_levels(w, h)) * 4;
+    return (uint64_t)w * h * 4;
+}
+
+uint64_t HdPack::decoded_bytes() const
+{
+    if (!mips_) return decoded_total_;
+    uint64_t t = 0;
+    for (auto &kv : map_) t += entry_bytes(kv.second);
+    return t;
+}
+
 bool manifest_write(const std::string &path, const std::vector<std::pair<uint64_t, PackEntry>> &e, std::string &err)
 {
     FILE *f = fopen(path.c_str(), "wb");
@@ -104,6 +174,11 @@ bool HdPack::read_file(uint64_t key, const PackEntry &e, Image &im, std::string 
         if (!ok) err = path + ": " + e3;
     }
     dec_us = now_us() - t1;
+    if (ok && (im.w == e.w * e.scale && im.h == e.h * e.scale) && mips_ && e.scale >= mip_min_scale_) {
+        uint64_t m0 = now_us();
+        mip_build(im.rgba, im.w, im.h);                  // the chain is built here, on the decoding thread
+        dec_us += now_us() - m0;
+    }
     if (ok && (im.w != e.w * e.scale || im.h != e.h * e.scale)) {
         char b[160];
         snprintf(b, sizeof b, "%s.png is %ux%u, the manifest says %ux%u at scale %u", key_name(key).c_str(), im.w, im.h, e.w, e.h, e.scale);
@@ -120,6 +195,8 @@ void HdPack::insert(uint64_t key, Image &&im, uint32_t scale)
     n.key = key;
     n.img.w = im.w; n.img.h = im.h; n.img.scale = scale;
     n.img.rgba = std::move(im.rgba);
+    n.img.levels = (uint32_t)(mip_words(im.w, im.h, mip_levels(im.w, im.h)) == n.img.rgba.size() ? mip_levels(im.w, im.h) : 1);
+    if (n.img.levels > 1) { stats.mipped++; stats.mip_words += n.img.rgba.size() - (size_t)im.w * im.h; }
     bytes_ += n.img.bytes();
     lru_.push_front(std::move(n));
     cache_[key] = lru_.begin();
@@ -283,7 +360,7 @@ size_t HdPack::preload(uint64_t max_bytes)
     std::lock_guard<std::mutex> lk(mu_);
     for (uint64_t k : keys) {
         const PackEntry &e = map_[k];
-        uint64_t b = (uint64_t)e.w * e.scale * e.h * e.scale * 4;
+        uint64_t b = entry_bytes(e);
         if (total + b > max_bytes) continue;             // a larger one is left to streaming; smaller ones may still fit
         if (cache_.count(k) || queued_.count(k)) continue;
         queued_[k] = 1;

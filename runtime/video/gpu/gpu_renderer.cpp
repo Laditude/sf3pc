@@ -413,6 +413,12 @@ uint32_t GpuRenderer::hd_acquire(uint32_t id, const RenderOptions &o)
     if (fr < 0) { hd_stats.pending++; return 0; }          // still being decoded: the original now, the image later
     if (!fr || !t.rgba || !t.w || !t.h) { hd_none[id] = true; return 0; }
     uint64_t words = (uint64_t)t.w * t.h;
+    uint32_t levels = std::max(1u, t.levels);
+    if (levels > 1) {                                         // hdmip: the chain's pixels follow level 0
+        words = 0;
+        uint32_t lw = t.w, lh = t.h;
+        for (uint32_t k = 0; k < levels; k++) { words += (uint64_t)lw * lh; lw = std::max(1u, (lw + 1) / 2); lh = std::max(1u, (lh + 1) / 2); }
+    }
     uint64_t cap = (uint64_t)bufs[B_HDPIX].size / 4;
     if (words + HD_POOL_BASE > cap) { hd_none[id] = true; return 0; }
     uint32_t slot = 0;
@@ -426,7 +432,7 @@ uint32_t GpuRenderer::hd_acquire(uint32_t id, const RenderOptions &o)
     uint32_t first = 0;
     if (!hd_alloc((uint32_t)words, first)) { hd_free_slots.push_back(slot); hd_stats.pool_full++; return 0; }
     uint32_t *e = &hd_tab[(slot - 1) * HD_TAB_WORDS];
-    e[0] = first; e[1] = t.w; e[2] = t.h; e[3] = std::max(1u, t.scale);
+    e[0] = first; e[1] = t.w; e[2] = t.h; e[3] = std::min(255u, std::max(1u, t.scale)) | (std::min(255u, levels) << 8);     // the scale, and (hdmip) the levels held
     hd_frame_words += words;
     if (hd_upload_budget_mb && hd_frame_words >= (uint64_t)hd_upload_budget_mb * (0x100000u / 4)) hd_stats.budget_frames++;
     hd_pending.push_back({first, (uint32_t)hd_stage.size(), (uint32_t)words});
