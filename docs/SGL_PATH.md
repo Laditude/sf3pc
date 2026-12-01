@@ -1381,12 +1381,14 @@ edges along staircases, and texture rows the 1x shrink skips (a design choice); 
 | 2x / 4x with `--filter` after | 48 | 1,815 / 1,581 | 268 / 245 |
 
 Steps (4x, total odd dots): seamfix's code 7,987; side edges + 1x texels 2,464; with the 1x end points 2,095. With each alone (2x, before the end points):
-1x texels only 3,684 (without the side edges), side edges only 7,460 (without the texels). Snapshot 44: 254 -> 19 (2x), 244 -> 20 (4x). seamfix's three that
-got worse at 4x (`64_S2jp_ta_Miko_Japan_Rev_A_state130`, `45_S3v25_GS_9203_V1_001_state11`, `40_W_runs_sc48_load_state`): 280 -> 72, 191 -> 27, 185 -> 27 (their
-values before seamfix's own fix: 227, 120, 118). Snapshots whose count rose: 2x 2 (`59_S2t24_Scenario_2_Rev_A_T24_state78` 49 -> 57, `05_S2jp_reta_...state3` 78 -> 79), 4x 6 (the worst:
-`29_W_runs_f025300_state` 138 -> 158, `59_...state78` 28 -> 35), all by under 21 dots; the per-snapshot list is in the nxfix2 handover. The mean absolute difference between the
+1x texels only 3,684 (without the side edges), side edges only 7,460 (without the texels). Snapshot 44: 254 -> 19 (2x), 244 -> 12 (4x). seamfix's three that
+got worse at 4x (`64_S2jp_ta_Miko_Japan_Rev_A_state130`, `45_S3v25_GS_9203_V1_001_state11`, `40_W_runs_sc48_load_state`): 280 -> 55, 191 -> 18, 185 -> 17 (2x: 247 -> 55, 149 -> 13,
+158 -> 17; their values before seamfix's own fix: 227, 120, 118 at 4x). **No snapshot's count rose** without texture filtering (2x and 4x, 65 of 65). With tex=1
+(`--filter`) some rose slightly: 2x `56_S1jp_o_Kyoshin_Japan_Rev_A_state4` 87 -> 96, `59_S2t24_Scenario_2_Rev_A_T24_state78` 73 -> 82, `22_W_runs_end_state` 26 -> 32, `31_S2t24_cenario_2_Rev_A_T24_state316` 40 -> 44;
+4x `59_...state78` 63 -> 73, `29_W_runs_f025300_state` 72 -> 77, `22_W_runs_end_state` 24 -> 27 (the per-snapshot list is in the nxfix2 handover). The mean absolute difference between the
 box-reduced Nx framebuffer and the 1x one over the batch fell from 3.21 to 2.03 (4x), 3.30 to 2.23 (2x), and no snapshot's rose. Black dots (nothing drawn) where 1x has a colour: 171,743 -> 101,221 (4x).
-Cost: the 1x frame is unchanged; Nx frames of the exact path got 5-11 % longer (`--time`, minimum of 30: 4x 2.15-2.43 ms against 2.42-2.46, 8x 7.6 against 8.5 ms).
+Cost: the 1x frame is unchanged; Nx frames of the exact path got longer by about 10 % (`vdpgpu --time 30`, minimum, four snapshots: 2x 0.82-0.96 ms before, 0.85-1.06 after; 4x 1.64-2.42 before,
+1.83-2.46 after; 8x 5.1-7.6 before, 5.7-8.5 after): under 1 ms at 8x.
 
 What stays in the count: finer geometry (rotated sprites, text, arrows), enlarged textures whose texel steps the 1x rule puts up to half a texel away, and the tex=1 pictures.
 **Look at** the left walls of foreshortened buildings in `20_W_runs_s03900_state`: they now show the 1x picture's coarse texel stripes (the 1x skips most texel columns there)
