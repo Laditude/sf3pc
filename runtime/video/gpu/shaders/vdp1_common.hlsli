@@ -161,10 +161,32 @@ Line line_setup(Cmd c, int i)
     bool hires = (c.flags & F_HIRES) != 0;
     if (c.kind == K_QUAD) {
         int n = c.n;
-        quad_edge(c.xa, c.ya, c.xd, c.yd, c.g0, c.g3, i, n, L.x0, L.y0, L.g0);
-        quad_edge(c.xb, c.yb, c.xc, c.yc, c.g1, c.g2, i, n, L.x1, L.y1, L.g1);
+        // F_EDGEFAT: lines n + 1 and up are copies of line 0 (the first S / 2) and of line n (the next S / 2), moved outward
+        // (away from the other edge) along the minor axis: the edge line stands at the centre of its block of 1x dots (S - 1) / 2
+        // dots from the block's start, so S - 1 - (S - 1) / 2 dots lie beyond it one way and (S - 1) / 2 the other
+        int ib = i, off = 0;
+        if ((c.flags & F_EDGEFAT) != 0 && i > n) {
+            int S1 = (int)p_scale - 1, cc = (int)p_scale / 2, e = i - n - 1, side = e / cc, t = e - side * cc, a = S1 / 2;
+            ib = side == 0 ? 0 : n;
+            int ob = side == 0 ? n : 0, tx0, ty0, tx1, ty1, ox0, oy0, ox1, oy1;
+            uint gq;
+            quad_edge(c.xa, c.ya, c.xd, c.yd, c.g0, c.g3, ib, n, tx0, ty0, gq);
+            quad_edge(c.xb, c.yb, c.xc, c.yc, c.g1, c.g2, ib, n, tx1, ty1, gq);
+            quad_edge(c.xa, c.ya, c.xd, c.yd, c.g0, c.g3, ob, n, ox0, oy0, gq);
+            quad_edge(c.xb, c.yb, c.xc, c.yc, c.g1, c.g2, ob, n, ox1, oy1, gq);
+            bool xm = abs(tx1 - tx0) >= abs(ty1 - ty0);
+            int d = xm ? (oy0 + oy1) - (ty0 + ty1) : (ox0 + ox1) - (tx0 + tx1);    // toward the other edge
+            if (d > 0) off = -min(t + 1, a);          // the other edge lies on the positive side: outward is negative
+            else if (d < 0) off = min(t + 1, S1 - a);
+        }
+        quad_edge(c.xa, c.ya, c.xd, c.yd, c.g0, c.g3, ib, n, L.x0, L.y0, L.g0);
+        quad_edge(c.xb, c.yb, c.xc, c.yc, c.g1, c.g2, ib, n, L.x1, L.y1, L.g1);
+        if (off != 0) {
+            if (abs(L.x1 - L.x0) >= abs(L.y1 - L.y0)) { L.y0 += off; L.y1 += off; }
+            else { L.x0 += off; L.x1 += off; }
+        }
         if ((c.flags & F_TEXTURED) != 0) {
-            int ii = (c.ctrl & 0x20) != 0 ? n - i : i;      // a vertically flipped texture steps from the far end
+            int ii = (c.ctrl & 0x20) != 0 ? n - ib : ib;    // a vertically flipped texture steps from the far end
             L.v = tex_step(ii, n, c.texh, hires);
             L.tc = (float)(2 * ii + 1) * (float)c.texh / (float)(2 * n + 2) - 0.5f;
         }

@@ -54,6 +54,7 @@
 #define F_POLYLINE  8u   // K_LINES: four segments A-B-C-D-A (else one, A-B)
 #define F_FILTER    16u  // bilinear texture filtering (RGB textures, above 1x or when asked)
 #define F_ENDCODE   32u  // K_FQUAD: the texture holds end codes and they are on (the dot's row is scanned for them)
+#define F_EDGEFAT   128u // K_QUAD above 1x: the first and the last scan line also drawn as S / 2 copies shifted outward (a whole 1x dot thick), see vdp1_common.hlsli line_setup
 #define F_PERSP     64u  // K_FQUAD: (s, t) perspective-correct by the four 1 / w (a textured polygon whose corners are coplanar; SG4c)
 
 // K_FQUAD record: the words the other kinds use for lines are free, so the float polygon fits the same 32

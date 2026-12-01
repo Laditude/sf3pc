@@ -35,6 +35,48 @@ using namespace vdpgpu;
 
 static double now_ms() { return (double)SDL_GetPerformanceCounter() * 1000.0 / (double)SDL_GetPerformanceFrequency(); }
 
+// Nx check: VDP1's Nx framebuffer box-reduced to 1x against the 1x framebuffer (VDP2 is left out on purpose: its Nx detail is
+// the point of Nx). The 16-bit words are taken as 3 channels of 5 bits (x 8). A reduced dot is "odd" when a channel lies
+// outside the range of that channel over the 3 x 3 dots around it in the 1x framebuffer by more than `thresh` (an edge that
+// moved by a dot, or was drawn finer, blends colours that are all in the neighbourhood; a crack showing what lies below, or
+// a dot of a colour the 1x frame has nowhere near, is not). The first w x h dots (the display) are compared. Returns the
+// count; `mark` (w * h, optional) gets 1 for odd dots.
+static void fb_rgb(const std::vector<u16> &fb, int stride, int x, int y, int rgb[3])
+{
+    u16 v = fb[(size_t)y * stride + x];
+    rgb[0] = (v & 31) << 3; rgb[1] = ((v >> 5) & 31) << 3; rgb[2] = ((v >> 10) & 31) << 3;
+}
+
+static long nx_odd_dots(const std::vector<u16> &f1, int w, int h, const std::vector<u16> &fn, int fnw, int S, int thresh, std::vector<u8> *mark)
+{
+    long odd = 0;
+    if (mark) mark->assign((size_t)w * h, 0);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            int avg[3] = {0, 0, 0};
+            for (int dy = 0; dy < S; dy++)
+                for (int dx = 0; dx < S; dx++) {
+                    int q[3];
+                    fb_rgb(fn, fnw, x * S + dx, y * S + dy, q);
+                    for (int c = 0; c < 3; c++) avg[c] += q[c];
+                }
+            int lo[3] = {255, 255, 255}, hi[3] = {0, 0, 0};
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++) {
+                    int q[3];
+                    fb_rgb(f1, 512, std::min(std::max(x + dx, 0), w - 1), std::min(std::max(y + dy, 0), h - 1), q);
+                    for (int c = 0; c < 3; c++) { lo[c] = std::min(lo[c], q[c]); hi[c] = std::max(hi[c], q[c]); }
+                }
+            bool bad = false;
+            for (int c = 0; c < 3; c++) {
+                int a = (avg[c] + S * S / 2) / (S * S);
+                if (a < lo[c] - thresh || a > hi[c] + thresh) bad = true;
+            }
+            if (bad) { odd++; if (mark) (*mark)[(size_t)y * w + x] = 1; }
+        }
+    return odd;
+}
+
 static long count_rgb_diff(const std::vector<u8> &a, const std::vector<u8> &b)
 {
     if (a.size() != b.size()) return -1;
@@ -560,6 +602,8 @@ int main(int argc, char **argv)
     PrepOpts po;
     bool debug = false, verbose = false, filter = false, mesh = false;
     std::vector<int> scales;
+    bool nx = false;
+    int nx_thresh = 16;
     int time_n = 0, fuzz = 0, fuzz_cmds = 200, long_list = -1;
     uint32_t seed = 1;
     for (int i = 1; i < argc; i++) {
@@ -577,6 +621,8 @@ int main(int argc, char **argv)
         else if (a == "--verbose") verbose = true;
         else if (a == "--filter") filter = true;
         else if (a == "--mesh") mesh = true;
+        else if (a == "--nx") nx = true;                                // the Nx check (see nx_odd_dots)
+        else if (a == "--nx-thresh" && i + 1 < argc) nx_thresh = atoi(argv[++i]);
         else if (a == "--time" && i + 1 < argc) time_n = atoi(argv[++i]);
         else if (a == "--fuzz" && i + 1 < argc) fuzz = atoi(argv[++i]);
         else if (a == "--long-list" && i + 1 < argc) long_list = atoi(argv[++i]);
@@ -725,6 +771,29 @@ int main(int argc, char **argv)
                 std::vector<u8> hr;
                 if (gpu_frame(g, s, oh, nullptr, nullptr) && g.read_output(hr))
                     write_png((out + "/" + name + "_gpu" + std::to_string(sc) + "x.png").c_str(), g.out_w, g.out_h, hr.data());
+            }
+        }
+        if (nx) {
+            std::vector<int> sl = scales.empty() ? std::vector<int>{2, 4} : scales;
+            for (int sc : sl) {
+                RenderOptions oh = o;
+                oh.scale = sc;
+                std::vector<u16> fn;
+                int nfw = 0, nfh = 0;
+                if (!gpu_frame(g, s, oh, nullptr, nullptr) || !g.read_fb(fn, nfw, nfh, nullptr) || nfw < w * sc || nfh < h * sc) {
+                    fprintf(stderr, "%s: Nx frame at %dx failed or has an unexpected size\n", name.c_str(), sc);
+                    continue;
+                }
+                std::vector<u8> mark;
+                long odd = nx_odd_dots(gfb, w, h, fn, nfw, sc, nx_thresh, &mark);
+                printf("NX,%s,%d,%ld,%d\n", name.c_str(), sc, odd, w * h);
+                if (!out.empty() && odd) {
+                    std::vector<u8> pic((size_t)w * h * 3);
+                    for (int i = 0; i < w * h; i++) {
+                        pic[3 * i] = mark[i] ? 255 : grgb[3 * i] / 3; pic[3 * i + 1] = mark[i] ? 0 : grgb[3 * i + 1] / 3; pic[3 * i + 2] = mark[i] ? 0 : grgb[3 * i + 2] / 3;
+                    }
+                    write_png((out + "/" + name + "_nx" + std::to_string(sc) + ".png").c_str(), w, h, pic.data());
+                }
             }
         }
         double tm[4][3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}};   // setup median, frame median, frame minimum (ms)

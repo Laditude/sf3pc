@@ -16,6 +16,7 @@ struct Vdp1SetupOptions {
     int scale = 1;          // internal resolution multiplier (1-8)
     int disp_w = 320, disp_h = 240;   // the display area VDP2 reads (above 1x only that much is drawn)
     bool filter = false;    // bilinear filtering of RGB textures
+    bool edge_fat = true;   // above 1x: the edge lines of opaque non-rectangular quads cover whole 1x dots (F_EDGEFAT; the environment variable VDPGPU_EDGEFAT=0 turns it off, for comparisons)
     // the replay's test oracles only (the emulator's VRAM timing, vdpreplay --pick-vram-split/--pick-vram-cmd/--max-cmds):
     // extra VDP1 VRAM copies; per command address, the copy (1-based) its words and data come from, or (second = true)
     // only its data (texture, colour table, Gouraud table); the commands drawn before the list is cut off

@@ -108,6 +108,7 @@ bool chunk_reaches(Cmd c, int i0, int i1, int tx0, int ty0)
         x0 = min(min(a.x0, b.x0), min(a.x1, b.x1)); x1 = max(max(a.x0, b.x0), max(a.x1, b.x1));
         y0 = min(min(a.y0, b.y0), min(a.y1, b.y1)); y1 = max(max(a.y0, b.y0), max(a.y1, b.y1));
     }
+    if ((c.flags & F_EDGEFAT) != 0) { x0 -= (int)p_scale; x1 += (int)p_scale; y0 -= (int)p_scale; y1 += (int)p_scale; }   // the shifted edge lines come last
     return !(x1 < tx0 - 1 || x0 > tx0 + TILE || y1 < ty0 - 1 || y0 > ty0 + TILE);
 }
 

@@ -130,8 +130,19 @@ struct Builder {
         r[C_NLINES] = (u32)(n + 1);
         r[C_FLAGS] |= F_AA;
         if (S > 1) r[C_FLAGS] |= F_HIRES;
-        add(r, std::min({X[0], X[1], X[2], X[3]}), std::min({Y[0], Y[1], Y[2], Y[3]}),
-            std::max({X[0], X[1], X[2], X[3]}), std::max({Y[0], Y[1], Y[2], Y[3]}));
+        // a quad that is not a rectangle, drawn opaquely (replace-like): its first and last scan lines (the two edges across
+        // the lines) are drawn again shifted by up to S - 1 dots along the minor axis, so each edge covers whole 1x dots as at 1x;
+        // without that, two quads whose shared edges are a dot apart at 1x (touching there) are S - 1 dots apart at Nx (a crack)
+        int fat = 0;
+        u16 pm = (u16)r[C_PMOD];
+        bool opaque = !(pm & 0x8000) && (pm & 7) != 1 && (pm & 7) != 3 && (pm & 7) != 7;
+        if (S > 1 && !rect1 && !rect2 && opaque && o.edge_fat) {
+            fat = S;
+            r[C_FLAGS] |= F_EDGEFAT;
+            r[C_NLINES] += (u32)(2 * (S / 2));
+        }
+        add(r, std::min({X[0], X[1], X[2], X[3]}) - fat, std::min({Y[0], Y[1], Y[2], Y[3]}) - fat,
+            std::max({X[0], X[1], X[2], X[3]}) + fat, std::max({Y[0], Y[1], Y[2], Y[3]}) + fat);
     }
 
 
@@ -366,7 +377,8 @@ struct Builder {
         tx0 = bb[4 * r] / T; tx1 = bb[4 * r + 2] / T;
         const u32 *c = &f.cmds[r * CMD_WORDS];
         if (c[C_KIND] != K_QUAD && c[C_KIND] != K_FQUAD) return;
-        double ylo = ty * T - 1.5, yhi = ty * T + T + 0.5;
+        const double mg = (c[C_FLAGS] & F_EDGEFAT) ? (double)S : 0.0;      // the shifted edge lines reach S dots further
+        double ylo = ty * T - 1.5 - mg, yhi = ty * T + T + 0.5 + mg;
         double px[4], py[4];
         for (int i = 0; i < 4; i++) { px[i] = (s32)c[C_XA + 2 * i]; py[i] = (s32)c[C_YA + 2 * i]; }
         if (c[C_KIND] == K_FQUAD)
@@ -386,8 +398,8 @@ struct Builder {
                 xmin = std::min({xmin, xa, xb}); xmax = std::max({xmax, xa, xb});
             }
         if (xmin > xmax) { tx0 = 1; tx1 = 0; return; }
-        tx0 = std::max(tx0, (int)std::floor((xmin - 1.5) / T));
-        tx1 = std::min(tx1, (int)std::floor((xmax + 1.5) / T));
+        tx0 = std::max(tx0, (int)std::floor((xmin - 1.5 - mg) / T));
+        tx1 = std::min(tx1, (int)std::floor((xmax + 1.5 + mg) / T));
     }
 
     void bin()
@@ -443,7 +455,9 @@ void vdp1_setup(const VdpSnapshot &s, const Vdp1SetupOptions &o, Vdp1Frame &f)
         f.er_x0 = (u32)(x1 * S); f.er_x1 = (u32)(ex * S); f.er_y0 = (u32)(y1 * S); f.er_y1 = (u32)(ey * S);
     }
     f.ewdr = s.v1.ewdr;
-    Builder b(s, o, f);
+    Vdp1SetupOptions oo = o;
+    if (const char *ef = getenv("VDPGPU_EDGEFAT")) oo.edge_fat = atoi(ef) != 0;
+    Builder b(s, oo, f);
     b.run();
     b.bin();
     size_t nrec = f.cmds.size() / CMD_WORDS;
