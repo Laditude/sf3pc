@@ -1038,6 +1038,25 @@ class Story:
                 subprocess.run([exe, os.path.join(d, f), '--out', d], capture_output=True)
 
 
+PC_POOL, PC_POOL_N = 0x24000000, 256     # X005's object pool in a PC build from an export with pc_sizes.h (PC_SZ_OBJECTS, _N)
+
+
+def pc_pool(V):
+    """npc_visit's object pool is the Saturn's (0x060FA000, 80 objects). A PC build from the decomp's main since 431d4a4f
+    keeps X005's objects in the platform region (pc_sizes.h PC_SZ_OBJECTS), so the idle check never saw the leader and
+    every idle wait ran to its limit (shop_destonia's plan 2,552 frames later, same game). Which pool the exe uses is
+    read from the game itself: the first leader() whose object lies in the PC's pool moves npc_visit's POOL / POOL_N
+    there (is_idle, the room's objects and the walk read them at call time; Room reads leader() before the pool)."""
+    base = V.leader
+
+    def leader(h):
+        u, o = base(h)
+        if V.POOL != PC_POOL and PC_POOL <= o < PC_POOL + PC_POOL_N * V.OBJ:
+            V.POOL, V.POOL_N = PC_POOL, PC_POOL_N
+        return u, o
+    V.leader = leader
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('out')
@@ -1091,6 +1110,8 @@ def main():
     a.exe = os.path.abspath(a.exe)
     if a.save and not a.record: ap.error('--save needs --record')
     sys.path.insert(0, os.path.join(SF3SYNC, 'emu'))
+    import npc_visit
+    pc_pool(npc_visit)
     st = Story(a)
     return st.run_walk() if a.plan else st.run()
 
