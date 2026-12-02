@@ -237,13 +237,16 @@ class Story:
             self.say('  words: ' + ' '.join(cur))
 
     def probe_pool(self):
-        """--probe SCENE: X005's object pool (80 objects of 0x74 bytes at 0x060FA000) in that scene, every 10 frames, by
-        script; on Beetle also whether X1SINKO's 31-object spawner (0x06060B98) was entered"""
+        """--probe SCENE: X005's object pool (80 objects of 0x74 bytes) in that scene, every 10 frames, by script; on Beetle
+        also whether X1SINKO's 31-object spawner (0x06060B98) was entered. The pool is where X005's export word 0x0603CA44
+        says: the Saturn's 0x060FA000, or a PC build's PC_SZ_OBJECTS since export 431d4a4f (PC_NATIVE.md 24.6: the old place
+        then holds other data)"""
         h = self.h
         hit = getattr(h, 'hits', set())
         b98 = 0x06060B98 in hit
         if h.frame % (1 if self.a.probe_script else 10) and not b98: return
-        pool = h.read(0x060FA000, 80 * 0x74)
+        base = h.r32(0x0603CA44)
+        pool = h.read(base if base in (0x060FA000, PC_POOL) else 0x060FA000, 80 * 0x74)
         by = {}
         for i in range(80):
             sc = struct.unpack_from('>I', pool, 0x74 * i)[0]

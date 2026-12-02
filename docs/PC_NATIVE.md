@@ -1923,6 +1923,134 @@ combined4, pcbuffers, crash512after (export 78d7cdfc) all 375 commands; wide4 an
 **Fix: game side** (request in `Work/runs/agents/2026-12-02_shiptiles_handover.md`): those functions take the tables from X006's pointers (`*(u8 **)0x06048960`,
 `*(u8 **)0x060489B8`, the same addresses on the Saturn) and walk `X006_N` places (W x W) instead of 64. The platform has nothing to change; no SF3PC code changed.
 
+## 24.6 Who still uses the moved tables' Saturn places: `--pc-vacated-watch` and the disc-bytes scan (2 Dec 2026, branch `vacated`)
+
+(Review A of the wide ids work, `Work/runs/agents/2026-12-02_widerev_a.md`: R2, A3 and R3's list.) 24.5's fault was game C reading a table's
+Saturn place after the table moved to `PC_SZ_*`. Two checks for the rest: a switch that watches those places at run time, and a scan of the
+code the PC runs from a disc's own bytes.
+
+**The switch** (`--pc-vacated-watch`, test only, off by default; `p0/src/vacated.cpp`). It watches the Saturn places of the tables the PC
+moves, S3's (every scenario runs S3's engine C on the PC), each only while its table is moved (the owner's pointer holds the PC address):
+
+| Row | Saturn place | Moved while |
+|---|---|---|
+| P1 X005's object pool | 0x060FA000-0x060FC43F | 0x0603CA44 (export 27) = 0x24000000 |
+| P3 X006's window: cell colours, block places, models, points, shared polygons, attributes | 0x06048D00-0x0604ACFF, -0x0604AF7F, -0x0604B47F, -0x0604FF7F, -0x060500BF, -0x060530BF | each pointer (0x06048964, 0x06048960, 0x060489B8, 0x060489A4, 0x060489E0, 0x060489B4) = its `PC_SZ_X006_*` |
+| P3 the per-block polygons | 0x060AB000-0x060AFFFF | 0x060489E0 = `PC_SZ_X006_POLYS` |
+| P30 X014's shade table and colour records | 0x060B5C00-0x060B5FFF, 0x060B6000-0x060B7FFF | 0x0609A51C / 0x0609A520 (X044: 0x0607DE48 / 0x0607DE4C) = `PC_SZ_GOU_SHADE` / `PC_SZ_GOU_RECS` |
+
+(P9's effect slot tables are not watched: below the original's count the game still reads them in X014's image; the PC tables only extend them.)
+
+- *How it sees the accesses.* While on, work RAM-H's two MBs (0x060, mirror 0x260) carry `pc_memmap`'s register mark (bit 0), as
+  `runtime/audio/sound.cpp` does for sound RAM. The game's C (the IR helpers) then reaches `pc_io_rd*/wr*` and the SH-2 interpreters (kept code,
+  SGL's slave) reach their buses for every work RAM-H access; for the platform the MBs stay memory (`is_io` in sat.h leaves them out, so the SGL
+  tap, the copies' fast paths and `bus_*` act as before). The access is made as before, with no register-path time (the helpers count their
+  cycles before the test), so **a watched run keeps every frame** (checked below). The structure copies (`pc_memcpy/memmove/memset`) and 1ST's
+  host memset/memcpy (bios.cpp) are noted for their caller; an SH-2 instruction fetch is not an access.
+- *Who.* Game C: the unit function the host return address lies in (`disp_where`, dispatch.cpp: the nearest ORIG() start below it; the units'
+  objects come first in the link). Kept code and the slave: the interpreter's PC and the file loaded there. For 1ST (SGL on its caller's behalf)
+  and the platform (a DMA the C started) also the effective reader: the last function entered (sched.cpp's ring) that is not 1ST's.
+- *Stale reader or reuse.* Every write and every file load (the file layer's report) to the watched places is remembered per word with its
+  writer, and the file last loaded per 256 bytes. A read is OWN (counted, not logged) when the reader is the file loaded there or the file whose
+  code wrote the word (an overlay's own data, SGL's matrix stack, a module's buffer). Other reads are logged at their first access, tagged VACANT
+  (nothing wrote or loaded it since the start) or CROSS (another file's data, named), and "table user" when the reader is one of the moved
+  table's Saturn users (P1: X005-X008, X022, scenes, 1ST; P3: X006, scenes, 1ST; P30: X014, X044, effects, 1ST): the stale-reader candidates.
+  The slave reads only what the master hands it: only its VACANT reads are logged. At the run's end: per range the reads and writes while
+  moved (own of them), every distinct (range, access, tag, reader) with its count, frames and addresses, and the disc's code files the PC
+  runs from their own bytes (`disp_bytes_report`: no eligible unit). Lines start "vacated-watch:" (no "sf3pc:", which m2_runs reads as a stop).
+- *Reading it.* "table user" is set when the reader or the one it acts for is a user, so SGL or GFS's copy (1ST) working for X014 or a
+  load is flagged too: read the "for" part and "last written by" / "loaded there". A stale reader shows as a game unit reading words that
+  nothing loaded there and another module wrote (or VACANT).
+
+**Proof** (`Work/sf3pc/v2/vacated/proof.sh`: opening_battle1_ai's input and seed, `--cpu-budget 16`, 13,000 frames, headless):
+- export 431d4a4f: `read 0x0604AD00 (2 bytes, 0x807D) of P3 X006 block places [CROSS, table user] by s3sc_x1hnsnop 0x06060AF0 (scene,
+  X1HNSNOP.BIN); last written by s3_x009 0x0603CF44 (module, X009.BIN)`, first at frame 10,551, 230,300 reads over frames 10,551-12,999. The
+  words are X009's (the opening movie player at 0x06037000, its decoder's buffers): 24.5's "colour-like words". The models (0x0604AF80) were
+  read 0 times: no junk place passed the hook's x and on-screen tests, so no model there went to SGL in this stretch.
+- export 431d4a4f+x006 (SF3Sync fa0abbd2, merged as 13e574c4): the read is gone (block places and models 0 reads); the rest is the same
+  (below), and so is the end cycle count (5,836,166,427).
+
+**The quick set with the watch** (export 431d4a4f, `m2_runs --sgl-check --pc-arg=--pc-vacated-watch`, `vacated/quick_watch`): every run's
+numbers are the gate's (E0 21,163/21,164 at 44,656; 2,652/2,653 at 11,499; 16,210/16,211 at 39,157; 15,245/15,246 at 40,000; 3,914/3,915 at
+8,782), so the watch moved nothing. Every reader of a watched place while its table was moved:
+- *Stale (the game C fault of 24.5):* the X006 hook, in X1HNSNOP (0x06060AF0, frames 10,571-29,354) and in X1BTL301 (`sc_quads_draw`
+  0x0605ED24, battle 1, from frame 29,395), reading X009's leftovers at 0x0604AD00. Nothing else reads a moved table's place.
+- *An original out-of-range read, now with other bytes:* X012's `x012_map_terrain` (0x06074388) reads the attribute map at cells off the
+  map (0x060B5F2E-0x060B5FB0, four reads in battle 13.4 at frame 13,319; once 0x060AF42A in the opening's battle 1 at 38,670). On the Saturn
+  0x060B5C00-0x060B5FFF holds X014's last shade table after a combat, on the PC whatever else was last put there, so a terrain kind read off
+  the map edge can differ (AI drift at the edge, not a moved-table reader). Low; noted for the game side.
+- *Reuse (own data of whatever lives there now):* the opening map's file F33OP.CPK at 0x060AB000 (it uses the shared polygon set, so on
+  both machines its data sits where per-block polygons would go): X006's `x006_cell_corners` / `x006_block_places` read it through X006's
+  unmoved pointers 0x0604899C / 0x060489EC, X1BTL301's `sc_map_copy_heights` (0x06061B34) edits its heights, 1ST's `s1st_decompress`
+  unpacks into it; in combat the EFFECT.BIN window and X031 / map-object files loaded over 0x06048D00-0x060530BF by GFS's CPU copy
+  (`fs_cpu_copy` 0x0601D7D0), read by X014, SGL (for X014, X039, X002) and DMAs, the effects' own variables past their 32 KB, X014's colour
+  ramps at 0x060AFC00; in a battle map the attribute map at 0x060B6000 (X005, X006, X007, X011, X012, X022, X1BTL301, X1BTL310, X006's
+  BTLENKEI.DAT unpacked there), which P30's range covers only because X014's combat work area overlays it on the Saturn; SGL's matrix stack
+  growing into the old pool at 0x060FA004-0x060FA014 (depth past 12, for X014's models: on the Saturn it overwrote objects there); 1ST's
+  stack-mark check `s1st_stack_check` (0x06014720) scanning the old pool every frame for its own marks (review A5).
+- The quick set's disc (the original S3 V1.001): no code file runs from its own bytes (206 code files, all with an eligible unit; X004.BIN,
+  dead on S3, is matched by `ov_bestiary`, which carries no CRC).
+- No VACANT read anywhere. The only VACANT writes are SGL's matrix stack (kept 1ST code 0x06015638-0x06015644, `s1st_1568A`) at depth 13-14
+  for X014's model drawing (0x0609836C, 0x06098890, 0x06098AA8) and an X003 menu (0x06039F7C): 0x060FA004-0x060FA044. On the Saturn those
+  words are X005's object 0 (+4..+0x44), so the overrun PC_SIZES.md section 5 calls "never reached" is reached in these runs; on the PC the
+  pool is elsewhere and nothing is overwritten.
+
+**The hook scenes after the fix** (export 431d4a4f+x006, watch on, `vacated/hooks_x006`): the five S3 battle saves that load hook files
+(battle_s6_1_ch1_07: X1BTL303; battle_s15_1_ch3_09: X1BORO, X1BTL313; battle_s22_1_ch5_03: X1BTL319; battle_s23_1_ch5_05: X1BTLAHL;
+battle_s28_0_ch6_09: X1BTL325), all PASS: no read of a moved table's place by a scene or module. Besides the reuse kinds above, two scene
+library readers of the map data at 0x060AB000: `sc_scenery_tags` (lib_field1.c, X1BTL320 0x0605F8F8 and X1SNDN00 0x06060BE8) restyling the map
+scenery models' attributes through the scenery records' pointers (the map's own data, put there by X006's DMA).
+
+**Routes to the 33 hook files (R3).** From the units each recorded run loaded (`Work/sf3pc/v2/refset/rec_proof`, all of m2_runs.json on
+431d4a4f, and the S1/S2 save runs): X1HNSNOP and X1BTL301 by the opening runs (quick set), p6b_s3_battle1, battle_s4_1_ch1_01, story_ch1;
+X1BTL303 battle_s6_1_ch1_07, story_ch1; X1IWAOKA story_ch1; X1D_SAN and X1HNEND2 story_ch1, story_ch2; X1BORO and X1BTL313
+battle_s15_1_ch3_09, battle_s16_1_ch3_12, story_ch3; X1BTL319 battle_s22_1_ch5_03, story_ch5; X1BTLAHL battle_s23_1_ch5_05, story_ch5;
+X1BTL325 battle_s28_0_ch6_09, story_ch6(_dormant). No route: S3 X1BTLA5, all 14 S2 files and all 7 S1 files (the generic program's S1/S2
+routes load X1BTL101 / X1BTL201 / X1OP201 / X1SNIOKI; the S1/S2 save runs, on their own `--image` programs from before the move, X1BTL101,
+107, 113, 121, 129, 201, 211, 216, 222, 229). The owner's S1 and S2 cartridge dumps (`Work/saves`) may hold saves at those battles, but
+`--list-saves` shows no scene; finding them is a next step.
+
+**The disc-bytes scan (A3; `Work/sf3pc/v2/vacated/a3`: scan_a3.py with copies of review A's scripts and SF3Sync's iso.py; SF3Sync's
+range_readers.py at 13e574c4, binary side, run read-only).** Every 4-byte word, in each code file the PC would run from its own bytes,
+that points into a watched place outside the file's own span:
+- *Original S3 disc:* nothing runs from its bytes. Inside the C units, the words in moved places are in C functions (review A2/A5;
+  range_readers' two "kept original" S3 words are its own mislabels: 1ST 0x0601477C is in `s1st_stack_check`, ORIG 0x06014720, and X008
+  0x0605AC38 in `x008_map_objects_create`, ORIG 0x0605AAB4, both C).
+- *Translated S3 image (GS-9203_V1.001, SF3TRANS V25.1):* on this program 5 code files run from their bytes (X003, X004, X011, X017, X032:
+  P1's 29 of 26 Nov are now C through the translation's engine values and the linked translation). One word: X011 0x0606B890 = 0x060B6000
+  in `x011_land_task`, the battle map's attribute map (the terrain under a unit), still at 0x060B6000 on the PC: not stale.
+- *The PD's EFFECT.BIN* (layout `disc` in builder images; the JP PD disc, the translated PD 6106979_V1.000 and the PD builder image of the
+  nightly): every word is in its own 32 KB block window, or one of 415 words (27 blocks) at 0x06050D00-0x060530BF, the block's own variables
+  past its 32 KB (in combat nothing else lives there on the PC), or block 57's two at +0x50F0 / +0x53A0 (0x060AEBE0, 0x060ACFCD; the same in
+  S3's block 57), bytes of its packed 80 x 80 puff pictures (data from 0x0604D59C, e57.c:58), not addresses. Raw PD discs do not run on the
+  generic program (62 / 64 of 65 code files have no unit: the PD runs from builder images with their own program, p6next's from before the move).
+- *The install* (`release_test/smoke_us`: S1, S2, S3 banks with the linked translation; the play three with the watch): the folder's root
+  code files all have an eligible unit (the banks' own files are directory extents the report does not list); p6b_s3_battle1 shows the same
+  two hook readers as the original disc, p6b_s1_battle1 and p6b_s2_save no stale reader.
+
+**For the game side** (none blocks the PC; the hook fix is merged in SF3Sync 13e574c4):
+- X012's `x012_map_terrain` (x012.c:477) reads cells off the map, before the attribute map 0x060B6000, where the Saturn has X014's last
+  shade table: a terrain kind at the map's edge can differ on the PC (drift, not a stale table). Whether the PC should give the Saturn's bytes
+  there is the game side's call.
+- PC_SIZES.md section 5 says SGL's matrix stack never reaches X005's pool; it does (depth 13-14, above).
+
+**Checks** (branch `vacated`; programs relinked from the 431d4a4f units of sg8b's build and from x006chk's 431d4a4f+x006 build, `Work/sf3pc/v2/vacated`):
+- Watch off, the gates: quick set E0 equal 21,163/21,164 (44,656), 2,652/2,653 (11,499), 16,210/16,211 (39,157), 15,245/15,246 (40,000),
+  3,914/3,915 (plan at 8,782); play p6b_s1_battle1 35,825, p6b_s2_save 2,850, p6b_s3_battle1 34,065.
+- Watch on: the same numbers in the quick set and the play three (it moves nothing); the runs take about twice as long (the opening 418 s
+  against 212 s).
+
+```
+sf3pc64.exe DISC --headless ... --pc-vacated-watch                     # lines "vacated-watch: ..."; the summary at the end
+python -I tools/m2_runs.py OUT --exe EXE --sgl-check --pc-arg=--pc-vacated-watch
+```
+
+**Not done:** S1 / S2 hook files and S3 X1BTLA5 (no route); story_ch1 and story_ch2 (X1D_SAN, X1HNEND2, X1IWAOKA) not run with the watch
+(statically covered: their hook functions are among the 13 fixed). Not seen by the watch: the platform's own reads (sat_ptr) and M2 (not
+built). A search of SF3PC for the watched addresses instead: `sglbuf.cpp`'s ORIG table holds 1ST's original SGL pointer words (0x060FA000
+the DMA2 table word, 0x060F9DA8 the matrix stack) only to compare and restore them; `tools/p5_story.py --probe` read X005's pool at
+0x060FA000 and now takes it from X005's export word 0x0603CA44 (the PC's pool since 431d4a4f), as npc_visit's `pc_pool` already did.
+
 ## 25. The story runs' boot in the one Gabriel's room (30 Nov 2026, branch `storyboot`)
 
 Since SF3Sync 16c2678b (DECISIONS round 52) the boot is: power-on, the title, Start, S3's Gabriel's room (scene 1.1) where S1's five
