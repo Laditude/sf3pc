@@ -33,6 +33,12 @@ void sglnat_started(void);
 int sglnat_begin(bool sgltap_on_signal);
 void sglnat_end(u64 steps, u64 ticks);
 
+// (--pc-vacated-watch, vacated.cpp, test only: while it is on, the memory accesses are noted as the slave interpreter's; an
+// instruction fetch is not an access it notes)
+u32 vw_sh2_ld(int cpu, u32 a, int size);
+void vw_sh2_st(int cpu, u32 a, u32 v, int size);
+u16 bus_fetch16(u32 a);                          // io.cpp
+
 namespace {
 
 struct SlaveBus : sh2::Bus {
@@ -52,6 +58,7 @@ struct SlaveBus : sh2::Bus {
             for (int i = 0; i < size; i++) v = v << 8 | cache_data[(o + i) & 0xFFF];
             return v;
         }
+        if (__builtin_expect(g_vw_on, 0)) return vw_sh2_ld(2, a, size);
         return size == 1 ? bus_rd8(a) : size == 2 ? bus_rd16(a) : bus_rd32(a);
     }
     void st(u32 a, u32 v, int size)
@@ -66,6 +73,7 @@ struct SlaveBus : sh2::Bus {
             if ((a & 0x1FFFFFFF) >= 0x01800000) g_onchip[0].capture();   // SINIT: the master's FTI
             return;                                                      // (MINIT from the slave itself: nothing)
         }
+        if (__builtin_expect(g_vw_on, 0)) { vw_sh2_st(2, a, v, size); return; }
         if (size == 1) bus_wr8(a, (u8)v); else if (size == 2) bus_wr16(a, (u16)v); else bus_wr32(a, v);
     }
     u32 ld8(u32 a) override { return ld(a, 1); }
@@ -74,6 +82,7 @@ struct SlaveBus : sh2::Bus {
     void st8(u32 a, u32 v) override { st(a, v, 1); }
     void st16(u32 a, u32 v) override { st(a, v, 2); }
     void st32(u32 a, u32 v) override { st(a, v, 4); }
+    u32 fetch16(u32 a) override { return bus_fetch16(a); }
 };
 
 sh2::Memory *g_mem;
@@ -173,6 +182,7 @@ void slave_signal(void)
 }
 
 u32 slave_sp(void) { return g_cpu ? g_cpu->r[15] : 0; }
+u32 slave_cur_pc(void) { return g_cpu ? g_cpu->pc : 0; }        // (--pc-vacated-watch, vacated.cpp)
 
 void onchip_irq_slave(int vector, int level) { g_irq_pending = (u32)vector << 8 | (u32)level; }
 

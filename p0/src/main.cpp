@@ -247,7 +247,7 @@ int main(int argc, char **argv)
     bool replace = false;
     const char *sgl_cap = 0, *sgl_mode = 0, *sgl_frames = 0, *sgl_check = 0, *tex_report = 0, *sgl_nat_check = 0, *hd_pack = 0, *tex_dump = 0, *sgl_e2 = 0, *shop_spec = 0;
     int sgl_native = -1;
-    bool sgl_tap_selftest = false;
+    bool sgl_tap_selftest = false, vacated_watch = false;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--saves") && i + 1 < argc) saves_dir = argv[++i];
         else if (!strcmp(argv[i], "--install-pointer") && i + 1 < argc) pointer_arg = argv[++i];
@@ -317,6 +317,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--pc-fx-set") && i + 1 < argc) { void harness_fx_set(const char *); harness_fx_set(argv[++i]); }       // TEST, SYNTHETIC (harness.cpp)
         else if (!strcmp(argv[i], "--pc-fx-probe") && i + 1 < argc) { void harness_fx_probe(const char *); harness_fx_probe(argv[++i]); }   // TEST (harness.cpp)
         else if (!strcmp(argv[i], "--pc-atlas-watch")) { void harness_atlas_watch(void); harness_atlas_watch(); }   // TEST (harness.cpp): the cell atlas's room
+        else if (!strcmp(argv[i], "--pc-vacated-watch")) vacated_watch = true;   // TEST (vacated.cpp): who uses the moved tables' Saturn places
         else if (!strcmp(argv[i], "--pc-obj-log")) { void harness_obj_log(void); harness_obj_log(); }   // TEST (harness.cpp): every change of X005's slots in use
         else if (!strcmp(argv[i], "--pc-obj-watch")) { void harness_obj_watch(void); harness_obj_watch(); }   // TEST (harness.cpp): X005's pool use
         else if (!strcmp(argv[i], "--pc-obj-fill") && i + 1 < argc) { void harness_obj_fill(const char *); harness_obj_fill(argv[++i]); }   // TEST, SYNTHETIC
@@ -394,6 +395,7 @@ int main(int argc, char **argv)
     }
     char why[512];
     if (!mem_init(why, sizeof why)) { fprintf(stderr, "sf3pc: %s\n", why); mem_report(); return 1; }
+    if (vacated_watch) { void vw_enable(void); vw_enable(); }   // (before anything is loaded: the watch sees every load)
     if (layout) mem_report();
     if (cart_check) { int io_cart_check(void); void io_init(void), sched_init(void); io_init(); sched_init(); return io_cart_check() ? 1 : 0; }   // TEST
     if (!disc) {

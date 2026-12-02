@@ -102,15 +102,20 @@ static bool plain_range(u32 a, u32 n)
     u32 last = a + n - 1;
     if (last < a || !mem_mapped(a) || !mem_mapped(last)) return false;   // (M2 maps no table bit for unmapped MBs)
     for (u32 mb = a >> 20; mb <= last >> 20; mb++)
-        if ((pc_memmap[mb] & 1) || pc_memmap[mb] != pc_memmap[a >> 20]) return false;
+        if (is_io(mb << 20) || pc_memmap[mb] != pc_memmap[a >> 20]) return false;
     return true;
 }
+
+// --pc-vacated-watch (vacated.cpp, test only): the ranges a host-run memset / memcpy touches, noted for its caller (a game function
+// calling 1ST's helper; from kept code the interpreter's accesses are noted instead, as the original's bytes run)
+void vw_c_range(u32 a, u32 n, bool wr, const void *ra);
 
 // 0x06020EB4 memset(dst, c, n): n taken signed (none at or below 0), the byte c; returns dst
 static u32 rt_memset(u32 dst, u32 c, u32 n)
 {
     if ((s32)n <= 0) { pc_cyc_pending += 8; return dst; }
     if (!plain_range(dst, n)) return kept_call(img_fn(0x06020EB4), dst, c, n, 0);
+    if (g_vw_on) vw_c_range(dst, n, true, __builtin_return_address(0));
     rt::memset_host(sat_ptr(dst), dst, c, n);
     void code_written(u32 a, u32 n);                         // slave.cpp
     code_written(dst, n);
@@ -124,11 +129,24 @@ static u32 rt_memcpy(u32 dst, u32 src, u32 n)
     if ((s32)n <= 0) { pc_cyc_pending += 10; return dst; }
     bool overlap = dst < src + n && src < dst + n;
     if (overlap || !plain_range(dst, n) || !plain_range(src, n)) return kept_call(img_fn(0x06020F08), dst, src, n, 0);
+    if (g_vw_on) { vw_c_range(src, n, false, __builtin_return_address(0)); vw_c_range(dst, n, true, __builtin_return_address(0)); }
     rt::memcpy_host(sat_ptr(dst), sat_ptr(src), dst, n);
     void code_written(u32 a, u32 n);
     code_written(dst, n);
     pc_cyc_pending += 20 + n;
     return dst;
+}
+
+// (--pc-vacated-watch: dispatch.cpp's disp_where) about where the platform's code starts: this file's object is the first platform
+// object in the link, after the units'; the lowest of its functions' addresses
+const void *bios_first_code(void)
+{
+    const void *f[] = {(const void *)&rt_shl, (const void *)&rt_ashr, (const void *)&rt_sdiv, (const void *)&rt_udiv,
+                       (const void *)&rt_memset, (const void *)&rt_memcpy, (const void *)&plain_range, (const void *)&bios_init,
+                       (const void *)&sys_chgscuim};
+    const void *lo = f[0];
+    for (const void *p : f) if (p < lo) lo = p;
+    return lo;
 }
 
 void bios_init(void)

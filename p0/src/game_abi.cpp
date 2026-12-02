@@ -58,27 +58,47 @@ static bool plain(u32 a, u32 n)
     u32 last = a + n - 1;
     if (last < a || !mem_mapped(a) || !mem_mapped(last)) return false;
     for (u32 mb = a >> 20; mb <= last >> 20; mb++)
-        if ((pc_memmap[mb] & 1) || pc_memmap[mb] != pc_memmap[a >> 20]) return false;
+        if (is_io(mb << 20) || pc_memmap[mb] != pc_memmap[a >> 20]) return false;
     return true;
 }
 
-extern "C" void pc_memmove(u32 dst, u32 src, u32 n)
+// --pc-vacated-watch (vacated.cpp, test only): a copy's two ranges noted for the game function that made it (the copy itself then runs as
+// always; vw_quiet keeps a byte-wise copy's bus accesses from being noted a second time, as the platform's)
+void vw_c_range(u32 a, u32 n, bool wr, const void *ra);
+extern int g_vw_quiet;
+
+static void memmove_(u32 dst, u32 src, u32 n)
 {
     pc_cyc_pending += 8 * ((n + 3) / 4);                  // as the loads and stores of a word copy
     if (plain(dst, n) && plain(src, n)) { memmove(sat_ptr(dst), sat_ptr(src), n); return; }
+    g_vw_quiet++;
     if (dst <= src || dst >= src + n)
         for (u32 i = 0; i < n; i++) bus_wr8(dst + i, bus_rd8(src + i));
     else
         for (u32 i = n; i-- > 0;) bus_wr8(dst + i, bus_rd8(src + i));
+    g_vw_quiet--;
 }
 
-extern "C" void pc_memcpy(u32 dst, u32 src, u32 n) { pc_memmove(dst, src, n); }
+extern "C" void pc_memmove(u32 dst, u32 src, u32 n)
+{
+    if (g_vw_on) { vw_c_range(src, n, false, __builtin_return_address(0)); vw_c_range(dst, n, true, __builtin_return_address(0)); }
+    memmove_(dst, src, n);
+}
+
+extern "C" void pc_memcpy(u32 dst, u32 src, u32 n)
+{
+    if (g_vw_on) { vw_c_range(src, n, false, __builtin_return_address(0)); vw_c_range(dst, n, true, __builtin_return_address(0)); }
+    memmove_(dst, src, n);
+}
 
 extern "C" void pc_memset(u32 dst, u8 v, u32 n)
 {
     pc_cyc_pending += 4 * ((n + 3) / 4);
+    if (g_vw_on) vw_c_range(dst, n, true, __builtin_return_address(0));
     if (plain(dst, n)) { memset(sat_ptr(dst), v, n); return; }
+    g_vw_quiet++;
     for (u32 i = 0; i < n; i++) bus_wr8(dst + i, v);
+    g_vw_quiet--;
 }
 
 // --pc-size NAME=V (and the three named switches): sets one of the variables above. Returns false for a name or value it does not know

@@ -35,7 +35,11 @@ bool mem_mapped(u32 a);                        // a is in one of the Saturn's ma
 bool mem_add(u32 at, u32 size, const char *name);   // a PC range more (the units' data region): memory, zeroed
 static const u32 PC_DATA_REGION = 0x18000000;  // the units' C-defined data (m3/build.py places it; outside the SH-2's space)
 
-static inline bool is_io(u32 a) { return pc_memmap[a >> 20] & 1; }
+// --pc-vacated-watch (test only; vacated.cpp): work RAM-H's two MBs (0x060, the mirror 0x260) carry the register mark while it
+// is on, so the game's C and the SH-2 interpreters reach the watch; for the platform they stay memory (is_io false there)
+extern bool g_vw_on;
+static inline bool vw_mb(u32 a) { u32 m = a >> 20; return m == 0x060 || m == 0x260; }
+static inline bool is_io(u32 a) { return (pc_memmap[a >> 20] & 1) && !(g_vw_on && vw_mb(a)); }
 static inline u8 *sat_ptr(u32 a) { return (u8 *)((pc_memmap[a >> 20] & ~(uintptr_t)1) + a); }
 static inline u8 rd8(u32 a) { return *sat_ptr(a); }
 static inline u16 rd16(u32 a) { u8 *p = sat_ptr(a); return (u16)(p[0] << 8 | p[1]); }

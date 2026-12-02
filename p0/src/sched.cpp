@@ -200,6 +200,8 @@ void run_report(void)
     kept_report(stdout);
     quick_turns_report();
     backdrop_pal_report();
+    void vw_report(void);                                     // vacated.cpp (--pc-vacated-watch)
+    vw_report();
 }
 
 static void finish(const char *why)

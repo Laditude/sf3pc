@@ -41,6 +41,8 @@
 #include "sat.h"
 #include "units.h"
 #include <algorithm>
+#include <cctype>
+#include <string>
 #include <cstdio>
 #include <cstdarg>
 #include <cstdlib>
@@ -401,6 +403,7 @@ void residency_load(int id, u32 pos, u32 to, u32 n)
 {
     if (!n) return;
     { extern bool g_upreg_on; void upreg_load(int, u32, u32, u32); if (g_upreg_on) upreg_load(id, pos, to, n); }   // the upload registry
+    { void vw_load(int, u32, u32); if (g_vw_on) vw_load(id, to, n); }   // --pc-vacated-watch (vacated.cpp, test only)
     to &= 0x1FFFFFFF;
     for (size_t k = 0; k < g_units.size(); k++) {
         Unit &m = g_units[k];
@@ -505,6 +508,99 @@ void *disp_fn_next(void *f)
     }
     auto i = std::upper_bound(v.begin(), v.end(), f);
     return i == v.end() ? 0 : *i;
+}
+
+// (--pc-vacated-watch, vacated.cpp; test only) the unit function a host code address lies in, as far as the units' tables tell: the
+// nearest start at or below it among every unit's ORIG(), gated and PC functions (a static function with none counts as the one
+// before it), with its Saturn address and the unit's row (pc_units). The units' objects come first in the link (m3/build.py: link.rsp,
+// then the platform's), so an address past the platform's first code (bios.cpp, the first platform object) or more than 256 KB past
+// the last start is no unit's.
+namespace {
+struct FnStart { const void *f; u32 a; int row; bool operator<(const FnStart &o) const { return f < o.f; } };
+std::vector<FnStart> g_fn_starts;
+const void *g_plat_lo;
+}
+const void *bios_first_code(void);                         // bios.cpp
+bool disp_where(const void *code, u32 *addr, int *row)
+{
+    if (g_fn_starts.empty()) {
+        for (int k = 0; k < pc_units_n; k++) {
+            const PcUnit *u = &pc_units[k];
+            for (int i = 0; i < *u->disp_n; i++) g_fn_starts.push_back({u->disp[i].f, u->disp[i].a, k});
+            if (u->gate_n) for (int i = 0; i < *u->gate_n; i++) g_fn_starts.push_back({u->gate[i].f, u->gate[i].a, k});
+            for (int i = 0; i < *u->pcfn_n; i++) g_fn_starts.push_back({u->pcfn[i].f, u->pcfn[i].a, k});
+        }
+        std::stable_sort(g_fn_starts.begin(), g_fn_starts.end());
+        g_fn_starts.erase(std::unique(g_fn_starts.begin(), g_fn_starts.end(),
+                                      [](const FnStart &x, const FnStart &y) { return x.f == y.f; }), g_fn_starts.end());
+        g_plat_lo = bios_first_code();
+        if (g_fn_starts.empty() || g_plat_lo < g_fn_starts.back().f) g_plat_lo = nullptr;   // (another link order: not used)
+    }
+    if (g_fn_starts.empty() || code < g_fn_starts.front().f || (g_plat_lo && code >= g_plat_lo)) return false;
+    auto i = std::upper_bound(g_fn_starts.begin(), g_fn_starts.end(), FnStart{code, 0, 0}) - 1;
+    if ((const char *)code - (const char *)i->f > 0x40000) return false;
+    *addr = i->a;
+    *row = i->row;
+    return true;
+}
+const char *disp_row_name(int row) { return pc_units[row].name; }
+const char *disp_row_kind(int row) { return pc_units[row].kind ? pc_units[row].kind : ""; }
+const char *disp_row_file_name(int row) { return pc_units[row].file ? pc_units[row].file : ""; }
+// the unit's file on this disc (its own row's, else an install row's for it), -1 none
+int disp_row_file(int row)
+{
+    static std::vector<int> cache;
+    if (cache.empty()) {
+        cache.assign(pc_units_n, -1);
+        for (int k = 0; k < pc_units_n; k++) cache[k] = g_units[k].file_id;
+        for (size_t j = pc_units_n; j < g_units.size(); j++) {
+            int k = (int)(g_units[j].u - pc_units);
+            if (cache[k] < 0 && g_units[j].file_id >= 0) cache[k] = g_units[j].file_id;
+        }
+    }
+    return cache[row];
+}
+
+// (--pc-vacated-watch's report, test only) the disc's code files (1ST, the modules X0nn, the scene files X1*, EFFECT.BIN) whose bytes
+// no eligible unit stands for: what the PC runs as the original's SH-2 code when the game calls into them (a file a unit stands for in
+// part, as EFFECT.BIN's blocks, is listed with the parts that have none)
+int disc_file_count(void);                                 // cdfile.cpp
+void disp_bytes_report(void)
+{
+    int n = disc_file_count(), listed = 0, files = 0;
+    std::string out;
+    for (int id = 0; id < n; id++) {
+        char nm[300] = "";
+        u32 lba, size;
+        if (!disc_file_by_id(id, &lba, &size, nm)) continue;
+        std::string s = nm;
+        for (auto &c : s) c = (char)toupper((unsigned char)c);
+        size_t sl = s.rfind('/');
+        std::string base = sl == std::string::npos ? s : s.substr(sl + 1);
+        bool code = base == "1ST.BIN" || base == "EFFECT.BIN" || (base.size() == 8 && base.compare(0, 2, "X0") == 0 && base.compare(4, 4, ".BIN") == 0)
+                    || (base.compare(0, 2, "X1") == 0 && base.size() > 6 && base.compare(base.size() - 4, 4, ".BIN") == 0);
+        if (!code || !size) continue;
+        files++;
+        std::vector<std::pair<u32, u32>> cov;               // [offset, end) the eligible units cover
+        for (const Unit &m : g_units)
+            if (m.eligible && m.file_id == id && m.size) cov.push_back({m.offset, m.offset + m.size});
+        std::sort(cov.begin(), cov.end());
+        u32 at = 0, gap = 0;
+        std::string parts;
+        for (auto &c : cov) {
+            if (c.first > at) { gap += c.first - at; char b[48]; snprintf(b, sizeof b, " 0x%X-0x%X", at, c.first - 1); parts += b; }
+            if (c.second > at) at = c.second;
+        }
+        if (at < size) { gap += size - at; char b[48]; snprintf(b, sizeof b, " 0x%X-0x%X", at, size - 1); parts += b; }
+        if (!gap) continue;
+        listed++;
+        char b[400];
+        snprintf(b, sizeof b, "vacated-watch:   from the disc's bytes: %s (%u bytes; %s%s)\n", nm, size,
+                 cov.empty() ? "no eligible unit" : "parts with no eligible unit:", cov.empty() ? "" : parts.c_str());
+        out += b;
+    }
+    printf("vacated-watch: code files on this disc: %d; run from the disc's bytes (no eligible unit for all or part): %d\n%s", files, listed,
+           out.c_str());
 }
 
 const char *unit_resident_at(u32 a)

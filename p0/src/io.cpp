@@ -55,13 +55,18 @@ void irq_scu(int bit) { g_ist |= 1u << bit; }
 
 // ---- the bus, as a CPU or DMA sees it (an address that is neither the Saturn's memory nor a register goes to the
 // register path too, which reports it: a transfer set up from leftover registers must not touch host memory) ----
+// --pc-vacated-watch (vacated.cpp, test only): the bus's accesses to work RAM-H are noted there (the SH-2 interpreters' buses set
+// whose they are; otherwise the platform's: a DMA, a load's patch bytes). An SH-2 instruction fetch is not an access the watch notes.
 static bool direct(u32 a) { return !is_io(a) && mem_mapped(a); }
-u8 bus_rd8(u32 a) { return direct(a) ? rd8(a) : pc_io_rd8(a); }
-u16 bus_rd16(u32 a) { return direct(a) ? rd16(a) : pc_io_rd16(a); }
-u32 bus_rd32(u32 a) { return direct(a) ? rd32(a) : pc_io_rd32(a); }
-void bus_wr8(u32 a, u8 v) { if (direct(a)) wr8(a, v); else pc_io_wr8(a, v); }
-void bus_wr16(u32 a, u16 v) { if (direct(a)) wr16(a, v); else pc_io_wr16(a, v); }
-void bus_wr32(u32 a, u32 v) { if (direct(a)) wr32(a, v); else pc_io_wr32(a, v); }
+void vw_bus(u32 a, int size, bool wr, u32 v);
+static inline void vw_note(u32 a, int size, bool wr, u32 v) { if (__builtin_expect(g_vw_on, 0) && vw_mb(a)) vw_bus(a, size, wr, v); }
+u8 bus_rd8(u32 a) { u8 v = direct(a) ? rd8(a) : pc_io_rd8(a); vw_note(a, 1, false, v); return v; }
+u16 bus_rd16(u32 a) { u16 v = direct(a) ? rd16(a) : pc_io_rd16(a); vw_note(a, 2, false, v); return v; }
+u32 bus_rd32(u32 a) { u32 v = direct(a) ? rd32(a) : pc_io_rd32(a); vw_note(a, 4, false, v); return v; }
+void bus_wr8(u32 a, u8 v) { vw_note(a, 1, true, v); if (direct(a)) wr8(a, v); else pc_io_wr8(a, v); }
+void bus_wr16(u32 a, u16 v) { vw_note(a, 2, true, v); if (direct(a)) wr16(a, v); else pc_io_wr16(a, v); }
+void bus_wr32(u32 a, u32 v) { vw_note(a, 4, true, v); if (direct(a)) wr32(a, v); else pc_io_wr32(a, v); }
+u16 bus_fetch16(u32 a) { return direct(a) ? rd16(a) : pc_io_rd16(a); }
 
 // ---- SH-2 on-chip units: the master's (onchip.cpp) ----
 void onchip_frc_tick(u32 cycles) { g_onchip[0].tick(cycles); }
@@ -470,12 +475,17 @@ static void io_write(u32 a, u32 v, int size)
     if (!g_unknown_logged[a >> 20]++) unmapped_log("write", a);
 }
 
-extern "C" u8 pc_io_rd8(u32 a) { return (u8)io_read(a, 1); }
-extern "C" u16 pc_io_rd16(u32 a) { return (u16)io_read(a, 2); }
-extern "C" u32 pc_io_rd32(u32 a) { return io_read(a, 4); }
-extern "C" void pc_io_wr8(u32 a, u8 v) { io_write(a, v, 1); }
-extern "C" void pc_io_wr16(u32 a, u16 v) { io_write(a, v, 2); }
-extern "C" void pc_io_wr32(u32 a, u32 v) { io_write(a, v, 4); }
+// (--pc-vacated-watch, test only: the game's C reaches work RAM-H here while the watch marks it; vacated.cpp notes the access for the
+// game function the host return address lies in and makes it, with no register path's time)
+u32 vw_c_access(u32 a, int size, bool wr, u32 v, const void *ra);
+#define VW_C(size, wr, v) if (__builtin_expect(g_vw_on, 0) && vw_mb(a)) return vw_c_access(a, size, wr, v, __builtin_return_address(0))
+extern "C" u8 pc_io_rd8(u32 a) { VW_C(1, false, 0); return (u8)io_read(a, 1); }
+extern "C" u16 pc_io_rd16(u32 a) { VW_C(2, false, 0); return (u16)io_read(a, 2); }
+extern "C" u32 pc_io_rd32(u32 a) { VW_C(4, false, 0); return io_read(a, 4); }
+extern "C" void pc_io_wr8(u32 a, u8 v) { if (__builtin_expect(g_vw_on, 0) && vw_mb(a)) { vw_c_access(a, 1, true, v, __builtin_return_address(0)); return; } io_write(a, v, 1); }
+extern "C" void pc_io_wr16(u32 a, u16 v) { if (__builtin_expect(g_vw_on, 0) && vw_mb(a)) { vw_c_access(a, 2, true, v, __builtin_return_address(0)); return; } io_write(a, v, 2); }
+extern "C" void pc_io_wr32(u32 a, u32 v) { if (__builtin_expect(g_vw_on, 0) && vw_mb(a)) { vw_c_access(a, 4, true, v, __builtin_return_address(0)); return; } io_write(a, v, 4); }
+#undef VW_C
 
 void io_init(void)
 {

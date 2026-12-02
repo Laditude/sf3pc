@@ -27,16 +27,22 @@
 extern "C" u32 pc_ssp;
 extern "C" u32 pc_cyc_pending;                   // sched.cpp
 sh2::Memory &sh2_memory(void);                   // slave.cpp: the decoded code both CPUs share
+// (--pc-vacated-watch, vacated.cpp, test only: while it is on, the accesses are noted as the master interpreter's; an
+// instruction fetch is not an access it notes)
+u32 vw_sh2_ld(int cpu, u32 a, int size);
+void vw_sh2_st(int cpu, u32 a, u32 v, int size);
+u16 bus_fetch16(u32 a);                         // io.cpp
 
 namespace {
 
 struct MasterBus : sh2::Bus {
-    u32 ld8(u32 a) override { return bus_rd8(a); }
-    u32 ld16(u32 a) override { return bus_rd16(a); }
-    u32 ld32(u32 a) override { return bus_rd32(a); }
-    void st8(u32 a, u32 v) override { bus_wr8(a, (u8)v); }
-    void st16(u32 a, u32 v) override { bus_wr16(a, (u16)v); }
-    void st32(u32 a, u32 v) override { bus_wr32(a, v); }
+    u32 ld8(u32 a) override { return __builtin_expect(g_vw_on, 0) ? vw_sh2_ld(1, a, 1) : bus_rd8(a); }
+    u32 ld16(u32 a) override { return __builtin_expect(g_vw_on, 0) ? vw_sh2_ld(1, a, 2) : bus_rd16(a); }
+    u32 ld32(u32 a) override { return __builtin_expect(g_vw_on, 0) ? vw_sh2_ld(1, a, 4) : bus_rd32(a); }
+    void st8(u32 a, u32 v) override { if (__builtin_expect(g_vw_on, 0)) vw_sh2_st(1, a, v, 1); else bus_wr8(a, (u8)v); }
+    void st16(u32 a, u32 v) override { if (__builtin_expect(g_vw_on, 0)) vw_sh2_st(1, a, v, 2); else bus_wr16(a, (u16)v); }
+    void st32(u32 a, u32 v) override { if (__builtin_expect(g_vw_on, 0)) vw_sh2_st(1, a, v, 4); else bus_wr32(a, v); }
+    u32 fetch16(u32 a) override { return bus_fetch16(a); }
 };
 // (the bus routes 0xFFFFFE00 up to the master's on-chip units and 0xC0000000 to its cache data array: io.cpp)
 
@@ -220,6 +226,10 @@ u32 kept_call(u32 addr, u32 a, u32 b, u32 c, u32 d, u32 e, u32 f, u32 g, u32 h)
     sh2_memory().set_hook(addr, hle_bridge, (void *)i->second, 1);
     return r;
 }
+
+// (--pc-vacated-watch) the master interpreter's PC while kept code runs (the instruction after the one running, or the hooked
+// address during a hook), 0 when none runs
+u32 kept_cur_pc(void) { return g_depth && g_cpu ? g_cpu->pc : 0; }
 
 void kept_report(FILE *f)
 {
