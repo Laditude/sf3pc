@@ -2109,3 +2109,48 @@ BIOS-area and unmapped reads, unchanged). Rerun in check mode (six runs, three o
 forced win). Against Beetle (`--beetle`): S1 equal to the end (PC 5,667 / Beetle 7,468), S2 drift from PC 3,957 / Beetle 5,638
 (a unit's record, the random state already apart). Without the Beetle boot seed the first difference is at boot (frame 48):
 a Beetle comparison of a new image's run needs its seed from the first Beetle run (`emu_seeds.txt`).
+
+**Eleven runs added for S1, S2 and the Premium Disc (2 Dec, branch `refruns`).** The set was thin outside Scenario 3, so
+eleven runs were added in the pattern of `p6_s1_battle18_save` / `p6_s2_battle22_save`: the owner's own save (the file
+stays in `Work/saves` or `Work/incoming`, the json refers to it by path), one battle continued AI vs AI on the Definitive
+Standalone image and program of the same scenario (forced win after 30,000 frames), on to the next scene; each marked
+`beetle` with the same Beetle seed as its image's other runs. All eleven are in `tools/m2_runs.json` and in the trial
+reference (`Work/sf3pc/v2/refset/ref_431d4a4f.json`, 85 runs; the earlier file is kept as
+`Work/sf3pc/v2/refruns/ref_431d4a4f.before.json`).
+
+| run | save (record, scene) | PC end frame (reference) | against Beetle |
+|---|---|---|---|
+| p6_s1_battle6_save | S1 file 1, SFORCE31_02, 6.1 | 7,545 PASS, to 44.1 | drift (PC 2,327 / Beetle 3,749: character record 0x2) |
+| p6_s1_battle12_save | S1 file 1, SFORCE31_20, 12.1 | 30,627 PASS, to 70.1 | drift (2,357 / 3,833: record 0x3) |
+| p6_s1_battle26_save | S1 file 2, SFORCE31_30, 26.1 | 33,610 PASS, forced win, to 136.1 | drift (2,363 / 3,853: record 0x6) |
+| p6_s1_battle34_save | S1 file 3, SFORCE31_25, 34.1 | 32,065 WARN, forced win, to 149.1 (an unmapped read of 0x012C0002, see below) | drift (2,793 / 4,433: record 0x9) |
+| p6_s2_battle7_save | S2 Ch1, SFORCE32_01, 7.1 | 4,149 PASS, to 47.9 | drift (1,909 / 3,131: record 0x15, AI word) |
+| p6_s2_battle17_save | S2 Ch3, SFORCE32_12, 17.1 | 32,515 PASS, forced win, to 111.11 | drift (1,931 / 3,242: record 0x14) |
+| p6_s2_battle28_save | S2 Ch5, SFORCE32_07, 28.1 | 32,401 PASS, forced win, to 159.5 | drift (1,976 / 3,322: record 0x14) |
+| p6_s2_battle35_save | S2 Ch6, SFORCE32_27, 35.1 | 6,457 PASS, to 191.1 | drift (1,996 / 3,427: record 0x1b) |
+| p6_pd_battle1_class1 | PD: Sc3-class1 save, SFORCE33_02 as the party | 35,592 WARN (BIOS-area read, known), forced win of Special Battle 1, to 5.1 (Special Battle 2) | drift (4,096 / 5,130: turn order, random state apart) |
+| p6_pd_battle1_class2 | PD: Sc3-class2 save | 35,591 WARN (same), to 5.1 | drift (4,096 / 5,131: turn order) |
+| p6_pd_battle1_class3 | PD: Sc3-class3 save | 19,545 WARN (same), Special Battle 1 won, to 14.4 | drift (4,096 / 5,130: turn order) |
+
+(End frames are the recorded, default-seed runs; the Beetle runs use the Beetle boot seed, so their PC frames differ:
+S1 battle 6 ended at 10,905 there. Every drift is the random state already apart before the first differing record: the
+allowed AI drift. No split in the eleven.) The PD runs use the PD's own class-variant S3 saves as the party for Special
+Battle 1; the Special Battles past the first are reachable only as far as the PD program's boot goes (Special Battle 1,
+then the hub or Special Battle 2), so two runs reach scene 5.
+
+Checked: `--check-ref` on `p6_s1_battle6_save` and `p6_s2_battle7_save`: EQUAL (frames, scenes, saves).
+
+Two attempted runs were left out, both findings and not faults of the PC. `p6_s1_battle24_save` (S1 file 2, SFORCE31_22,
+scene 24.1): the forced win does not end the battle on either machine (PC 31,800: 7 enemies to 0 HP; Beetle 33,000: 10
+enemies), and the run stays in 24.1 to its frame limit on both: the battle needs something other than the standing
+enemies at 0 HP. `p6_s2_battle43_save` (S2 Ch6, SFORCE32_23, scene 43) is not a battle but the ending's field stretch
+(from 182.1 the story rules walk the rooms), and the walk is random-driven: at the same talk the NPC stands at 126,1180
+on the PC and 139,1183 on Beetle, the room has 13 targets against 9, and Beetle's game moves on by itself to 176.4
+where the PC's does not; the first differing bytes (game state at 0x06030C6C, PC 13,625 / Beetle 15,907) follow the
+random state parting, so it is the walk's NPC randomness, not a proven logic fault. They were replaced by battles 26 and 35.
+
+`wide79_item` (an item poked into a slot) now begins `SYNTHETIC wide79:` and so belongs to the synthetic group
+(`--group synthetic`); the reference entry was re-recorded with `"group": "synthetic"`.
+
+**Counts per scenario now (the 85 runs of `m2_runs.json`):** S1 9, S2 9, Premium Disc 4, Synchronology 1, S3 62 (55 proof +
+7 SYNTHETIC); plus the install's three play checks (`runs_us.json`: S1, S2, S3). Beetle-marked: 35 of 85.
