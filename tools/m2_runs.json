@@ -872,7 +872,8 @@
    "quick": false,
    "beetle": true,
    "timeout_s": 3600,
-   "until_required": true
+   "until_required": true,
+   "seed": "9B773605@0602BBB4"
   },
   {
    "name": "p6_s2_battle22_save",
@@ -901,7 +902,8 @@
    "quick": false,
    "beetle": true,
    "timeout_s": 3600,
-   "until_required": true
+   "until_required": true,
+   "seed": "70B38D7C@0602BBB4"
   },
   {
    "name": "p6b_s3_battle1",

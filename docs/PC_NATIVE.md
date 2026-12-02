@@ -2047,3 +2047,65 @@ p6b_s2_save 2,850, p6b_s3_battle1 40,137: exactly the expected numbers, no shift
   messages of the game; a new id needs its own text. A new spell needs its `PC_SZ_FX_SPELL` block (an unfilled entry is block 0) and its
   row (an unfilled row is zeros); `x013_split_spell`, the healers' EXP and `x013_spell_heal`'s cap compare original ids.
 - Unit records copied elsewhere (splitbtl, bprep) do not carry the hi bytes; the planes' unit index is the record's address.
+
+## 28. The PC reference set (2 Dec 2026, branch `refset`)
+
+The owner's decision (sheet row S2, 1 Dec): everything is replicated on the PC first as a proof; after that the PC is
+checked against its own recordings and the PC and the Saturn can specialise. The reference set is those recordings:
+`tools/m2_runs.py` runs the scripted runs of `tools/m2_runs.json` (S1, S2, S3, the Premium Disc, the Synchronology) and
+writes, per run, the numbers and hashes a rerun with the same inputs must reproduce exactly.
+
+**What a rerun must reproduce** (everything but the wall time; the inputs are fixed: the run's seed where it has one,
+`--cpu-budget` 1 unless the run says otherwise, the SMPC clock at its fixed start 2026-11-22 12:00 unless `--rtc`):
+- the verdict, the faults' kinds, the exit code;
+- the course: the scenes with the frame of each, the end frame, the battle's end (frame, outcome, the scene it leads to),
+  a story run's battles;
+- gate E0's totals (drawing starts, equal, differing, without a scene list) with `--sgl-check`;
+- the SHA-256 of the logic log (`pc.logic`: the logic ranges, a record when they change) and of the full log
+  (`pc_full.logic`: every frame, with SGL's random state) of the runs that write one (the scripted runs; a story run does
+  not: its log is about 22 KB a frame);
+- the SHA-256 of every file in the run's save folder (the game's own saves on the way, the imported record included).
+The file holds no game data, saves, states or pictures: numbers, scene ids and hashes only. The run's inputs sit in it
+too, with the program's file name, SHA-256 and SF3PC commit and the decomp export's commit.
+
+**Commands.**
+```
+python -I tools/m2_runs.py OUT --exe BUILD\sf3pc64.exe --set all --sgl-check --jobs 2 --record-ref REF.json --exe-commit SF3PC_COMMIT --export-commit EXPORT_COMMIT
+python -I tools/m2_runs.py OUT --exe BUILD\sf3pc64.exe --set all --sgl-check --jobs 2 --check-ref REF.json
+```
+`--group proof|synthetic|all` splits the runs marked SYNTHETIC (their `what` begins SYNTHETIC: a test input the game could
+not produce itself) from the rest; `--merge-ref` adds to / replaces runs in an existing REF.json; `--only A,B` runs a subset
+(a check compares the runs it ran). `--runs FILE` takes another run list (`Work/sf3pc/release_test/runs_us.json`: the
+install's three play checks). Do not add `--slim` or `--beetle` to a recording: the first removes the logic logs the
+hashes come from, the second brings the Beetle comparison (a separate check, below). A check prints a line a run
+(`EQUAL`, or the fields that differ with both values) and exits 1 on a difference; a different program (SHA-256) is a note,
+not a difference: that is what a check is for.
+
+**The rule.** A difference is a finding, not noise: a timing difference (a frame count that moved, a scene entered later)
+is acceptable when its cause is explained (a platform change that costs counted work, a changed wait); a difference in the
+logic log, the saves or the course's scenes is a logic difference and a fault until explained. A change that is meant to
+change the game (a PC specialisation) re-records the runs it touches in the same commit, and says why.
+
+**Judged against the Saturn or not.** The reference is the PC's own measurement. Gate E0 compares the PC's exact SGL back
+end with its own scene list, not with the Saturn. Runs marked `"beetle": true` also have a Saturn comparison (`--beetle`:
+Beetle gets the same presses at the same game moments; the first difference is `equal`, `drift` (SGL's random state already
+apart and the difference in the turn order or the units' records: allowed) or `split` (a fault)); the reference only
+records `against_beetle` for them and the Beetle verdict when the run was made with `--beetle`.
+
+**The official recording** waits for the PC's own copy of the game C (the private SF3PC-decomp repository): build the
+program there, then record with the command above (about 82 minutes at `--jobs 2`, behind `gate.ps1 2`). The trial
+recording (below) was made on SF3PC main bd45147 with the game C units of the decomp export 431d4a4f: scratch
+`Work/sf3pc/v2/refset/` (`ref_431d4a4f.json`, `ref_431d4a4f_us.json`), numbers in the handover
+`Work/runs/agents/2026-12-02_refset_handover.md`.
+
+**Trial numbers (bd45147 + 431d4a4f, `--sgl-check`, `--jobs 2`).** 66 runs of the proof group: 4,914 s wall (82 min), the
+runs' own times add up to 9,651 s; the six SYNTHETIC runs 143 s; the install's three play checks (`runs_us.json`) end at
+35,825 / 2,850 / 34,065 as expected. 68 PASS, 4 WARN (story_ch2, story_ch6, story_ch6_dormant, p6_pd_battle1: the known
+BIOS-area and unmapped reads, unchanged). Rerun in check mode: see the handover (equal).
+
+**Two runs added (2 Dec).** `p6_s1_battle18_save` (the owner's S1 file 2, SFORCE31_01, scene 18.1: battle 18 in progress) and
+`p6_s2_battle22_save` (the S2 Ch4 file, SFORCE32_04, scene 22.1), both on the Definitive Standalone images and programs of
+`p6_s1_save` / `p6_s2_save` (seeds are those of the same images' Beetle boots). PC: PASS at frames 5,658 and 32,931 (S2: a
+forced win). Against Beetle (`--beetle`): S1 equal to the end (PC 5,667 / Beetle 7,468), S2 drift from PC 3,957 / Beetle 5,638
+(a unit's record, the random state already apart). Without the Beetle boot seed the first difference is at boot (frame 48):
+a Beetle comparison of a new image's run needs its seed from the first Beetle run (`emu_seeds.txt`).
