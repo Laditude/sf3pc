@@ -52,6 +52,21 @@ GS, CHARS, MONS, REC = 0x06030C50, 0x06033BE0, 0x060312A0, 0xB0
 SGL_RNG = 0x060FFF3C
 
 
+def run_tree(cmd, timeout=None, env=None):
+    """subprocess.run(capture_output, text) whose time limit ends the whole process tree this call started (the
+    lockstep script's sf3pc64.exe too, which subprocess.run's kill of the script alone left running), and nothing
+    else: taskkill /T follows only the parent links of the started process"""
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+    try:
+        out, err = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        if os.name == 'nt': subprocess.run(['taskkill', '/T', '/F', '/PID', str(p.pid)], capture_output=True)
+        p.kill()
+        out, err = p.communicate()
+        raise subprocess.TimeoutExpired(cmd, timeout, out, err)
+    return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+
+
 def subst(v):
     return v.replace('{work}', WORK).replace('{repo}', REPO).replace('{project}', PROJECT) if isinstance(v, str) else v
 
@@ -264,9 +279,8 @@ def run_story(a, spec, exe):
     tmo = spec.get('timeout_s', 3600) * (3 if e1 else 1)
     t = time.time()
     try:
-        r = subprocess.run([sys.executable, '-I', P5, d, '--exe', exe] + args + pc_extra +
-                           [f'--pc-arg={x}' for x in a.pc_arg], capture_output=True,
-                           text=True, timeout=tmo, env=spec_env(spec))
+        r = run_tree([sys.executable, '-I', P5, d, '--exe', exe] + args + pc_extra +
+                     [f'--pc-arg={x}' for x in a.pc_arg], timeout=tmo, env=spec_env(spec))
         open(os.path.join(d, 'story_stdout.txt'), 'w', encoding='utf-8').write(r.stdout + r.stderr)
     except subprocess.TimeoutExpired:
         res['faults'] = [dict(kind='hang', what=f'wall-clock time-out ({tmo} s)')]
@@ -313,8 +327,8 @@ def run_story(a, spec, exe):
         if '--frames' in bargs: bargs[bargs.index('--frames') + 1] = str(frames + spec.get('beetle_extra', 3000))
         if spec.get('beetle_disc') and '--disc' in bargs:     # (P6: an install's banks on the PC, the builder's image of
             bargs[bargs.index('--disc') + 1] = subst(spec['beetle_disc'])    # the same export on Beetle)
-        rb = subprocess.run([sys.executable, '-I', P5, d, '--exe', exe, '--host', 'beetle', '--logic'] + bargs,
-                            capture_output=True, text=True, timeout=spec.get('beetle_timeout_s', 7200), env=spec_env(spec))
+        rb = run_tree([sys.executable, '-I', P5, d, '--exe', exe, '--host', 'beetle', '--logic'] + bargs,
+                      timeout=spec.get('beetle_timeout_s', 7200), env=spec_env(spec))
         open(os.path.join(d, 'beetle_stdout.txt'), 'w', encoding='utf-8').write(rb.stdout + rb.stderr)
         res['beetle_seconds'] = round(time.time() - t, 1)
         res['parity'] = classify(d)
@@ -379,7 +393,7 @@ def run_one(a, spec, exe):
     if a.sgl_native and not spec.get('exe'): cmd += ['--pc-arg=--sgl-native', '--pc-arg=1']
     t = time.time()
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=spec.get('timeout_s', 900) * (3 if e1 else 1), env=spec_env(spec))
+        r = run_tree(cmd, timeout=spec.get('timeout_s', 900) * (3 if e1 else 1), env=spec_env(spec))
         to = False
     except subprocess.TimeoutExpired:
         to = True
@@ -445,7 +459,7 @@ def beetle_part(a, spec, res, d, disc, frames, save):
     if save: bcmd += ['--bram', save] + (['--cart', 'backup'] if save.endswith('.bcr') else [])
     if spec.get('ai_from'): bcmd += ['--free-after', '600']
     t = time.time()
-    rb = subprocess.run(bcmd, capture_output=True, text=True, timeout=spec.get('beetle_timeout_s', 3600), env=spec_env(spec))
+    rb = run_tree(bcmd, timeout=spec.get('beetle_timeout_s', 3600), env=spec_env(spec))
     open(os.path.join(d, 'beetle_stdout.txt'), 'w').write(rb.stdout + rb.stderr)
     res['beetle_seconds'] = round(time.time() - t, 1)
     if os.path.exists(os.path.join(d, 'emu_full.logic')):
