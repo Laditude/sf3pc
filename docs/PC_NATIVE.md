@@ -1899,6 +1899,30 @@ the uncapped table).
 - Pictures for the owner (not committed; one per state, to flip): `Work/sf3pc/v2/wideview/pictures/` `town_f10000_*`, `field_f15250_*`, `field_f15250_zoom_*`,
   each `_W8`, `_W16_before`, `_W16_after`.
 
+## 24.5 The ship's missing deck: scene hooks read X006's block window at the Saturn's addresses (2 Dec 2026, branch `shiptiles`)
+
+**Seen.** S3's opening, the ship scene (X1HNSNOP), and S3 battle 1 on the same ship (X1BTL301): most of the deck is not drawn; the sea (VDP2, dark) shows through in
+strips and blocks ("black tiles"). Same in every video setting: exact path or enhanced, perspective on or off, scene list on or off, 1x or 2x. The headless runs' VDP1 lists
+already lack the polygons (opening run, frame 11,800: 283 commands against 375 in the 26 Nov program; the missing ones are the deck's 16 x 16 cells, CMDPMOD 0x142C,
+textures at VDP1 0x2B700 / 0x2B900), so it is not the renderer.
+
+**Cause (game C).** Since export 7e59f50a (SF3Sync b16c5eb4, wide ids phase 4, "46b": X006's block window in `PC_SZ_X006_*`) X006 keeps its window's block places and
+models at `PC_SZ_X006_PLACES` 0x24008000 and `PC_SZ_X006_MODELS` 0x24009000 under PLATFORM_PC and reaches them through its pointers 0x06048960 and 0x060489B8. Scene
+code that draws the window itself, as X006's hook 1, still reads the Saturn's tables at the fixed addresses 0x0604AD00 (places, 64 x 10 bytes) and 0x0604AF80 (models,
+64 x 20). On PC those hold other data (measured at frame 11,800: the pointers hold 0x24008000 / 0x24009000, 0x0604AD00 holds colour-like words, 31 of the 64
+"places" look set, the "models" point at 0x802F74A1), so the deck's blocks are never drawn (and junk entries that pass the on-screen test go to SGL). The 26 Nov program and the export before
+(78d7cdfc) have the pointers at 0x0604AD00 / 0x0604AF80 and draw the deck. The functions: S3 `lib_scn02.c` `sc_quads_draw` (X1BTL301 / X1HNSNOP), `lib_scn06.c`
+`QUADS_DRAW` (`sc_quads_draw_319`, `sc_quads_draw_325`), `lib_scnpipe.c` `sc_btl303_060603B0`, `sc_boro_0606037C`, `lib_xdisc.c` `sc_d_san_0605F0B4`,
+`sc_hnend2_06060348`; S1 `lib_scnpipe_s1.c` `s1_btl109_0605FF08`; S2 `lib_scnpipe_s2.c` `s2_btl215_06062248`, `s2_btl227_0605F388`, `s2_btl219_060620A8`,
+`x1hnsn01.c` `f_060606AC`, `x1tank00.c` `f_0605F528`. A search of the export for the window tables' Saturn ranges found no other reader (the overlays that share
+0x06048D00-0x060530FF in combat and the ending, X014's effects, X031, X048, X049, use that memory for their own code and data).
+
+**Since.** First PC program with it: wide4 (1 Dec, SF3PC 252e876, export 7e59f50a). Bisected on headless dumps at frame 11,800: the 26 Nov p7 program, bdata, sync,
+combined4, pcbuffers, crash512after (export 78d7cdfc) all 375 commands; wide4 and main (431d4a4f) 283.
+
+**Fix: game side** (request in `Work/runs/agents/2026-12-02_shiptiles_handover.md`): those functions take the tables from X006's pointers (`*(u8 **)0x06048960`,
+`*(u8 **)0x060489B8`, the same addresses on the Saturn) and walk `X006_N` places (W x W) instead of 64. The platform has nothing to change; no SF3PC code changed.
+
 ## 25. The story runs' boot in the one Gabriel's room (30 Nov 2026, branch `storyboot`)
 
 Since SF3Sync 16c2678b (DECISIONS round 52) the boot is: power-on, the title, Start, S3's Gabriel's room (scene 1.1) where S1's five
