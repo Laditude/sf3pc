@@ -2148,6 +2148,18 @@ enemies at 0 HP. `p6_s2_battle43_save` (S2 Ch6, SFORCE32_23, scene 43) is not a 
 on the PC and 139,1183 on Beetle, the room has 13 targets against 9, and Beetle's game moves on by itself to 176.4
 where the PC's does not; the first differing bytes (game state at 0x06030C6C, PC 13,625 / Beetle 15,907) follow the
 random state parting, so it is the walk's NPC randomness, not a proven logic fault. They were replaced by battles 26 and 35.
+(The decomp session's reading of battle 24, 2 Dec, still to be confirmed by a 46,000-frame Beetle run: after the forced
+win a long scripted scene plays, the message word stepping 0x991 to 0x99c, so the run ended before it did. The provisional
+rule: force the win, then wait for the scene; reinforcements arriving later must be at 0 HP too.)
+
+**S1 battle 34's read of 0x012C0002 is the original game's (the decomp session, 2 Dec).** X012's spell-target list
+(`x012_list_spell_targets`, S3 0x06072438, 0x06071EAC in the S1 image) rejects only spell areas above 4, so an area 0
+indexes the 8 bytes before its area table (0x0607B9D0), which hold the pointer 0x012C0002 and the count 38. The original S3
+X012 has the same guard and bytes, the decomp's C matches it, and Beetle logs the same 38 x 3 byte reads. On the Saturn
+0x01000000-0x01FFFFFF is MINIT / SINIT (writes only); a read gets the open bus (the data-bus latch). The PC answered 0
+there already; since this change (`p0/src/io.cpp`) such a read is noted once as `sf3pc: open-bus read of ...` and is no
+longer an "(unmapped)" fault, so the run's WARN becomes PASS once the p6 programs are rebuilt (they are prebuilt, see
+above). Whether the original guard is a bug to fix is the decomp's and the owner's question; a fix would remove the read.
 
 `wide79_item` (an item poked into a slot) now begins `SYNTHETIC wide79:` and so belongs to the synthetic group
 (`--group synthetic`); the reference entry was re-recorded with `"group": "synthetic"`.

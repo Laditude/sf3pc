@@ -399,6 +399,14 @@ static u32 io_read(u32 a, int size)
     u32 lv;
     low_note(a, m, size, false);                          // TEST HOOK (--low-log)
     if (low_read(m, size, &lv)) return lv;                // TEST HOOK
+    if (m >= 0x01000000 && m < 0x02000000) {          // MINIT / SINIT take writes only: a Saturn read gets the open bus (the
+        // data-bus latch). The original game reads here: X012's spell-target list with area 0 (its guard rejects only areas
+        // above 4) indexes the 8 bytes before the area table, the pointer 0x012C0002 (docs/PC_NATIVE.md 28). The PC answers 0
+        // (deterministic) and notes the first read, not as a fault (no "(unmapped)": tools/m2_runs.py counts those)
+        static bool noted = false;
+        if (!noted) { noted = true; printf("sf3pc: open-bus read of 0x%08X at frame %u (MINIT/SINIT: answered 0)\n", a, g_frames); }
+        return 0;
+    }
     if (!g_unknown_logged[a >> 20]++) unmapped_log("read", a);
     return 0;
 }
