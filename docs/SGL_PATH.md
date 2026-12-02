@@ -1602,3 +1602,67 @@ back) and `.../2_wall_and_hud_bar/` (1x, main, after: steep walls smooth, the HU
 
 **Tools.** `sf3pc --dump-frames DIR --shot-at N,N...` (test) writes `DIR/fNNNNN.vdps` and `.cls` for the frames drawn; `vdpgpu` reads the `.cls` beside a `.vdps`. Environment hooks: `VDPGPU_CLS=0` ignores
 the classes, `VDPGPU_FLT=<hex>` sets the filtered VDP2 layers (1F = all, the behaviour before r23).
+
+### 9.18 SG8 phase 1 as built: 60 and 120 frames a second by interpolation (sg8a, 2 Dec 2026)
+
+Section 3.7's design in the enhanced 3D path, behind a switch that is off by default. Nothing changes with it off, and the game's thread and
+logic are never touched (the interpolation runs on the window's thread).
+
+**Switch.** `[video] frame_rate = 30 | 60 | 120` (default 30), `--frame-rate N`. Any other value is rounded down to one of these. It needs
+`sgl_enhanced = 1` (with it off, the game's own rate is drawn and a line says so). 60 draws one refresh for each game V-blank (59.8 a second), 120 two.
+The exact path and the 4:3 exact mode are not changed. Test flags: `--interp-log FILE` (per list pair and per refresh), `--interp-jump D`
+(the jump limit), `--window-sync 1` (the game's thread waits at each V-blank until the window has taken the frame, so a run without pacing
+shows every frame), `SF3PC_INTERP_TRACE=FILE` (each matched pair's move). `--shot-at` takes a picture of every refresh of a frame asked for; with
+the switch on the name carries `_rS_tTTT` (refresh within the V-blank, t in hundredths).
+
+**What was built.**
+- `runtime/video/enhanced/interp.{h,cpp}`: `enh::Interpolator`. For a pair of scene lists (A older, B newer) it matches B's OBJECT entries to A's
+  (same submitter and the same object data: the points', polygons' and attributes' addresses and the counts; several candidates: the nearest
+  view-space centre after the camera's own shift, the median shift of the entries that are alone in their identity; a block of the map left
+  more than 60 units from where the shift puts it stays unmatched). A matched pair moves with its matrix decomposed to scale, quaternion and
+  translation (shortest way; a matrix that is not a rotation times a scale is interpolated element by element: `fallback`). An entry whose points the game
+  rewrote (same counts, other content key) moves its points and polygon normals as well, unless a point moves more than the jump limit. A
+  move larger than the jump limit (400 view-space units, chosen from the measured moves below) or a rotation of more than 150 degrees is
+  a jump: that entry is drawn as in B. The whole pair is a cut, drawn as in B, when more than half of the matched entries jump, the screen window or
+  the focal differ, or more than 30% of the entries (10 or more) have no partner (the camera swings and the map's blocks cannot be paired).
+- `Interpolator::build(t)` copies B, moves the matched entries, and runs the float front end and the marker list on the copy, so everything after
+  them (the renderer, HD textures, perspective, 24-bit) is unchanged. Records are paired with polygons as for any list, but only for entries whose polygons are the ones B's own frame drew; the others get the front end's own attributes.
+- The window (`runtime/app/frontend.cpp`) keeps A and B (each new scene list on the frame), the V-blank numbers they came on, and draws at the
+  refresh `r` of a V-blank `v` after B's arrival: `t = ((v - vb_B) + r / per) / (vb_B - vb_A)`, so B's arrival shows A (one list behind: 33 ms at
+  30 pictures a second) and the next list's arrival shows B. The refresh count is taken from the last interval, so a list that stands longer
+  than the last holds at t = 1; an interval of more than 8 V-blanks is not interpolated. Lists that come every V-blank are drawn as they are at 60 (no lag).
+  Sprites, 2D records, VDP2 and the VDP1 texture memory are the newest frame's.
+- **Pacing.** With vsync on and a display within 1% of a multiple of 59.8 Hz (`lock_ratio`: k refreshes per game V-blank) every present is a
+  refresh: k = 1 (60 Hz) gives 60 a second, k = 2 (120 Hz) gives 120 at `frame_rate = 120`, and a 120 Hz display at `frame_rate = 60` shows each frame twice
+  (as before). `frame_rate = 120` on a 60 Hz display is drawn at 60 (the start line says so). The game's thread is still ticked once per
+  game V-blank (`latch_tick` after the k-th present). Without the lock (vsync off, or a display that is no multiple) the refreshes of a V-blank are drawn one after the other as fast as
+  the display lets them: even in time only when locked. (Not measured on a real 120 Hz display: this machine's display was not one; see the handover.)
+
+**Checks** (exe `Work\sf3pc\v2\sg8a\build\sf3pc64.exe`, export 431d4a4f; logs in `Work\sf3pc\v2\sg8a\`).
+- *Logic with the switch on* (`--frame-rate 120 --sgl-enhanced 1` passed to every run): the quick five equal at the usual numbers, E0 21,163/21,164
+  (opening, end 44,656), 2,652/2,653 (town, 11,499), 16,210/16,211 (selftest, 39,157), 15,245/15,246 (battle 13.4, 40,000), 3,914/3,915 (shop, 8,782); the three
+  play runs PASS at 35,825 / 2,850 / 34,065 (`quick.log`, `play.log`). These headless runs have no window, so they show the switch does not
+  reach the game; the window runs add the check that matters: with `--window-sync 1` the game's frame counter and pad per V-blank (the frame logs) are equal at 30, 60 and
+  120 on both runs (10,104 and 20,404 V-blanks, 0 differ).
+- *Switch off*: the window frames equal the wideview exe's (main e9f0c96): town frames 10,000-10,100 and battle frames 20,232-20,400, every common frame
+  (99 and 163) equal pixel for pixel; GPU = CPU on the renderer's 65 state sets (vdpgpu built from this tree, D3D12 and Vulkan): 0 dots differ in the frame buffer, VDP2 alone and the full frame on all 65, both drivers (the GPU code is unchanged by this branch).
+- *Window runs* (scale 2, enhanced, perspective on, `--cpu-budget 16`, `--window-sync 1`; the shots are game graphics and stay in the scratch folder):
+
+| Run | Frames | List pairs | Entries (B's objects) | Matched | Moved (not in cuts) | Jumped | Cuts | Points interpolated |
+|---|---|---|---|---|---|---|---|---|
+| Destonia town walk (Sc3-Ch1 save), 60 and 120 | 10,000-10,100 | 51 (all 2 V-blanks) | 5,661 | 5,661 (100%) | 5,661 (100%; polygons 100%) | 0 | 0 | 0 |
+| Battle 13.4 combat, 60 and 120 | 20,232-20,400 | 85 (all 2 V-blanks) | 6,102 | 5,510 (90.3%) | 5,165 (84.6%; polygons 85.8%) | 14 | 10 (frames 20,282, 20,284, 20,288, 20,290, 20,294, 20,296, 20,322, 20,326, 20,348, 20,360; all "unmatched") | 169 |
+
+  The whole town run (all of Destonia, 1,984 pairs): 99.0% matched, 11 jumps, 3 cuts. Moves measured in the town: the camera pans 8 units a game
+  frame; in combat 99% of the pairs move less than 125 units and 99.9% less than 420 (the matched fallback matrices, 64,596 in the whole run, are one submitter's:
+  none in the range). The interpolation costs 40-110 microseconds a refresh.
+- *Where matching failed or a model jumps* (pictures: `Work\sf3pc\v2\sg8a\pics\`):
+  1. **Sprites do not move (the main problem).** In combat the characters and the tanks' riders are sprites (types 24/28), which this phase leaves as in B. While the ground moves
+     half a step the sprites keep B's place, so they slide against the ground at every in-between refresh (frames 20,350 / 20,351). 3D models move correctly.
+  2. **A swinging camera cannot be matched** (the 10 cuts): the map is made of blocks with the same object data, and when the camera moves more than a block the nearest-centre pairing is wrong; drawing the
+     matched blocks at A and the others at B tore the ground (first try: frame 20,348, t = 0). Those frames are now drawn as the game's list (the 30-a-second look inside a cut-in's camera sweep: frame 20,348).
+  3. 14 jumps in the range (a rotation of 180 degrees or a move above 400: a model that turns, an effect that appears elsewhere): each is drawn as in B.
+
+**What is left (next phase).** Sprite interpolation (the master's projected sprites: screen x, y, depth and scale, matched by submitter and texture, on the records), a better match for the map's blocks (the full camera transform instead
+of the median shift, or the game's own object ids, section 7), the rotation limit and jump limit as values the owner judges by eye, VDP2 scroll and 2D interpolation, the options-menu entry,
+and a check on a real 120 Hz display (pacing: the start line, `repeats` in the frame log).

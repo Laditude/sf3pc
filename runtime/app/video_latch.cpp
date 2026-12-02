@@ -46,6 +46,7 @@ FrameOut *Handover::take(int timeout_ms)
     if (!fresh) return nullptr;
     std::swap(r, ready);
     fresh = false;
+    taken.store(slot[r].frame);
     return &slot[r];
 }
 
@@ -154,6 +155,9 @@ void on_vblank_in(u32 frame)
     o->sleep_ms = g_sleep_ms;
     o->wake_ms = g_wake_ms;
     g_handover.publish();
+    if (g_ctl.window_sync) {                        // TEST: wait until the window has taken this frame
+        while (g_handover.taken_frame() < frame && !g_ctl.quit) SDL_Delay(0);
+    }
     if (g_ctl.quit) park();
     while (g_ctl.paused && !g_ctl.quit) {
         std::unique_lock<std::mutex> lk(g_park_m);

@@ -132,6 +132,7 @@ def main():
                os.path.join(REPO, 'runtime', 'video', 'scene', 'scene_exact.cpp'),
                os.path.join(REPO, 'runtime', 'video', 'enhanced', 'enhanced.cpp'),
                os.path.join(REPO, 'runtime', 'video', 'enhanced', 'e2.cpp'),
+               os.path.join(REPO, 'runtime', 'video', 'enhanced', 'interp.cpp'),
                os.path.join(REPO, 'runtime', 'video', 'scene', 'texkey.cpp'),
                *[os.path.join(REPO, 'runtime', 'video', 'hd', f) for f in sorted(os.listdir(os.path.join(REPO, 'runtime', 'video', 'hd')))
                  if f.endswith('.cpp')],

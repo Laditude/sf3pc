@@ -37,8 +37,10 @@
 #include "../video/ref/vdp2_ref.h"
 #include "../video/scene/scene_exact.h"
 #include "../video/enhanced/enhanced.h"
+#include "../video/enhanced/interp.h"
 #include "../video/hd/texsvc.h"
 #include "sgltap.h"
+#include <memory>
 #include "app_defaults_gen.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -71,6 +73,10 @@ struct CmdLine {
     int scale = 0, vsync = -1, pacing = -1, w = 0, h = 0, scene_list = -1, film_scaler = -1, sgl_enhanced = -1;
     int sgl_persp = -1, sgl_color24 = -1, hd_pool_mb = 0;     // SG4c: --sgl-persp, --sgl-color24, --hd-pool-mb
     int hd_mipmaps = -1;                    // hdmip: --hd-mipmaps 0|1
+    int frame_rate = -1;                    // SG8: --frame-rate 30|60|120
+    float interp_jump = 0;                  // SG8 (test): --interp-jump D, the view-space jump limit
+    std::string interp_log;                 // SG8 (test): --interp-log FILE
+    int window_sync = 0;                    // SG8 (test): --window-sync 1, the game waits for the window to take each frame
     int hd_preload = -1, hd_sync = -1, hd_threads = 0, hd_budget_mb = -1;   // hdstream: --hd-preload 0|1, --hd-sync 0|1, --hd-threads N, --hd-upload-mb N
     std::string hd_pack;                    // --hd-pack DIR (main.cpp hands it over; the window's own texture service loads it)
     std::string enh_cmp, enh_cmp_file;      // --enh-compare MODE FILE (test): the enhanced picture with the SG4c switch MODE (persp | color24 | hd | all) against without
@@ -93,6 +99,7 @@ struct Settings {
     bool sgl_persp = false;         // SG4c: perspective-correct texture mapping of the float polygons (needs sgl_enhanced)
     bool sgl_color24 = false;       // SG4c: Gouraud at 8 bits in the 24-bit colour plane (needs sgl_enhanced)
     int hd_pool_mb = 128;           // SG4c: the GPU pixel pool of the HD textures
+    int frame_rate = 30;            // SG8: 30 (the game's own rate), 60 or 120 refreshes a second drawn between the game's pictures (needs sgl_enhanced)
     int hd_mipmaps = 1;             // hdmip: mip levels for the HD images, chosen by the screen footprint (1 on, 0 off)
     int hd_preload = -1;            // hdstream: -1 auto (decode the pack ahead when it fits the pool), 0 stream only, 1 decode ahead what fits
     bool sgl_native = false;        // SGL's slave as the game's own C instead of the SH-2 interpreter (SG5)
@@ -351,6 +358,8 @@ void app::thread_priority_raise(const char *who)
 namespace {
 
 // ---- settings ----
+int norm_rate(int r) { return r >= 120 ? 120 : r >= 60 ? 60 : 30; }
+
 void load_settings(const std::string &path)
 {
     Ini ini;
@@ -372,6 +381,7 @@ void load_settings(const std::string &path)
     s.sgl_color24 = ini.geti("video.sgl_color24", 0) != 0;
     s.hd_pool_mb = std::clamp(ini.geti("video.hd_pool_mb", 128), 1, 2048);
     s.hd_mipmaps = ini.geti("video.hd_mipmaps", 1) != 0;
+    s.frame_rate = norm_rate(ini.geti("video.frame_rate", 30));
     {   // hd_preload: empty = auto, 0 | 1
         std::string v = ini.get("video.hd_preload", "");
         s.hd_preload = v.empty() ? -1 : (atoi(v.c_str()) != 0 || v == "on" || v == "true" || v == "yes") ? 1 : 0;
@@ -410,6 +420,7 @@ void load_settings(const std::string &path)
     if (!g_cl.hd_pack.empty()) s.hd_pack = g_cl.hd_pack;
     if (g_cl.hd_preload >= 0) s.hd_preload = g_cl.hd_preload;
     if (g_cl.hd_mipmaps >= 0) s.hd_mipmaps = g_cl.hd_mipmaps;
+    if (g_cl.frame_rate >= 0) s.frame_rate = norm_rate(g_cl.frame_rate);
     if (g_cl.film_scaler >= 0) s.film_scaler = g_cl.film_scaler != 0;
 }
 
@@ -692,14 +703,107 @@ void dump_frame(FrameOut *f)
     printf("sf3pc: dump: frame %u -> %s.vdps%s\n", f->frame, base.c_str(), s.cmd_cls ? " + .cls" : " (no classes)");
 }
 
+// ---- SG8: 60 / 120 frames a second by interpolation (docs/SGL_PATH.md 9.18) ----
+// The window keeps the last two scene lists (A older, B newer, B the one on the frame) and, at each refresh between B's arrival and the
+// next list's, draws the scene list the interpolator builds from them at t of the way (enhanced/interp.h). Only the enhanced path takes it.
+struct InterpPath {
+    enh::Interpolator ip;
+    std::shared_ptr<const scene::SceneFrame> A, B;
+    u32 vb_a = 0, vb_b = 0;                 // the V-blank numbers at which A and B first came to the window
+    u32 span = 0;                           // vb_b - vb_a: the refreshes... V-blanks the pair stands for
+    bool pair = false;                      // A and B form a pair that can be interpolated
+    enh::Frame fr;                          // the interpolated frame's float polygons and marker list (this refresh)
+    enh::List L;
+    const scene::SceneFrame *scene = nullptr;   // the scene list at t (valid until the next build), null: this refresh draws B as it is
+    bool active = false;
+    float t = 0;
+    FILE *log = nullptr;
+    u32 max_span = 8;                       // a list that stood longer than this many V-blanks is not interpolated (a scene that draws seldom)
+    // totals
+    u64 pairs = 0, pairs_used = 0, cuts = 0, gaps = 0, too_long = 0, refreshes = 0, interp_refreshes = 0, plain_refreshes = 0;
+    u64 objects = 0, matched = 0, interpolated = 0, jumped = 0, unmatched = 0, points = 0, polys = 0, polys_interp = 0, fallback = 0;
+    u64 build_us = 0, build_n = 0;
+    u32 n_cut_why[4] = {};
+} g_ip;
+
+bool interp_wanted() { return g_set.frame_rate > 30 && g_set.sgl_enhanced; }
+
 // the enhanced frame for a scene frame: the marker list and its float polygons
 bool enhanced_prepare(FrameOut *f, enh::List &L, std::shared_ptr<const enh::Frame> &fr)
 {
     if (!f->scene) return false;
+    if (g_ip.active && g_ip.scene) {           // SG8: this refresh's interpolated list
+        L = std::move(g_ip.L);
+        fr = std::make_shared<enh::Frame>(std::move(g_ip.fr));
+        return true;
+    }
     fr = enh::enhanced_take(f->scene->serial);
     if (!fr) return false;
     enh::build_list(*f->scene, *fr, L);
     return true;
+}
+
+// a scene list newly on the frame: it becomes B, the old B becomes A, and the pair is matched
+void interp_new_frame(FrameOut *f)
+{
+    InterpPath &P = g_ip;
+    if (!f->scene) { P.A.reset(); P.B.reset(); P.pair = false; P.ip = enh::Interpolator(); return; }
+    if (P.B && P.B->serial == f->scene->serial) return;
+    P.A = P.B; P.vb_a = P.vb_b;
+    P.B = f->scene; P.vb_b = f->frame;
+    P.pair = false; P.span = 0;
+    if (!P.A) return;
+    P.span = P.vb_b - P.vb_a;
+    P.pairs++;
+    if (P.B->serial != P.A->serial + 1) P.gaps++;       // lists closed between the two that VDP1 never drew
+    P.ip.params.jump = g_cl.interp_jump;
+    const enh::InterpPair &pr = P.ip.set_pair(P.A, P.B, enh::enhanced_take(P.B->serial));
+    P.objects += pr.objects; P.matched += pr.matched; P.interpolated += pr.interpolated; P.jumped += pr.jumped; P.unmatched += pr.unmatched;
+    P.points += pr.points; P.polys += pr.polys_total; P.polys_interp += pr.polys_interp; P.fallback += pr.fallback;
+    if (pr.cut) P.cuts++;
+    else if (P.span > P.max_span) P.too_long++;
+    P.pair = !pr.cut && P.span >= 1 && P.span <= P.max_span;
+    if (P.pair) P.pairs_used++;
+    if (P.log)
+        fprintf(P.log, "P frame=%u serial=%u..%u vblanks=%u..%u span=%u objects=%u matched=%u interp=%u jumped=%u unmatched=%u points=%u fallback=%u "
+                        "polys=%u/%u cut=%d%s%s maxmove=%.1f maxdeg=%.1f\n",
+                f->frame, pr.serial_a, pr.serial_b, P.vb_a, P.vb_b, P.span, pr.objects, pr.matched, pr.interpolated, pr.jumped, pr.unmatched,
+                pr.points, pr.fallback, pr.polys_interp, pr.polys_total, pr.cut ? 1 : 0, pr.cut ? " why=" : "", pr.why, pr.max_move, pr.max_degrees);
+}
+
+// the refresh `sub` of `per` shown for the frame on screen: the scene list at its t, or none (B as it is)
+void interp_plan(FrameOut *cur, int sub, int per)
+{
+    InterpPath &P = g_ip;
+    P.active = false; P.scene = nullptr; P.t = 0;
+    P.refreshes++;
+    if (!interp_wanted() || !P.pair || !cur->scene || P.B != cur->scene || (u64)P.span * (u64)per <= 1) { P.plain_refreshes++; return; }
+    double t = ((double)(cur->frame - P.vb_b) + (double)sub / per) / (double)P.span;
+    t = std::min(1.0, std::max(0.0, t));
+    auto t0 = std::chrono::steady_clock::now();
+    P.scene = &P.ip.build((float)t, sgltap_enh_reader(), P.fr, P.L);
+    P.build_us += (u64)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+    P.build_n++;
+    P.active = true; P.t = (float)t;
+    P.interp_refreshes++;
+}
+
+void interp_report()
+{
+    InterpPath &P = g_ip;
+    if (!interp_wanted()) return;
+    auto pc = [](u64 a, u64 b) { return b ? 100.0 * (double)a / (double)b : 0.0; };
+    char b[1024];
+    snprintf(b, sizeof b,
+             "sf3pc: interpolation (%d fps): %llu list pairs (%llu gaps), %llu interpolated, %llu cuts, %llu too long; refreshes %llu: %llu interpolated, %llu as the game's list; "
+             "objects %llu: matched %llu (%.1f%%), moved %llu, jumped %llu, unmatched %llu; points %llu; fallback matrices %llu; polygons moved %.1f%%; build %.0f us each\n",
+             g_set.frame_rate, (unsigned long long)P.pairs, (unsigned long long)P.gaps, (unsigned long long)P.pairs_used, (unsigned long long)P.cuts,
+             (unsigned long long)P.too_long, (unsigned long long)P.refreshes, (unsigned long long)P.interp_refreshes, (unsigned long long)P.plain_refreshes,
+             (unsigned long long)P.objects, (unsigned long long)P.matched, pc(P.matched, P.objects), (unsigned long long)P.interpolated,
+             (unsigned long long)P.jumped, (unsigned long long)P.unmatched, (unsigned long long)P.points, (unsigned long long)P.fallback,
+             pc(P.polys_interp, P.polys), P.build_n ? (double)P.build_us / (double)P.build_n : 0.0);
+    printf("%s", b);
+    if (P.log) { fprintf(P.log, "T %s", b + 7); fclose(P.log); P.log = nullptr; }
 }
 
 // ---- SG4c: the window's HD texture service and the new switches' options per frame ----
@@ -1332,6 +1436,10 @@ int frontend_arg(int argc, char **argv, int i)
     if (a == "--sgl-persp" && v) { g_cl.sgl_persp = atoi(n); return 2; }
     if (a == "--sgl-color24" && v) { g_cl.sgl_color24 = atoi(n); return 2; }
     if (a == "--hd-pool-mb" && v) { g_cl.hd_pool_mb = atoi(n); return 2; }
+    if (a == "--frame-rate" && v) { g_cl.frame_rate = atoi(n); return 2; }
+    if (a == "--interp-jump" && v) { g_cl.interp_jump = (float)atof(n); return 2; }
+    if (a == "--interp-log" && v) { g_cl.interp_log = n; return 2; }
+    if (a == "--window-sync" && v) { g_cl.window_sync = atoi(n); return 2; }
     if (a == "--hd-mipmaps" && v) { g_cl.hd_mipmaps = atoi(n) != 0; return 2; }
     if (a == "--hd-preload" && v) { g_cl.hd_preload = atoi(n) != 0; return 2; }
     if (a == "--hd-sync" && v) { g_cl.hd_sync = atoi(n); return 2; }
@@ -1393,6 +1501,19 @@ int frontend_run(const char *disc, void *(*start_game)(void))
                       : "the game's own clock");
     };
     relock("start");
+    if (g_set.frame_rate > 30) {
+        if (!g_set.sgl_enhanced) printf("sf3pc: frame_rate %d needs sgl_enhanced = 1: the game's own rate is drawn\n", g_set.frame_rate);
+        else {
+            int per = g_set.frame_rate / 60;
+            printf("sf3pc: frame rate %d: %d refresh%s drawn for each game V-blank, between the game's pictures%s\n", g_set.frame_rate, per, per > 1 ? "es" : "",
+                   lock_k && lock_k < per ? fmt(" (the display shows %d: drawn at its rate)", lock_k).c_str() : "");
+        }
+    }
+    if (!g_cl.interp_log.empty()) {
+        g_ip.log = fopen(g_cl.interp_log.c_str(), "w");
+        if (!g_ip.log) { fprintf(stderr, "sf3pc: --interp-log: cannot write %s\n", g_cl.interp_log.c_str()); return 1; }
+    }
+    g_ctl.window_sync = g_cl.window_sync != 0;
     std::string shots = g_set.shots.empty() ? dir + "screenshots" : g_set.shots;
     FILE *flog = nullptr;
     if (!g_cl.frame_log.empty()) {
@@ -1517,6 +1638,8 @@ int frontend_run(const char *disc, void *(*start_game)(void))
     double render_ms = 0;
     Uint64 last_new = 0, last_title = 0, fps_t0 = SDL_GetPerformanceCounter();
     u32 fps_f0 = 0, last_drawn = 0, repeats = 0, presents = 0;
+    int sub_cur = 0, sub_pending = 0;       // SG8: the refresh within the frame's V-blank, and those still to draw (not display-locked)
+    u32 shot_frame = ~0u;                   // the frame a screenshot was asked for (every refresh of it is taken when interpolating)
     double fps = 0;
     const double freq = (double)SDL_GetPerformanceFrequency();
     while (!quit) {
@@ -1583,14 +1706,27 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         // late, the frame on screen is presented again and counted as a repeat
         bool locked = lock_k > 0 && g_ctl.display_lock && !g_ctl.fast && !g_ctl.paused && !hidden;
         bool due = !locked || presents % (u32)lock_k == 0;
+        // SG8: refreshes drawn for each game V-blank (1: the game's own rate): the frame rate asked for over 60, no more than the display shows
+        const int per = interp_wanted() ? (locked ? std::min(g_set.frame_rate / 60, lock_k) : g_set.frame_rate / 60) : 1;
+        const bool sub_wait = per > 1 && !locked && sub_pending > 0;
         Uint64 tt0 = SDL_GetPerformanceCounter();
-        FrameOut *f = g_handover.take(!cur ? 10 : locked ? (due ? 12 : 0) : 3);
+        FrameOut *f = sub_wait ? nullptr : g_handover.take(!cur ? 10 : locked ? (due ? 12 : 0) : 3);
         Uint64 tt1 = SDL_GetPerformanceCounter();
         double poll_ms = (double)(tt0 - tl0) * 1000.0 / freq, take_ms = (double)(tt1 - tt0) * 1000.0 / freq;
+        bool sub_draw = false;                  // a refresh drawn from the frame already on screen, at another t
         if (f) {
             cur = f;
             redraw = rerender = true;
-        } else if (finishing) quit = true;
+            if (interp_wanted()) interp_new_frame(cur);
+            sub_cur = locked && per > 1 ? (int)((presents % (u32)lock_k) * (u32)per / (u32)lock_k) : 0;
+            sub_pending = locked ? 0 : per - 1;
+        } else if (cur && per > 1) {
+            int sn = sub_cur;
+            if (sub_wait) { sn = sub_cur + 1; sub_pending--; }
+            else if (locked) sn = (int)((presents % (u32)lock_k) * (u32)per / (u32)lock_k);
+            if (sn != sub_cur) { sub_cur = sn; sub_draw = redraw = rerender = true; }
+        }
+        if (!f && finishing) quit = true;
         if (plat_thread_done(game) && !f) quit = true;
         if (!cur || (!redraw && !locked)) continue;
         redraw = false;
@@ -1622,6 +1758,13 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         if (f && g_scene.chk) scene_check(g, cur);              // TEST: the scene list against the VDP1 path
         if (f && enh_test) enhanced_check(g, cur);              // TEST: the exact list against the enhanced list, at 1x
         if (f && cmp_test) enhanced_compare(g, cur);            // TEST (SG4c): the enhanced list without against with a new switch
+        bool ip_act = false;
+        float ip_t = 0;
+        if (rerender) {                                         // SG8: this refresh's scene list at its t
+            if (interp_wanted()) interp_plan(cur, sub_cur, per);
+            else g_ip.active = false, g_ip.scene = nullptr;
+            ip_act = g_ip.active; ip_t = g_ip.t;
+        }
         if (rerender && g_set.scene_list) scene_apply(cur);     // the exact back end: the scene list's VDP1 list
         else if (rerender && (g_set.scale > 1 || g_set.tex || !g_cl.dump_dir.empty())) class_apply(cur);      // r23: the 2D / 3D classes of VDP1's own list
         if (rerender && g_set.sgl_enhanced) enhanced_apply(cur, o);    // SG4b: the float polygons over it
@@ -1629,6 +1772,9 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         if (rerender && g_hd.on && !o.hd_cmd) hd_exact(cur, o);        // SG4d: HD images for the exact list's sprites (and, if no float frame, only those)
         if (rerender) { g.render(cmd, cur->snap, o, &fi); g_hd.last = g.hd_stats; }    // a repeat only presents the last frame again
         if (rerender && !g_cl.dump_dir.empty()) dump_frame(cur);   // TEST (r23): the frame as the renderer had it
+        if (rerender && g_ip.log && interp_wanted())
+            fprintf(g_ip.log, "R frame=%u sub=%d/%d t=%.4f active=%d serial=%u\n", cur->frame, sub_cur, per, ip_t, ip_act ? 1 : 0, cur->scene ? cur->scene->serial : 0);
+        g_ip.active = false; g_ip.scene = nullptr;
         cur->snap.host_cmds = nullptr; cur->snap.host_slots = 0;    // the array is the scene list's scratch: one draw
         cur->snap.cmd_cls = nullptr; cur->snap.cmd_cls_slots = 0;
         rerender = false;
@@ -1646,7 +1792,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         Uint64 t1 = SDL_GetPerformanceCounter();
         presents++;
         if (locked && presents % (u32)lock_k == 0) latch_tick();
-        if (!f) {
+        if (!f && !sub_draw) {
             if (locked && due) repeats++;
             continue;
         }
@@ -1666,11 +1812,13 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         repeats = 0;
         last_drawn = cur->frame;
         bool auto_shot = false;
-        while (next_shot < g_cl.shot_at.size() && g_cl.shot_at[next_shot] <= cur->frame) { next_shot++; auto_shot = true; }
+        while (next_shot < g_cl.shot_at.size() && g_cl.shot_at[next_shot] <= cur->frame) { next_shot++; auto_shot = true; shot_frame = cur->frame; }
+        if (sub_draw && shot_frame == cur->frame) auto_shot = true;        // SG8: every refresh of a frame asked for
         if (want_shot || auto_shot) {
             want_shot = false;
             SDL_CreateDirectory(shots.c_str());
-            std::string path = shots + "/" + fmt("sf3pc_f%05u_%dx_%s_%s_crt%02d%s%s%s.png", cur->frame, g_set.scale,
+            std::string path = shots + "/" + fmt("sf3pc_f%05u%s_%dx_%s_%s_crt%02d%s%s%s.png", cur->frame,
+                                                 interp_wanted() ? fmt("_r%d_t%03d", sub_cur, (int)(ip_t * 100 + 0.5f)).c_str() : "", g_set.scale,
                                                  SCALING_NAMES[g_set.scaling], FILTER_NAMES[g_set.filter],
                                                  (int)(g_set.crt * 10 + 0.5f), g_set.mesh ? "_meshT" : "",
                                                  g_set.tex ? "_texf" : "", po.film ? "_film" : "");
@@ -1699,6 +1847,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
     if (g_set.save) save_settings(cfg, win);
     if (flog) fclose(flog);
     scene_report();
+    interp_report();
     printf("sf3pc: window closed%s%s\n", g_finish_why ? ": " : "", g_finish_why ? (const char *)g_finish_why : "");
     if (target) SDL_ReleaseGPUTexture(dev, target);
     SDL_ReleaseWindowFromGPUDevice(dev, win);

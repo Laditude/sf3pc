@@ -51,11 +51,13 @@ public:
     // window: the newest frame if one came since the last call (waits up to timeout_ms for one), else nullptr
     FrameOut *take(int timeout_ms);
     u32 newest_frame() const { return newest.load(); }
+    u32 taken_frame() const { return taken.load(); }                       // the last frame the window took (SG8's window sync)
 private:
     FrameOut slot[3];
     int w = 0, ready = 1, r = 2;
     bool fresh = false;
     std::atomic<u32> newest{0};
+    std::atomic<u32> taken{0};
     std::mutex m;
     std::condition_variable cv;
 };
@@ -65,6 +67,9 @@ struct LatchControl {
     std::atomic<bool> pacing{true};         // sleep to each V-blank's wall-clock time
     std::atomic<bool> fast{false};          // fast forward (held key): no sleep
     std::atomic<bool> paused{false};
+    // TEST (SG8, --window-sync 1): the game's thread waits at each V-blank until the window has taken the frame it handed over, so a
+    // run without pacing shows every frame (the window never skips one; the frame numbers and the scene lists are then the same every run)
+    std::atomic<bool> window_sync{false};
     std::atomic<bool> quit{false};          // the window closes: the game's thread parks at its next V-blank
     std::atomic<bool> parked{false};
     // presentation locked to the display (vsync on, the display's refresh a whole multiple of the game's 59.8 Hz):

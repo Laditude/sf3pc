@@ -612,6 +612,8 @@ void at_exit(void)
 
 }  // namespace
 
+const enh::Reader &sgltap_enh_reader(void) { return g_enh_reader; }
+
 void sgltap_enable(void)
 {
     if (g_sgltap_on) return;

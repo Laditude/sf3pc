@@ -5,6 +5,7 @@
 #include <memory>
 
 namespace scene { struct SceneFrame; }
+namespace enh { struct Reader; }
 
 extern bool g_sgltap_on;                       // slave.cpp, io.cpp, sched.cpp test it
 void sgltap_enable(void);                      // the tap on (the window's setting video.scene_list; --sgl-check)
@@ -17,6 +18,7 @@ void sgltap_vblank_in(u32 frame);              // sched.cpp: each V-blank-in, af
 // start; the window's latch takes it with its VRAM copy
 std::shared_ptr<const scene::SceneFrame> sgltap_vram_frame(void);
 int sgltap_selftest(void);                      // SYNTHETIC unit test of the caps (--sgl-tap-selftest); 0 = ok
+const enh::Reader &sgltap_enh_reader(void);    // the float front end's reads of Saturn memory (the window's interpolation builds frames with it)
 void sgltap_report(void);                      // the totals (stdout, the check's file); at exit too (headless)
 
 // the native slave (SG5, sglnative.cpp): no watches; the wrappers of the dispatcher's handlers give each command's start
