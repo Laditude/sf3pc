@@ -1747,3 +1747,71 @@ record, so the sort puts it where the interpolated depth is). A sprite of A with
 **What is left.** Interpolating the focal (222 pairs of the combat run are "focal" cuts: zooms), blocks entering the view are drawn a picture late (a sliver at the edge), the VDP2 planes and the 2D elements move with their own steps only,
 the camera and sprite limits (500 units, 45 degrees, 64 dots) are values to judge by eye, HD packs were not part of these checks (the texture service sees A's VDP1 memory at a repeated frame number), the options-menu entry, and a
 real 120 Hz display (this machine's display runs at 59 Hz, so the locked 120 path was not run: see the handover).
+
+### 9.20 SG8 phase 3: the grey block fixed, the A-position check, a game moment that never goes back (sg8c, 2 Dec 2026)
+
+- *The fault*: at 60 Hz, battle 13.4, V-blank 20,351 (t = 0.5), a block of the map behind the dark armoured character was drawn grey; the game's own pictures always show it dark blue (`Work\sf3pc\v2\sg8b\grey_slab_strip.png`). The same grey or too bright blocks showed at ten refreshes of the combat run (20,235, 20,283, 20,291, 20,295, 20,321, 20,349, 20,351, 20,357, 20,359, 20,361) and two of the opening battle (29,409, 29,411: a window grate drawn pink and bright).
+- *The cause*: a polygon's colour and shading words (its Gouraud number or address, its colour) are read from A's own VDP1 record of that polygon. The phase 2 rule paired an entry's records with its polygons only where the entry's polygon set was the same in the in-between frame as in A's frame; an entry whose set changed (a block turns toward or away from the camera between the lists, so a polygon appears or goes) lost ALL its records, and every polygon of it was drawn from the front end's own attribute words, which are not the game's. The block then came out grey (or bright) where A's picture had it dark blue.
+- *The fix* (`interp.cpp` `build()`, `enhanced.cpp` `build_list()` with a `partner` array): the pairing is per polygon. A polygon's number in its mesh finds its place among the polygons A's own frame drew for that entry (`lower_bound` on A's polygon indexes), and that gives the record (`rec_first + position`): a polygon A drew keeps A's record. A polygon A did not draw has no record and is left out of the list (it appears when it is A; the log's `drop=` counts them: 7 at V-blank 20,351). An entry whose record count differs from A's polygon count was unpaired in A's own picture and stays so. Test switch `--interp-pair-old 1` brings the phase 2 rule back.
+- *The A-position check* (`--interp-at-a 1`, a test switch): every decision of a refresh (matching, pairing, which polygons are in the list) is taken at the refresh's real t, but the geometry is placed at A's places (t = 0). The picture must then equal the game's own picture of A (the 30-a-second run's picture of V-blank minus span). With the old pairing the check needs two passes (decisions at the real geometry, drawing at A), because the fault only shows when the pairing is decided at the real geometry. `cmpall.py` compares every refresh. Counts (refreshes compared / differing):
+
+| run | new pairing | `--interp-pair-old 1` |
+|---|---|---|
+| combat 13.4 (20,232-20,400) at 60 | 167 / 0 | 167 / 10 |
+| combat at 120 | 334 / 0 | 334 / 28 |
+| town (Destonia) at 60 and 120 | 99 / 0, 198 / 0 | 99 / 0, 198 / 0 |
+| opening battle at 60 and 120 | 59 / 0, 118 / 0 | 59 / 2 |
+| opening scene (cut) at 60 and 120 | 59 / 0, 118 / 0 | 59 / 0 |
+| HD pack (4x, combat) at 60 | 167 / 0 | not run |
+
+  Switched off (30 a second) the pictures are equal to sg8b's: 169 shots in combat, 101 in town.
+- *The shown game moment never goes back*: each refresh has a game moment in V-blanks (an interpolated picture: A's V-blank plus t of the span; a list held past its pair: B's; a plain picture: its own V-blank). Where the delay by `span` starts (a plain run of lists, then a pair that stands for 2 or more V-blanks) the old code showed an earlier moment than the picture before. Now such a refresh repeats the last picture (the log line carries `m=` the moment and `fz=1`); `--interp-monotonic 0` brings the old behaviour back. Measured with `moments.py` on the long runs (V-blank 0 to 20,400): backward steps 21 in combat and 2 in town (sg8b) now 0 and 0; 22 refreshes in combat (44 at 120) and 4 in town (8) repeat the picture. Forward skips of more than one V-blank are as before (30 in combat, 4 in town; sg8b 30 and 5). They are the game's own list rhythm: a long pair (3 to 7 V-blanks) is followed by a pair that starts later, or a held list by the next plain list, so the shown moment steps ahead by 2 to 10 V-blanks in one refresh. The 30-a-second game has the same steps; they were not changed here.
+- *Matching numbers* on the two window runs of phase 1 (60 Hz; the same 51 and 85 list pairs; the phase 1 column is 9.18's):
+
+| Run | Phase 1 | This phase |
+|---|---|---|
+| Destonia town, 10,000-10,100: pairs | 51 | 51 |
+| objects matched (moved) | 5,661 of 5,661, 100% (100%) | 5,661 of 5,661, 100% (100%; 5,610 by the camera alone) |
+| jumps / cuts | 0 / 0 | 0 / 0 |
+| sprite records matched (moved) | not interpolated | 306 of 306, 100% (102 move) |
+| Battle 13.4 combat, 20,232-20,400: pairs | 85 | 85 |
+| objects matched (moved) | 5,510 of 6,102, 90.3% (84.6%) | 5,737 of 6,102, 94.0% (93.9%; 5,539 by the camera alone) |
+| polygons moved | 85.8% | 95.5% |
+| jumps / cuts | 14 / 10 (all "unmatched") | 4 / 0 |
+| points interpolated | 169 | 169 |
+| sprite records matched (moved) | not interpolated | 3,836 of 4,142, 92.6% (1,267 move; 75 have look-alikes but none in reach) |
+
+  Over the whole combat run (7,058 pairs) the cuts fall from 603 (353 "unmatched", 6 "jumps", 22 window, 222 focal) to 267 (22 window, 222 focal, 13 camera, 10 no camera: the camera cuts are real ones, turns of 50 to 180 degrees, moves of up to 1,900 units).
+  The camera in the combat range turns 0.00 degrees (the opening battle: at most 0.11) and moves at most 58.7 units a list pair; the largest own move of an object after the camera is taken out is 295 units (a model that appears elsewhere), the largest own rotation 180 degrees.
+  The window's cost: a refresh's scene list takes 96 microseconds to build; the mean frame time of the window runs is 2.2 ms against 2.4 ms (battle) and 1.3 against 1.7 ms (town) at 30 and 60.
+- *Pictures* (one picture per file, caption bar: run, V-blank, refresh, t; `Work\sf3pc\v2\sg8b\pics\`): `problem1_sprites` (frames 20,350 t = 0 and 20,351 t = 0.5: the characters now move with the ground), `problem2_cut` (frames 20,348 and 20,349: phase 1 cut here, the ground does not tear),
+  `seq` (12 refreshes, frames 20,282-20,293, across the camera swing where phase 1 had to cut four times), `layers` and `layers_off` (frame 20,350 with VDP2 delayed and not: the backdrop's grain differs, 2.6% of the picture's dots by more than 24 levels).
+- *Display*: this machine's display runs at 59 to 60 Hz (the start line said 60.00 Hz, locked, one game frame per refresh), so the locked 120 path was not run. A vsync-on run at 60 was started (`runs\lock60`) but each present took 250 ms (the window was not showing in this session), so it says nothing about the pacing.
+
+**What is left.** Interpolating the focal (222 pairs of the combat run are "focal" cuts: zooms), blocks entering the view are drawn a picture late (a sliver at the edge), the VDP2 planes and the 2D elements move with their own steps only,
+the camera and sprite limits (500 units, 45 degrees, 64 dots) are values to judge by eye, HD packs were not part of these checks (the texture service sees A's VDP1 memory at a repeated frame number), the options-menu entry, and a
+real 120 Hz display (this machine's display runs at 59 Hz, so the locked 120 path was not run: see the handover).
+
+### 9.20 SG8 phase 3: the grey block fixed, the A-position check, a game moment that never goes back (sg8c, 2 Dec 2026)
+
+- *The fault*: at 60 Hz, battle 13.4, V-blank 20,351 (t = 0.5), a block of the map behind the dark armoured character was drawn grey; the game's own pictures always show it dark blue (`Work\sf3pc\v2\sg8b\grey_slab_strip.png`). The same grey or too bright blocks showed at ten refreshes of the combat run (20,235, 20,283, 20,291, 20,295, 20,321, 20,349, 20,351, 20,357, 20,359, 20,361) and two of the opening battle (29,409, 29,411: a window grate drawn pink and bright).
+- *The cause*: a polygon's colour and shading words (its Gouraud number or address, its colour) are read from A's own VDP1 record of that polygon. The phase 2 rule paired an entry's records with its polygons only where the entry's polygon set was the same in the in-between frame as in A's frame; an entry whose set changed (a block turns toward or away from the camera between the lists, so a polygon appears or goes) lost ALL its records, and every polygon of it was drawn from the front end's own attribute words, which are not the game's. The block then came out grey (or bright) where A's picture had it dark blue.
+- *The fix* (`interp.cpp` `build()`, `enhanced.cpp` `build_list()` with a `partner` array): the pairing is per polygon. A polygon's number in its mesh finds its place among the polygons A's own frame drew for that entry (`lower_bound` on A's polygon indexes), and that gives the record (`rec_first + position`): a polygon A drew keeps A's record. A polygon A did not draw has no record and is left out of the list (it appears when it is A; the log's `drop=` counts them: 7 at V-blank 20,351). An entry whose record count differs from A's polygon count was unpaired in A's own picture and stays so. Test switch `--interp-pair-old 1` brings the phase 2 rule back.
+- *The A-position check* (`--interp-at-a 1`, a test switch): every decision of a refresh (matching, pairing, which polygons are in the list) is taken at the refresh's real t, but the geometry is placed at A's places (t = 0). The picture must then equal the game's own picture of A (the 30-a-second run's picture of V-blank minus span). With the old pairing the check needs two passes (decisions at the real geometry, drawing at A), because the fault only shows when the pairing is decided at the real geometry. `cmpall.py` compares every refresh. Counts (refreshes compared / differing):
+
+| run | new pairing | `--interp-pair-old 1` |
+|---|---|---|
+| combat 13.4 (20,232-20,400) at 60 | 167 / 0 | 167 / 10 |
+| combat at 120 | 334 / 0 | 334 / 28 |
+| town (Destonia) at 60 and 120 | 99 / 0, 198 / 0 | 99 / 0, 198 / 0 |
+| opening battle at 60 and 120 | 59 / 0, 118 / 0 | 59 / 2 |
+| opening scene (cut) at 60 and 120 | 59 / 0, 118 / 0 | 59 / 0 |
+| HD pack (4x, combat) at 60 | 167 / 0 | not run |
+
+  Switched off (30 a second) the pictures are equal to sg8b's: 169 shots in combat, 101 in town.
+- *The shown game moment never goes back*: each refresh has a game moment in V-blanks (an interpolated picture: A's V-blank plus t of the span; a list held past its pair: B's; a plain picture: its own V-blank). Where the delay by `span` starts (a plain run of lists, then a pair that stands for 2 or more V-blanks) the old code showed an earlier moment than the picture before. Now such a refresh repeats the last picture (the log line carries `m=` the moment and `fz=1`); `--interp-monotonic 0` brings the old behaviour back. Measured with `moments.py` on the long runs (V-blank 0 to 20,400): backward steps 21 in combat and 2 in town (sg8b) now 0 and 0; 22 refreshes in combat (44 at 120) and 4 in town (8) repeat the picture. Forward skips of more than one V-blank are as before (30 in combat, 4 in town; sg8b 30 and 5): they are the step from a held list to the next plain list (the held moment was behind) and a pair with a shorter span than the one before, i.e. where the game itself jumps; they are one V-blank at 60 Hz on screen, a single 1/30 s step at the game's own rate.
+- *Matching numbers* (combat 20,232-20,400, as in 9.19): 5,737 of 6,102 objects matched, 4 jumps, 0 cuts; sprites 3,836 of 4,142; town 139,753 of 141,220, 5 cuts (the window starts): all equal to sg8b's (the pairing change touches records, not the matching).
+- *HD pack*: battle 13.4 with `pk_b4` (`--hd-pack ... --hd-preload 1 --hd-pool-mb 1024`) at 60: the at-A check 167 of 167 equal; in-between pictures at 20,351, 20,291 and 20,361 look right (dark blue ground, the characters' HD textures in place).
+- *Gate numbers*: the quick five at 120 with the enhanced path on: E0 equal 21,163/21,164 (opening battle), 2,652/2,653 (town), 16,210/16,211 (selftest), 15,245/15,246 (battle 13.4), 3,914/3,915 (shop); the play three PASS at 35,825 / 2,850 / 34,065; the window runs at 30, 60 and 120 (combat to 20,400, town to 10,100, combat with the HD pack): the game frame counter and the pad per V-blank equal in every pair (20,404 and 10,104 frames, 0 differ); GPU = CPU at 1x 65 of 65 on D3D12 and on Vulkan.
+- *Pictures* (one per file, caption bar; `Work\sf3pc\v2\sg8c\pics\report\`): `fixed` (20,350, 20,351 t = 0.5, 20,352 at 60), `old_pairing_20351`, `old_pairing_20291` (grey blocks), `old_pairing_20357` (an edge), `old_pairing_opening_29411` (the bright grate), `hd` (three HD in-between pictures).
+- *Not done*: the entry number of the first grey block was not logged (the logs give only the count of dropped polygons); the cause is shown by the at-A counts (10 and 28 differing with the old rule, 0 with the new) and by the pictures.

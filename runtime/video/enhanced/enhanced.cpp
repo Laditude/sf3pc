@@ -346,7 +346,7 @@ int pick_lead(const Poly &p, const scene::Rec &r)
 
 }  // namespace
 
-void build_list(const scene::SceneFrame &f, const Frame &fr, List &out)
+void build_list(const scene::SceneFrame &f, const Frame &fr, List &out, const std::vector<s32> *partner_in)
 {
     using scene::Rec;
     out.polys.clear();
@@ -356,7 +356,8 @@ void build_list(const scene::SceneFrame &f, const Frame &fr, List &out)
     // each poly's partner record: the entry's records in the slave's push order against its polygons in theirs
     static thread_local std::vector<s32> partner;
     partner.assign(fr.polys.size(), -1);
-    {
+    if (partner_in && partner_in->size() == fr.polys.size()) partner = *partner_in;
+    else {
         std::map<u32, const scene::Entry *> by_seq;
         for (const scene::Entry &e : f.entries) if (e.kind == scene::OBJECT) by_seq[e.seq] = &e;
         for (size_t i = 0; i < fr.polys.size();) {

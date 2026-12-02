@@ -577,10 +577,12 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
 
 const scene::SceneFrame &Interpolator::build(float t, const Reader &rd, Frame &fr, List &L)
 {
+    const double t_real = std::clamp((double)t, 0.0, 1.0);
+    // the entries moved u of the way (u = t_real: the refresh's real geometry)
+    auto place = [&](double u) {
     out_ = *a_;                                     // (the entries, records and state of A; textures bound later by the caller)
     meshes_.clear();
-    double u = std::clamp((double)t, 0.0, 1.0);
-    if (u > 0) {
+    if (t_real > 0) {
         // the camera at u: a rotation from the identity towards D and the translation in proportion
         static const double ID[4] = {1, 0, 0, 0};
         double q[4];
@@ -597,7 +599,9 @@ const scene::SceneFrame &Interpolator::build(float t, const Reader &rd, Frame &f
             bool changed = cam_moves;
             if (role & 1) {                         // an object that moves by itself: its own move in A's camera frame
                 const Pose &A = pa_[i], &B = pb_[i];
-                if (A.ok && B.ok) {
+                if (u == 0) {
+                    // (t = 0 geometry: A's matrix as it is)
+                } else if (A.ok && B.ok) {
                     double s[3], qq[4], tr[3];
                     for (int k = 0; k < 3; k++) { s[k] = A.s[k] + (B.s[k] - A.s[k]) * u; tr[k] = A.t[k] + (B.t[k] - A.t[k]) * u; }
                     slerp(A.q, B.q, u, qq);
@@ -668,22 +672,82 @@ const scene::SceneFrame &Interpolator::build(float t, const Reader &rd, Frame &f
             }
         }
     }
-    front_build(out_, rd, fr);
-    // the records pair with the polygons by place within an entry: only where the entry's polygons are the ones A's own frame drew
-    if (!fra_) {
-        for (Entry &e : out_.entries) if (e.kind == scene::OBJECT) e.rec_count = 0;
-    } else {
+    };
+    // the old pairing rule (--interp-pair-old 1, test): an entry whose polygons differ from the ones A's frame drew loses all its records
+    auto differing = [&](const Frame &f) {
+        std::vector<u32> lose;
+        if (!fra_) return lose;
         std::map<u32, std::vector<u32>> mine, theirs;
-        for (const Poly &p : fr.polys) mine[p.entry].push_back(p.index);
+        for (const Poly &p : f.polys) mine[p.entry].push_back(p.index);
         for (const Poly &p : fra_->polys) theirs[p.entry].push_back(p.index);
         for (Entry &e : out_.entries) {
             if (e.kind != scene::OBJECT || !e.mesh.mesh) continue;
             auto m = mine.find(e.seq), th = theirs.find(e.seq);
             bool same = (m == mine.end() && th == theirs.end()) || (m != mine.end() && th != theirs.end() && m->second == th->second);
-            if (!same) e.rec_count = 0;
+            if (!same) lose.push_back(e.seq);
+        }
+        return lose;
+    };
+    std::vector<u32> lose;
+    const bool two_pass = params.at_a && params.pair_old && t_real > 0;
+    if (two_pass) {                                 // the decisions at the real geometry first
+        place(t_real);
+        front_build(out_, rd, fr);
+        lose = differing(fr);
+    }
+    // TEST (--interp-at-a): every decision of this refresh is taken at its real t, but the geometry stays at t = 0 (A's places)
+    place(params.at_a ? 0.0 : t_real);
+    front_build(out_, rd, fr);
+    if (params.pair_old && !two_pass) lose = differing(fr);
+    // the records pair with the polygons by their number in the mesh: an entry's records are those of the polygons A's own frame drew (in
+    // their order), so a polygon A drew keeps A's record (its texture, colour and Gouraud words are A's, read from A's VDP1 memory). A
+    // polygon A did not draw (it turns into view between the lists) has no record: it is left out, and appears when it is A. (An entry
+    // whose own record count differs from A's polygon count was unpaired in A's own picture: it stays so.)
+    if (params.pair_old) {
+        if (!fra_) { for (Entry &e : out_.entries) if (e.kind == scene::OBJECT) e.rec_count = 0; }
+        else for (Entry &e : out_.entries) if (e.kind == scene::OBJECT && std::find(lose.begin(), lose.end(), e.seq) != lose.end()) e.rec_count = 0;
+        partner_dropped_ = 0;
+        build_list(out_, fr, L);
+        return out_;
+    }
+    std::vector<s32> partner(fr.polys.size(), -1);
+    if (!fra_) {
+        for (Entry &e : out_.entries) if (e.kind == scene::OBJECT) e.rec_count = 0;
+        partner_dropped_ = 0;
+    } else {
+        std::map<u32, std::vector<u32>> theirs;
+        for (const Poly &p : fra_->polys) theirs[p.entry].push_back(p.index);
+        std::map<u32, const Entry *> by_seq;
+        for (const Entry &e : out_.entries) if (e.kind == scene::OBJECT && e.mesh.mesh) by_seq[e.seq] = &e;
+        std::vector<char> drop(fr.polys.size(), 0);
+        partner_dropped_ = 0;
+        for (size_t k = 0; k < fr.polys.size(); k++) {
+            const Poly &p = fr.polys[k];
+            auto en = by_seq.find(p.entry);
+            if (en == by_seq.end()) continue;
+            const Entry &e = *en->second;
+            auto th = theirs.find(p.entry);
+            size_t nth = th == theirs.end() ? 0 : th->second.size();
+            if (nth != e.rec_count) continue;                // unpaired in A's own picture: the front end's attributes, as there
+            if (!nth) { drop[k] = 1; partner_dropped_++; continue; }       // A drew none of this entry's polygons
+            auto pos = std::lower_bound(th->second.begin(), th->second.end(), p.index);
+            if (pos != th->second.end() && *pos == p.index) partner[k] = (s32)(e.rec_first + (u32)(pos - th->second.begin()));
+            else { drop[k] = 1; partner_dropped_++; }
+        }
+        if (partner_dropped_) {
+            std::vector<Item> kept;
+            u32 split = 0;
+            for (size_t i = 0; i < fr.items.size(); i++) {
+                if (i == fr.split) split = (u32)kept.size();
+                if (fr.items[i].poly >= 0 && drop[fr.items[i].poly]) continue;
+                kept.push_back(fr.items[i]);
+            }
+            if (fr.split >= fr.items.size()) split = (u32)kept.size();
+            fr.items = std::move(kept);
+            fr.split = split;
         }
     }
-    build_list(out_, fr, L);
+    build_list(out_, fr, L, fra_ ? &partner : nullptr);
     return out_;
 }
 

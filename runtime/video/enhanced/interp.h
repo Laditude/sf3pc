@@ -44,6 +44,8 @@ struct InterpParams {
     float cam_move = 500.0f;                // a camera move (view-space distance) larger than this is a cut
     float cam_degrees = 45.0f;              // a camera rotation larger than this is a cut
     float sprite_jump = 0;                  // the farthest a sprite may be from its partner after the common move (dots). 0: the default
+    int at_a = 0;                           // TEST (--interp-at-a 1): every decision at its real t, every place at A's (t = 0)
+    int pair_old = 0;                       // TEST (--interp-pair-old 1): the phase 2 pairing (an entry whose polygons changed loses all its records)
     int camera = 1;                         // TEST (--interp-camera 0): no camera model, only the objects the identity explains
 };
 
@@ -86,6 +88,8 @@ public:
     const scene::SceneFrame &build(float t, const Reader &rd, Frame &fr, List &L);
     // the per-entry decisions of the pair's matching, for reports: for each of B's entries the index in A (or -1)
     const std::vector<int> &partner() const { return partner_; }
+    // the polygons the last build() left out because A's own frame did not draw them (they come into view between the lists)
+    u32 dropped() const { return partner_dropped_; }
 private:
     struct Pose { double s[3]; double q[4]; double t[3]; bool ok; };
     struct SpriteMove { u32 rec_a; int d[8]; int key_a, key_b; bool moves; };   // A's record, the move of each coordinate word 6-13, the keys
@@ -99,6 +103,7 @@ private:
     double cam_r_[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}, cam_t_[3] = {0, 0, 0}, cam_q_[4] = {1, 0, 0, 0};
     std::vector<SpriteMove> smoves_;
     std::vector<std::pair<u32, std::pair<double, double>>> sprite_follow_;   // unmatched sprite records of A and the common move of their group
+    u32 partner_dropped_ = 0;
     scene::SceneFrame out_;
     std::deque<scene::Mesh> meshes_;
     double prev_cam_t_[3] = {0, 0, 0};
