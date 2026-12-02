@@ -61,12 +61,19 @@ void exact_build(const SceneFrame &f, ExactList &out)
     out.cls.resize(k);
 }
 
-ExactMatch exact_compare(const ExactList &l, const u8 *vram)
+ExactMatch exact_compare(const ExactList &l, const u8 *vram, u32 max_slots)
 {
     ExactMatch m;
     m.slots = l.slots;
     if (!l.slots) return m;
-    if ((size_t)l.slots * 32 > 0x80000) { m.too_long = true; return m; }
+    if (max_slots > VDP1_VRAM_SLOTS) max_slots = VDP1_VRAM_SLOTS;
+    if (l.slots > max_slots) {
+        // too long for the room: VRAM holds at most its first max_slots - 1 slots (the room's last one the cut's end command)
+        m.too_long = true;
+        for (u32 s = 0; s + 1 < max_slots; s++)
+            if (memcmp(l.bytes.data() + 32 * s, vram + 32 * s, 32)) { m.first_diff = (int)s; break; }
+        return m;
+    }
     for (u32 s = 0; s < l.slots; s++) {
         size_t n = s + 1 < l.slots ? 32 : 2;
         if (memcmp(l.bytes.data() + 32 * s, vram + 32 * s, n)) { m.first_diff = (int)s; return m; }
@@ -88,7 +95,9 @@ bool exact_apply(const SceneFrame &f, u8 *vram, ExactList &scratch, ExactMatch *
 ExactUse exact_prepare(const SceneFrame &f, u8 *vram, ExactList &scratch, ExactMatch *m, bool force_host, bool limits_raised)
 {
     exact_build(f, scratch);
-    ExactMatch r = exact_compare(scratch, vram);
+    // with the limits raised a list past SGL's command area is never compared whole nor copied over the latched VRAM (its slots
+    // would cover 1ST's data and the texture heap in the copy the renderer reads textures from)
+    ExactMatch r = exact_compare(scratch, vram, limits_raised ? SGL_CMD_AREA_SLOTS : VDP1_VRAM_SLOTS);
     if (m) *m = r;
     if (force_host || r.too_long) return ExactUse::FROM_HOST;
     if (!r.equal) return limits_raised ? ExactUse::FROM_HOST : ExactUse::DIFFERS;

@@ -21,9 +21,14 @@
 // interpreter's original slave has 128 built in, so it is left alone otherwise (and with the E1 check, whose two sides must agree).
 //
 // The SCU's indirect DMA (io.cpp scu_dma, through sglbuf_dma_*): for SGL's frame table, the 4,096-entry cap is lifted and every
-// write that would land at or past VDP1 VRAM's end (0x25C80000: the slot of record 16,382 on) is dropped and counted: the slave
-// gives entry i the VDP1 slot 0x25C00060 + 32 i, so a frame of more records than VRAM holds would otherwise write into VDP1's
-// frame buffers, registers and VDP2. (The scene list's host path draws such a frame, runtime/video/scene.)
+// write that would land at or past the end of VDP1's command area is dropped and counted. The slave gives entry i the VDP1 slot
+// 0x25C00060 + 32 i (sgl_slv_screen); the Saturn's table has 1,506 entries, so its slots end at 0x25C0BCA0 and 1ST keeps its own
+// VDP1 data right after them (0x25C0BCC0 colours, 0x25C0BCF0 the backdrop sprite's 8 texels, 0x25C0BD00 a table), then the texture
+// heap from 0x25C0C300. (wideview, 2 Dec 2026: the bound was VRAM's end, 0x25C80000; a frame of more than 1,506 records, a view window
+// above 8 blocks, then wrote commands over the backdrop's texels, the 40-dot patches in the letterbox bars, and from 1,547 records over
+// the texture heap.) A frame cut there gets the end command in its last slot, so VDP1's own list stops cleanly; the window draws such a
+// frame from the scene list's host array (runtime/video/scene: longer than the area -> FROM_HOST; the frontend turns the scene list on
+// with --sgl-limits 1).
 #include "sat.h"
 #include "addrplan.h"
 #include "units.h"
@@ -45,10 +50,14 @@ const u32 ORIG_SZ_DMA = 0x4698, ORIG_SZ_REC = 0x1A790;
 // The polygon cap with --sgl-limits 1. Not 65,535: the polygon cap is the high half of GBR+136 (0x060FFC88), and the SLAVE runs with the same GBR
 // (0x060FFC00; measured, docs/SGL_PATH.md 9.10), so its 'facing away' counter (1st_sgl7.c:611) adds one to that very halfword for every dropped
 // polygon until the master writes the cap again. A cap of 65,535 wraps to 0 on the first culled polygon and every later polygon is dropped.
-// 32,767 leaves 32,768 culled polygons a frame; a frame holds at most 16,381 on VDP1 anyway.
+// 32,767 leaves 32,768 culled polygons a frame (VDP1's command area holds 1,506 records a frame; the scene list draws the rest).
 const u32 PC_CAP_POLYS_WIDE = 32767;
 const u32 CAP_POINTS_W = 0x06010150, CAP_POLYS_W = 0x06010152;   // 1ST's cap words (points, polygons: the low and high halves of GBR+136)
-const u32 VDP1_END = 0x05C80000;                 // VDP1 VRAM's end (physical address)
+// VDP1's command area as SGL lays it out on the Saturn (physical addresses): slots 0-2 (the clips and the local coordinates), then the
+// 1,506 slots of the table's entries from 0x05C00060; the slot of entry 1,506 (0x05C0BCA0) is the first byte past it. The scene list's
+// side of the same bound: runtime/video/scene/scene_exact.h SGL_CMD_AREA_SLOTS (1,509 slots; the self-test checks the two agree)
+const u32 CMD_AREA_END = 0x05C0BCA0;
+const u32 VDP1_VRAM_END = 0x05FFFFFF;             // (past VDP1 VRAM: the frame buffer, VDP1's registers, VDP2; the clip covers them too)
 
 int g_cl = -1;                                    // --sgl-limits on the command line (it wins over the ini)
 bool g_on;                                        // the switch
@@ -92,8 +101,8 @@ void report(void)
         u32 top_n = i >= half ? 0 : (half - i + 35) / 36;
         n += snprintf(b + n, sizeof b - n, "; records half %d: slave %lld (of 65,536), master quads %u", h, (long long)(lo < 0 ? 0 : lo / 36 + 1), top_n);
     }
-    snprintf(b + n, sizeof b - n, "; SCU DMA: %llu SGL tables, most entries in one %llu (VDP1 holds 16,381), %llu entries / %llu bytes dropped past "
-             "VDP1 VRAM in %llu tables", (unsigned long long)g_dma_tables, (unsigned long long)g_dma_max_entries,
+    snprintf(b + n, sizeof b - n, "; SCU DMA: %llu SGL tables, most entries in one %llu (VDP1's command area holds 1,506), %llu entries / %llu bytes "
+             "dropped past it in %llu tables (drawn from the scene list)", (unsigned long long)g_dma_tables, (unsigned long long)g_dma_max_entries,
              (unsigned long long)g_dma_drop_entries, (unsigned long long)g_dma_drop_bytes, (unsigned long long)g_dma_tables_dropping);
     printf("%s\n", b);
     fflush(stdout);
@@ -170,7 +179,12 @@ void sglbuf_apply(void)
         wr32(SZ_REC, PC_SGLB_REC_SIZE);
         g_moves++;
     }
-    pc_model_polys = 0xFFFF;      // (47b) as many polygons a combat model as the game allows: pc_model_polys_now() clamps to PC_MODEL_POLYS_MAX (640)
+    // (47b) the polygons a combat model may have stay the Saturn's 512 (pc_model_polys 0) also here. wideview (2 Dec 2026): 0xFFFF (the game's
+    // clamp, 640) put the far side's colour records at VDP1 handle 0xFA00 + 640 = 0xFC80, so its records 384-479 landed on X014's / X044's
+    // colour ramps at handles 0xFE00, 0xFE20, 0xFE40 (VDP1 0x25C7F000-0x25C7F2FF, rewritten every frame): those polygons of the far model drew
+    // with a ramp's flat grey (the "darker metal" of the combat cut-ins with a view window above 8 blocks). 0xFA00-0xFDFF holds 2 x 512 records
+    // and no more; a larger model needs the ramps moved in the game C first (docs/PC_NATIVE.md 24.4, the request in the wideview handover).
+    pc_model_polys = 0;
     sgl_cap_points = 0xFFFF; sgl_cap_polys = PC_CAP_POLYS_WIDE;   // the buffers hold 65,536 records and points: the points cap is what its half holds; the polygon cap leaves room for the slave's counter (below)
     find_dsym();
     u32 nl = 128;
@@ -179,7 +193,7 @@ void sglbuf_apply(void)
         g_active = true;
         if (!g_registered) { g_registered = true; atexit(report); }
         printf("sf3pc: --sgl-limits: SGL's slave buffers moved to the PC extension region: DMA table 0x%08X (%u KB), lists 0x%08X (%u lists a window), "
-               "records 0x%08X (2 x %u), vertex records 0x%08X (%u points; caps 65,535 points, 32,767 polygons; a combat model up to 640 polygons), shading 0x%08X, queue 0x%08X (%u KB)\n", PC_SGLB_DMA,
+               "records 0x%08X (2 x %u), vertex records 0x%08X (%u points; caps 65,535 points, 32,767 polygons; a combat model 512 polygons, as on the Saturn), shading 0x%08X, queue 0x%08X (%u KB)\n", PC_SGLB_DMA,
                PC_SGLB_DMA_SIZE >> 10, PC_SGLB_LISTS, nl, PC_SGLB_REC, PC_SGLB_REC_SIZE / 2 / 36, PC_SGLB_VERT, PC_SGLB_VERT_SIZE / 16,
                PC_SGLB_SHADE, PC_SGLB_QUEUE, PC_SGLB_QUEUE_SIZE >> 10);
     }
@@ -210,6 +224,9 @@ u32 sglbuf_dma_cap(void) { return rd32(SZ_DMA) / 12 + 16; }
 
 void sglbuf_dma_table_done(u32 entries, bool dropped)
 {
+    // a cut table: its last slot inside the command area gets the end command (CMDCTRL bit 15), so VDP1's own list (the VDP1 path of a frame
+    // without a scene list) ends there instead of reading 1ST's data past the area as commands
+    if (dropped) bus_wr16(0x20000000u | (CMD_AREA_END - 32), 0x8000);
     g_dma_tables++;
     { u32 c = rd16(0x060FFC74); if (c > g_max_polys) g_max_polys = c; }   // the frame's polygon count (GBR+116's high half) at its table
     g_dma_entries += entries;
@@ -217,14 +234,14 @@ void sglbuf_dma_table_done(u32 entries, bool dropped)
     if (dropped) g_dma_tables_dropping++;
 }
 
-// one entry of SGL's table (destination dst, n bytes): how many bytes may be written (everything below VDP1 VRAM's end);
+// one entry of SGL's table (destination dst, n bytes): how many bytes may be written (everything below the command area's end);
 // the rest is dropped and counted
 u32 sglbuf_dma_clip(u32 dst, u32 n)
 {
     u32 d = dst & 0x1FFFFFFF;
-    if (d < 0x05C00000 || d >= 0x05FFFFFF || (d < VDP1_END && d + n <= VDP1_END)) return n;       // (not a VDP1 slot or past it: as before; the slot run past
-                                                                                // VRAM's end is the frame buffer, VDP1's registers, then VDP2)
-    u32 keep = d >= VDP1_END ? 0 : VDP1_END - d;
+    if (d < 0x05C00000 || d >= VDP1_VRAM_END || (d < CMD_AREA_END && d + n <= CMD_AREA_END)) return n;   // (not a VDP1 slot: as before; a slot past the area
+                                                                                // is 1ST's data, the texture heap, then the frame buffer, VDP1's registers, VDP2)
+    u32 keep = d >= CMD_AREA_END ? 0 : CMD_AREA_END - d;
     g_dma_drop_entries++;
     g_dma_drop_bytes += n - keep;
     return keep;

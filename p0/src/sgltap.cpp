@@ -32,7 +32,9 @@
 // --sgl-check FILE (test): gate E0 at every drawing start (a frame-buffer change with PTMR 2, as the window's latch):
 // the list the exact back end (runtime/video/scene/scene_exact.h) builds from the frame in VRAM against VDP1 VRAM,
 // word for word; one line per drawing start in FILE; the tap's cost per scene frame and per V-blank (TSC), the mesh
-// cache's counts and the check's own build-and-compare time at exit (stdout and FILE).
+// cache's counts and the check's own build-and-compare time at exit (stdout and FILE). With --sgl-limits 1 (sglbuf.cpp) a list
+// longer than VDP1's command area (scene::SGL_CMD_AREA_SLOTS) is compared over the slots VRAM holds (all but the area's last, where
+// the cut put the end command) and counted equal or differ by that, and as "past the command area" in the totals (wideview).
 //
 // The addresses are S3's 1ST from the original disc; the builder's S1 and S2 images (their relinked 1ST) have the
 // dispatcher, its handlers, the backdrop record and SGL's work area at the same addresses (checked 27 Nov 2026). The tap
@@ -57,6 +59,7 @@ bool g_sgltap_on;
 sh2::Memory &sh2_memory(void);                  // slave.cpp
 u32 sched_ring(int back);                       // sched.cpp
 const char *unit_resident_at(u32 a);            // dispatch.cpp
+bool sglbuf_active(void);                       // sglbuf.cpp: --sgl-limits 1 moved the buffers (SGL's slots are cut at the command area)
 
 namespace {
 
@@ -509,7 +512,7 @@ bool install(void)
 
 // ---- the check (gate E0) ----
 scene::ExactList g_list;
-u64 g_e_starts, g_e_equal, g_e_differ, g_e_none, g_e_again;
+u64 g_e_starts, g_e_equal, g_e_differ, g_e_none, g_e_again, g_e_long;
 u32 g_e_last_serial;
 
 void check_draw(u32 frame)
@@ -523,14 +526,19 @@ void check_draw(u32 frame)
     }
     u64 t0 = __rdtsc();
     scene::exact_build(*f, g_list);
-    scene::ExactMatch m = scene::exact_compare(g_list, sat_ptr(VDP1_VRAM));
+    const bool cut = sglbuf_active();                   // VDP1 holds the command area only (sglbuf_dma_clip)
+    scene::ExactMatch m = scene::exact_compare(g_list, sat_ptr(VDP1_VRAM), cut ? scene::SGL_CMD_AREA_SLOTS : scene::VDP1_VRAM_SLOTS);
     g_cost_check.push_back(__rdtsc() - t0);
     bool again = f->serial == g_e_last_serial;
     g_e_last_serial = f->serial;
     if (again) g_e_again++;
-    if (m.equal) g_e_equal++; else g_e_differ++;
-    fprintf(g_chk, "%u %s serial %u entries %zu records %zu slots %u%s", frame, m.equal ? "equal" : "DIFFER", f->serial,
-            f->entries.size(), f->recs.size(), m.slots, again ? " again" : "");
+    // a list past the room: equal when every slot VRAM holds is (the cut's end command in the area's last slot, checked too)
+    bool long_ok = m.too_long && m.first_diff < 0 && (!cut || (be16(sat_ptr(VDP1_VRAM) + 32 * (scene::SGL_CMD_AREA_SLOTS - 1)) & 0x8000));
+    bool eq = m.equal || long_ok;
+    if (m.too_long) g_e_long++;
+    if (eq) g_e_equal++; else g_e_differ++;
+    fprintf(g_chk, "%u %s serial %u entries %zu records %zu slots %u%s%s", frame, eq ? "equal" : "DIFFER", f->serial,
+            f->entries.size(), f->recs.size(), m.slots, m.too_long ? " past the command area (its slots compared)" : "", again ? " again" : "");
     if (!m.equal && m.first_diff >= 0) {
         const u8 *v = sat_ptr(VDP1_VRAM) + 32 * m.first_diff, *b = g_list.bytes.data() + 32 * m.first_diff;
         fprintf(g_chk, " first slot %d vram", m.first_diff);
@@ -571,6 +579,10 @@ void at_exit(void)
                               "frame again)", (unsigned long long)g_e_starts, (unsigned long long)g_e_equal,
                  (unsigned long long)g_e_differ, (unsigned long long)g_e_none, (unsigned long long)g_e_again);
         line += b;
+        if (g_e_long) {
+            snprintf(b, sizeof b, " (%llu of them past VDP1's command area: compared over the slots VRAM holds)", (unsigned long long)g_e_long);
+            line += b;
+        }
     }
     char mb[300];
     snprintf(mb, sizeof mb, "; mesh cache: %llu lookups, %llu unchanged, %llu hashed, %llu decoded, %llu shared, %llu "
@@ -739,12 +751,16 @@ int sgltap_selftest(void)
     expect(rec_span_count(36 * 5000) == 5000 && rec_span_count(36 * 100000) == 100000 && rec_span_count(36 * 5000 + 4) == 0
            && rec_span_count(36 * REC_MAX) == 0, "record spans: 5,000 and 100,000 taken, odd or huge refused");
     expect(prim_cnt_ok(5000) && prim_cnt_ok(REC_MAX) && !prim_cnt_ok(REC_MAX + 1), "type 40's count: 5,000 taken, 1 << 20 + 1 refused");
-    {   // L7: the SCU DMA's clip of SGL's frame table at VDP1 VRAM's end (sglbuf.cpp; --sgl-limits 1), SYNTHETIC entries
+    {   // L7 / wideview: the SCU DMA's clip of SGL's frame table at the end of VDP1's command area (sglbuf.cpp; --sgl-limits 1), SYNTHETIC entries
         u32 sglbuf_dma_clip(u32 dst, u32 n);
-        expect(sglbuf_dma_clip(0x25C7FFC0, 30) == 30 && sglbuf_dma_clip(0x25C00060, 30) == 30, "DMA clip: slots inside VDP1 VRAM kept");
+        const u32 last = 0x25C00000u + 32 * (scene::SGL_CMD_AREA_SLOTS - 1);     // 0x25C0BC80: the slot of the Saturn's last table entry (1,505)
+        expect(last == 0x25C0BC80 && sglbuf_dma_clip(last, 30) == 30 && sglbuf_dma_clip(0x25C00060, 30) == 30,
+               "DMA clip: the slots of the command area kept (the platform's bound and the scene list's agree)");
+        expect(sglbuf_dma_clip(last + 32, 30) == 0 && sglbuf_dma_clip(0x25C0BCE0, 30) == 0 && sglbuf_dma_clip(0x25C0C300, 30) == 0
+               && sglbuf_dma_clip(0x25C7FFC0, 30) == 0, "DMA clip: slots past the area (1ST's backdrop texels, the texture heap) dropped");
         expect(sglbuf_dma_clip(0x25C80000, 30) == 0 && sglbuf_dma_clip(0x25D00000, 30) == 0 && sglbuf_dma_clip(0x25E00000, 30) == 0,
                "DMA clip: the slots past VRAM (frame buffer, VDP1 registers, VDP2) dropped");
-        expect(sglbuf_dma_clip(0x25C7FFF0, 30) == 16 && sglbuf_dma_clip(0x060D0000, 30) == 30, "DMA clip: a straddling entry cut at the end, others as before");
+        expect(sglbuf_dma_clip(last + 16, 30) == 16 && sglbuf_dma_clip(0x060D0000, 30) == 30, "DMA clip: a straddling entry cut at the end, others as before");
     }
     return bad;
 }

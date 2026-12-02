@@ -102,9 +102,10 @@ static void scu_dma(int lv)
     if (md & 0x01000000) {                       // indirect: {count, write address, read address (bit 31: last)}
         u32 t = w;
         if (g_sgltap_on) sgltap_list_dma(t);     // SGL's list DMA: the tap's frame now in VDP1 VRAM
-        // --sgl-limits 1 (sglbuf.cpp): SGL's own frame table has no 4,096-entry cap, and what would land past VDP1 VRAM's end
-        // (the slave gives entry i the slot 0x25C00060 + 32 i) is dropped and counted: it would write VDP1's frame buffers,
-        // its registers and VDP2. Every other table is as before.
+        // --sgl-limits 1 (sglbuf.cpp): SGL's own frame table has no 4,096-entry cap, and what would land past VDP1's command area
+        // (the slave gives entry i the slot 0x25C00060 + 32 i; the Saturn's 1,506 end at 0x25C0BCA0) is dropped and counted: it would
+        // write 1ST's VDP1 data (the backdrop's texels), the texture heap, then VDP1's frame buffers, registers and VDP2. Every other
+        // table is as before.
         bool sgl = sglbuf_dma_is_frame_table(t), dropped = false;
         u32 cap = sgl ? sglbuf_dma_cap() : 4096, k = 0;
         for (; k < cap; k++) {

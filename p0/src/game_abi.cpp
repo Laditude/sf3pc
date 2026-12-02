@@ -23,7 +23,8 @@ s32 sf3_pc_caller_r13 = 0;
 u32 sgl_cap_points = 0;
 u32 sgl_cap_polys = 0;
 // (wide ids phase 2, 47b; decomp/include/sf3.h) the polygons one combat model may have, X014's and X044's colour records a side:
-// 0 = the Saturn's 512; the game clamps it to PC_MODEL_POLYS_MAX (640). Set with the caps (sglbuf.cpp)
+// 0 = the Saturn's 512; the game clamps it to PC_MODEL_POLYS_MAX (640). Set with the caps (sglbuf.cpp): 0 with either --sgl-limits value
+// since wideview (2 Dec 2026): above 512 the far side's records overlap the game's colour ramps at VDP1 handle 0xFE00 (PC_NATIVE.md 24.4)
 u32 pc_model_polys = 0;
 // (wide ids phase 4, 46b; decomp/include/pc_sizes.h) the table sizes the game reads by name, set before the game starts
 // (main.cpp: --pc-size NAME=V, or --pc-objects / --pc-view-blocks / --pc-fx-slots-own). 0 = the game's own value. PLACEHOLDERS:

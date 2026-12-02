@@ -1228,7 +1228,8 @@ void scene_report(void)
         printf("sf3pc: scene list: sgl_limits on: %llu frames from the host array because the list was not VDP1's, %llu "
                "frames whose list differed (VDP1 path)\n", (unsigned long long)g_scene.host_lim, (unsigned long long)g_scene.differ);
     if (g_set.scene_list && g_scene.host)
-        printf("sf3pc: scene list: %llu of the frames drawn from the host command array (%llu past VDP1's 512 KB)\n",
+        printf("sf3pc: scene list: %llu of the frames drawn from the host command array (%llu past VDP1's room: its 512 KB, or with "
+               "sgl_limits SGL's command area)\n",
                (unsigned long long)g_scene.host, (unsigned long long)g_scene.host_long);
     if (g_scene.chk) {
         char b[900];
@@ -1446,6 +1447,13 @@ int frontend_run(const char *disc, void *(*start_game)(void))
     if ((g_set.sgl_enhanced || enh_test || cmp_test) && !g_set.scene_list) {
         g_set.scene_list = true;
         printf("sf3pc: the enhanced 3D needs the scene list: it is on\n");
+    }
+    // wideview (2 Dec 2026): with the PC-raised limits a frame may hold more records than VDP1's command area (SGL's 1,506 slots; a view
+    // window above 8 blocks): the platform keeps them out of 1ST's data and the texture heap (p0/src/sglbuf.cpp), so VDP1's own list holds only
+    // the frame's first ones and the whole frame comes from the scene list's host array (scene_exact.h SGL_CMD_AREA_SLOTS)
+    if (g_set.sgl_limits && !g_set.scene_list) {
+        g_set.scene_list = true;
+        printf("sf3pc: --sgl-limits 1: a frame past VDP1's command area is drawn from the scene list: it is on\n");
     }
     if (g_hd.on) {
         // hdstream: how the pack's images come. The tests that compare pictures (--enh-compare, --sgl-enhanced-check, --enh-pics) and
