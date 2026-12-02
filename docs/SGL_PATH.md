@@ -201,15 +201,17 @@ pipeline keeps primitive order for blending), within the sprite layer.
 ### 3.7 60 and 120 frames a second
 
 The game's logic, stream and VDP1 picture stay at 30 a second. The renderer keeps the last two scene lists (A older, B newer) and draws the refreshes between B's arrival and the next
-list's (t = 0, 0.5 at 60 Hz; 0.25 steps at 120 Hz) as the older list A moved t of the way to B, one game picture behind (33 ms); sections 9.18 and 9.19 say how it was built:
+list's (t = 0, 0.5 at 60 Hz; 0.25 steps at 120 Hz) as the older list A moved t of the way to B, one game picture behind (33 ms); sections 9.18 to 9.21 say how it was built:
 
 - entries are matched across the two frames by identity: submitter, mesh and, among look-alikes, the place after the camera's own move is taken out (the camera is one rigid view-space move that the map's
   blocks share, found by voting; 9.19); textured sprite commands by submitter, command, size, flips and their order and place on the screen;
 - the camera moves as one piece (rotation as a quaternion, translation linearly); an object that moves by itself adds its own move (rotation as a quaternion, translation and scale linearly); a model whose points the game
   rewrites (the same object data and counts) interpolates its points too; sprites move corner by corner and in depth;
-- a jump larger than a threshold keeps the entry with the camera alone; a camera cut (a window or focal change, a camera move or turn beyond the limits, no camera in a scene of many objects) draws A as it is;
-- the layers show the same game moment: A's VDP1 memory and scene list, and the VDP2 state of the V-blank as far behind as the pair is long; entries with no partner and the 2D primitives that have none move with the camera or their group's common move
-  (or, for entries of B with no partner, appear when they are A).
+- the focal (a zoom) moves t of the way too, when it changes by less than a factor of 1.25 between the lists (9.21);
+- a jump larger than a threshold keeps the entry with the camera alone; a camera cut (a window change, a focal change beyond the zoom limit, a camera move or turn beyond the limits, no camera in a scene of many objects) draws A as it is;
+- the layers show the same game moment: A's VDP1 memory and scene list, and the VDP2 state of the V-blank as far behind as the pair is long, with the scroll planes' places (NBG scroll and line scroll, RBG0's rotation parameters and coefficients)
+  t of the way from A's V-blank to B's (a plane that jumps keeps its own); entries with no partner and the 2D primitives that have none move with the camera or their group's common move;
+  blocks of the map that enter the view in B are drawn before they are A, with B's records where A's VDP1 memory holds what they read (9.21).
 
 Logic at 60 a second is not proposed (it changes the game's timing: the parity rule).
 
@@ -350,7 +352,7 @@ Sized in sessions as PLAN.md; every phase lands in the end architecture.
 | SG5 Exact consumer | Item 6's C natively as the scene list's exact consumer | Gate E1 on the nightly's runs; the interpreter off the 3D path | 2 | item 6 |
 | SG6 Limits | PC-raised builder limits; the original slave fed what fits; models past 512 points; textures past 512 KB in play | A scene with more than 1,500 polygons and a model past 512 points drawn; logic unchanged | 2-3 | SG4; game C; item 6 for the in-pipeline half |
 | SG7 Widescreen | Wide frustum, VDP2 widening rules, 2D placement, the PC width in the game's culls | S3's field, battle and combat scenes at 16:9 reviewed | 4-6 | SG4; game C; owner's rules |
-| SG8 60 / 120 fps | Two-frame scene lists, matching, interpolation, cut detection | Field walks and combat at 60 and 120 Hz reviewed; no logic change (lockstep equal) | 3-4 | SG4; optional game ids |
+| SG8 60 / 120 fps | Two-frame scene lists, matching, interpolation, cut detection | Field walks and combat at 60 and 120 Hz reviewed; no logic change (lockstep equal) | 3-4 (four phases built: 9.18-9.21; left: a real 120 Hz display, the options-menu entry, the owner's review) | SG4; optional game ids |
 
 About 21-31 sessions besides item 6 and the game C. SG1-SG4 need nothing from the Saturn side and nothing from v1's
 remaining phases (P6 and P7 wait on the banks' layout), so they can start now (PLAN.md "After v1" and the question in
@@ -1771,3 +1773,56 @@ real 120 Hz display (this machine's display runs at 59 Hz, so the locked 120 pat
 - *Gate numbers*: the quick five at 120 with the enhanced path on: E0 equal 21,163/21,164 (opening battle), 2,652/2,653 (town), 16,210/16,211 (selftest), 15,245/15,246 (battle 13.4), 3,914/3,915 (shop); the play three PASS at 35,825 / 2,850 / 34,065; the window runs at 30, 60 and 120 (combat to 20,400, town to 10,100, combat with the HD pack): the game frame counter and the pad per V-blank equal in every pair (20,404 and 10,104 frames, 0 differ); GPU = CPU at 1x 65 of 65 on D3D12 and on Vulkan.
 - *Pictures* (one per file, caption bar; `Work\sf3pc\v2\sg8c\pics\report\`): `fixed` (20,350, 20,351 t = 0.5, 20,352 at 60), `old_pairing_20351`, `old_pairing_20291` (grey blocks), `old_pairing_20357` (an edge), `old_pairing_opening_29411` (the bright grate), `hd` (three HD in-between pictures).
 - *Not done*: the entry number of the first grey block was not logged (the logs give only the count of dropped polygons); the cause is shown by the at-A counts (10 and 28 differing with the old rule, 0 with the new) and by the pictures.
+
+### 9.21 SG8 phase 4: zooms, blocks entering the view, VDP2's planes (sg8d, 2 Dec 2026)
+
+Three things phase 3 left (9.19's "What is left"): a change of the focal (a zoom) was a cut, blocks of the map entering the view came a picture late, and VDP2's planes moved only in the game's own steps.
+All three now move between the lists, on the window's thread; the game's logic, its stream and its pictures are not touched, and `frame_rate = 30` (the default) draws what it drew before (checked below).
+
+**What the measurement showed first** (sg8c's exe at 30 a second with `--dump-frames`: VDP2's registers and memory per V-blank; `Work\sf3pc\v2\sg8d\runs\dump*`, `v2meas.py`, `v2rot.py`):
+- Battle 13.4 combat (frames 20,232-20,300): the only plane that moves is RBG0, the water: its parameter table at 0x3FE00 changes Mx / My every second V-blank (in step with the lists; up to 56 dots a pair in the camera swing 20,282-20,296), and its coefficient table (0x20000, one 32-bit entry per line) is rewritten every step with values that change smoothly (the plane's perspective). Colour RAM changes every V-blank (the water's colour steps: left as they are). NBG1-3 are still, NBG0 off.
+- Destonia town walk: VDP2 still. Opening battle (29,400-29,440): RBG0 moves (up to 15 dots a pair). Opening scene (7,000): still, a VRAM element every fourth V-blank.
+- The zooms (combat 18,320-18,380): NBG0 scrolls (x 128 to 45, y 40 to -74 over the zoom) with its line scroll table (a vertical offset per line, 240 lines) rewritten every step, RBG0 turns (matrix elements up to 0.36 a pair) and walks its coefficient table (KAst changes); the 3D focal falls from 386 to 228 (16.16: 25,315,703 to 14,980,375) by at most a factor 1.065 a pair, while the camera turns up to 5 degrees.
+- Of the whole combat run's 222 "focal" cuts (phase 3), 220 are the pairs of three zooms (18,331-18,379, 18,521-18,609, 19,229-19,527), one is the run's start (V-blank 45, the focal changes by a factor 3.2) and one a real camera cut (V-blank 19,227: the camera turns 150 degrees while the focal moves by 0.4%).
+
+**Zoom** (`interp.cpp` set_pair / build). A focal that changes by no more than a factor 1.25 between the lists (`--interp-zoom-limit F`) is interpolated: every entry drawn with A's focal takes the focal t of the way to B's (the front end makes the projection, the near limit and the depth bias from it, as the slave does), and so does the frame's state. A larger change is still a cut ("focal"). The camera's own limits (500 units, 45 degrees) apply as before, so a camera cut that also changes the focal stays a cut. Test switch `--interp-zoom 0` (phase 3).
+
+**Blocks entering the view** (set_pair, build). An object of B with no partner whose submitter also draws objects the camera explains (the map's blocks) is drawn before it is A: B's place seen from A's camera (D^-1 M_B), then the camera's move to t, in the draw order after the A entry its B neighbour pairs with. Its polygons take B's records; so do polygons of a matched object that A did not draw but B did (a face turning or coming into view, phase 3 left them out). A record of B is used only when what it reads from VDP1's memory is the same in A's memory, which the picture is drawn with: the texture (and in colour mode 1 the colour table) byte for byte, and the Gouraud table. The slave writes lit polygons' Gouraud tables anew each frame, so B's table is mostly not where A's memory has it; such a record takes the address of one of A's own tables with the same four colours (the same 8 bytes) when A has one. An entering object is drawn whole or not at all (every record served).
+The camera swing (20,282-20,296) showed that most of the sliver did not come from entering blocks at all: the far terrain is a pool of object data whose points the game rewrites every frame (at 20,290, 18 of 44 matched objects, with own moves of up to 256 units while the camera only moves 58). Phases 1-3 pair such objects by their object data, so a slot that holds one block in A and another in B was interpolated from the one to the other: the block slid and changed shape, and the water showed where it had been (phase 3's pictures at 20,285, right edge). Now a map object whose points were rewritten is compared with its partner in A's camera frame, point by point: within 1 unit it is the same block re-based (it stands still: the camera alone moves it, with A's points); more than 16 units apart it is another block, and the two are not a pair (A's stays in the world with the camera, B's comes as a block entering the view, or replaces A's version, below); in between (a mesh that deforms in place, the water's edge) it is interpolated as before.
+Found by the first runs: an object of B with no partner near a lone object of A with the same submitter (their points' centres within 16 units, seen from A's camera) is the same block with its object data swapped (another level of detail, an animation: trees, shore edges); drawing both doubled it (the first A-position check: 17 of 167 refreshes differed, trees and shore edges drawn twice). In between, such a block is drawn as B's version and A's is hidden (when B's records are served; else A's stays for the pair), so its neighbours that enter, which are B's, meet the edges B's picture has. In the A-position check A's version is drawn. Test switch `--interp-enter 0` (phase 3: also the pool rule above).
+
+**VDP2's planes** (`interp.cpp` vdp2_mix, frontend.cpp interp_plan / interp_swap_out). At an interpolated refresh the drawn VDP2 state is still the V-blank the pair's moment falls on (9.19), and its planes' places are now t of the way from their values at A's V-blank to B's (the ring's states of those two V-blanks), written into that state for the draw and put back after it:
+- NBG0 / NBG1: the 11.8 scroll positions (wrapping in 19 bits) and the zoom steps, and the line scroll table line by line when both states use the same table (place and fields);
+- NBG2 / NBG3: the integer scroll positions;
+- RBG0: the parameter tables the mode uses (A, B or both: every 32-bit word, the 16-bit centre and view points), and the coefficient table's entries the screen reads, when its place in the table (KAst, its steps) stays (else the table is the V-blank's own and only KAst moves with the rest; a coefficient whose transparent bit differs stays as it is).
+- A plane is cut (keeps the V-blank's own place) when its setup differs between A's and B's states (on / off, character and map registers, the line scroll setup, the rotation mode and coefficient setup), or it moves more than 128 dots (scroll, line scroll, Mx / My / start / centre points; the combat run's smooth pans move up to 101 dots a pair, its scene changes 171 and more), its zoom step more than 0.25, a rotation matrix element more than 0.75 (about the 3D camera's 45 degrees) or kx / ky more than 25%. A 3D cut pair leaves every plane at its own place, as before (all layers one moment). Vertical cell scroll and colour RAM are not interpolated (colour steps stay the game's). Test switches `--interp-vdp2 0`, `--interp-vdp2-limit D`.
+- 2D elements that are not the combat sprites (windows, text, the HUD) are unchanged: drawn as 9.19 says.
+
+**Checks** (exe `Work\sf3pc\v2\sg8d\build\sf3pc64.exe`, export 431d4a4f; window runs scale 2, enhanced, perspective on, `--cpu-budget 16`, `--window-sync 1`; logs and runs in `Work\sf3pc\v2\sg8d\`; the shots are game graphics and stay there).
+- *Switch off*: with `frame_rate = 30` the combat pictures equal phase 3's (`runs\cmb30` against sg8c's: 169 common shots, 0 differ). With the three test switches off (`--interp-zoom 0 --interp-enter 0 --interp-vdp2 0`, `runs\cmbold60`) the whole combat run gives phase 3's numbers (267 cuts: 22 window, 222 focal, 13 camera, 10 no camera).
+- *Logic*: the game frame counter and the pad per V-blank equal at 30, 60 and 120 (combat to 20,404 V-blanks: `cmb30`, `cmb60`, `cmb120`, 0 differ; GATE_TOWN).
+- *The A-position check* (`--interp-at-a 1`, `cmpall.py` against the 30-a-second run, every refresh): combat at 60, both ranges (zoom 18,320-18,380 and 20,232-20,400): 226 of 226 equal; at 120 452 of 452 equal; GATE_ATAOTHER. In this mode the entering objects are decided but not drawn (they have no place in A): drawn at the place they would have had, one refresh of 167 differed (`runs\cmbA60_enterdrawn`, V-blank 20,283: a 17 x 5 dot corner at the bottom edge), a block the game's own cull left out of A's picture although a corner of it was on screen. That is the game's picture, not a fault of the placement; at t > 0 the corner is filled.
+- *The shown moment never goes back*: `moments.py` on the whole combat run at 60: 0 backward steps, 30 forward skips (as phase 3).
+- *Gates*: the quick five at 120 with the enhanced path on (headless: the switch must not reach the game): E0 equal 21,163/21,164 (opening battle), 2,652/2,653 (town), 16,210/16,211 (selftest), 15,245/15,246 (battle 13.4), 3,914/3,915 (shop), all PASS; the play three PASS at 35,825 / 2,850 / 34,065 (`quick.log`, `play.log`); GATE_GPU; the HD pack (`pk_b4`, `--hd-preload 1 --hd-pool-mb 1024`, combat at 60, `runs\cmb60hd`): the frame log equal to the 30-a-second run's, the in-between pictures at 20,285 and 20,291 show the entering and pool blocks with the pack's textures (`pics\report\hd`; the HD binding now reads the interpolated list's own records, which include those taken from B).
+
+**Numbers** (the whole combat run at 60, 7,058 list pairs; "phase 3" is the same exe with the three test switches off, `runs\cmbold60`):
+
+| | Phase 4 | Phase 3 |
+|---|---|---|
+| cuts | 47: window 22, focal 1 (the run's start), camera 14, no camera 10 | 267: window 22, focal 222, camera 13, no camera 10 |
+| zoom pairs | 220 (focal factor at most 1.065 a pair) | 0 |
+| map objects with rewritten points: another block / the same block re-based | 3,342 / 1,170 pairs | paired by object data |
+| entering objects drawn (left out: a record not served) | 3,864 (259) | 0 |
+| B's versions replacing A's (A's kept) | 9,585 (741) | 0 |
+| records of B served by A's memory | 74,229 of 80,936 (36,694 with A's Gouraud table of the same colours); not served: texture 374, Gouraud 6,333 | - |
+| polygons drawn with B's records / left out, over 14,052 interpolated refreshes | 59,259 / 6,317 | 0 / 15,618 |
+| VDP2 refreshes (interpolated ones): NBG0 moved / still / cut | 1,768 / 3,169 / 34 | not moved |
+| RBG0 moved / still / cut | 11,275 / 2,318 / 82 | not moved |
+| NBG1-3 | still (8-10 cuts each at scene changes) | |
+| scene list build per refresh | 89 microseconds | 98 |
+
+The water in the camera swing (V-blank 20,285, t = 0.5): its pattern moves by (-34, 52) picture dots (at 2x) from the game's own picture of A to B's; phase 4's in-between picture is at (-20, 24) from A's (half way, to the search's 2-dot step), phase 3's at (0, 0) (A's place while the 3D was half way).
+
+**Pictures** (one per file, caption bar; `Work\sf3pc\v2\sg8d\pics\report\`): `zoom` (the game's A and B and phase 3 / phase 4 at V-blank 18,334, t = 0.5), `edge` (a1-a6: the right edge at 20,285; b1-b6: the top right corner at 20,291), `vdp2` (the water at 20,285), `hd` (the HD pack at 20,291). Flip a phase 3 and a phase 4 picture of the same refresh to compare.
+
+**What is left.** A dotted seam (the water's dots along one edge between two land blocks) remains at combat V-blank 20,291, top right, at t = 0.5 only; the A-position check and the game's pictures do not have it; its cause was not found in time (a block that deforms in place between 1 and 16 units next to a still one is the likeliest). Records of B that A's memory cannot serve (a texture or Gouraud table A does not have) leave their objects out (259 entering objects, 741 replaced ones kept as A's). Vertical cell scroll and colour RAM are not interpolated. The limits (zoom factor 1.25, VDP2 moves 128 dots, the pool's 1 and 16 units) are values to judge by eye. As before: a real 120 Hz display (not available here), the options-menu entry, the owner's review.

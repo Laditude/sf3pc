@@ -26,8 +26,19 @@
 //              of A with no partner moves with its group's common move
 //   jumps      an object whose own move (seen from the camera) is more than the jump limit or whose own rotation is more than
 //              150 degrees moves with the camera alone; a sprite farther than the sprite limit from every look-alike has no partner
-//   cuts       the whole pair is drawn as A (nothing moves) when the screen window or the focal differ, the camera moved more
-//              than the camera limits, no camera could be found for a scene of many objects, or most matched objects jump
+//   cuts       the whole pair is drawn as A (nothing moves) when the screen window differs, the focal changes by more than the
+//              zoom limit, the camera moved more than the camera limits, no camera could be found for a scene of many objects,
+//              or most matched objects jump
+//   zoom       (phase 4) a focal that changes less than the zoom limit is interpolated with the rest: each entry drawn with A's
+//              focal takes the focal t of the way to B's (the projection, its near limit and depth bias follow it)
+//   entering   (phase 4) an object of B with no partner whose submitter also draws objects the camera explains (a block of the
+//              map entering the view) is drawn before it is A: B's place seen from A's camera, then the camera's move to t.
+//              Its polygons, and the polygons of a matched object that A did not draw but B did, take B's records when what
+//              those records read from VDP1's memory (the texture, the colour table, the Gouraud table) is the same in A's
+//              memory, which the picture is drawn with; else they are left out as before
+//   VDP2       (phase 4, vdp2_mix) the scroll planes' places between the lists: NBG0-3 scroll (and NBG0/1 zoom) and RBG0's
+//              rotation parameters t of the way from their values at A's V-blank to B's, per layer; a layer whose move
+//              is larger than its limit, or whose setup differs, keeps the V-blank's own values (a cut for that layer)
 #pragma once
 #include "../scene/scene_list.h"
 #include "enhanced.h"
@@ -47,7 +58,27 @@ struct InterpParams {
     int at_a = 0;                           // TEST (--interp-at-a 1): every decision at its real t, every place at A's (t = 0)
     int pair_old = 0;                       // TEST (--interp-pair-old 1): the phase 2 pairing (an entry whose polygons changed loses all its records)
     int camera = 1;                         // TEST (--interp-camera 0): no camera model, only the objects the identity explains
+    float zoom_limit = 0;                   // a focal change larger than this factor (B's over A's or A's over B's) is a cut. 0: the default
+    int zoom = 1;                           // TEST (--interp-zoom 0): every focal change is a cut (phase 3)
+    int enter = 1;                          // TEST (--interp-enter 0): objects of B with no partner come with the next pair (phase 3)
 };
+
+// VDP2's scroll planes between two V-blanks' states (phase 4). The registers are VDP2's 0x120 bytes (Saturn byte order), the
+// memories its 512 KB VRAM. `wr_regs` / `wr_vram` are the floor V-blank's state (the one drawn), changed in place; `undo` gets
+// what to put back after the draw (offset into regs (bit 31 clear) or VRAM (bit 31 set), the old bytes).
+struct Vdp2MixParams {
+    double nbg_limit = 128.0;               // a scroll move larger than this (dots, either axis) between the two states cuts the layer (the
+                                            // combat run's smooth pans move up to 101 dots a pair, its scene changes 171 and more)
+    double zoom_limit = 0.25;               // a zoom step change larger than this (NBG0/1, 1.0 = one dot a dot) cuts the layer
+    double rbg_limit = 128.0;               // RBG0: a move of its place on the plane (Mx, My, the start and the centre points) larger than this cuts it
+    double rbg_matrix = 0.75;               // RBG0: a matrix element (A-F) changing by more than this cuts it (about the 3D camera's 45 degrees)
+    bool own = false;                       // TEST (the A-position check): every decision as usual, but the values written are the drawn V-blank's own
+};
+struct Vdp2Undo { u32 at; u8 bytes[4]; u8 n; };
+enum : u8 { V2_OFF = 0, V2_STILL = 1, V2_MOVED = 2, V2_CUT = 3 };
+struct Vdp2MixResult { u8 layer[5] = {};  float move[5] = {}; };   // per layer NBG0-3, RBG0: V2_*, and its move (dots)
+Vdp2MixResult vdp2_mix(const u8 *regs_a, const u8 *vram_a, const u8 *regs_b, const u8 *vram_b, double t,
+                       u8 *wr_regs, u8 *wr_vram, std::vector<Vdp2Undo> &undo, const Vdp2MixParams &p);
 
 // what the matching of one pair of scene lists found (the entries of B that are OBJECTs with a readable mesh)
 struct InterpPair {
@@ -73,14 +104,28 @@ struct InterpPair {
     float max_move = 0;                     // the largest own move among the matched pairs (seen from the camera)
     float max_degrees = 0;                  // the largest own rotation among the matched pairs
     float cam_move = 0, cam_degrees = 0;    // the camera's move and rotation between the lists
+    s32 focal_a = 0, focal_b = 0;           // the frames' focal (16.16)
+    bool zoom = false;                      // the focal changes and is interpolated
+    u32 focal_kinds = 0;                    // the different focal values among A's object entries (1: one projection)
+    u32 entering = 0;                       // objects of B drawn before they are A (blocks entering the view)
+    u32 reused = 0;                         // pairs of the map's objects by object data whose rewritten points stand far apart: another block (not a pair)
+    u32 rebased = 0;                        // ... whose rewritten points stand where A's stood: the same block, standing still
+    u32 replaced = 0;                       // objects of B with no partner near an object of A with none (the game swapped its object data): B's version drawn in between
+    u32 replaced_kept = 0;                  // ... of them, A's version kept (a record of B's is not served by A's memory)
+    u32 entering_left = 0;                  // entering objects left out: a record of theirs is not served by A's memory
+    u32 b_recs = 0, b_recs_usable = 0;      // B's records looked at for those polygons; of them the ones A's VDP1 memory serves
+    u32 b_fail_tex = 0, b_fail_lut = 0, b_fail_gouraud = 0;    // ... the others: what differs in A's memory
+    u32 b_gouraud_moved = 0;                // served records whose Gouraud table is A's table with the same colours (another address)
 };
 
 class Interpolator {
 public:
     InterpParams params;
-    // the pair (A, B): the matching, done once. Returns the pair's numbers; `fr_a` is A's own float frame (for the polygon pairing), may be null
+    // the pair (A, B): the matching, done once. Returns the pair's numbers; `fr_a` / `fr_b` are A's and B's own float frames (for the
+    // polygon pairing), may be null; `vram_a` / `vram_b` VDP1's memory with each list (VDP1_VRAM bytes; null: no record of B is used)
     const InterpPair &set_pair(std::shared_ptr<const scene::SceneFrame> a, std::shared_ptr<const scene::SceneFrame> b,
-                               std::shared_ptr<const Frame> fr_a);
+                               std::shared_ptr<const Frame> fr_a, std::shared_ptr<const Frame> fr_b = nullptr,
+                               const u8 *vram_a = nullptr, const u8 *vram_b = nullptr, size_t vram_n = 0);
     const InterpPair &pair() const { return pr_; }
     bool has_pair() const { return a_ && b_; }
     // the scene list at t (0: A, 1: A's objects at B's places): a copy of A with its entries moved. Valid until the next call.
@@ -90,6 +135,8 @@ public:
     const std::vector<int> &partner() const { return partner_; }
     // the polygons the last build() left out because A's own frame did not draw them (they come into view between the lists)
     u32 dropped() const { return partner_dropped_; }
+    // the polygons the last build() drew with B's records (entering blocks, and polygons of matched objects A did not draw)
+    u32 from_b() const { return from_b_; }
 private:
     struct Pose { double s[3]; double q[4]; double t[3]; bool ok; };
     struct SpriteMove { u32 rec_a; int d[8]; int key_a, key_b; bool moves; };   // A's record, the move of each coordinate word 6-13, the keys
@@ -103,7 +150,19 @@ private:
     double cam_r_[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}, cam_t_[3] = {0, 0, 0}, cam_q_[4] = {1, 0, 0, 0};
     std::vector<SpriteMove> smoves_;
     std::vector<std::pair<u32, std::pair<double, double>>> sprite_follow_;   // unmatched sprite records of A and the common move of their group
-    u32 partner_dropped_ = 0;
+    u32 partner_dropped_ = 0, from_b_ = 0;
+    std::shared_ptr<const Frame> frb_;
+    s32 focal_a_ = 0, focal_b_ = 0;
+    bool zoom_ = false;
+    std::vector<int> enter_;                // B's entries drawn before they are A (in B's order)
+    std::vector<int> enter_after_;          // per enter_: the A entry it is drawn after (-1: before all)
+    std::vector<char> hide_a_;              // per A entry: B's version replaces it in between (A's is not drawn)
+    std::vector<int> a_index_;              // per A entry seq (when small): its index in A, else -1
+    std::vector<std::vector<u32>> drawn_a_, drawn_b_;    // per A / B entry index: the polygon numbers its own frame drew (in order)
+    std::vector<char> drawn_a_ok_, drawn_b_ok_;          // ... and whether its records pair with them (count equal)
+    std::vector<unsigned char> b_usable_;   // per B record: 1 A's VDP1 memory serves it as B's does, 0 not (or not looked at)
+    std::vector<s32> b_rec_at_;             // per B record: where the last build put it in out_.recs (-1: not yet)
+    std::vector<int> b_grda_;               // per B record: the CMDGRDA of A's Gouraud table with the same colours to use instead (-1: its own)
     scene::SceneFrame out_;
     std::deque<scene::Mesh> meshes_;
     double prev_cam_t_[3] = {0, 0, 0};

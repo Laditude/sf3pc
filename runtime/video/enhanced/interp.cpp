@@ -16,6 +16,7 @@ namespace {
 
 using scene::Entry;
 using scene::Mesh;
+using s64 = long long;
 
 constexpr double ONE = 65536.0;
 constexpr double PI = 3.14159265358979323846;
@@ -24,6 +25,10 @@ constexpr float DEFAULT_JUMP = 400.0f;      // view-space units; see docs/SGL_PA
 constexpr double STATIC_POS = 0.75;         // view-space units: an object the camera explains lies this near where D puts it (the measured residual is 0)
 constexpr double STATIC_ROT = 0.01;         // and its matrix differs this little (largest element)
 constexpr float DEFAULT_SPRITE_JUMP = 64.0f;    // dots
+constexpr float DEFAULT_ZOOM_LIMIT = 1.25f;     // a focal changing by more than this factor between two lists is a cut (docs 9.21)
+constexpr u32 ENTER_SEQ = 0x40000000u;      // the seq of an entry of B drawn before it is A: ENTER_SEQ + its index in B
+constexpr double SAME_BLOCK = 1.0;          // view-space units: a map object whose rewritten points stand this near A's (seen from A's camera) is the same block
+constexpr double REUSED_BLOCK = 16.0;       // ... this far from them: another block in the same object data; and the farthest a replacing version's centre may be
 
 struct Key {
     u32 submitter, points, polys, attrs, np, nq;
@@ -229,14 +234,69 @@ void sprite_words(u16 ctrl, int &first_pos, u8 &pos_mask, u8 &size_mask)
     else pos_mask = 0xFF;                                   // the four corners
 }
 
+// ---- B's records drawn with A's VDP1 memory ----
+
+// the n bytes at addr (wrapping in the memory) are the same in both memories
+bool same_bytes(const u8 *a, const u8 *b, size_t size, u32 addr, u32 n)
+{
+    if (!size) return false;
+    addr %= (u32)size;
+    while (n) {
+        u32 k = std::min<u32>(n, (u32)size - addr);
+        if (memcmp(a + addr, b + addr, k)) return false;
+        n -= k; addr = 0;
+    }
+    return true;
+}
+
+// what a slave record reads from VDP1's memory: its texture (and, in colour mode 1, its colour table) and, with Gouraud shading, its
+// Gouraud table. 0 when all of it is the same in A's memory as in B's, so the record draws the same from A's memory; else what differs
+// (1 the texture, 2 the colour table, 3 the Gouraud table)
+int rec_served(const scene::Rec &r, const u8 *va, const u8 *vb, size_t n)
+{
+    u16 ctrl = w16(r, 0), pmod = w16(r, 2);
+    int cmd = ctrl & 15;
+    if (cmd <= 2) {                                         // sprites (the slave's textured polygons are distorted sprites)
+        int mode = (pmod >> 3) & 7;
+        u16 size = w16(r, 5);
+        u32 w = ((size >> 8) & 0x3F) * 8u, h = size & 0xFFu;
+        u32 bytes = mode <= 1 ? w * h / 2 : mode <= 4 ? w * h : w * h * 2;
+        if (!same_bytes(va, vb, n, (u32)w16(r, 4) * 8u, bytes)) return 1;
+        if (mode == 1 && !same_bytes(va, vb, n, (u32)w16(r, 3) * 8u, 32)) return 2;
+    }
+    if ((pmod & 4) && !same_bytes(va, vb, n, (u32)w16(r, 14) * 8u, 8)) return 3;
+    return 0;
+}
+
+// per entry index: the polygon numbers its own float frame drew (ascending), and whether its records pair with them (one each)
+void drawn_lists(const Frame *F, const std::vector<Entry> &E, std::vector<std::vector<u32>> &out, std::vector<char> &ok)
+{
+    out.assign(E.size(), {});
+    ok.assign(E.size(), 0);
+    if (!F) return;
+    u32 mx = 0;
+    for (const Entry &e : E) mx = std::max(mx, e.seq);
+    std::vector<int> at(std::min<size_t>((size_t)mx + 1, (size_t)1 << 22), -1);
+    for (size_t i = 0; i < E.size(); i++) if (E[i].seq < at.size()) at[E[i].seq] = (int)i;
+    for (const Poly &p : F->polys) if (p.entry < at.size() && at[p.entry] >= 0) out[at[p.entry]].push_back(p.index);
+    for (size_t i = 0; i < E.size(); i++) {
+        std::sort(out[i].begin(), out[i].end());
+        ok[i] = E[i].kind == scene::OBJECT && E[i].mesh.mesh && out[i].size() == E[i].rec_count;
+    }
+}
+
 }  // namespace
 
 const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame> a, std::shared_ptr<const scene::SceneFrame> b,
-                                         std::shared_ptr<const Frame> fr_a)
+                                         std::shared_ptr<const Frame> fr_a, std::shared_ptr<const Frame> fr_b,
+                                         const u8 *vram_a, const u8 *vram_b, size_t vram_n)
 {
-    a_ = std::move(a); b_ = std::move(b); fra_ = std::move(fr_a);
+    a_ = std::move(a); b_ = std::move(b); fra_ = std::move(fr_a); frb_ = std::move(fr_b);
     pr_ = InterpPair();
     partner_.clear(); role_.clear(); pair_b_.clear(); pa_.clear(); pb_.clear(); smoves_.clear(); sprite_follow_.clear();
+    enter_.clear(); enter_after_.clear(); hide_a_.clear(); b_usable_.clear(); b_rec_at_.clear(); drawn_a_.clear(); drawn_b_.clear();
+    drawn_a_ok_.clear(); drawn_b_ok_.clear(); a_index_.clear();
+    zoom_ = false; focal_a_ = focal_b_ = 0;
     for (int i = 0; i < 9; i++) cam_r_[i] = (i % 4 == 0) ? 1 : 0;
     cam_t_[0] = cam_t_[1] = cam_t_[2] = 0;
     cam_q_[0] = 1; cam_q_[1] = cam_q_[2] = cam_q_[3] = 0;
@@ -382,17 +442,50 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
         if (usedA[p.ia] || partner_[p.ib] >= 0) continue;
         usedA[p.ia] = 1; partner_[p.ib] = p.ia;
     }
+    // the map's submitters: those with objects the camera explains (their objects stand still in the world)
+    std::vector<u32> subs;
+    for (size_t j = 0; j < EB.size(); j++) if (stat[j] && std::find(subs.begin(), subs.end(), EB[j].submitter) == subs.end()) subs.push_back(EB[j].submitter);
+    auto map_sub = [&](u32 s) { return std::find(subs.begin(), subs.end(), s) != subs.end(); };
+    // an object's points in A's camera frame (B's seen with the camera's move taken out): the largest distance between the two versions' points
+    auto geo_dev = [&](int ia, int j) {
+        const Mesh &ma = *EA[ia].mesh.mesh, &mb = *EB[j].mesh.mesh;
+        double worst = 0;
+        for (size_t k = 0; k < ma.points.size() && k < mb.points.size(); k++) {
+            double pa[3] = {ma.points[k].x / ONE, ma.points[k].y / ONE, ma.points[k].z / ONE}, pb[3] = {mb.points[k].x / ONE, mb.points[k].y / ONE, mb.points[k].z / ONE};
+            double ga[3], gb[3], q[3], r[3];
+            mulv(MA[ia].R, pa, ga);
+            mulv(MB[j].R, pb, gb);
+            for (int c = 0; c < 3; c++) { ga[c] += MA[ia].t[c]; q[c] = gb[c] + MB[j].t[c] - cam.t[c]; }
+            mulv(RT, q, r);
+            double d2 = 0;
+            for (int c = 0; c < 3; c++) d2 += (r[c] - ga[c]) * (r[c] - ga[c]);
+            worst = std::max(worst, d2);
+        }
+        return std::sqrt(worst);
+    };
     // each pair's move
     u32 jumps = 0;
     for (size_t j = 0; j < EB.size(); j++) {
         const Entry &e = EB[j];
         if (!is_object(e)) continue;
         if (partner_[j] < 0) { pr_.unmatched++; continue; }
-        pr_.matched++;
         int ia = partner_[j];
-        pair_b_[ia] = (int)j;
         const Entry &f = EA[ia];
         const Mesh &MSA = *f.mesh.mesh, &MSB = *e.mesh.mesh;
+        // (phase 4) an object of the map whose points the game rewrote (the same object data and counts, another content): when its points
+        // stand where A's stood (seen from A's camera) it is the same block re-based: it stands still (the camera alone moves it, A's points);
+        // when they stand far from them (more than a block's step) the game put another block into the same object data (a pool of blocks):
+        // the two are not a pair (A's stays in the world with the camera, B's comes as a block entering the view)
+        bool same_block = false;
+        if (params.enter && !params.pair_old && map_sub(e.submitter) && MSA.key != MSB.key && MSA.points.size() == MSB.points.size()
+            && MSA.polys.size() == MSB.polys.size() && !MSB.points.empty()) {
+            double g = geo_dev(ia, (int)j);
+            if (g < SAME_BLOCK) same_block = true;
+            else if (g > REUSED_BLOCK) { partner_[j] = -1; pr_.unmatched++; pr_.reused++; continue; }
+        }
+        pr_.matched++;
+        pair_b_[ia] = (int)j;
+        if (same_block) { stat[j] = 1; pr_.rebased++; }
         bool moved_by_itself = !stat[j];
         double dist = 0, deg = 0;
         if (moved_by_itself) {
@@ -418,7 +511,7 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
         pr_.interpolated++;
         pr_.polys_interp += (u32)e.mesh.mesh->polys.size();
         // the points the game rewrote: the same counts, another content
-        if (MSA.key != MSB.key && MSA.points.size() == MSB.points.size() && MSA.polys.size() == MSB.polys.size() && !MSB.points.empty()) {
+        if (!same_block && MSA.key != MSB.key && MSA.points.size() == MSB.points.size() && MSA.polys.size() == MSB.polys.size() && !MSB.points.empty()) {
             double worst = 0;
             for (size_t k = 0; k < MSB.points.size(); k++) {
                 double px = (MSB.points[k].x - MSA.points[k].x) / ONE, py = (MSB.points[k].y - MSA.points[k].y) / ONE, pz = (MSB.points[k].z - MSA.points[k].z) / ONE;
@@ -556,9 +649,25 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
         }
     }
 
+    // ---- the projection: a focal that changes a little (a zoom) is interpolated, a larger change is a cut ----
+    focal_a_ = a_->st.focal; focal_b_ = b_->st.focal;
+    pr_.focal_a = focal_a_; pr_.focal_b = focal_b_;
+    {
+        std::vector<s32> kinds;
+        for (const Entry &e : EA) if (is_object(e) && std::find(kinds.begin(), kinds.end(), e.focal) == kinds.end()) kinds.push_back(e.focal);
+        pr_.focal_kinds = (u32)kinds.size();
+    }
+    bool focal_cut = false;
+    if (focal_a_ != focal_b_) {
+        const double zl = params.zoom_limit > 0 ? params.zoom_limit : DEFAULT_ZOOM_LIMIT;
+        double lo = std::min(focal_a_, focal_b_), hi = std::max(focal_a_, focal_b_);
+        focal_cut = !params.zoom || lo <= 0 || hi / lo > zl;
+        zoom_ = !focal_cut;
+    }
+
     // ---- cuts: the pair is drawn as A ----
     if (a_->st.window[0] != b_->st.window[0] || a_->st.window[1] != b_->st.window[1]) { pr_.cut = true; pr_.why = "window"; }
-    else if (a_->st.focal != b_->st.focal) { pr_.cut = true; pr_.why = "focal"; }
+    else if (focal_cut) { pr_.cut = true; pr_.why = "focal"; }
     else if (cam.known && (pr_.cam_move > params.cam_move || pr_.cam_degrees > params.cam_degrees)) { pr_.cut = true; pr_.why = "camera"; }
     else if (pr_.matched && jumps * 2 > pr_.matched) { pr_.cut = true; pr_.why = "jumps"; }
     // no camera could be found for a scene of many objects (nothing in it stands still in the world): the objects would each move
@@ -571,6 +680,136 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
         for (int k = 0; k < 9; k++) cam_r_[k] = (k % 4 == 0) ? 1 : 0;
         cam_t_[0] = cam_t_[1] = cam_t_[2] = 0;
         cam_q_[0] = 1; cam_q_[1] = cam_q_[2] = cam_q_[3] = 0;
+        zoom_ = false;
+    }
+    pr_.zoom = zoom_;
+
+    // ---- the polygons each list's own frame drew (the record pairing), and what B adds before it is A ----
+    drawn_lists(fra_.get(), EA, drawn_a_, drawn_a_ok_);
+    drawn_lists(frb_.get(), EB, drawn_b_, drawn_b_ok_);
+    {
+        u32 mx = 0;
+        for (const Entry &e : EA) mx = std::max(mx, e.seq);
+        a_index_.assign(std::min<size_t>((size_t)mx + 1, (size_t)1 << 22), -1);
+        for (size_t i = 0; i < EA.size(); i++) if (EA[i].seq < a_index_.size()) a_index_[EA[i].seq] = (int)i;
+    }
+    b_usable_.assign(b_->recs.size(), 0);
+    b_grda_.assign(b_->recs.size(), -1);
+    b_rec_at_.assign(b_->recs.size(), -1);
+    if (params.enter && !params.pair_old && !pr_.cut && fra_ && frb_ && vram_a && vram_b && vram_n) {
+        // the entering objects: an object of B with no partner whose submitter also draws objects the camera explains (the map's blocks),
+        // drawn after the A entry that the B object before it pairs with (so the push order is B's as far as A has it)
+        // B's records that may be drawn: what each reads from VDP1's memory is the same in A's memory. The slave writes the Gouraud tables of
+        // lit polygons anew each frame, so a B record's table is mostly not where A's memory has it; when A's own records use a table with
+        // the same four colours, the record takes that table's address instead (the same colours, read from A's memory)
+        std::unordered_map<u64, u16> a_gouraud;              // A's objects' Gouraud tables: their 8 bytes -> CMDGRDA
+        for (const Entry &e : EA) {
+            if (!is_object(e)) continue;
+            for (u32 k = 0; k < e.rec_count; k++) {
+                const scene::Rec &r = a_->recs[e.rec_first + k];
+                if (!(w16(r, 2) & 4)) continue;
+                u32 at = ((u32)w16(r, 14) * 8u) % (u32)vram_n;
+                if (at + 8 > vram_n) continue;
+                u64 v;
+                memcpy(&v, vram_a + at, 8);
+                a_gouraud.emplace(v, w16(r, 14));
+            }
+        }
+        std::map<std::tuple<u16, u16, u16, u16, u16, u16>, std::pair<int, int>> served;     // -> (why, the Gouraud address to use or -1)
+        auto look = [&](u32 ri) {
+            const scene::Rec &r = b_->recs[ri];
+            auto k = std::make_tuple((u16)(w16(r, 0) & 15), w16(r, 2), w16(r, 3), w16(r, 4), w16(r, 5), w16(r, 14));
+            auto it = served.find(k);
+            if (it == served.end()) {
+                int why = rec_served(r, vram_a, vram_b, vram_n), grda = -1;
+                if (why == 3) {
+                    u32 at = ((u32)w16(r, 14) * 8u) % (u32)vram_n;
+                    u64 v = 0;
+                    if (at + 8 <= vram_n) memcpy(&v, vram_b + at, 8);
+                    auto g = at + 8 <= vram_n ? a_gouraud.find(v) : a_gouraud.end();
+                    if (g != a_gouraud.end()) { why = 0; grda = g->second; }
+                }
+                it = served.emplace(k, std::make_pair(why, grda)).first;
+            }
+            const int why = it->second.first;
+            b_usable_[ri] = why == 0;
+            b_grda_[ri] = it->second.second;
+            pr_.b_recs++;
+            if (!why) { pr_.b_recs_usable++; if (it->second.second >= 0) pr_.b_gouraud_moved++; }
+            else if (why == 1) pr_.b_fail_tex++;
+            else if (why == 2) pr_.b_fail_lut++;
+            else pr_.b_fail_gouraud++;
+            return why == 0;
+        };
+        // an object's place for this: its points' centre in A's camera frame (the matrix alone says nothing for a pool of blocks whose
+        // points carry the place)
+        auto centre = [&](const Aff &M, const Mesh &m, bool b_side, double out[3]) {
+            double c[3] = {0, 0, 0};
+            for (const scene::Point &p : m.points) { c[0] += p.x / ONE; c[1] += p.y / ONE; c[2] += p.z / ONE; }
+            if (!m.points.empty()) for (double &v : c) v /= (double)m.points.size();
+            double g[3];
+            mulv(M.R, c, g);
+            for (int k = 0; k < 3; k++) g[k] += M.t[k];
+            if (!b_side) { for (int k = 0; k < 3; k++) out[k] = g[k]; return; }
+            double q[3];
+            for (int k = 0; k < 3; k++) q[k] = g[k] - cam.t[k];
+            double RTb[9];
+            transpose3(cam.R, RTb);
+            mulv(RTb, q, out);
+        };
+        // A's objects with no partner, by submitter. A B object near one of them replaces it: the game swapped its object data there (a
+        // block's other level of detail, an animation). In between, the block is drawn as B's version (A's is hidden), so it agrees with its
+        // entering neighbours, which are B's (drawn next to A's version, their shared edges need not meet: a crack)
+        std::vector<int> lone_a;
+        std::vector<std::array<double, 3>> lone_c;
+        for (size_t i = 0; i < EA.size(); i++)
+            if (is_object(EA[i]) && pair_b_[i] < 0) {
+                lone_a.push_back((int)i);
+                lone_c.emplace_back();
+                centre(MA[i], *EA[i].mesh.mesh, false, lone_c.back().data());
+            }
+        std::vector<char> lone_used(EA.size(), 0);
+        hide_a_.assign(EA.size(), 0);
+        int last_a = -1;
+        for (size_t j = 0; j < EB.size(); j++) {
+            if (!is_object(EB[j])) continue;
+            if (partner_[j] >= 0) { last_a = partner_[j]; continue; }
+            if (!map_sub(EB[j].submitter)) continue;
+            double r[3];
+            centre(MB[j], *EB[j].mesh.mesh, true, r);
+            int rep = -1;
+            double best = REUSED_BLOCK * REUSED_BLOCK;
+            for (size_t n = 0; n < lone_a.size(); n++) {
+                int i = lone_a[n];
+                if (EA[i].submitter != EB[j].submitter || lone_used[i]) continue;
+                double d2 = 0;
+                for (int k = 0; k < 3; k++) { double d = r[k] - lone_c[n][k]; d2 += d * d; }
+                if (d2 < best) { best = d2; rep = i; }
+            }
+            // drawn only whole: every record of the polygons B drew for it served by A's memory (no object with holes)
+            bool whole = drawn_b_ok_[j];
+            for (u32 k = 0; k < EB[j].rec_count && whole; k++) whole = look(EB[j].rec_first + k);
+            if (rep >= 0) {
+                if (!whole) { pr_.replaced_kept++; continue; }      // A's version stays for the pair
+                lone_used[rep] = 1;
+                hide_a_[rep] = 1;
+                pr_.replaced++;
+                enter_.push_back((int)j);
+                enter_after_.push_back(rep);                        // (in A's version's place in the order)
+                continue;
+            }
+            if (!whole) { pr_.entering_left++; continue; }
+            enter_.push_back((int)j);
+            enter_after_.push_back(last_a);
+        }
+        pr_.entering = (u32)enter_.size() - pr_.replaced;
+        for (size_t j = 0; j < EB.size(); j++) {
+            int ia = partner_[j];
+            if (ia < 0 || !drawn_b_ok_[j] || !drawn_a_ok_[ia]) continue;
+            const auto &LA = drawn_a_[ia], &LB = drawn_b_[j];
+            for (size_t pos = 0; pos < LB.size(); pos++)
+                if (!std::binary_search(LA.begin(), LA.end(), LB[pos])) look(EB[j].rec_first + (u32)pos);
+        }
     }
     return pr_;
 }
@@ -671,6 +910,46 @@ const scene::SceneFrame &Interpolator::build(float t, const Reader &rd, Frame &f
                 set16(r, 6 + k, s16w(r, 6 + k) + (int)std::floor(d * u + 0.5));
             }
         }
+        // the zoom: every entry drawn with A's focal takes the focal u of the way to B's (the projection, the near limit and the depth bias
+        // the front end makes from it follow)
+        const s32 focal_u = zoom_ ? (s32)std::floor((double)focal_a_ + (double)(focal_b_ - focal_a_) * u + 0.5) : focal_a_;
+        if (zoom_) {
+            for (Entry &e : out_.entries) if (e.focal == focal_a_) e.focal = focal_u;
+            out_.st.focal = focal_u;
+        }
+        // the objects entering the view: B's place seen from A's camera (D^-1 M_B), then the camera's move to u; drawn after the A entry
+        // their B neighbour pairs with
+        if (!enter_.empty()) {
+            // A's versions of the objects B's versions replace are not drawn (in the A-position check they are: B's have no place in A)
+            if (!params.at_a)
+                for (size_t i = 0; i < out_.entries.size() && i < hide_a_.size(); i++)
+                    if (hide_a_[i]) { out_.entries[i].mesh.mesh = nullptr; out_.entries[i].rec_count = 0; }
+            double RT[9];
+            transpose3(cam_r_, RT);
+            std::vector<Entry> merged;
+            merged.reserve(out_.entries.size() + enter_.size());
+            size_t k = 0;
+            auto add = [&](int j) {
+                Entry e = b_->entries[j];
+                Aff Bm = aff_of(e.modelview), Bp;
+                double qv[3];
+                for (int c = 0; c < 3; c++) qv[c] = Bm.t[c] - cam_t_[c];
+                mulv(RT, qv, Bp.t);
+                mul3(RT, Bm.R, Bp.R);
+                put_aff(cam_moves ? aff_mul(Dt, Bp) : Bp, e.modelview);
+                if (zoom_ && e.focal == focal_b_) e.focal = focal_u;
+                e.seq = ENTER_SEQ + (u32)j;
+                e.rec_first = 0; e.rec_count = 0;       // (its polygons take B's records one by one in the pairing below)
+                merged.push_back(e);
+            };
+            while (k < enter_.size() && enter_after_[k] < 0) add(enter_[k++]);
+            for (size_t i = 0; i < out_.entries.size(); i++) {
+                merged.push_back(out_.entries[i]);
+                while (k < enter_.size() && enter_after_[k] <= (int)i) add(enter_[k++]);
+            }
+            while (k < enter_.size()) add(enter_[k++]);
+            out_.entries.swap(merged);
+        }
     }
     };
     // the old pairing rule (--interp-pair-old 1, test): an entry whose polygons differ from the ones A's frame drew loses all its records
@@ -701,8 +980,9 @@ const scene::SceneFrame &Interpolator::build(float t, const Reader &rd, Frame &f
     if (params.pair_old && !two_pass) lose = differing(fr);
     // the records pair with the polygons by their number in the mesh: an entry's records are those of the polygons A's own frame drew (in
     // their order), so a polygon A drew keeps A's record (its texture, colour and Gouraud words are A's, read from A's VDP1 memory). A
-    // polygon A did not draw (it turns into view between the lists) has no record: it is left out, and appears when it is A. (An entry
-    // whose own record count differs from A's polygon count was unpaired in A's own picture: it stays so.)
+    // polygon A did not draw (it turns or comes into view between the lists) takes B's record of it when B drew it and A's memory holds
+    // what that record reads as B's did (phase 4); else it is left out, and appears when it is A. An entering object's polygons take B's
+    // records the same way. (An entry whose own record count differs from A's polygon count was unpaired in A's own picture: it stays so.)
     if (params.pair_old) {
         if (!fra_) { for (Entry &e : out_.entries) if (e.kind == scene::OBJECT) e.rec_count = 0; }
         else for (Entry &e : out_.entries) if (e.kind == scene::OBJECT && std::find(lose.begin(), lose.end(), e.seq) != lose.end()) e.rec_count = 0;
@@ -715,24 +995,48 @@ const scene::SceneFrame &Interpolator::build(float t, const Reader &rd, Frame &f
         for (Entry &e : out_.entries) if (e.kind == scene::OBJECT) e.rec_count = 0;
         partner_dropped_ = 0;
     } else {
-        std::map<u32, std::vector<u32>> theirs;
-        for (const Poly &p : fra_->polys) theirs[p.entry].push_back(p.index);
         std::map<u32, const Entry *> by_seq;
         for (const Entry &e : out_.entries) if (e.kind == scene::OBJECT && e.mesh.mesh) by_seq[e.seq] = &e;
         std::vector<char> drop(fr.polys.size(), 0);
-        partner_dropped_ = 0;
+        partner_dropped_ = 0; from_b_ = 0;
+        std::fill(b_rec_at_.begin(), b_rec_at_.end(), -1);
         for (size_t k = 0; k < fr.polys.size(); k++) {
             const Poly &p = fr.polys[k];
             auto en = by_seq.find(p.entry);
             if (en == by_seq.end()) continue;
             const Entry &e = *en->second;
-            auto th = theirs.find(p.entry);
-            size_t nth = th == theirs.end() ? 0 : th->second.size();
-            if (nth != e.rec_count) continue;                // unpaired in A's own picture: the front end's attributes, as there
-            if (!nth) { drop[k] = 1; partner_dropped_++; continue; }       // A drew none of this entry's polygons
-            auto pos = std::lower_bound(th->second.begin(), th->second.end(), p.index);
-            if (pos != th->second.end() && *pos == p.index) partner[k] = (s32)(e.rec_first + (u32)(pos - th->second.begin()));
-            else { drop[k] = 1; partner_dropped_++; }
+            int jb = -1;                                    // B's entry whose record may serve
+            if (e.seq >= ENTER_SEQ) {
+                // (the A-position check: an entering object has no place in A, so its polygons are left out there. Drawn at the place it would
+                // have had, a corner of one can show at the screen's edge where the game's own cull left it out of A's picture: docs 9.21)
+                if (params.at_a) { drop[k] = 1; partner_dropped_++; continue; }
+                jb = (int)(e.seq - ENTER_SEQ);
+            } else {
+                int ia = e.seq < a_index_.size() ? a_index_[e.seq] : -1;
+                if (ia < 0 || !drawn_a_ok_[ia]) continue;   // unpaired in A's own picture: the front end's attributes, as there
+                const std::vector<u32> &LA = drawn_a_[ia];
+                auto pos = std::lower_bound(LA.begin(), LA.end(), p.index);
+                if (pos != LA.end() && *pos == p.index) { partner[k] = (s32)(e.rec_first + (u32)(pos - LA.begin())); continue; }
+                jb = pair_b_[ia];
+            }
+            if (jb >= 0 && (size_t)jb < drawn_b_ok_.size() && drawn_b_ok_[jb]) {
+                const std::vector<u32> &LB = drawn_b_[jb];
+                auto pos = std::lower_bound(LB.begin(), LB.end(), p.index);
+                if (pos != LB.end() && *pos == p.index) {
+                    u32 rb = b_->entries[jb].rec_first + (u32)(pos - LB.begin());
+                    if (rb < b_usable_.size() && b_usable_[rb]) {
+                        if (b_rec_at_[rb] < 0) {
+                            b_rec_at_[rb] = (s32)out_.recs.size();
+                            out_.recs.push_back(b_->recs[rb]);
+                            if (b_grda_[rb] >= 0) set16(out_.recs.back(), 14, b_grda_[rb]);     // (A's table with the same colours)
+                        }
+                        partner[k] = b_rec_at_[rb];
+                        from_b_++;
+                        continue;
+                    }
+                }
+            }
+            drop[k] = 1; partner_dropped_++;
         }
         if (partner_dropped_) {
             std::vector<Item> kept;
@@ -749,6 +1053,231 @@ const scene::SceneFrame &Interpolator::build(float t, const Reader &rd, Frame &f
     }
     build_list(out_, fr, L, fra_ ? &partner : nullptr);
     return out_;
+}
+
+// ---- VDP2's scroll planes between two V-blanks (phase 4) ----
+
+namespace {
+
+inline u16 rd16(const u8 *p) { return (u16)(p[0] << 8 | p[1]); }
+inline u32 rd32(const u8 *p) { return (u32)rd16(p) << 16 | rd16(p + 2); }
+inline s32 sext(u32 v, int bits) { v &= (bits == 32) ? 0xFFFFFFFFu : ((1u << bits) - 1); return (bits < 32 && (v >> (bits - 1)) & 1) ? (s32)(v | ~((1u << bits) - 1)) : (s32)v; }
+inline s64 lerp_i(s64 a, s64 b, double t) { return a + (s64)std::floor((double)(b - a) * t + 0.5); }
+
+constexpr u32 V2_VRAM = 0x80000;
+
+// the rotation parameter table's address (RPTAU / RPTAL: in words), as a byte address
+u32 rpta(const u8 *r) { return ((((u32)rd16(r + 0xBC) & 7) << 16 | (rd16(r + 0xBE) & 0xFFFE)) * 2) % V2_VRAM; }
+
+// a rotation parameter table's place on the plane, in dots: the screen's centre seen through it (the coefficient table left out)
+struct RotPlace { double xst, yst, zst, m[6], mx, my, kx, ky; s32 p16[6]; u32 kast; s32 dkast, dkax; };
+RotPlace rot_place(const u8 *t)
+{
+    RotPlace p;
+    auto fx = [&](u32 off, int bits) { return sext(rd32(t + off) & 0xFFFFFFC0u, bits) / 65536.0; };
+    p.xst = fx(0x00, 29); p.yst = fx(0x04, 29); p.zst = fx(0x08, 29);
+    for (int k = 0; k < 6; k++) p.m[k] = fx(0x1C + 4 * k, 20);
+    p.mx = fx(0x44, 30); p.my = fx(0x48, 30);
+    p.kx = sext(rd32(t + 0x4C), 24) / 65536.0; p.ky = sext(rd32(t + 0x50), 24) / 65536.0;
+    static const u32 o16[6] = {0x34, 0x36, 0x38, 0x3C, 0x3E, 0x40};
+    for (int k = 0; k < 6; k++) p.p16[k] = sext(rd16(t + o16[k]), 14);
+    p.kast = rd32(t + 0x54) & 0xFFFFFFC0u;
+    p.dkast = sext(rd32(t + 0x58) & 0xFFFFFFC0u, 26); p.dkax = sext(rd32(t + 0x5C) & 0xFFFFFFC0u, 26);
+    return p;
+}
+
+}  // namespace
+
+Vdp2MixResult vdp2_mix(const u8 *ra, const u8 *va, const u8 *rb, const u8 *vb, double t,
+                       u8 *rw, u8 *vw, std::vector<Vdp2Undo> &undo, const Vdp2MixParams &p)
+{
+    Vdp2MixResult res;
+    // a write into the drawn V-blank's state, remembered for the undo after the draw
+    auto put16 = [&](bool vram, u32 off, u16 v) {
+        u8 *q = (vram ? vw : rw) + off;
+        if (rd16(q) == v) return;
+        Vdp2Undo u;
+        u.at = off | (vram ? 0x80000000u : 0u); u.n = 2; u.bytes[0] = q[0]; u.bytes[1] = q[1];
+        undo.push_back(u);
+        q[0] = (u8)(v >> 8); q[1] = (u8)v;
+    };
+    auto put32 = [&](bool vram, u32 off, u32 v) { put16(vram, off, (u16)(v >> 16)); put16(vram, (off + 2) % V2_VRAM, (u16)v); };
+    const u16 on_a = rd16(ra + 0x20), on_b = rd16(rb + 0x20), on_w = rd16(rw + 0x20);
+    // the normal scroll screens' setup (character control, pattern names, plane sizes, map offsets and addresses)
+    bool nbg_setup = memcmp(ra + 0x28, rb + 0x28, 0x50 - 0x28) == 0;
+    for (int n = 0; n < 4; n++) {
+        const u16 bit = (u16)(1u << n);
+        if (!(on_w & bit)) { res.layer[n] = V2_OFF; continue; }
+        if (!(on_a & bit) || !(on_b & bit) || !nbg_setup) { res.layer[n] = V2_CUT; continue; }
+        if (n < 2) {
+            // NBG0 / NBG1: 11.8 scroll positions (wrapping in 19 bits), 3.8 steps (the zoom)
+            const u32 b = 0x70 + 0x10 * n;
+            auto pos = [](const u8 *r, u32 o) { return (s32)(((u32)(rd16(r + o) & 0x7FF) << 8) | (rd16(r + o + 2) >> 8)); };
+            auto wrap = [](s32 d) { d &= 0x7FFFF; return d >= 0x40000 ? d - 0x80000 : d; };
+            s32 xa = pos(ra, b), xb = pos(rb, b), ya = pos(ra, b + 4), yb = pos(rb, b + 4);
+            s32 zxa = pos(ra, b + 8) & 0x7FF, zxb = pos(rb, b + 8) & 0x7FF, zya = pos(ra, b + 12) & 0x7FF, zyb = pos(rb, b + 12) & 0x7FF;
+            s32 dx = wrap(xb - xa), dy = wrap(yb - ya), dzx = zxb - zxa, dzy = zyb - zya;
+            res.move[n] = (float)(std::max(std::abs(dx), std::abs(dy)) / 256.0);
+            // the line scroll table (per line, as enabled: a horizontal scroll, a vertical scroll, a horizontal step; 32 bits each, the value
+            // in bits 26-8): the same table in both states (place and fields) is interpolated line by line with the registers
+            const int ctl_a = (rd16(ra + 0x9A) >> (8 * n)) & 0x3F, ctl_b = (rd16(rb + 0x9A) >> (8 * n)) & 0x3F, ctl_w = (rd16(rw + 0x9A) >> (8 * n)) & 0x3F;
+            auto lsta = [&](const u8 *r) { return ((((u32)rd16(r + 0xA0 + 4 * n) & 7) << 16 | (rd16(r + 0xA2 + 4 * n) & 0xFFFE)) * 2) % V2_VRAM; };
+            if ((ctl_a & 0x3E) != (ctl_b & 0x3E) || ((ctl_a & 0x0E) && (lsta(ra) != lsta(rb) || ctl_w != ctl_a || lsta(rw) != lsta(ra)))) { res.layer[n] = V2_CUT; continue; }
+            struct LineField { u32 at; s32 a, d; bool step; };
+            std::vector<LineField> lines;
+            bool line_cut = false;
+            if (ctl_a & 0x0E) {
+                static const int HS[4] = {224, 240, 256, 256};
+                const int per = 4 * (((ctl_a >> 1) & 1) + ((ctl_a >> 2) & 1) + ((ctl_a >> 3) & 1)), lss = (ctl_a >> 4) & 3;
+                const int nl = (HS[(rd16(rw + 0x00) >> 4) & 3] + (1 << lss) - 1) >> lss;
+                const u32 base = lsta(ra);
+                if (base + (u32)(nl * per) > V2_VRAM) line_cut = true;
+                for (int ly = 0; ly < nl && !line_cut; ly++) {
+                    u32 at = base + (u32)(ly * per);
+                    for (int f = 1; f <= 3; f++) {
+                        if (!((ctl_a >> f) & 1)) continue;
+                        const bool step = f == 3;
+                        const u32 mask = step ? 0x7FFu : 0x7FFFFu;
+                        s32 a = (s32)((rd32(va + at) >> 8) & mask), b = (s32)((rd32(vb + at) >> 8) & mask);
+                        s32 d = step ? b - a : wrap(b - a);
+                        if (step ? std::abs(d) / 256.0 > p.zoom_limit : std::abs(d) / 256.0 > p.nbg_limit) line_cut = true;
+                        if (!step) res.move[n] = std::max(res.move[n], (float)(std::abs(d) / 256.0));
+                        if (d) lines.push_back({at, a, d, step});
+                        at += 4;
+                    }
+                }
+            }
+            if (line_cut || res.move[n] > p.nbg_limit || std::abs(dzx) / 256.0 > p.zoom_limit || std::abs(dzy) / 256.0 > p.zoom_limit) { res.layer[n] = V2_CUT; continue; }
+            if (!dx && !dy && !dzx && !dzy && lines.empty()) { res.layer[n] = V2_STILL; continue; }
+            res.layer[n] = V2_MOVED;
+            if (p.own) continue;
+            for (const LineField &lf : lines) {
+                const u32 mask = lf.step ? 0x7FFu : 0x7FFFFu;
+                u32 v = (u32)lerp_i(lf.a, (s64)lf.a + lf.d, t) & mask;
+                put32(true, lf.at, (rd32(vw + lf.at) & ~(mask << 8)) | v << 8);
+            }
+            auto put_pos = [&](u32 o, s32 v, u16 int_mask) {
+                put16(false, o, (u16)((rd16(rw + o) & ~int_mask) | ((u32)v >> 8 & int_mask)));
+                put16(false, o + 2, (u16)((rd16(rw + o + 2) & 0x00FF) | ((u32)v & 0xFF) << 8));
+            };
+            if (dx) put_pos(b, (s32)(lerp_i(xa, xa + dx, t) & 0x7FFFF), 0x7FF);
+            if (dy) put_pos(b + 4, (s32)(lerp_i(ya, ya + dy, t) & 0x7FFFF), 0x7FF);
+            if (dzx) put_pos(b + 8, (s32)lerp_i(zxa, zxb, t), 0x7);
+            if (dzy) put_pos(b + 12, (s32)lerp_i(zya, zyb, t), 0x7);
+        } else {
+            // NBG2 / NBG3: integer scroll positions (11 bits)
+            const u32 b = 0x90 + 4 * (n - 2);
+            s32 xa = rd16(ra + b) & 0x7FF, xb = rd16(rb + b) & 0x7FF, ya = rd16(ra + b + 2) & 0x7FF, yb = rd16(rb + b + 2) & 0x7FF;
+            auto wrap = [](s32 d) { d &= 0x7FF; return d >= 0x400 ? d - 0x800 : d; };
+            s32 dx = wrap(xb - xa), dy = wrap(yb - ya);
+            res.move[n] = (float)std::max(std::abs(dx), std::abs(dy));
+            if (res.move[n] > p.nbg_limit) { res.layer[n] = V2_CUT; continue; }
+            if (!dx && !dy) { res.layer[n] = V2_STILL; continue; }
+            res.layer[n] = V2_MOVED;
+            if (p.own) continue;
+            if (dx) put16(false, b, (u16)((rd16(rw + b) & ~0x7FF) | ((u32)lerp_i(xa, xa + dx, t) & 0x7FF)));
+            if (dy) put16(false, b + 2, (u16)((rd16(rw + b + 2) & ~0x7FF) | ((u32)lerp_i(ya, ya + dy, t) & 0x7FF)));
+        }
+    }
+    // RBG0: the rotation parameter tables (A, B or both, as the mode uses them) word by word, and the coefficient table's lines when its
+    // place in the table stays (the game rewrites the coefficients each step: the perspective of the plane)
+    if (!(on_w & 0x10)) res.layer[4] = V2_OFF;
+    else if (!(on_a & 0x10) || !(on_b & 0x10)
+             || rd16(ra + 0xB0) != rd16(rb + 0xB0) || rd16(ra + 0xB4) != rd16(rb + 0xB4) || rd16(ra + 0xB6) != rd16(rb + 0xB6)
+             || rd16(rw + 0xB0) != rd16(ra + 0xB0) || rd16(rw + 0xB4) != rd16(ra + 0xB4) || rd16(rw + 0xB6) != rd16(ra + 0xB6)
+             || rd16(ra + 0x2A) != rd16(rb + 0x2A) || rd16(ra + 0x38) != rd16(rb + 0x38) || rd16(ra + 0x3A) != rd16(rb + 0x3A)
+             || rd16(ra + 0x3E) != rd16(rb + 0x3E) || memcmp(ra + 0x50, rb + 0x50, 0x70 - 0x50))
+        res.layer[4] = V2_CUT;
+    else {
+        const int rpmd = rd16(rw + 0xB0) & 3;
+        const u32 aa = rpta(ra), ab = rpta(rb), aw = rpta(rw);
+        bool cut = false, moves = false;
+        double mv = 0;
+        for (int s = 0; s < 2; s++) {
+            if ((rpmd == 0 && s == 1) || (rpmd == 1 && s == 0)) continue;
+            if (aa + 0x80 * s + 0x60 > V2_VRAM || ab + 0x80 * s + 0x60 > V2_VRAM || aw + 0x80 * s + 0x60 > V2_VRAM) { cut = true; break; }
+            const u8 *ta = va + aa + 0x80 * s, *tb = vb + ab + 0x80 * s;
+            RotPlace A = rot_place(ta), B = rot_place(tb);
+            double d = std::max({std::fabs(B.mx - A.mx), std::fabs(B.my - A.my), std::fabs(B.xst - A.xst), std::fabs(B.yst - A.yst), std::fabs(B.zst - A.zst)});
+            for (int k = 0; k < 6; k++) d = std::max(d, (double)std::abs(B.p16[k] - A.p16[k]));
+            double dm = 0;
+            for (int k = 0; k < 6; k++) dm = std::max(dm, std::fabs(B.m[k] - A.m[k]));
+            double kk = std::max({std::fabs(A.kx), std::fabs(A.ky), 1.0 / 64});
+            mv = std::max(mv, d);
+            if (d > p.rbg_limit || dm > p.rbg_matrix || std::fabs(B.kx - A.kx) > 0.25 * kk || std::fabs(B.ky - A.ky) > 0.25 * kk) cut = true;
+            if (memcmp(ta, tb, 0x60)) moves = true;
+        }
+        // the coefficient table: the lines' entries, when the tables' place and steps stay
+        const u16 kt_all = rd16(rw + 0xB4), ktaof = rd16(rw + 0xB6);
+        struct Coef { int set; s64 lo, hi; bool one; };         // a parameter set's coefficient entries [lo, hi] and their size
+        std::vector<Coef> coefs;
+        if (!cut) {
+            for (int s = 0; s < 2; s++) {
+                if ((rpmd == 0 && s == 1) || (rpmd == 1 && s == 0)) continue;
+                const u8 kt = (u8)(kt_all >> (8 * s));
+                if (!(kt & 1)) continue;
+                const u8 *ta = va + aa + 0x80 * s, *tb = vb + ab + 0x80 * s;
+                if (memcmp(ta + 0x54, tb + 0x54, 12)) continue;     // the table is walked from another place: its entries are left as they are
+                RotPlace A = rot_place(ta);
+                // the entries the screen's lines and dots read: KAst + dKAst y + dKAx x over 256 lines and 704 dots
+                s64 k0 = (s64)A.kast, c[4] = {k0, k0 + (s64)A.dkast * 255, k0 + (s64)A.dkax * 703, k0 + (s64)A.dkast * 255 + (s64)A.dkax * 703};
+                s64 lo = *std::min_element(c, c + 4) >> 16, hi = *std::max_element(c, c + 4) >> 16;
+                if (hi - lo > 4096) continue;
+                const bool one = kt & 2;
+                const u32 base = (u32)((ktaof >> (8 * s)) & 7) << 16;
+                for (s64 i = lo; i <= hi; i++) {
+                    u32 addr = ((base + (u32)(i & 0xFFFF)) * (one ? 2u : 4u)) % V2_VRAM;
+                    if (one ? rd16(va + addr) != rd16(vb + addr) : rd32(va + addr) != rd32(vb + addr)) { moves = true; break; }
+                }
+                coefs.push_back({s, lo, hi, one});
+            }
+        }
+        res.move[4] = (float)mv;
+        if (cut) res.layer[4] = V2_CUT;
+        else if (!moves) res.layer[4] = V2_STILL;
+        else {
+            res.layer[4] = V2_MOVED;
+            if (!p.own) {
+                for (int s = 0; s < 2; s++) {
+                    if ((rpmd == 0 && s == 1) || (rpmd == 1 && s == 0)) continue;
+                    const u8 *ta = va + aa + 0x80 * s, *tb = vb + ab + 0x80 * s;
+                    const u32 tw = aw + 0x80 * s;
+                    static const u32 w32[] = {0x00, 0x04, 0x08, 0x0C, 0x10, 0x14, 0x18, 0x1C, 0x20, 0x24, 0x28, 0x2C, 0x30, 0x44, 0x48, 0x4C, 0x50, 0x54, 0x58, 0x5C};
+                    for (u32 o : w32) {
+                        u32 wa = rd32(ta + o), wb = rd32(tb + o);
+                        if (wa == wb && wa == rd32(vw + tw + o)) continue;
+                        s64 v = o == 0x54 ? lerp_i((s64)wa, (s64)wb, t) : lerp_i((s32)wa, (s32)wb, t);
+                        put32(true, tw + o, (u32)v);
+                    }
+                    static const u32 w16o[] = {0x34, 0x36, 0x38, 0x3C, 0x3E, 0x40};
+                    for (u32 o : w16o) {
+                        s32 a16 = (s16)rd16(ta + o), b16 = (s16)rd16(tb + o);
+                        if (a16 == b16 && rd16(vw + tw + o) == (u16)a16) continue;
+                        put16(true, tw + o, (u16)lerp_i(a16, b16, t));
+                    }
+                }
+                for (const Coef &cf : coefs) {
+                    const bool one = cf.one;
+                    const u32 base = (u32)((ktaof >> (8 * cf.set)) & 7) << 16;
+                    for (s64 i = cf.lo; i <= cf.hi; i++) {
+                        u32 addr = ((base + (u32)(i & 0xFFFF)) * (one ? 2u : 4u)) % V2_VRAM;
+                        if (one) {
+                            u16 wa = rd16(va + addr), wb = rd16(vb + addr);
+                            if (wa == wb || ((wa ^ wb) & 0x8000)) continue;         // (a dot made transparent on one side: as it is)
+                            s32 v = (s32)lerp_i(sext(wa, 15), sext(wb, 15), t);
+                            put16(true, addr, (u16)((rd16(vw + addr) & 0x8000) | ((u32)v & 0x7FFF)));
+                        } else {
+                            u32 wa = rd32(va + addr), wb = rd32(vb + addr);
+                            if (wa == wb || ((wa ^ wb) & 0x80000000u)) continue;
+                            s32 v = (s32)lerp_i(sext(wa, 24), sext(wb, 24), t);
+                            put32(true, addr, (rd32(vw + addr) & 0xFF000000u) | ((u32)v & 0xFFFFFFu));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return res;
 }
 
 }  // namespace enh
