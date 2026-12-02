@@ -75,6 +75,9 @@ struct CmdLine {
     int hd_mipmaps = -1;                    // hdmip: --hd-mipmaps 0|1
     int frame_rate = -1;                    // SG8: --frame-rate 30|60|120
     float interp_jump = 0;                  // SG8 (test): --interp-jump D, the view-space jump limit
+    float interp_sprite_jump = 0;           // SG8 (test): --interp-sprite-jump D, the sprite limit in dots
+    int interp_camera = 1;                  // SG8 (test): --interp-camera 0, no camera model (phase 1's nearest-block matching)
+    int interp_delay = 1;                   // SG8 (test): --interp-delay 0, VDP2 of the V-blank now instead of the delayed one
     std::string interp_log;                 // SG8 (test): --interp-log FILE
     int window_sync = 0;                    // SG8 (test): --window-sync 1, the game waits for the window to take each frame
     int hd_preload = -1, hd_sync = -1, hd_threads = 0, hd_budget_mb = -1;   // hdstream: --hd-preload 0|1, --hd-sync 0|1, --hd-threads N, --hd-upload-mb N
@@ -703,14 +706,18 @@ void dump_frame(FrameOut *f)
     printf("sf3pc: dump: frame %u -> %s.vdps%s\n", f->frame, base.c_str(), s.cmd_cls ? " + .cls" : " (no classes)");
 }
 
-// ---- SG8: 60 / 120 frames a second by interpolation (docs/SGL_PATH.md 9.18) ----
+// ---- SG8: 60 / 120 frames a second by interpolation (docs/SGL_PATH.md 9.18, 9.19) ----
 // The window keeps the last two scene lists (A older, B newer, B the one on the frame) and, at each refresh between B's arrival and the
-// next list's, draws the scene list the interpolator builds from them at t of the way (enhanced/interp.h). Only the enhanced path takes it.
+// next list's, draws a picture one list behind: A with its objects and sprites moved t of the way towards B (enhanced/interp.h). To
+// make every layer show the same game moment, that refresh is drawn with A's VDP1 memory and scene list and with the VDP2 state of the
+// V-blank `span` before (the ring below keeps the VDP2 state of the last V-blanks): at t = 0 it is exactly the picture the game showed
+// when A was new. Only the enhanced path takes it.
 struct InterpPath {
     enh::Interpolator ip;
     std::shared_ptr<const scene::SceneFrame> A, B;
+    std::shared_ptr<const enh::Frame> fr_a, fr_b;       // the float frames of A and B (A's pairs the records of its objects)
     u32 vb_a = 0, vb_b = 0;                 // the V-blank numbers at which A and B first came to the window
-    u32 span = 0;                           // vb_b - vb_a: the refreshes... V-blanks the pair stands for
+    u32 span = 0;                           // vb_b - vb_a: the V-blanks the pair stands for
     bool pair = false;                      // A and B form a pair that can be interpolated
     enh::Frame fr;                          // the interpolated frame's float polygons and marker list (this refresh)
     enh::List L;
@@ -719,9 +726,20 @@ struct InterpPath {
     float t = 0;
     FILE *log = nullptr;
     u32 max_span = 8;                       // a list that stood longer than this many V-blanks is not interpolated (a scene that draws seldom)
+    // VDP1's memory and registers with each list (copied when the list arrives), VDP2's with each V-blank (a ring)
+    struct Vdp1Keep { std::vector<u8> vram; vdpref::Vdp1Regs v1; int fb_draw = 0; } va, vb;
+    struct Vdp2Slot { u32 frame = 0; bool ok = false; std::vector<u8> vram, cram, regs; };
+    static constexpr int RING = 16;
+    Vdp2Slot ring[RING];
+    // this refresh's swap (interp_swap_in / interp_swap_out): which parts of the frame on screen stand in for others
+    bool sw_vdp1 = false, sw_scene = false;
+    Vdp2Slot *sw_slot = nullptr;
+    u32 last_slot = 0;
+    bool last_valid = false;
     // totals
-    u64 pairs = 0, pairs_used = 0, cuts = 0, gaps = 0, too_long = 0, refreshes = 0, interp_refreshes = 0, plain_refreshes = 0;
-    u64 objects = 0, matched = 0, interpolated = 0, jumped = 0, unmatched = 0, points = 0, polys = 0, polys_interp = 0, fallback = 0;
+    u64 pairs = 0, pairs_used = 0, cuts = 0, gaps = 0, too_long = 0, refreshes = 0, interp_refreshes = 0, plain_refreshes = 0, hold_refreshes = 0;
+    u64 objects = 0, matched = 0, statics = 0, interpolated = 0, jumped = 0, unmatched = 0, points = 0, polys = 0, polys_interp = 0, fallback = 0;
+    u64 sprites = 0, sprites_matched = 0, sprites_moved = 0, sprites_far = 0, cam_known = 0, slots_missing = 0;
     u64 build_us = 0, build_n = 0;
     u32 n_cut_why[4] = {};
 } g_ip;
@@ -743,43 +761,88 @@ bool enhanced_prepare(FrameOut *f, enh::List &L, std::shared_ptr<const enh::Fram
     return true;
 }
 
+// a frame newly taken (every V-blank the window sees): VDP2's state goes into the ring
+void interp_note_vblank(FrameOut *f)
+{
+    InterpPath &P = g_ip;
+    InterpPath::Vdp2Slot &s = P.ring[f->frame % InterpPath::RING];
+    s.frame = f->frame; s.ok = true;
+    s.vram = f->snap.vdp2_vram; s.cram = f->snap.cram; s.regs = f->snap.vdp2_regs;
+}
+
 // a scene list newly on the frame: it becomes B, the old B becomes A, and the pair is matched
 void interp_new_frame(FrameOut *f)
 {
     InterpPath &P = g_ip;
     if (!f->scene) { P.A.reset(); P.B.reset(); P.pair = false; P.ip = enh::Interpolator(); return; }
     if (P.B && P.B->serial == f->scene->serial) return;
-    P.A = P.B; P.vb_a = P.vb_b;
+    P.A = P.B; P.vb_a = P.vb_b; P.va = std::move(P.vb); P.fr_a = std::move(P.fr_b);
     P.B = f->scene; P.vb_b = f->frame;
+    P.vb.vram = f->snap.vdp1_vram; P.vb.v1 = f->snap.v1; P.vb.fb_draw = f->snap.fb_draw;
+    P.fr_b = enh::enhanced_take(f->scene->serial);
     P.pair = false; P.span = 0;
     if (!P.A) return;
     P.span = P.vb_b - P.vb_a;
     P.pairs++;
     if (P.B->serial != P.A->serial + 1) P.gaps++;       // lists closed between the two that VDP1 never drew
     P.ip.params.jump = g_cl.interp_jump;
-    const enh::InterpPair &pr = P.ip.set_pair(P.A, P.B, enh::enhanced_take(P.B->serial));
-    P.objects += pr.objects; P.matched += pr.matched; P.interpolated += pr.interpolated; P.jumped += pr.jumped; P.unmatched += pr.unmatched;
+    P.ip.params.sprite_jump = g_cl.interp_sprite_jump;
+    P.ip.params.camera = g_cl.interp_camera;
+    const enh::InterpPair &pr = P.ip.set_pair(P.A, P.B, P.fr_a);
+    P.objects += pr.objects; P.matched += pr.matched; P.statics += pr.statics; P.interpolated += pr.interpolated; P.jumped += pr.jumped; P.unmatched += pr.unmatched;
     P.points += pr.points; P.polys += pr.polys_total; P.polys_interp += pr.polys_interp; P.fallback += pr.fallback;
+    P.sprites += pr.sprites; P.sprites_matched += pr.sprites_matched; P.sprites_moved += pr.sprites_moved; P.sprites_far += pr.sprites_far;
+    P.cam_known += pr.cam_known;
     if (pr.cut) P.cuts++;
     else if (P.span > P.max_span) P.too_long++;
-    P.pair = !pr.cut && P.span >= 1 && P.span <= P.max_span;
-    if (P.pair) P.pairs_used++;
+    P.pair = P.span >= 1 && P.span <= P.max_span;          // (a cut pair is drawn as A, one list behind, like the others)
+    if (P.pair && !pr.cut) P.pairs_used++;
     if (P.log)
         fprintf(P.log, "P frame=%u serial=%u..%u vblanks=%u..%u span=%u objects=%u matched=%u interp=%u jumped=%u unmatched=%u points=%u fallback=%u "
-                        "polys=%u/%u cut=%d%s%s maxmove=%.1f maxdeg=%.1f\n",
+                        "polys=%u/%u cut=%d%s%s maxmove=%.1f maxdeg=%.1f statics=%u cam=%d caminl=%u cammove=%.1f camdeg=%.2f sprites=%u spr_matched=%u spr_moved=%u spr_far=%u\n",
                 f->frame, pr.serial_a, pr.serial_b, P.vb_a, P.vb_b, P.span, pr.objects, pr.matched, pr.interpolated, pr.jumped, pr.unmatched,
-                pr.points, pr.fallback, pr.polys_interp, pr.polys_total, pr.cut ? 1 : 0, pr.cut ? " why=" : "", pr.why, pr.max_move, pr.max_degrees);
+                pr.points, pr.fallback, pr.polys_interp, pr.polys_total, pr.cut ? 1 : 0, pr.cut ? " why=" : "", pr.why, pr.max_move, pr.max_degrees,
+                pr.statics, pr.cam_known ? 1 : 0, pr.cam_inliers, pr.cam_move, pr.cam_degrees, pr.sprites, pr.sprites_matched, pr.sprites_moved, pr.sprites_far);
 }
 
-// the refresh `sub` of `per` shown for the frame on screen: the scene list at its t, or none (B as it is)
+// the VDP2 ring's slot for the V-blank `want`: the newest one not after it (else the oldest after it); null when the ring is empty
+InterpPath::Vdp2Slot *interp_slot(u32 want)
+{
+    InterpPath &P = g_ip;
+    InterpPath::Vdp2Slot *le = nullptr, *gt = nullptr;
+    for (auto &s : P.ring) {
+        if (!s.ok) continue;
+        if (s.frame <= want) { if (!le || s.frame > le->frame) le = &s; }
+        else if (!gt || s.frame < gt->frame) gt = &s;
+    }
+    if (le && le->frame == want) return le;
+    P.slots_missing++;
+    return le ? le : gt;
+}
+
+// the refresh `sub` of `per` shown for the frame on screen: the scene list at its t, or none (B as it is). Sets the swap that interp_swap_in does
 void interp_plan(FrameOut *cur, int sub, int per)
 {
     InterpPath &P = g_ip;
     P.active = false; P.scene = nullptr; P.t = 0;
+    P.sw_vdp1 = P.sw_scene = false; P.sw_slot = nullptr;
     P.refreshes++;
-    if (!interp_wanted() || !P.pair || !cur->scene || P.B != cur->scene || (u64)P.span * (u64)per <= 1) { P.plain_refreshes++; return; }
+    if (!interp_wanted() || !P.pair || !cur->scene || P.B != cur->scene || (u64)P.span * (u64)per <= 1) { P.plain_refreshes++; P.last_slot = cur->frame; P.last_valid = true; return; }
     double t = ((double)(cur->frame - P.vb_b) + (double)sub / per) / (double)P.span;
-    t = std::min(1.0, std::max(0.0, t));
+    // VDP2: the state of the V-blank whose picture this one shows (the game's moment of A at t = 0): `span` before; never backwards
+    // (also after a plain refresh, which showed the V-blank itself: the layer waits the moments out instead of jumping back)
+    u32 want = cur->frame - P.span;
+    if (P.last_valid && want < P.last_slot) want = P.last_slot;
+    if (g_cl.interp_delay) {
+        P.sw_slot = interp_slot(want);
+        if (P.sw_slot) { P.last_slot = P.sw_slot->frame; P.last_valid = true; }
+    }
+    if (t >= 1.0) {                         // the list stands longer than the pair's span: B as it is (with the VDP2 state of its own moment)
+        P.hold_refreshes++;
+        return;
+    }
+    t = std::max(0.0, t);
+    P.sw_vdp1 = P.sw_scene = true;
     auto t0 = std::chrono::steady_clock::now();
     P.scene = &P.ip.build((float)t, sgltap_enh_reader(), P.fr, P.L);
     P.build_us += (u64)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
@@ -788,20 +851,49 @@ void interp_plan(FrameOut *cur, int sub, int per)
     P.interp_refreshes++;
 }
 
+// the frame on screen takes A's VDP1 memory and scene list and the ring's VDP2 state for one draw (interp_swap_out puts them back)
+void interp_swap_in(FrameOut *cur)
+{
+    InterpPath &P = g_ip;
+    if (P.sw_vdp1) {
+        std::swap(cur->snap.vdp1_vram, P.va.vram); std::swap(cur->snap.v1, P.va.v1); std::swap(cur->snap.fb_draw, P.va.fb_draw);
+    }
+    if (P.sw_scene) std::swap(cur->scene, P.A);
+    if (P.sw_slot) {
+        std::swap(cur->snap.vdp2_vram, P.sw_slot->vram); std::swap(cur->snap.cram, P.sw_slot->cram); std::swap(cur->snap.vdp2_regs, P.sw_slot->regs);
+    }
+}
+void interp_swap_out(FrameOut *cur)
+{
+    InterpPath &P = g_ip;
+    if (P.sw_slot) {
+        std::swap(cur->snap.vdp2_vram, P.sw_slot->vram); std::swap(cur->snap.cram, P.sw_slot->cram); std::swap(cur->snap.vdp2_regs, P.sw_slot->regs);
+    }
+    if (P.sw_scene) std::swap(cur->scene, P.A);
+    if (P.sw_vdp1) {
+        std::swap(cur->snap.vdp1_vram, P.va.vram); std::swap(cur->snap.v1, P.va.v1); std::swap(cur->snap.fb_draw, P.va.fb_draw);
+    }
+    P.sw_vdp1 = P.sw_scene = false; P.sw_slot = nullptr;
+}
+
 void interp_report()
 {
     InterpPath &P = g_ip;
     if (!interp_wanted()) return;
     auto pc = [](u64 a, u64 b) { return b ? 100.0 * (double)a / (double)b : 0.0; };
-    char b[1024];
+    char b[1536];
     snprintf(b, sizeof b,
-             "sf3pc: interpolation (%d fps): %llu list pairs (%llu gaps), %llu interpolated, %llu cuts, %llu too long; refreshes %llu: %llu interpolated, %llu as the game's list; "
-             "objects %llu: matched %llu (%.1f%%), moved %llu, jumped %llu, unmatched %llu; points %llu; fallback matrices %llu; polygons moved %.1f%%; build %.0f us each\n",
+             "sf3pc: interpolation (%d fps): %llu list pairs (%llu gaps), %llu interpolated, %llu cuts, %llu too long; refreshes %llu: %llu interpolated, %llu held at B, %llu as the game's list; "
+             "objects %llu: matched %llu (%.1f%%; by the camera alone %llu), moved %llu, jumped %llu, unmatched %llu; points %llu; fallback matrices %llu; polygons moved %.1f%%; camera found in %llu pairs; "
+             "sprites %llu: matched %llu (%.1f%%), moved %llu, far %llu; VDP2 slots missing %llu; build %.0f us each\n",
              g_set.frame_rate, (unsigned long long)P.pairs, (unsigned long long)P.gaps, (unsigned long long)P.pairs_used, (unsigned long long)P.cuts,
-             (unsigned long long)P.too_long, (unsigned long long)P.refreshes, (unsigned long long)P.interp_refreshes, (unsigned long long)P.plain_refreshes,
-             (unsigned long long)P.objects, (unsigned long long)P.matched, pc(P.matched, P.objects), (unsigned long long)P.interpolated,
+             (unsigned long long)P.too_long, (unsigned long long)P.refreshes, (unsigned long long)P.interp_refreshes, (unsigned long long)P.hold_refreshes,
+             (unsigned long long)P.plain_refreshes,
+             (unsigned long long)P.objects, (unsigned long long)P.matched, pc(P.matched, P.objects), (unsigned long long)P.statics, (unsigned long long)P.interpolated,
              (unsigned long long)P.jumped, (unsigned long long)P.unmatched, (unsigned long long)P.points, (unsigned long long)P.fallback,
-             pc(P.polys_interp, P.polys), P.build_n ? (double)P.build_us / (double)P.build_n : 0.0);
+             pc(P.polys_interp, P.polys), (unsigned long long)P.cam_known, (unsigned long long)P.sprites, (unsigned long long)P.sprites_matched,
+             pc(P.sprites_matched, P.sprites), (unsigned long long)P.sprites_moved, (unsigned long long)P.sprites_far, (unsigned long long)P.slots_missing,
+             P.build_n ? (double)P.build_us / (double)P.build_n : 0.0);
     printf("%s", b);
     if (P.log) { fprintf(P.log, "T %s", b + 7); fclose(P.log); P.log = nullptr; }
 }
@@ -1439,6 +1531,9 @@ int frontend_arg(int argc, char **argv, int i)
     if (a == "--frame-rate" && v) { g_cl.frame_rate = atoi(n); return 2; }
     if (a == "--interp-jump" && v) { g_cl.interp_jump = (float)atof(n); return 2; }
     if (a == "--interp-log" && v) { g_cl.interp_log = n; return 2; }
+    if (a == "--interp-sprite-jump" && v) { g_cl.interp_sprite_jump = (float)atof(n); return 2; }
+    if (a == "--interp-camera" && v) { g_cl.interp_camera = atoi(n); return 2; }
+    if (a == "--interp-delay" && v) { g_cl.interp_delay = atoi(n); return 2; }
     if (a == "--window-sync" && v) { g_cl.window_sync = atoi(n); return 2; }
     if (a == "--hd-mipmaps" && v) { g_cl.hd_mipmaps = atoi(n) != 0; return 2; }
     if (a == "--hd-preload" && v) { g_cl.hd_preload = atoi(n) != 0; return 2; }
@@ -1717,7 +1812,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         if (f) {
             cur = f;
             redraw = rerender = true;
-            if (interp_wanted()) interp_new_frame(cur);
+            if (interp_wanted()) { interp_note_vblank(cur); interp_new_frame(cur); }
             sub_cur = locked && per > 1 ? (int)((presents % (u32)lock_k) * (u32)per / (u32)lock_k) : 0;
             sub_pending = locked ? 0 : per - 1;
         } else if (cur && per > 1) {
@@ -1764,6 +1859,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
             if (interp_wanted()) interp_plan(cur, sub_cur, per);
             else g_ip.active = false, g_ip.scene = nullptr;
             ip_act = g_ip.active; ip_t = g_ip.t;
+            interp_swap_in(cur);                                // SG8: A's VDP1 memory and scene list, VDP2 of the same moment, for this draw
         }
         if (rerender && g_set.scene_list) scene_apply(cur);     // the exact back end: the scene list's VDP1 list
         else if (rerender && (g_set.scale > 1 || g_set.tex || !g_cl.dump_dir.empty())) class_apply(cur);      // r23: the 2D / 3D classes of VDP1's own list
@@ -1772,6 +1868,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         if (rerender && g_hd.on && !o.hd_cmd) hd_exact(cur, o);        // SG4d: HD images for the exact list's sprites (and, if no float frame, only those)
         if (rerender) { g.render(cmd, cur->snap, o, &fi); g_hd.last = g.hd_stats; }    // a repeat only presents the last frame again
         if (rerender && !g_cl.dump_dir.empty()) dump_frame(cur);   // TEST (r23): the frame as the renderer had it
+        if (rerender) interp_swap_out(cur);
         if (rerender && g_ip.log && interp_wanted())
             fprintf(g_ip.log, "R frame=%u sub=%d/%d t=%.4f active=%d serial=%u\n", cur->frame, sub_cur, per, ip_t, ip_act ? 1 : 0, cur->scene ? cur->scene->serial : 0);
         g_ip.active = false; g_ip.scene = nullptr;

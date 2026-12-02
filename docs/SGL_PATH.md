@@ -200,15 +200,16 @@ pipeline keeps primitive order for blending), within the sprite layer.
 
 ### 3.7 60 and 120 frames a second
 
-The game's logic, stream and VDP1 picture stay at 30 a second. The renderer keeps the last two scene lists and draws
-the refreshes between them (t = 0, 0.5 at 60 Hz; 0.25 steps at 120 Hz), one game frame behind (33 ms):
+The game's logic, stream and VDP1 picture stay at 30 a second. The renderer keeps the last two scene lists (A older, B newer) and draws the refreshes between B's arrival and the next
+list's (t = 0, 0.5 at 60 Hz; 0.25 steps at 120 Hz) as the older list A moved t of the way to B, one game picture behind (33 ms); sections 9.18 and 9.19 say how it was built:
 
-- entries are matched across the two frames by identity: submitter, mesh and the nearest view-space centre among the
-  candidates (the stream alone); game-side object ids where that is ambiguous (section 7);
-- matrices are interpolated (rotation as a quaternion, translation and scale linearly); a model whose points the game
-  rewrites (the same object data and counts) interpolates its points too;
-- a jump larger than a threshold, or most entries jumping (a camera cut), draws the newer frame as it is;
-- entries with no match, 2D primitives and VDP2 are drawn as in the newer frame (VDP2 scroll can be interpolated later).
+- entries are matched across the two frames by identity: submitter, mesh and, among look-alikes, the place after the camera's own move is taken out (the camera is one rigid view-space move that the map's
+  blocks share, found by voting; 9.19); textured sprite commands by submitter, command, size, flips and their order and place on the screen;
+- the camera moves as one piece (rotation as a quaternion, translation linearly); an object that moves by itself adds its own move (rotation as a quaternion, translation and scale linearly); a model whose points the game
+  rewrites (the same object data and counts) interpolates its points too; sprites move corner by corner and in depth;
+- a jump larger than a threshold keeps the entry with the camera alone; a camera cut (a window or focal change, a camera move or turn beyond the limits, no camera in a scene of many objects) draws A as it is;
+- the layers show the same game moment: A's VDP1 memory and scene list, and the VDP2 state of the V-blank as far behind as the pair is long; entries with no partner and the 2D primitives that have none move with the camera or their group's common move
+  (or, for entries of B with no partner, appear when they are A).
 
 Logic at 60 a second is not proposed (it changes the game's timing: the parity rule).
 
@@ -1663,6 +1664,86 @@ the switch on the name carries `_rS_tTTT` (refresh within the V-blank, t in hund
      matched blocks at A and the others at B tore the ground (first try: frame 20,348, t = 0). Those frames are now drawn as the game's list (the 30-a-second look inside a cut-in's camera sweep: frame 20,348).
   3. 14 jumps in the range (a rotation of 180 degrees or a move above 400: a model that turns, an effect that appears elsewhere): each is drawn as in B.
 
-**What is left (next phase).** Sprite interpolation (the master's projected sprites: screen x, y, depth and scale, matched by submitter and texture, on the records), a better match for the map's blocks (the full camera transform instead
+**What is left (next phase; the first three are done in 9.19).** Sprite interpolation (the master's projected sprites: screen x, y, depth and scale, matched by submitter and texture, on the records), a better match for the map's blocks (the full camera transform instead
 of the median shift, or the game's own object ids, section 7), the rotation limit and jump limit as values the owner judges by eye, VDP2 scroll and 2D interpolation, the options-menu entry,
 and a check on a real 120 Hz display (pacing: the start line, `repeats` in the frame log).
+
+### 9.19 SG8 phase 2 as built: sprites, agreeing layers, the camera model (sg8b, 2 Dec 2026)
+
+Phase 1 (9.18) left three things: the characters did not move between lists, the VDP2 layers were drawn from the newer frame while the 3D trailed it by a picture, and a swinging camera
+made the map's blocks unmatchable (10 cuts in the combat range). This phase answers all three. The switch is as before (`frame_rate = 30` default, off); at 30, or with `sgl_enhanced`
+off, nothing in the picture changes (checked below).
+
+**What the measurement showed first** (changes the picture phase 1 had of it):
+- In combat the characters are not the type 24 / 28 sprites. Those are three 10 x 10 sprites per list. The characters, their shadows and the HUD are type 40 records (the master's ready
+  VDP1 commands: submitter 0x0603CCCC the characters, 0x0603DD30 the shadows; distorted sprites with four screen corners and the depth key in the last word). So the sprite part works on every textured sprite command
+  (normal, scaled, distorted) of every non-object entry.
+- The camera in these scenes is a pure translation (rotation 0.00 degrees in all 85 combat pairs; the largest move 58.7 view-space units a list), and every object that stands still in the world
+  satisfies M_B = D * M_A with one rigid move D to the last fixed-point digit (residual 0.0). The phase 1 failure was only the pairing (a median shift, then the nearest block), not the motion.
+- VDP2 changes every V-blank in combat (the water plane behind the map): with it not delayed, 84 of 84 t = 0 pictures differ from the game's own picture (and 30 of 30 in the opening's first battle);
+  in the opening scene at frames 7,000-7,060 an animated VDP2 element changes every fourth V-blank (15 of 30 differ); in the Destonia town walk VDP2 is still (0 of 50 differ either way).
+
+**The picture is now A's.** Between B's arrival and the next list's, the window draws the older list A with its objects and sprites moved t of the way to B (t = 0: exactly A; t = 1: at B's places), with
+A's VDP1 memory, A's scene list and the VDP2 memory, colour RAM and registers of the V-blank `span` before the present one (a ring of the last 16 V-blanks' VDP2 state, `interp_note_vblank`; `span` = the V-blanks between A's and B's
+arrival; never backwards). So the layers show one game moment, the same as the 3D, and a texture is never read from the other list's memory. At the refresh a pair is new (t = 0) the picture is
+the plain 30-a-second picture of V-blank - span, pixel for pixel (84 of 84 in the combat range, 50 of 50 in the town, 30 of 30 in the opening's first battle, 30 of 30 in the opening scene). A cut pair is drawn as A
+(one list behind, like the rest; phase 1 drew B). A list that stands longer than `span` is drawn as B (t >= 1) with the VDP2 state still `span` behind. A list pair that comes every V-blank, or a gap longer than 8 V-blanks, is drawn
+as it is (no delay), as in phase 1. The lag is the same one list (33 ms at 30 pictures a second) phase 1 had in the 3D. `--interp-delay 0` (test) takes VDP2 of the V-blank itself instead.
+Why delay and not interpolate VDP2: the delay is exact (checked above) and the plane's own steps stay the game's; interpolating the scroll and rotation registers would only move it between its own steps, and
+delay alone does not look wrong (the pictures in `Work\sf3pc\v2\sg8b\pics\layers` and `layers_off`: the backdrop's grain differs, nothing slides).
+
+**The camera model** (`interp.cpp`, set_pair). The objects of one list pair that share object data (the map's blocks) vote for the rigid move D = M_B M_A^-1 (the rotation orthonormal, translation quantised to 6 units):
+every pair of look-alikes is one hypothesis, up to 20,000 a pair, the ten best-voted cells plus "no move" and the last pair's move are counted exactly (an object is explained when D puts it within 0.75 units and 0.01 in its matrix), and the
+one that explains the most objects wins; among those within 10% of the best, the one nearest the last pair's move (a steady camera) or the smallest. The measured lattice ambiguity (a move by a whole block explains fewer objects: 16 against 26 in frames 20,300-20,302) is why it counts. Fewer than 3 explained objects: no camera.
+- Pairing: first the objects D explains (exact, nearest first), then, for objects that move by themselves, the nearest in A's camera frame (B's place seen with D taken out; look-alikes within 60 units, others within the jump limit 400).
+- Motion: at t the camera is D_t (a quaternion slerp from the identity to D's rotation, the translation in proportion), the same for every object. An object D explains is M_t = D_t M_A. An object that moves by itself moves
+  by its own move seen from the camera (A's matrix to D^-1 M_B, scale and translation linearly, rotation as a quaternion) and then D_t. An object of A with no partner follows the camera (a block leaving the view). An object of B with no partner is drawn when it is A (a block entering the view
+  appears with the next pair, at the screen's edge). The map moves as one piece, so it cannot tear.
+- Jumps: an own move above 400 units or an own rotation above 150 degrees moves with the camera alone. Cuts (drawn as A, nothing moved): the screen window or the focal differ, the camera moved more than 500 units or turned more than 45 degrees
+  (the real camera cuts of the combat run: turns of 50 to 180 degrees, moves of up to 1,900 units), no camera could be found in a scene of 10 or more objects with fewer than 70% matched, or most matched objects jump.
+
+**Sprites** (all textured sprite commands of the non-object entries). Records are grouped by submitter, entry kind and command; within a group the lists keep their order from one list to the next, so A's and B's records are aligned as a monotone
+sequence alignment (Needleman-Wunsch, gap price half the limit) on their screen places after the common move (pass 1: the median shift of a loose alignment; pass 2: the real one), compatible when command, flips, zoom point and CMDSIZE equal; a different texture
+address costs 8 dots, a different colour word 4. The limit is 64 dots (`--interp-sprite-jump`). A matched pair moves word by word (the 4 corners, or the origin and the size of a scaled sprite) and in depth key (the key is the last word of the
+record, so the sort puts it where the interpolated depth is). A sprite of A with no partner moves with its group's common move (when the group matched two or more records), so a character without a partner still follows the ground.
+
+**Checks** (exe `Work\sf3pc\v2\sg8b\build\sf3pc64.exe`, export 431d4a4f; logs in `Work\sf3pc\v2\sg8b\`).
+- *Logic with the switch on* (`--frame-rate 120 --sgl-enhanced 1` passed to every headless run): the quick five equal at the usual numbers, E0 21,163/21,164 (opening, end 44,656), 2,652/2,653 (town, 11,499), 16,210/16,211
+  (selftest, 39,157), 15,245/15,246 (battle 13.4, 40,000), 3,914/3,915 (shop, 8,782); the three play runs PASS at 35,825 / 2,850 / 34,065 (`quick.log`, `play.log`). The window runs (`--window-sync 1`: the game waits for the window at each V-blank) at 30, 60 and 120:
+  the game's frame counter and the pad per V-blank are equal (town 10,104 V-blanks, combat 20,404: 0 differ; `runs/townc30`, `townc60`, `townc120`, `cmbc30`, `cmbc60`, `cmbc120`). Free-running window runs (no sync, no pacing: frames are skipped) at 60 and 120 end normally.
+- *Switch off*: with `frame_rate = 30` the window's pictures equal phase 1's exe (`base\sf3pc64.exe`, built from main 3e8d65a) pixel for pixel: town frames 10,000-10,100 (101 pictures) and combat frames 20,232-20,400 (169), 0 differ.
+  GPU = CPU on the renderer's 65 state sets (vdpgpu built from this tree, D3D12 and Vulkan): 0 dots differ in the frame buffer, VDP2 alone and the full frame, 65 of 65 on both (the GPU code is not changed by this branch).
+- *The layers agree* (`cmp.py`: at each refresh where a list pair is new, t = 0, the picture against the plain 30-a-second picture of V-blank - span; all runs scale 2, enhanced, `--window-sync 1`):
+
+| Run | t = 0 pictures | equal, VDP2 delayed | equal, VDP2 of the V-blank itself (`--interp-delay 0`) |
+|---|---|---|---|
+| Battle 13.4 combat, frames 20,232-20,400 | 84 | 84 | 0 |
+| S3 battle 1 (opening run), frames 29,400-29,460 | 30 | 30 | 0 |
+| Opening scene, frames 7,000-7,060 | 30 | 30 | 15 (an animated VDP2 element changes every fourth V-blank) |
+| Destonia town walk, frames 10,000-10,100 | 50 | 50 | 50 (VDP2 is still) |
+
+- *Matching numbers* on the two window runs of phase 1 (60 Hz; the same 51 and 85 list pairs; the phase 1 column is 9.18's):
+
+| Run | Phase 1 | This phase |
+|---|---|---|
+| Destonia town, 10,000-10,100: pairs | 51 | 51 |
+| objects matched (moved) | 5,661 of 5,661, 100% (100%) | 5,661 of 5,661, 100% (100%; 5,610 by the camera alone) |
+| jumps / cuts | 0 / 0 | 0 / 0 |
+| sprite records matched (moved) | not interpolated | 306 of 306, 100% (102 move) |
+| Battle 13.4 combat, 20,232-20,400: pairs | 85 | 85 |
+| objects matched (moved) | 5,510 of 6,102, 90.3% (84.6%) | 5,737 of 6,102, 94.0% (93.9%; 5,539 by the camera alone) |
+| polygons moved | 85.8% | 95.5% |
+| jumps / cuts | 14 / 10 (all "unmatched") | 4 / 0 |
+| points interpolated | 169 | 169 |
+| sprite records matched (moved) | not interpolated | 3,836 of 4,142, 92.6% (1,267 move; 75 have look-alikes but none in reach) |
+
+  Over the whole combat run (7,058 pairs) the cuts fall from 603 (353 "unmatched", 6 "jumps", 22 window, 222 focal) to 267 (22 window, 222 focal, 13 camera, 10 no camera: the camera cuts are real ones, turns of 50 to 180 degrees, moves of up to 1,900 units).
+  The camera in the combat range turns 0.00 degrees (the opening battle: at most 0.11) and moves at most 58.7 units a list pair; the largest own move of an object after the camera is taken out is 295 units (a model that appears elsewhere), the largest own rotation 180 degrees.
+  The window's cost: a refresh's scene list takes 96 microseconds to build; the mean frame time of the window runs is 2.2 ms against 2.4 ms (battle) and 1.3 against 1.7 ms (town) at 30 and 60.
+- *Pictures* (one picture per file, caption bar: run, V-blank, refresh, t; `Work\sf3pc\v2\sg8b\pics\`): `problem1_sprites` (frames 20,350 t = 0 and 20,351 t = 0.5: the characters now move with the ground), `problem2_cut` (frames 20,348 and 20,349: phase 1 cut here, the ground does not tear),
+  `seq` (12 refreshes, frames 20,282-20,293, across the camera swing where phase 1 had to cut four times), `layers` and `layers_off` (frame 20,350 with VDP2 delayed and not: the backdrop's grain differs, 2.6% of the picture's dots by more than 24 levels).
+- *Display*: this machine's display runs at 59 to 60 Hz (the start line said 60.00 Hz, locked, one game frame per refresh), so the locked 120 path was not run. A vsync-on run at 60 was started (`runs\lock60`) but each present took 250 ms (the window was not showing in this session), so it says nothing about the pacing.
+
+**What is left.** Interpolating the focal (222 pairs of the combat run are "focal" cuts: zooms), blocks entering the view are drawn a picture late (a sliver at the edge), the VDP2 planes and the 2D elements move with their own steps only,
+the camera and sprite limits (500 units, 45 degrees, 64 dots) are values to judge by eye, HD packs were not part of these checks (the texture service sees A's VDP1 memory at a repeated frame number), the options-menu entry, and a
+real 120 Hz display (this machine's display runs at 59 Hz, so the locked 120 path was not run: see the handover).
