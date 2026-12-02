@@ -2100,8 +2100,8 @@ recording (below) was made on SF3PC main bd45147 with the game C units of the de
 
 **Trial numbers (bd45147 + 431d4a4f, `--sgl-check`, `--jobs 2`).** 66 runs of the proof group: 4,914 s wall (82 min), the
 runs' own times add up to 9,651 s; the six SYNTHETIC runs 143 s; the install's three play checks (`runs_us.json`) end at
-35,825 / 2,850 / 34,065 as expected. 68 PASS, 4 WARN (story_ch2, story_ch6, story_ch6_dormant, p6_pd_battle1: the known
-BIOS-area and unmapped reads, unchanged). Rerun in check mode: see the handover (equal).
+35,825 / 2,850 / 34,065 as expected. 70 PASS (with the two added runs), 4 WARN (story_ch2, story_ch6, story_ch6_dormant, p6_pd_battle1: the known
+BIOS-area and unmapped reads, unchanged). Rerun in check mode (six runs, three of them twice): all equal.
 
 **Two runs added (2 Dec).** `p6_s1_battle18_save` (the owner's S1 file 2, SFORCE31_01, scene 18.1: battle 18 in progress) and
 `p6_s2_battle22_save` (the S2 Ch4 file, SFORCE32_04, scene 22.1), both on the Definitive Standalone images and programs of
