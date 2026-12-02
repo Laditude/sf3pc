@@ -1911,7 +1911,7 @@ models at `PC_SZ_X006_PLACES` 0x24008000 and `PC_SZ_X006_MODELS` 0x24009000 unde
 code that draws the window itself, as X006's hook 1, still reads the Saturn's tables at the fixed addresses 0x0604AD00 (places, 64 x 10 bytes) and 0x0604AF80 (models,
 64 x 20). On PC those hold other data (measured at frame 11,800: the pointers hold 0x24008000 / 0x24009000, 0x0604AD00 holds colour-like words, 31 of the 64
 "places" look set, the "models" point at 0x802F74A1), so the deck's blocks are never drawn (and junk entries that pass the on-screen test go to SGL). The 26 Nov program and the export before
-(78d7cdfc) have the pointers at 0x0604AD00 / 0x0604AF80 and draw the deck. The functions: S3 `lib_scn02.c` `sc_quads_draw` (X1BTL301 / X1HNSNOP), `lib_scn06.c`
+(78d7cdfc) have the pointers at 0x0604AD00 / 0x0604AF80 and draw the deck, as Beetle does at the same moments. The functions: S3 `lib_scn02.c` `sc_quads_draw` (X1BTL301 / X1HNSNOP), `lib_scn06.c`
 `QUADS_DRAW` (`sc_quads_draw_319`, `sc_quads_draw_325`), `lib_scnpipe.c` `sc_btl303_060603B0`, `sc_boro_0606037C`, `lib_xdisc.c` `sc_d_san_0605F0B4`,
 `sc_hnend2_06060348`; S1 `lib_scnpipe_s1.c` `s1_btl109_0605FF08`; S2 `lib_scnpipe_s2.c` `s2_btl215_06062248`, `s2_btl227_0605F388`, `s2_btl219_060620A8`,
 `x1hnsn01.c` `f_060606AC`, `x1tank00.c` `f_0605F528`. A search of the export for the window tables' Saturn ranges found no other reader (the overlays that share
