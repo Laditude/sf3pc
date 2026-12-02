@@ -78,6 +78,7 @@ bool sound_option(int argc, char **argv, int *i);                 // runtime/aud
 void sound_init(void);
 void shop_test_set(const char *spec);                              // shoptest.cpp (TEST, SYNTHETIC)
 void quick_turns_set(int on);                                     // quickturns.cpp
+void backdrop_pal_set(int on);                                    // bdpal.cpp: the combat backdrop's palette kept for its V-blank
 void sched_profile(const char *spec);                             // sched.cpp (test only)
 void sched_fn_log(const char *path);
 void sched_fn_list(const char *list);
@@ -242,7 +243,7 @@ int main(int argc, char **argv)
     bool no_trv = false;
     std::vector<std::pair<bool, const char *>> opt_args;      // --opt / --opts in order (a file: true)
     std::vector<std::string> imports, lists;
-    int to = -1, from = -1, cart = -1, budget = -1, quick = -1;
+    int to = -1, from = -1, cart = -1, budget = -1, quick = -1, pal_guard = 1;
     bool replace = false;
     const char *sgl_cap = 0, *sgl_mode = 0, *sgl_frames = 0, *sgl_check = 0, *tex_report = 0, *sgl_nat_check = 0, *hd_pack = 0, *tex_dump = 0, *sgl_e2 = 0, *shop_spec = 0;
     int sgl_native = -1;
@@ -257,6 +258,10 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--quick-enemy-turns") && i + 1 < argc) {
             quick = atoi(argv[++i]);
             if (quick < 0 || quick > 1) { fprintf(stderr, "sf3pc: --quick-enemy-turns is 0 or 1\n"); return 1; }
+        }
+        else if (!strcmp(argv[i], "--palette-guard") && i + 1 < argc) {   // TEST (bdpal.cpp): 0 leaves X014's queued backdrop palette as the game made it
+            pal_guard = atoi(argv[++i]);
+            if (pal_guard < 0 || pal_guard > 1) { fprintf(stderr, "sf3pc: --palette-guard is 0 or 1\n"); return 1; }
         }
         else if (!strcmp(argv[i], "--profile") && i + 1 < argc) sched_profile(argv[++i]);
         else if (!strcmp(argv[i], "--test-shop-id") && i + 1 < argc) shop_spec = argv[++i];   // TEST, SYNTHETIC (shoptest.cpp)
@@ -470,6 +475,7 @@ int main(int argc, char **argv)
     if (hd_pack && !play) { void texrep_pack(const char *); texrep_pack(hd_pack); }    // (SG3b: the counting service; the window's runs: frontend.cpp)
     if (quick < 0) quick = play ? 1 : 0;
     quick_turns_set(quick);
+    backdrop_pal_set(pal_guard);
     if (shop_spec) shop_test_set(shop_spec);
     if (budget < 0) budget = play ? CPU_BUDGET_PLAY : 1;
     sched_budget_set((u32)budget);

@@ -14,7 +14,8 @@
 //   0x22000000-0x223FFFFF  spare (4 MB)
 //   0x22800000-0x22FFFFFF  the platform's (SF3PC: slave buffers, host-list staging), 8 MB. Used so far (L7, sglbuf.cpp, only
 //                          with --sgl-limits 1; below, the PC_SGLB_ constants): SGL's slave buffers 0x22800000-0x22F8FFFF; free
-//                          from 0x22F90000 (448 KB) for the host-list staging
+//                          from 0x22F90000 (448 KB) for the host-list staging, but for 0x22FF0000-0x22FF01FF (bdpal.cpp,
+//                          PC_BDPAL_AT: the combat backdrop's palette kept for its V-blank)
 //   0x23000000-0x24EFFFFF  the game C's PLATFORM_PC tables (the main session allocates), 31 MB: PC_IDX_* below
 //   0x24F00000-0x24FFFFFF  not memory: the ID MB. 0x24FFFFFF reads 0x5C, the other bytes read 0, writes are dropped.
 #pragma once
@@ -27,6 +28,8 @@
 #define PC_EXT_SPARE_SIZE   0x00400000u
 #define PC_EXT_PLATFORM_AT  0x22800000u
 #define PC_EXT_PLATFORM_SIZE 0x00800000u
+#define PC_BDPAL_AT         0x22FF0000u        // (speckle, bdpal.cpp) X014's backdrop palette, 0x200 bytes: the source its queued
+                                               // colour RAM transfer reads at the V-blank (PC_NATIVE.md 29)
 // SGL's slave buffers moved here by --sgl-limits 1 (L7, p0/src/sglbuf.cpp, docs/SGL_PATH.md 9.5): cache-through addresses
 #define PC_SGLB_LISTS       0x22800000u        // the depth lists (window 1's, window 0's, the 256 sort lists): 16 KB (n = 256 needs 0xC00)
 #define PC_SGLB_LISTS_SIZE  0x00004000u

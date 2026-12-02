@@ -183,6 +183,7 @@ void cd_report(void);
 void disc_report(void);                                       // cdfile.cpp
 void harness_close(void);
 void quick_turns_report(void);                                // quickturns.cpp
+void backdrop_pal_report(void);                               // bdpal.cpp
 
 // what the run's parts did (at the end, and with a fatal stop)
 void run_report(void)
@@ -198,6 +199,7 @@ void run_report(void)
     slave_report();
     kept_report(stdout);
     quick_turns_report();
+    backdrop_pal_report();
 }
 
 static void finish(const char *why)
