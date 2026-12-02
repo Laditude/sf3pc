@@ -298,3 +298,12 @@ the portable parts").
 with a typed folder path) and copies the portable folder; a native Linux installer comes after v1.
 
 **The Linux release format.** "a)": a tar.gz with a launcher script, a portable folder as on Windows.
+
+## 2 Dec 2026, in chat (the PC's game-C base; the overnight graphics tour)
+
+**The game C the PC builds from.** "b)": the PC keeps the 1 Dec export (SF3Sync 431d4a4f) plus only the ship-deck fix
+(SF3Sync e1d069c0: the scene hooks read X006's moved block window; PC_NATIVE.md 24.5). A fresh copy of the decomp's code
+comes later as its own step, once that code builds for the PC (the X007 signature, SF3Sync 767c8e55) and new test installs
+exist (the scenario bank files' head grew from 76 to 84 bytes on 1 Dec, so installs made before must be rebuilt).
+
+**The graphics tour's full run** (tools/gfxtour, GFXTOUR.md): "do it overnight, start after 2am".
