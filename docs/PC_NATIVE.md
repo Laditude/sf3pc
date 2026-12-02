@@ -2190,3 +2190,51 @@ above). Whether the original guard is a bug to fix is the decomp's and the owner
 
 **Counts per scenario now (the 85 runs of `m2_runs.json`):** S1 9, S2 9, Premium Disc 4, Synchronology 1, S3 62 (55 proof +
 7 SYNTHETIC); plus the install's three play checks (`runs_us.json`: S1, S2, S3). Beetle-marked: 35 of 85.
+
+## 29. The speckled combat backdrop: X014's queued palette at a CPU budget above 1 (2 Dec 2026, branch `speckle`)
+
+Handover: `Work/runs/agents/2026-12-02_speckle_handover.md`; scratch `Work/sf3pc/v2/speckle/` (pictures there, not committed).
+
+**What was seen.** S1 battle 1's combat backdrop in the window as a dense speckle (the owner, 2 Dec): the buildings' outlines
+kept, neighbouring dots orange, yellow, white and black, like a city at night. Beetle, on the install's own Saturn image,
+shows S1's daytime town there: the night city was the fault.
+
+**Where.** VDP2 NBG0, a 256-colour bitmap of 512 x 256 at VRAM 0x60000 (CHCTLA 0x1012, MPOFN 3) with bitmap palette 5
+(BMPNA 5, CRAOFA 0, colour RAM mode 1): colours 0x500-0x5FF. The bitmap was right; colour RAM 0x500-0x5FF held the first 256
+words of X005's 32 x 32 RGB map marker (texture handle 0x27E, VDP1 0x25C0C700: 8046, 80F2, 827D, 83BF, FFFF), so each dot took
+the marker's word at its index. The renderers drew what colour RAM held: no renderer fault, and scale, texture filter, the
+scene list and the Nx switches play no part.
+
+**Why.** At every battle's start X007 calls X014's export 64, `x014_backdrop_load` (S3 0x06090550): the battle's BTLENKEI
+entry (S1's bank: `_SK0000.DAT`) is read to 0x060B0000, its 256 colours are queued for colour RAM 0x500 (`s1st_cram_queue`:
+1ST's transfer queue, which the next V-blank's interrupt copies), then the picture is decompressed and sent to VDP2 bank B1.
+X005's start (`x005_init`, 0x0603D7CC) decompresses its marker to the same 0x060B0000 (2 KB). On the Saturn the V-blank
+comes while the picture is decompressed and the CD reads after it take frames, so the colours are copied first. On the PC
+the CD reads complete at once and a CPU budget above 1 counts the decompression at 1/N. At the play default of 4 the marker
+came first: S1 battle 1, the entry and the marker both at frame 27,989, the queue's copy at 27,990 (the r23 program and the
+viewchecks replay). X014 saves colour RAM 0x500 at each combat's start (`x014_scenery_init`, into *0x0609A24C) and puts it
+back after every effect, so the whole battle keeps the wrong colours. At `--cpu-budget 1` the same replay is right by one
+frame (copy at 27,978, marker at 27,979). A program of 26 Nov (`p6early/build_s1`, before the budget default and the SGL
+work) at `--cpu-budget 4` gets the marker too (frame 30,175): the race is as old as the port, and it shows in the window since
+27 Nov, when the play budget became 4 (section 17). Headless runs and the gates run at 1, so none saw it.
+
+**The fix (`p0/src/bdpal.cpp`; the game's C untouched).** X014's export slot 64 (0x06088300) is a platform function: it calls
+the function, then, when 1ST's queue (count 0x060224E4, sources 0x060238CC, destinations 0x0602391C, sizes 0x0602396C) still
+holds the palette's transfer (to 0x25F00A00, 0x200 bytes, from 0x060B0000 or 0x060A0000) and X014 (`s3_x014`) is the overlay
+there, it copies the 256 colours to a page of the platform's own (`PC_BDPAL_AT` 0x22FF0000, `addrplan.h`) and points that
+entry there. The V-blank's copy then writes the colours the function read, at the moment it would have; the queue holds the
+same entries and the copies are the same, so no counted cycle changes. When the V-blank came inside the function the entry is
+gone and nothing is done. `--palette-guard 0` (test only) leaves the queue as the game made it. The report line:
+`backdrop palette guard: N loads, K palettes kept for their V-blank, F already in`. S1, S2, S3 and the PD all use S3's X014.
+
+**Checks.** On the branch's program (relinked, main 3f69072 + 093d2a8, the units of export 431d4a4f): the S1 replay in the
+window at budget 4: 0x060B0000 still becomes the marker at 27,989, palette 5 gets `_SK0000` entry 1 at 27,990 (report: 1
+load, 1 palette kept), the backdrop drawn as Beetle draws it. S3 battle 1 at `--cpu-budget 4` (headless story run): palette 5
+= BTLENKEI entry 1 throughout (1 load, 1 kept; there the marker came after the V-blank, so it was not wrong before either).
+At budget 1 the guard finds the V-blank already inside the function in every battle run (`1 loads, 0 kept, 1 already in`) and
+does nothing. Play checks (`runs_us.json`): 35,825 / 2,850 / 34,065 PASS. Quick set `--sgl-check`: E0 equal 21,163/21,164
+(44,656), 2,652/2,653 (11,499), 16,210/16,211 (39,157), 15,245/15,246 (40,000), 3,914/3,915 (plan 8,782). GPU = CPU was not
+run: no renderer file changed. S2's and the PD's combats were not run (the same X014 function and guard).
+
+**For the game C (optional).** `x014_backdrop_load` could copy the palette at once (as `x014_scenery_init` copies colour RAM)
+instead of queueing it from a buffer X005 reuses; the guard would then find nothing to do.
