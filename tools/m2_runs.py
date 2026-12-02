@@ -36,10 +36,13 @@ runtime/scu_dsp/tests/lockstep_input.py's `pc` (headless, the logic log, the anc
   the last equal state and the first difference is in the turn order or the units' records (the turn order, hits
   and AI choices follow it: the AI-drift rule), "split" otherwise (to look at: event flags or other game state
   parting, or logic parting with the random state equal, is not the drift the rule allows).
+- with --record-ref FILE / --check-ref FILE: the PC reference (docs/PC_NATIVE.md, "The PC reference set"): every run's
+  measurements as numbers and hashes (course, end frame, E0 totals, the logic logs' and the saves' hashes) written to
+  FILE, or a rerun compared with it (any difference: exit 1);
 OUT_DIR/summary.txt (one page) and summary.json; exit 0 when no run had a fault or a hang (and, with --beetle, no
 "split"), 1 otherwise. Inputs that aren't there (the player's saves are never in git) skip their run, listed.
 """
-import os, re, sys, json, time, shutil, struct, argparse, subprocess
+import os, re, sys, json, time, shutil, struct, hashlib, argparse, subprocess
 from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -333,6 +336,7 @@ def run_story(a, spec, exe):
         res['beetle_seconds'] = round(time.time() - t, 1)
         res['parity'] = classify(d)
     res['result'] = verdict(res)
+    if a.record_ref or a.check_ref: res['ref'] = ref_entry(a, spec, res, d)
     json.dump(res, open(os.path.join(d, 'result.json'), 'w'), indent=1)
     return res
 
@@ -433,6 +437,7 @@ def run_one(a, spec, exe):
     if a.beetle and spec.get('beetle') and not any(f['kind'] in ('stop', 'crash', 'hang') for f in res['faults']):
         beetle_part(a, spec, res, d, disc, frames, save)
     res['result'] = verdict(res)
+    if a.record_ref or a.check_ref: res['ref'] = ref_entry(a, spec, res, d)
     json.dump(res, open(os.path.join(d, 'result.json'), 'w'), indent=1)
     if a.slim and res['result'] in ('PASS', 'WARN') and 'parity' not in res:
         # the nightly's runs: the logic logs (up to 1 GB a battle run) and the save folders only for runs to look at
@@ -441,6 +446,108 @@ def run_one(a, spec, exe):
             except OSError: pass
         shutil.rmtree(os.path.join(d, 'saves'), ignore_errors=True)
     return res
+
+
+# ---- the PC reference set (docs/PC_NATIVE.md, "The PC reference set"): what a rerun must reproduce ----
+REF_FORMAT = 1
+# not compared on a check: the wall time (a machine's speed, not the game's)
+REF_SKIP = ('seconds',)
+
+
+def sha_file(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for blk in iter(lambda: f.read(1 << 22), b''):
+            h.update(blk)
+    return h.hexdigest()
+
+
+def scenario_of(spec):
+    """S1, S2, S3, PD or SYNC (the Synchronology): from the run's disc, program or name (the original S3 disc is the default)"""
+    n = spec['name']
+    if n.startswith(('p6_s1', 'p6b_s1')): return 'S1'
+    if n.startswith(('p6_s2', 'p6b_s2')): return 'S2'
+    if n.startswith('p6_pd'): return 'PD'
+    if n.startswith('p6b_sync'): return 'SYNC'
+    return 'S3'
+
+
+def pc_arg_value(spec, flag, default):
+    """a program argument's value from the run's own words (pc_args, or a story's --pc-arg=)"""
+    words = list(spec.get('pc_args', []))
+    for x in spec.get('story', []):
+        if x.startswith('--pc-arg='): words.append(x[len('--pc-arg='):])
+    return next((words[i + 1] for i, x in enumerate(words[:-1]) if x == flag), default)
+
+
+def ref_entry(a, spec, res, d):
+    """what the run measured that a rerun with the same inputs must reproduce exactly: the course (scenes and their
+    frames, the end frame, the battle's end), the E0 totals, the hashes of the logic logs and of the run's save files;
+    no game data (hashes and numbers only)"""
+    c = res.get('course') or {}
+    e = dict(scenario=scenario_of(spec), group='synthetic' if 'SYNTHETIC' in spec.get('what', '') else 'proof',
+             against_beetle=bool(spec.get('beetle')), kind=res.get('kind', 'script'),
+             inputs=dict(seed=spec.get('seed', 'default (the story runs have none: the game\'s fixed one)'),
+                         cpu_budget=int(pc_arg_value(spec, '--cpu-budget', 1)), rtc=pc_arg_value(spec, '--rtc', 'default 2026-11-22T12:00'),
+                         frames=spec.get('frames') or next((int(x) for i, x in enumerate(spec.get('story', [])[1:]) if spec['story'][i] == '--frames'), None),
+                         pc_args=[x for x in spec.get('pc_args', [])]),
+             result=res['result'], faults=sorted(f['kind'] for f in res.get('faults', [])), exit=res.get('exit'),
+             end_frame=c.get('last_frame'), scenes=c.get('scenes'))
+    if c.get('why'): e['ended'] = c['why']
+    if c.get('battle'): e['battle'] = c['battle']
+    if c.get('battles') is not None: e['battles'] = c['battles']
+    if res.get('e0'): e['e0'] = res['e0']
+    if res.get('parity'): e['beetle'] = {k: v for k, v in res['parity'].items() if k in ('verdict', 'class', 'pc_frame', 'emu_frame', 'last')}
+    for k, f in (('logic_sha256', 'pc.logic'), ('logic_full_sha256', 'pc_full.logic')):
+        if os.path.exists(os.path.join(d, f)): e[k] = sha_file(os.path.join(d, f))
+    sv = os.path.join(d, 'saves')
+    if os.path.isdir(sv):
+        e['saves_sha256'] = {os.path.relpath(os.path.join(r, f), sv).replace(os.sep, '/'): sha_file(os.path.join(r, f))
+                             for r, _, fs in os.walk(sv) for f in sorted(fs)}
+    e['seconds'] = res.get('pc_seconds')
+    return e
+
+
+def ref_diff(old, new):
+    """the differences between a recorded entry and a rerun's: [(field, recorded, rerun)]"""
+    out = []
+    for k in sorted(set(old) | set(new)):
+        if k in REF_SKIP: continue
+        if old.get(k) != new.get(k):
+            if isinstance(old.get(k), list) and isinstance(new.get(k), list):
+                i = next((i for i, (x, y) in enumerate(zip(old[k], new[k])) if x != y), min(len(old[k]), len(new[k])))
+                out.append((k, f'{len(old[k])} items, first difference at item {i}: {old[k][i:i + 1]}', f'{len(new[k])} items: {new[k][i:i + 1]}'))
+            else: out.append((k, old.get(k), new.get(k)))
+    return out
+
+
+def ref_finish(a, exe, results, specs):
+    """--record-ref FILE: the reference of this set; --check-ref FILE: a rerun against it (the summary gets a line a run,
+    the exit code 1 on any difference)"""
+    entries = {r['name']: r['ref'] for r in results if 'ref' in r}
+    if a.record_ref:
+        old = json.load(open(a.record_ref)) if os.path.exists(a.record_ref) else None
+        ref = old if old and old.get('format') == REF_FORMAT and a.merge_ref else dict(
+            format=REF_FORMAT, what='the PC reference set (docs/PC_NATIVE.md): numbers and hashes of scripted runs, no game data', runs={})
+        ref.update(exe=dict(file=os.path.basename(exe), sha256=sha_file(exe), commit=a.exe_commit), export_commit=a.export_commit,
+                   recorded=time.strftime('%Y-%m-%d'), runs_file=os.path.basename(a.runs), runs={**ref['runs'], **entries})
+        json.dump(ref, open(a.record_ref, 'w'), indent=1, sort_keys=True)
+        return [f'recorded {len(entries)} runs in {a.record_ref}'], True
+    ref = json.load(open(a.check_ref))
+    lines, ok = [], True
+    if ref['exe']['sha256'] != sha_file(exe):
+        lines.append(f"note: the exe differs from the recorded one (recorded {ref['exe']['commit']}, {ref['exe']['sha256'][:12]}; now {sha_file(exe)[:12]})")
+    for r in results:
+        n = r['name']
+        if n not in ref['runs']: lines.append(f'{n}: NOT IN THE REFERENCE'); ok = False; continue
+        if 'ref' not in r: lines.append(f'{n}: no measurement ({r["result"]})'); ok = r['result'] == 'SKIP' and ok; continue
+        df = ref_diff(ref['runs'][n], r['ref'])
+        if not df: lines.append(f'{n}: EQUAL (end frame {r["ref"]["end_frame"]})')
+        else:
+            ok = False
+            lines.append(f'{n}: DIFFERENT in {", ".join(k for k, _, _ in df)}')
+            lines += [f'    {k}: recorded {o}; now {w}' for k, o, w in df]
+    return lines, ok
 
 
 def verdict(res):
@@ -519,6 +626,12 @@ def main():
     ap.add_argument('--tex-report', action='store_true', help="the texture content-key stability report in every run (SG3: tex_report.txt, .keys, .detail)")
     ap.add_argument('--sgl-native-check', action='store_true', help="gate E1 (SG5): SGL's slave as the game's C against the interpreter, every signal")
     ap.add_argument('--sgl-native', action='store_true', help="every run with the native slave (--sgl-native 1)")
+    ap.add_argument('--record-ref', metavar='FILE', help="write the PC reference (numbers and hashes) of the runs to FILE")
+    ap.add_argument('--check-ref', metavar='FILE', help="rerun and compare with the reference FILE: exit 1 on any difference")
+    ap.add_argument('--merge-ref', action='store_true', help="--record-ref adds to / replaces the runs of an existing FILE instead of starting it")
+    ap.add_argument('--exe-commit', default='unknown', help="--record-ref: the SF3PC commit of the program")
+    ap.add_argument('--export-commit', default='unknown', help="--record-ref: the decomp export's commit the program was built on")
+    ap.add_argument('--group', default='all', choices=['all', 'proof', 'synthetic'], help="the runs marked SYNTHETIC are their own group")
     ap.add_argument('--summarize', action='store_true', help="no runs: OUT_DIR's results classified and summed up again")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
@@ -526,6 +639,8 @@ def main():
     specs = json.load(open(a.runs))['runs']
     if a.only: specs = [s for s in specs if s['name'] in a.only.split(',')]
     elif a.set == 'quick': specs = [s for s in specs if s.get('quick')]
+    if a.group != 'all': specs = [s for s in specs if ('SYNTHETIC' in s.get('what', '')) == (a.group == 'synthetic')]
+    if a.record_ref and a.check_ref: sys.exit('--record-ref or --check-ref, not both')
     t = time.time()
     if a.summarize:                                           # the runs already in OUT_DIR, classified again
         results = []
@@ -546,6 +661,10 @@ def main():
     head = f"SF3PC M2 runs, {time.strftime('%Y-%m-%d %H:%M')}: {'PASS' if ok else 'FAIL'} ({round(time.time() - t)} s, " \
            f"{len(results)} runs, exe {exe})"
     txt = '\n'.join([head, ''] + [line(r) for r in results]) + '\n'
+    if a.record_ref or a.check_ref:
+        rl, rok = ref_finish(a, exe, results, specs)
+        txt += '\nPC reference ' + ('recorded' if a.record_ref else f"check against {a.check_ref}: {'ALL EQUAL' if rok else 'DIFFERENCES'}") + '\n' + '\n'.join(rl) + '\n'
+        ok = ok and (rok or bool(a.record_ref))
     open(os.path.join(a.out, 'summary.txt'), 'w', encoding='utf-8').write(txt)
     json.dump(dict(ok=ok, runs=results), open(os.path.join(a.out, 'summary.json'), 'w'), indent=1)
     print(txt)
