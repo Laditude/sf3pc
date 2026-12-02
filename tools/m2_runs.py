@@ -487,7 +487,7 @@ def ref_entry(a, spec, res, d):
     c = res.get('course') or {}
     e = dict(scenario=scenario_of(spec), group='synthetic' if 'SYNTHETIC' in spec.get('what', '') else 'proof',
              against_beetle=bool(spec.get('beetle')), kind=res.get('kind', 'script'),
-             inputs=dict(seed=spec.get('seed', 'default (the story runs have none: the game\'s fixed one)'),
+             inputs=dict(seed=(spec.get('seed') if 'story' not in spec or (a.beetle and spec.get('beetle')) else None) or 'default',
                          cpu_budget=int(pc_arg_value(spec, '--cpu-budget', 1)), rtc=pc_arg_value(spec, '--rtc', 'default 2026-11-22T12:00'),
                          frames=spec.get('frames') or next((int(x) for i, x in enumerate(spec.get('story', [])[1:]) if spec['story'][i] == '--frames'), None),
                          pc_args=[x for x in spec.get('pc_args', [])]),
@@ -505,7 +505,7 @@ def ref_entry(a, spec, res, d):
         e['saves_sha256'] = {os.path.relpath(os.path.join(r, f), sv).replace(os.sep, '/'): sha_file(os.path.join(r, f))
                              for r, _, fs in os.walk(sv) for f in sorted(fs)}
     e['seconds'] = res.get('pc_seconds')
-    return e
+    return json.loads(json.dumps(e))                          # (as the file reads back: tuples are lists)
 
 
 def ref_diff(old, new):
