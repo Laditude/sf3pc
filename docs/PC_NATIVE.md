@@ -1804,7 +1804,8 @@ rows S3 and P3, not answered). Nothing in the build sets them; a bad value is re
 - *SGL's room: yes.* Every block in the window is drawn (16 polygons each): W 10 queues 1,600 polygons a frame, W 12 2,304, W 16 4,096, past SGL's 1,500
   (`sgl_cap_polys`) and the Saturn's slave buffers. So **a window above 8 blocks sets `--sgl-limits 1`** (the PC-sized buffers and caps, SGL_PATH.md 9.5)
   unless the command line gave `--sgl-limits` itself (`main.cpp`, after the arguments; a line says so). The commands then stay under VDP1's 16,381
-  (W 16: the most in one SCU DMA table 4,098) and past that the host-array path of 9.1 would draw them.
+  (W 16: the most in one SCU DMA table 4,098) and past that the host-array path of 9.1 would draw them. (Corrected in 24.4: VDP1's room for SGL's commands is
+  1,506 records, not 16,381; past it the slots covered 1ST's data and the texture heap. Now cut there and drawn from the scene list.)
 - Inert at W 8: nothing is read or written for it; the logic and the picture are the game's.
 
 **Test switches for the checks** (`p0/src/harness.cpp`, all test only, off by default, SYNTHETIC where the line says): `--pc-obj-watch` (the pool's slots in use
@@ -1829,8 +1830,9 @@ Logic = the sequence of game-logic states of the run (`--logic`, lockstep's rang
 - *(b) the window.* W 16 and W 10, `--cpu-budget 16`, opening battle 1 and battle 13.4: no fault, no unmapped read, logic equal to W 8 state for state, the same end frames;
   SGL queued 4,096 polygons (W 16) and 1,600 (W 10) in a frame, most entries in one SCU DMA table 4,098, 0 dropped. The atlas: 128 (W 16) or 50 (W 10) blocks at
   0x25C55500 / 0x25C4C900, the heap 501 and 641 blocks free before it (1,805 in all). W 16 at the Saturn's budget also passes (opening battle 40,815). Quick runs at W 16 with `--sgl-check` (budget 1): E0 equal 21,351/21,352, 2,652/2,653, 18,592/18,593, 14,932/14,933; `selftest_cd_stall` reports FAULT only because its expected CD-stall hang did
-  not happen at the moved timing (it played on to 44.2). *A glitch:* in a town view (S3 scene 5.1) W 10, 12 and 16 draw coloured patches of the extra blocks' polygons into the letterbox bars; W 8 never reaches them (a clip to the
-  3D viewport is needed before shipping W above 8). Pictures: see
+  not happen at the moved timing (it played on to 44.2). *A glitch:* in a town view (S3 scene 5.1) W 10, 12 and 16 show coloured patches in the letterbox bars
+  (read then as the extra blocks' polygons; **they are not**: 24.4, the backdrop sprite's texels overwritten by SGL's command slots), and the combat cut-ins' metal is
+  darker (24.4: the far model's colour records over the colour ramps). Both are `--sgl-limits 1`'s, fixed in 24.4. Pictures: see
   the handover (`Work/sf3pc/wide/wide4/pictures`).
 - *(c) effect slots.* SYNTHETIC platform data (`--pc-fx-set`, `--pc-fx-probe`; special descriptor word 0x821A reads `PC_SZ_FX_SPECIAL[0x21A]`, spell 300 with
   `--opt WIDE_SPELLS` reads `PC_SZ_FX_SPELL[300]`): with `--pc-fx-slots-own 1` and both slots set to block 41 at frame 5,000 (before the battle) every probe in the battle
@@ -1840,6 +1842,62 @@ Logic = the sequence of game-logic states of the run (`--logic`, lockstep's rang
 - *The effect-type key.* A special's slot is keyed by its effect descriptor's low byte, the type, and the PC table by `descriptor & 0x3FF`. X013's table E (216
   entries) holds 34 distinct types, all 0-36 (the Saturn's 37 slots), and variants (high byte) 0-10; the slot ignores the variant, so nothing runs out. 1,024 entries
   cover 256 types x 4 variants; a type above 36 needs a new EFFECT.BIN block (69 blocks, 0-68, now), not a wider key. Spells have 65,536 slots.
+
+## 24.4 The two glitches of a view window above 8 blocks (2 Dec 2026, branch `wideview`)
+
+**Finding.** Neither glitch comes from the view window itself: both are `--sgl-limits 1`'s, which a window above 8 blocks switches on (24.3). Window runs at 4x,
+`--cpu-budget 16`, wide4's inputs (town: S3 scene 5.1 from the player's Sc3-Ch1 save SFORCE33_03, frames 10,000 and 13,000; open-field battle 6.1, SFORCE33_07,
+AI vs AI, frames 14,750 / 15,250 / 15,500 / 17,250), on the r23 program (main bd45147, export 431d4a4f): W 16 with `--sgl-limits 0` is W 8 dot for dot at all six
+frames; W 8 with `--sgl-limits 1` has the darker metal exactly as W 16 (0 dots differ between the two); the bars need both (more than 1,506 records in a frame and
+the uncapped table).
+
+**Glitch 1, the letterbox bars: SGL's command slots past VDP1's command area** (`p0/src/sglbuf.cpp`).
+- The bars do not show map polygons. Every map polygon has CMDPMOD 0x1428 / 0x142C (bit 10: drawn inside the user clip), and SGL's user clip is lines 8-231 (the
+  list's slot 1), so no map block reaches the bars at any W. What the bars show is 1ST's backdrop (slot 3): a scaled sprite over the whole screen (CMDPMOD 0x0868,
+  RGB, transparent dots drawn) of an 8 x 1 RGB texture at VDP1 0x25C0BCF0; each texel covers 40 dots, hence the 40-dot strips, the same at the top and the bottom.
+  At W 8 the eight texels are 0000.
+- SGL's slave gives the SCU table's entry i the VDP1 slot 0x25C00060 + 32 i (`sgl_slv_screen`, 1ST 0x06015972). The Saturn's table has 1,506 entries, so the
+  slots end at 0x25C0BCA0 (1,509 slots with the three head commands); right after them 1ST keeps its own VDP1 data (colours at 0x25C0BCC0, the backdrop's texels
+  at 0x25C0BCF0, a table at 0x25C0BD00), and from 0x25C0C300 the texture heap. `--sgl-limits 1` gave the table 1 MB and the DMA clip stopped only at VRAM's end
+  (0x25C80000), so a frame of more than 1,506 records wrote commands over all of that. Measured in the town at frame 10,000 (W 16, r23): the backdrop's texels
+  read `0020 0014 001E 0012 0000 0012 6E5E 0220` (words +16..+30 of a stale distorted-sprite command), stale slots up to 0x25C0C2E0 and bytes of the texture heap
+  at 0x25C18C00 and 0x25C1A400 changed; every quick run at W 16 has one frame of 4,098 entries (the map's 256 blocks x 16 polygons at its load), whose slots reach
+  0x25C20060. The scene list's exact back end then also copied such a list over the renderer's copy of VRAM.
+- **Fix.** `sglbuf_dma_clip` drops SGL's table entries at or past the command area's end (0x25C0BCA0) and counts them; a cut table gets the end command in the
+  area's last slot (0x25C0BC80), so VDP1's own list stops there. `scene::SGL_CMD_AREA_SLOTS` (1,509, `runtime/video/scene/scene_exact.h`) is the same bound on
+  the scene list's side: with the limits raised, `exact_prepare` sends a longer list to the host array (FROM_HOST) without comparing it whole or copying it
+  over the latched VRAM; gate E0 (`--sgl-check`) compares such a frame over the slots VRAM holds plus the end command and counts it in its totals ("past VDP1's
+  command area"). `--sgl-limits 1` turns the window's scene list on (a frame past the area is drawn from it; a line says so). `--sgl-tap-selftest` has the
+  new cases (12 of 12). Inert at `--sgl-limits 0`: the clip runs only on the moved table.
+
+**Glitch 2, the darker metal: the far model's colour records over the colour ramps** (the game C's layout; the platform's trigger `pc_model_polys`).
+- `--sgl-limits 1` set `pc_model_polys` to 0xFFFF; the game clamps it to `PC_MODEL_POLYS_MAX` 640 (`decomp/include/sf3.h`). X014 numbers its colour records from
+  VDP1 handle 0xFA00, 2 x 640 of them (`x014_models_init` 0x06094184), the far side's from 0xFA00 + 640 = 0xFC80 (`x014_model_load` 0x060948CC), so the far
+  side's records 384-479 are handles 0xFE00-0xFE5F (VDP1 0x25C7F000-0x25C7F2FF). There X014 keeps three colour ramps, 32 x 4 colours each, written every frame:
+  0xFE00 the near side's, 0xFE20 the far side's (m+76; `x014_model_render` 0x06095C40) and 0xFE40 the stage's (word 0x0609D2BA, `x014_vdp2_init` 0x0608FE10,
+  `x014_stages_draw` 0x0608FBE4). X044 the same (`x044_model_load` 0x06078CA8, `x044_models_init` 0x0607BCB4).
+- Measured (dumps at field frame 15,250, W 8 against W 8 with `--sgl-limits 1`): handles in use FA00-FBE4 / FC00-FDE4 / FE00-FE5F (ramps) / FF00-FF03 against
+  FA00-FBE4 / FC80-FE64 / FF00-FF03; 13 drawn polygons of the far model (records 384 on) have CMDGRDA 0x7F000-0x7F090, inside the ramps, so they take a ramp's
+  flat grey (e.g. B9CE four times) instead of their lit colours (e.g. B18C ..., EF7B EF7B A5..): the helmets', armour's and robe's darker, flatter look.
+- **Guard (complete for the glitch).** `pc_model_polys` stays 0 (512, the Saturn's) with `--sgl-limits 1` too: 0xFA00-0xFDFF holds 2 x 512 records and no more
+  while the ramps sit at 0xFE00. A model above 512 polygons shares its side's last record for the rest, as at `--sgl-limits 0` (no crash, 24.2). The 513-640 room
+  needs the game C to move its ramps first (the request in the wideview handover: ramps first and records after, max 592; or 640 with three blocks taken from the
+  texture heap's top); then the platform sets `pc_model_polys` again (one line in `sglbuf_apply`).
+
+**Checks** (program `Work/sf3pc/v2/wideview/build`, full build on combined17's units, export 431d4a4f; logs and pictures in `Work/sf3pc/v2/wideview`).
+- *W 16 fixed:* both town frames and all four field frames equal W 8 dot for dot (0 dots differ; before: 30,721 dots at town frame 10,000, all of them in the bars,
+  and 1,585 / 1,109 / 2,197 / 2,228 at the field frames). VDP1 VRAM at town frame 10,000 against W 8: 1ST's data 0x25C0BCA0-0x25C0C2FF, the texture heap's textures and the
+  colour-record area equal (before: 1ST's data, the heap at 0x25C18C00 and 0x25C1A400, and the records at 0x25C7E000 differed); what still differs is the atlas
+  (24.3: larger, 0x25C33400-0x25C437FF), stale commands in unused slots inside the area, and the map polygons' CMDGRDA (the atlas's address). The W 16 window runs used the ini's default `scene_list = 0`: the switch turned it on. W 10 and W 12 (town, both frames): 0 dots differ from W 8.
+- *W 8 unchanged:* the new program's W 8 pictures equal r23's at all six frames. Quick runs with `--sgl-check`: E0 equal 21,163/21,164 (end 44,656), 2,652/2,653
+  (11,499), 16,210/16,211 (39,157), 15,245/15,246 (40,000), 3,914/3,915 (plan at 8,782). Play checks p6b_s1_battle1 35,825, p6b_s2_save 2,850, p6b_s3_battle1
+  34,065. GPU = CPU at 1x on the 65 renderer snapshots: D3D12 65 of 65, Vulkan 65 of 65.
+- *W 16, the quick runs with `--sgl-check` (budget 1):* E0 equal 21,351/21,352 (opening battle, 40,815), 2,652/2,653, 18,592/18,593, 14,932/14,933, 3,914/3,915, as
+  wide4's; in the three runs with a battle map one drawing start each is past the command area (4,101 slots: 256 entries, 4,096 records), compared over the
+  slots VRAM holds and equal; 2,592 entries dropped in that one table; every other frame at most 853 slots. `selftest_cd_stall` reports FAULT only for its
+  expected hang not happening at the moved timing (24.3).
+- Pictures for the owner (not committed; one per state, to flip): `Work/sf3pc/v2/wideview/pictures/` `town_f10000_*`, `field_f15250_*`, `field_f15250_zoom_*`,
+  each `_W8`, `_W16_before`, `_W16_after`.
 
 ## 25. The story runs' boot in the one Gabriel's room (30 Nov 2026, branch `storyboot`)
 

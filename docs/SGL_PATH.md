@@ -713,6 +713,14 @@ The interpreter's original slave has 128 built in, so it is left alone otherwise
 cap is lifted (the table's size word / 12 + 16), and every entry whose destination is at or past VDP1 VRAM's end (the slave gives entry i
 the slot 0x25C00060 + 32 i, so from record 16,382 on that is VDP1's frame buffer, then its registers, then VDP2) is dropped and counted
 (a straddling one cut at the end). Every other table is as before. The frame is drawn from the scene list's host path (9.1).
+*Corrected 2 Dec 2026 (wideview, PC_NATIVE.md 24.4):* VDP1's room for SGL's commands is not the whole VRAM. The Saturn's table has 1,506
+entries, so the slots end at 0x25C0BCA0 (1,509 slots with the three head commands); right after them 1ST keeps its own VDP1 data (colours
+at 0x25C0BCC0, the backdrop sprite's 8 RGB texels at 0x25C0BCF0, a table at 0x25C0BD00) and from 0x25C0C300 the texture heap. A frame of
+more than 1,506 records (first met with a view window above 8 blocks) wrote its commands over them: the backdrop's texels became the
+coloured 40-dot strips in the letterbox bars, and from 1,547 records the slots run into the textures. The bound is now the command area's
+end: entries past it are dropped and counted, the area's last slot gets the end command, `scene::SGL_CMD_AREA_SLOTS` (1,509) is the same
+bound on the scene list's side (`exact_prepare` sends a longer list to the host array without copying it over the latched VRAM; gate E0
+compares the slots VRAM holds), and `--sgl-limits 1` turns the window's scene list on.
 
 **Timing.** No A-bus wait states are modelled anywhere (the interpreter counts instructions, the native path a flat 4 a memory
 access, both charged to the slave's FRT, which nothing reads), so a moved buffer cannot change a counted cycle or a frame end.
@@ -1105,7 +1113,7 @@ The game side can lift this by giving the slave's counter its own word (request 
   so 1,500 was not reached; a defender over 512 polygons and a points mesh over 512 wait for phase 2.
 - `sglbuf`'s exit line now has "most polygons queued in a frame" (GBR+116's high half read when the frame's DMA table is done: a floor).
 
-- Since export 78d7cdfc (phase 2) a combat model may have up to `pc_model_polys` polygons (0 = 512 with `--sgl-limits 0`, 640 with 1): the defender crash is gone (PC_NATIVE.md 24.2). SYNTHETIC scene with the monsters at 700 and the characters padded to their rooms: SGL queued 1,513 polygons in a frame at limits 1 (over the Saturn's 1,500), E0 equal, E1 1,742,718/1,742,718 equal, DMA drops 0.
+- Since export 78d7cdfc (phase 2) a combat model may have up to `pc_model_polys` polygons (0 = 512 with `--sgl-limits 0`, 640 with 1; since wideview, 2 Dec 2026, 512 with both: above 512 the far side's colour records cover the game's colour ramps, PC_NATIVE.md 24.4): the defender crash is gone (PC_NATIVE.md 24.2). SYNTHETIC scene with the monsters at 700 and the characters padded to their rooms: SGL queued 1,513 polygons in a frame at limits 1 (over the Saturn's 1,500), E0 equal, E1 1,742,718/1,742,718 equal, DMA drops 0.
 
 ### 9.11 HD textures complete: exact-path sprites, the pool's LRU eviction, the dump's manifest, Vulkan (sg4d, 30 Nov 2026)
 
