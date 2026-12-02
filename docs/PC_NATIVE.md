@@ -1902,8 +1902,8 @@ the uncapped table).
 ## 24.5 The ship's missing deck: scene hooks read X006's block window at the Saturn's addresses (2 Dec 2026, branch `shiptiles`)
 
 **Seen.** S3's opening, the ship scene (X1HNSNOP), and S3 battle 1 on the same ship (X1BTL301): most of the deck is not drawn; the sea (VDP2, dark) shows through in
-strips and blocks ("black tiles"). Same in every video setting: exact path or enhanced, perspective on or off, scene list on or off, 1x or 2x. The headless runs' VDP1 lists
-already lack the polygons (opening run, frame 11,800: 283 commands against 375 in the 26 Nov program; the missing ones are the deck's 16 x 16 cells, CMDPMOD 0x142C,
+strips and blocks ("black tiles"). Seen with the enhanced path (perspective on), the exact path, and the scene list off, at 1x and 2x; no setting can change it, as the
+headless runs' VDP1 lists already lack the polygons (opening run, frame 11,800: 283 commands against 375 in the 26 Nov program; the missing ones are the deck's 16 x 16 cells, CMDPMOD 0x142C,
 textures at VDP1 0x2B700 / 0x2B900), so it is not the renderer.
 
 **Cause (game C).** Since export 7e59f50a (SF3Sync b16c5eb4, wide ids phase 4, "46b": X006's block window in `PC_SZ_X006_*`) X006 keeps its window's block places and
