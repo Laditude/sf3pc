@@ -2216,7 +2216,13 @@ writes, per run, the numbers and hashes a rerun with the same inputs must reprod
 - the SHA-256 of the logic log (`pc.logic`: the logic ranges, a record when they change) and of the full log
   (`pc_full.logic`: every frame, with SGL's random state) of the runs that write one (the scripted runs; a story run does
   not: its log is about 22 KB a frame);
-- the SHA-256 of every file in the run's save folder (the game's own saves on the way, the imported record included).
+- the SHA-256 of every file in the run's save folder (the game's own saves on the way, the imported record included). A
+  save container (docs/SAVES.md) is hashed without the program's version string: its mod record's `"runtime"` key is
+  taken out, and with it the two header lengths that follow from the record's (`save_sha` in `tools/m2_runs.py`); every
+  other byte counts, the save's own bytes, its date, name and blocks among them. So a rebuilt program gives the same hash
+  for the same save (reference format 2, 3 Dec 2026; format 1 hashed the whole file, and every build changed every save
+  hash: the version string is "sf3pc <git describe>" of the checkout the program was built in, and its length moves the
+  header's 16-byte alignment, which is why S1's file 4 measured 13,160 bytes on one program and 13,144 on the next).
 The file holds no game data, saves, states or pictures: numbers, scene ids and hashes only. The run's inputs sit in it
 too, with the program's file name, SHA-256 and SF3PC commit and the decomp export's commit.
 
@@ -2231,7 +2237,14 @@ not produce itself) from the rest; `--merge-ref` adds to / replaces runs in an e
 install's three play checks). Do not add `--slim` or `--beetle` to a recording: the first removes the logic logs the
 hashes come from, the second brings the Beetle comparison (a separate check, below). A check prints a line a run
 (`EQUAL`, or the fields that differ with both values) and exits 1 on a difference; a different program (SHA-256) is a note,
-not a difference: that is what a check is for.
+not a difference: that is what a check is for. A format-1 reference is converted from its recording's kept run folders:
+```
+python -I tools/m2_runs.py RUN_FOLDER --rehash-saves REF.json [--rehash-from OTHER_RUN_FOLDER ...]
+```
+(every run's save hashes taken again from the first `<folder>/<run>/saves` whose files' plain SHA-256 are the recorded ones,
+so they are the files the reference was made from; the old file stays as `REF.format1.json`; a run whose files are gone is
+marked `saves_unverified` and its saves are not compared until it is recorded again). A check against a format-1 file
+compares everything but the saves, with a note; `--merge-ref` into a file of another format is refused.
 
 **The rule.** A difference is a finding, not noise: a timing difference (a frame count that moved, a scene entered later)
 is acceptable when its cause is explained (a platform change that costs counted work, a changed wait); a difference in the
@@ -2318,6 +2331,43 @@ above). Whether the original guard is a bug to fix is the decomp's and the owner
 
 **Counts per scenario now (the 85 runs of `m2_runs.json`):** S1 9, S2 9, Premium Disc 4, Synchronology 1, S3 62 (55 proof +
 7 SYNTHETIC); plus the install's three play checks (`runs_us.json`: S1, S2, S3). Beetle-marked: 35 of 85.
+
+**The x006 reference (3 Dec 2026).** The reference for the PC's game-C base 431d4a4f + the X006 ship-deck fix is
+`Work/sf3pc/v2/refx006/ref_431d4a4f_x006.json` (85 runs, exe SF3PC 10423d6, export `431d4a4f+x006`, recorded 3 Dec 2026,
+5,982 s at `--jobs 2`) and `ref_431d4a4f_x006_us.json` (35,825 / 2,850 / 33,346). It replaces `ref_431d4a4f.json`
+(bd45147 + 431d4a4f), kept for comparison. Both pairs are format 2 (`--rehash-saves`: every run's saves were in its kept run
+folder; the format-1 files stay as `*.format1.json`). Against the old reference: the saves are equal in 81 of 85 runs (the
+other four are story runs whose course moved); the logic and full-log hashes differ in battle_s4, s6, s15, s16, s28 and
+opening_battle1_ai, the full-log hash alone in opening_battle1_taps and selftest_cd_stall; the courses moved in those six and in
+p6b_s3_battle1 (33,346, was 34,065), story_ch1, story_ch3, story_ch6 and story_ch6_dormant.
+
+**Why they differ: the X006 fix, through counted time (explained; no fault).** Handover
+`Work/runs/agents/2026-12-03_refdiff_handover.md`. Every changed run passes a scene whose X006 hook the fix corrected (24.5):
+X1HNSNOP / X1BTL301 (the ship), X1BTL303, X1BORO and X1BTL313 (which share `sc_boro_0606037C`), X1BTL325. There the hook now
+draws the window's real blocks instead of what lay at 0x0604AD00: in the drawing starts of gate E0 the same frame holds 64
+entries / 1,024 records instead of 0 / 0 (battle_s4, frame 8,584), 186 / 1,100 instead of 122 / 76 (s16, 8,589), 74 / 1,034
+instead of 10 / 10 (s28, 8,592). (Runs through X1BTL319, battle_s22 and story_ch5, have the same lists before and after and did
+not change.) Bisected without a build on two programs that differ only in the export (`Work/sf3pc/v2/vacated/build_base` and
+`build_x006`, both SF3PC a64f8cb with no palette guard): battle_s16 and s28 reproduce the old reference on the first and the new
+one on the second, s4, s6 and s15 the new one on the second (logic hashes, course, E0; the saves equal without the version string),
+so none of the platform changes bd45147..10423d6 (bdpal, SG8, wideview, the open bus, the vacated watch) moves anything; the
+opening agrees (`x006chk` = new, `speckle/build2` = old). At `--cpu-budget 16` (no game frame spills past its V-blank) the unfixed and the fixed program write the
+same logic log (the opening, x006chk's why runs) and, for battle_s16, the same full log, every frame's random state included (both
+win at 22,007), so the fix acts through counted time only. The mechanism, from the full logs: the extra drawing is master work, some
+game frames then end on the other side of a V-blank (battle_s4 frame 9,365: the same place words, x written before the V-blank on
+one program and after it on the other); SGL's random state is stepped once a game frame (`sgl_frame_synch`) besides the frame's own
+draws, so first the same draws come a frame later (opening_battle1_taps and selftest_cd_stall stop there: one to seven steps apart
+for a frame or two, equal again, the logic equal in every frame), then, with the game frames falling otherwise against the
+V-blanks, a wait or a loop that runs to a moment holds another number of game frames and so of draws, with the logic states still
+the same (the opening's battle: one game frame and 24 draws fewer by frame 31,876; s16: 10 game frames of 7 draws fewer before
+message 0x9C5, 9,641 against 9,661), and the next AI choice draws other numbers. The first differing logic state is a unit
+record or the turn order each time, with the random state already apart: the drift the AI rule allows, and the outcomes follow
+(s16 won -> lost, s28 lost -> won, s6's loss gone, story_ch1's battle 7 won at the first try). The opening and S3 battle 1 ended earlier (by 8,141 and 719 frames)
+because their AI battle is another battle, not because anything costs less: the ship scene and the battle start are at the same
+frames (29,355; 24,706), and the force lost sooner (4 of 6 enemies still standing at the end instead of 2); E0's 416 extra
+drawing starts are those 8,141 frames spent after the battle, where the scenes draw at 0.50 a frame against the battle's 0.45. The
+trial reference's courses were the ones made with the fault (the hooks reading the film's leftovers); the x006 reference draws
+the blocks the Saturn draws.
 
 ## 29. The speckled combat backdrop: X014's queued palette at a CPU budget above 1 (2 Dec 2026, branch `speckle`)
 
