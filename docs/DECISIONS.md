@@ -329,3 +329,26 @@ releases are the compiled program and the installer, and a player needs only the
 
 Still open: R1 (pictures as single files in one folder), F1 and F2 (the clips must be viewable without WebP), D6 (the
 owner's question back), and the repository layout (being reviewed with the decomp session, 3 Dec).
+
+## 3 Dec 2026, round 13 (the sheet; archive sf3pc_questions_answers_13_archive.xlsx)
+
+**The enhanced 3D and the HD packs (R1)**, after the single-file pictures (Work/sf3pc/v2/r1_pictures): "1) whole - off
+looks better, on looks worse 2) crop off looks better, on looks worse. All of these can be off, we don't need any of them
+from what I can see. They don't need to be developed or included." So the HD packs, perspective-correct textures, 24-bit
+colour and the enhanced look are neither developed further nor offered. Follow-up asked the same day (R1 follow-up 4): 60 fps
+(SGL_PATH 9.18: needs `sgl_enhanced = 1`) and widescreen (3.6: an enhanced-mode feature) are built on the enhanced
+drawing, so what they look like, or whether they stay, waits for that answer; nothing is removed until then.
+
+**When a move is too big to smooth (F1).** "Let's go with A) for now": the limits stay (camera 500 units / 45 degrees,
+sprite 64 dots, model 400 units / 150 degrees, zoom 1.25 times, background layer 128 dots).
+
+**The game's own uneven pace (F2).** "A)": the game's own steps are kept at 60.
+
+**Changing an entry another mod added (D6).** "A)": no parent column for a row's own id for now; mods' data files are
+open and are edited in place. The column can be added later without breaking a mod.
+
+**The repository layout (S5).** "A)": three repositories, agreed with the decomp session: SF3 Decomp (private; SF3Sync
+renamed on GitHub only) with all the game C for both platforms (the PC's own C in its own files and behind PLATFORM_PC,
+never built into the Saturn's images); SF3 Tools (public: the builder and the decomp tool); SF3PC (public: the engine and
+the installer). The PC builds from a pinned commit of SF3 Decomp, moved only when the owner chooses, after the PC gates.
+This replaces round 10's S1 (a) (a separate private SF3PC-decomp) and the Saturn sheet's SC6 (five repositories).
