@@ -586,4 +586,5 @@ def link(a, out, env, g, t0, info, nopt, nunits=None):
 
 
 if __name__ == '__main__':
-    sys.exit(main() or 0)
+    rc = main()                                  # --relink returns the program's path: only an int is an exit code
+    sys.exit(rc if isinstance(rc, int) else 0)
