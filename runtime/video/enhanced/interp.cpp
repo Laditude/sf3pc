@@ -28,6 +28,7 @@ constexpr float DEFAULT_SPRITE_JUMP = 64.0f;    // dots
 constexpr float DEFAULT_ZOOM_LIMIT = 1.25f;     // a focal changing by more than this factor between two lists is a cut (docs 9.21)
 constexpr u32 ENTER_SEQ = 0x40000000u;      // the seq of an entry of B drawn before it is A: ENTER_SEQ + its index in B
 constexpr double SAME_BLOCK = 1.0;          // view-space units: a map object whose rewritten points stand this near A's (seen from A's camera) is the same block
+constexpr double POOL_PAN_CUT = 70.0;       // (9.24) a pair with pool blocks given other blocks (reused > 0) is a cut when the camera moves this far (view-space units)
 constexpr double REUSED_BLOCK = 16.0;       // ... this far from them: another block in the same object data; and the farthest a replacing version's centre may be
 
 struct Key {
@@ -672,6 +673,8 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
     else if (focal_cut) { pr_.cut = true; pr_.why = "focal"; }
     else if (cam.known && (pr_.cam_move > params.cam_move || pr_.cam_degrees > params.cam_degrees)) { pr_.cut = true; pr_.why = "camera"; }
     else if (pr_.matched && jumps * 2 > pr_.matched) { pr_.cut = true; pr_.why = "jumps"; }
+    // (9.24) pool blocks given other blocks during a long pan: the entering blocks and the leaving ones do not agree in the in-between picture
+    else if (pr_.reused > 0 && cam.known && pr_.cam_move >= POOL_PAN_CUT) { pr_.cut = true; pr_.why = "pool pan"; }
     // no camera could be found for a scene of many objects (nothing in it stands still in the world): the objects would each move
     // their own way, so the whole frame is drawn as A
     else if (params.camera && !cam.known && pr_.objects >= 10 && pr_.matched * 10 < pr_.objects * 7) { pr_.cut = true; pr_.why = "no camera"; }
