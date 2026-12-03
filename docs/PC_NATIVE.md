@@ -2362,8 +2362,8 @@ V-blanks, a wait or a loop that runs to a moment holds another number of game fr
 the same (the opening's battle: one game frame and 24 draws fewer by frame 31,876; s16: 10 game frames of 7 draws fewer before
 message 0x9C5, 9,641 against 9,661), and the next AI choice draws other numbers. The first differing logic state is a unit
 record or the turn order each time, with the random state already apart: the drift the AI rule allows, and the outcomes follow
-(s16 won -> lost, s28 lost -> won, s6's loss gone, story_ch1's battle 7 won at the first try). The opening and S3 battle 1 ended earlier (by 8,141 and 719 frames)
-because their AI battle is another battle, not because anything costs less: the ship scene and the battle start are at the same
+(s16 won -> lost, s28 lost -> won, s6's loss gone, story_ch1's battle 7 no longer lost at the first attempt). The opening and S3
+battle 1 ended earlier (by 8,141 and 719 frames) because their AI battle is another battle, not because anything costs less: the ship scene and the battle start are at the same
 frames (29,355; 24,706), and the force lost sooner (4 of 6 enemies still standing at the end instead of 2); E0's 416 extra
 drawing starts are those 8,141 frames spent after the battle, where the scenes draw at 0.50 a frame against the battle's 0.45. The
 trial reference's courses were the ones made with the fault (the hooks reading the film's leftovers); the x006 reference draws
