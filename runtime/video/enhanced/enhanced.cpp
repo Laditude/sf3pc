@@ -387,6 +387,11 @@ void build_list(const scene::SceneFrame &f, const Frame &fr, List &out, const st
         const Item &it = fr.items[i];
         if (it.rec >= 0) { put(f.recs[it.rec], rcls[it.rec]); out.exact++; continue; }
         const Poly &p = fr.polys[it.poly];
+        if (partner[it.poly] >= 0) {                        // a polyline or a line (command types 5, 6: SGL's wire modes) is no
+            const Rec &r0 = f.recs[partner[it.poly]];       // filled polygon: its record goes in as it is (a float polygon would fill it,
+            u32 ty = r0.w[1] & 15;                          // the record's texture words as a texture; PD's Dark Kraken floor)
+            if (ty == 5 || ty == 6) { put(r0, rcls[partner[it.poly]]); out.exact++; continue; }
+        }
         out.cls[k] = scene::CLS_3D;                         // a marker stands for a float polygon of an object
         u8 *m = b + 32 * k++;
         FPoly fp;
