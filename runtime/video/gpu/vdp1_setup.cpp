@@ -212,6 +212,7 @@ struct Builder {
         }
         f.n_fquad++;
         if (textured) f.n_fquad_tex++;
+        if (fp.seam) r[C_FLAGS] |= F_SEAM;
         if (textured && o.persp && fq_coplanar(fp)) { r[C_FLAGS] |= F_PERSP; f.n_persp++; }
         r[FQ_HD] = textured && o.fpoly_slot ? o.fpoly_slot[idx] : 0u;
         if (r[FQ_HD]) f.n_hd++;
@@ -221,7 +222,8 @@ struct Builder {
         memcpy(&r[FQ_INVW2], &fp.invw[2], 4); memcpy(&r[FQ_INVW3], &fp.invw[3], 4);
         r[C_NLINES] = 0;
         auto cl = [](double v) { return (int)std::max(-1e6, std::min(1e6, v)); };
-        add(r, cl(std::ceil(mnx)) - 1, cl(std::ceil(mny)) - 1, cl(std::floor(mxx)) + 1, cl(std::floor(mxy)) + 1);
+        int mg = fp.seam ? (int)std::ceil(SEAM_DOTS * S) + 1 : 1;          // (the bounding box: F_SEAM covers dots outside the edges)
+        add(r, cl(std::ceil(mnx)) - mg, cl(std::ceil(mny)) - mg, cl(std::floor(mxx)) + mg, cl(std::floor(mxy)) + mg);
     }
 
     // SG4d: the HD slot + 1 of a textured exact command (0: none)

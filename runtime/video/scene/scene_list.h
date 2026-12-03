@@ -84,6 +84,8 @@ struct Entry {
     s32 light[3] = {};                                      // OBJECT: the light in force (type 36, through the camera)
     s32 focal = 0;                                          // the projection's focal in force (type 12)
     ObjState os;                                            // OBJECT: see ObjState
+    u8 seam = 0;                                            // OBJECT, an in-between list (interp): its polygons may leave cracks along their
+                                                            // edges (a block moving on its own, a version of B): the float rasteriser covers them
     u32 words[9] = {};                                      // SPRITE: the command's words; PRIM2D: the record pointer
                                                             // and count (words[1], words[2])
 };

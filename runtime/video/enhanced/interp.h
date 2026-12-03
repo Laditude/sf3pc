@@ -156,6 +156,7 @@ private:
     bool zoom_ = false;
     std::vector<int> enter_;                // B's entries drawn before they are A (in B's order)
     std::vector<int> enter_after_;          // per enter_: the A entry it is drawn after (-1: before all)
+    std::vector<char> seam_;                // per A entry: a map object that moves by itself (its polygons cover the cracks a neighbour's edges leave: Entry::seam)
     std::vector<char> hide_a_;              // per A entry: B's version replaces it in between (A's is not drawn)
     std::vector<int> a_index_;              // per A entry seq (when small): its index in A, else -1
     std::vector<std::vector<u32>> drawn_a_, drawn_b_;    // per A / B entry index: the polygon numbers its own frame drew (in order)

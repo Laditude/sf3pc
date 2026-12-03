@@ -60,6 +60,8 @@
 #define F_TEX1XALL  4096u // with F_TEX1X: also textures the 1x quad enlarges take their 1x dot's texel (experiment, VDPGPU_TEX1X=2)
 #define F_RECT      256u // K_QUAD above 1x: an axis-aligned rectangle (its vertices are at block edges, not centres)
 #define F_TEX1X     1024u // K_QUAD above 1x: a texture the 1x picture shrinks takes the texel its 1x dot takes (rows: line_setup, columns: dot_column), not every texel
+#define F_SEAM      8192u // K_FQUAD: the polygon also covers the dots within SEAM_DOTS of its edges (docs/SGL_PATH.md 9.23)
+#define SEAM_DOTS   0.6f  // F_SEAM: how far outside its edges (in 1x dots) a polygon still covers a dot
 #define F_PERSP     64u  // K_FQUAD: (s, t) perspective-correct by the four 1 / w (a textured polygon whose corners are coplanar; SG4c)
 
 // K_FQUAD record: the words the other kinds use for lines are free, so the float polygon fits the same 32

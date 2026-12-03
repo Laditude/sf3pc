@@ -60,7 +60,7 @@ struct Poly {
     u8 lit;                 // Lit
     u8 textured;            // 1: the mode uses the texture table
     u8 turned;              // 1: a dual-plane polygon seen from behind (its normal turned)
-    u8 pad;
+    u8 seam;                // Entry::seam
     u16 pmod, colour, gouraud, ctrl;    // CMDPMOD, CMDCOLR, CMDGRDA, CMDCTRL as the attribute holds them
     u32 texno;              // the texture number (attribute)
     u32 srcsize;            // CMDSRCA << 16 | CMDSIZE from SGL's texture table (0: none / not readable)

@@ -294,7 +294,7 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
     a_ = std::move(a); b_ = std::move(b); fra_ = std::move(fr_a); frb_ = std::move(fr_b);
     pr_ = InterpPair();
     partner_.clear(); role_.clear(); pair_b_.clear(); pa_.clear(); pb_.clear(); smoves_.clear(); sprite_follow_.clear();
-    enter_.clear(); enter_after_.clear(); hide_a_.clear(); b_usable_.clear(); b_rec_at_.clear(); drawn_a_.clear(); drawn_b_.clear();
+    enter_.clear(); enter_after_.clear(); hide_a_.clear(); seam_.clear(); b_usable_.clear(); b_rec_at_.clear(); drawn_a_.clear(); drawn_b_.clear();
     drawn_a_ok_.clear(); drawn_b_ok_.clear(); a_index_.clear();
     zoom_ = false; focal_a_ = focal_b_ = 0;
     for (int i = 0; i < 9; i++) cam_r_[i] = (i % 4 == 0) ? 1 : 0;
@@ -476,8 +476,10 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
         // stand where A's stood (seen from A's camera) it is the same block re-based: it stands still (the camera alone moves it, A's points);
         // when they stand far from them (more than a block's step) the game put another block into the same object data (a pool of blocks):
         // the two are not a pair (A's stays in the world with the camera, B's comes as a block entering the view)
+        // (9.23) also an object that is no map submitter's but moves by itself (the camera does not explain it) while its points were rewritten
+        // to stand far from A's: a pool slot given another block (PD / S3 battle 13.4: 12 blocks sliding 128 units in between, the picture broke)
         bool same_block = false;
-        if (params.enter && !params.pair_old && map_sub(e.submitter) && MSA.key != MSB.key && MSA.points.size() == MSB.points.size()
+        if (params.enter && !params.pair_old && (map_sub(e.submitter) || !stat[j]) && MSA.key != MSB.key && MSA.points.size() == MSB.points.size()
             && MSA.polys.size() == MSB.polys.size() && !MSB.points.empty()) {
             double g = geo_dev(ia, (int)j);
             if (g < SAME_BLOCK) same_block = true;
@@ -670,6 +672,7 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
     else if (focal_cut) { pr_.cut = true; pr_.why = "focal"; }
     else if (cam.known && (pr_.cam_move > params.cam_move || pr_.cam_degrees > params.cam_degrees)) { pr_.cut = true; pr_.why = "camera"; }
     else if (pr_.matched && jumps * 2 > pr_.matched) { pr_.cut = true; pr_.why = "jumps"; }
+    else if (pr_.reused > 0 && pr_.cam_move >= 100) { pr_.cut = true; pr_.why = "pool"; }      // (9.23) a big pan with pool blocks given other blocks: B's cannot be placed in between
     // no camera could be found for a scene of many objects (nothing in it stands still in the world): the objects would each move
     // their own way, so the whole frame is drawn as A
     else if (params.camera && !cam.known && pr_.objects >= 10 && pr_.matched * 10 < pr_.objects * 7) { pr_.cut = true; pr_.why = "no camera"; }
@@ -770,6 +773,10 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
             }
         std::vector<char> lone_used(EA.size(), 0);
         hide_a_.assign(EA.size(), 0);
+        // (9.23) a map block that moves by itself while its neighbours stand still: their shared edges part by up to a dot in between
+        // (the game's own pictures are whole: VDP1 draws edges), the float polygons leave water dots along them
+        seam_.assign(EA.size(), 0);
+        for (size_t i = 0; i < EA.size(); i++) if (is_object(EA[i]) && (role_[i] & 1) && map_sub(EA[i].submitter)) seam_[i] = 1;
         int last_a = -1;
         for (size_t j = 0; j < EB.size(); j++) {
             if (!is_object(EB[j])) continue;
@@ -834,6 +841,7 @@ const scene::SceneFrame &Interpolator::build(float t, const Reader &rd, Frame &f
             Entry &e = out_.entries[i];
             if (!is_object(e)) continue;
             unsigned char role = role_[i];
+            if (!params.at_a && i < seam_.size()) e.seam = (u8)seam_[i];
             Aff P = aff_of(a_->entries[i].modelview);
             bool changed = cam_moves;
             if (role & 1) {                         // an object that moves by itself: its own move in A's camera frame
@@ -939,6 +947,7 @@ const scene::SceneFrame &Interpolator::build(float t, const Reader &rd, Frame &f
                 put_aff(cam_moves ? aff_mul(Dt, Bp) : Bp, e.modelview);
                 if (zoom_ && e.focal == focal_b_) e.focal = focal_u;
                 e.seq = ENTER_SEQ + (u32)j;
+                e.seam = 1;                             // (9.23: B's version beside neighbours that are A's)
                 e.rec_first = 0; e.rec_count = 0;       // (its polygons take B's records one by one in the pairing below)
                 merged.push_back(e);
             };

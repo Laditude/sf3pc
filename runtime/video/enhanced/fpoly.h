@@ -10,6 +10,7 @@ namespace enh {
 struct FPoly {
     float x[4], y[4];
     float invw[4];
+    unsigned char seam = 0;     // cover the dots a fraction outside the edges (Entry::seam, docs/SGL_PATH.md 9.23)
 };
 
 }  // namespace enh

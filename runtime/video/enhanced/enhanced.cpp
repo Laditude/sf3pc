@@ -292,7 +292,7 @@ void front_build(const scene::SceneFrame &f, const Reader &rd, Frame &out)
             o.depth = (float)((double)(s32)c.depth);
             o.group = (u8)g;
             o.mode = mt.sort & 127;
-            o.lit = md.lit; o.textured = md.textured; o.turned = turned; o.pad = 0;
+            o.lit = md.lit; o.textured = md.textured; o.turned = turned; o.seam = e.seam;
             o.pmod = mt.pmod; o.colour = mt.colour; o.gouraud = mt.gouraud; o.ctrl = mt.dir;
             o.texno = mt.texno;
             o.srcsize = md.textured && os.tex_table && rd.rd32 ? rd.rd32(os.tex_table + 4 + (u32)((s32)(s16)mt.texno * 8), rd.ctx) : 0;
@@ -422,6 +422,7 @@ void build_list(const scene::SceneFrame &f, const Frame &fr, List &out, const st
             const Vert &v = p.v[c ^ lead];
             fp.x[c] = v.x; fp.y[c] = v.y; fp.invw[c] = v.invw;
         }
+        fp.seam = p.seam;
         out.polys.push_back(fp);
         out.src_poly.push_back((u32)it.poly);
         out.src_rec.push_back(used_rec);

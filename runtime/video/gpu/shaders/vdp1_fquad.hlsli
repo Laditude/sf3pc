@@ -51,6 +51,21 @@ bool fq_tri(float2 a, float2 b, float2 c, float2 p)
     return fq_edge(a, b, p, sg) && fq_edge(b, c, p, sg) && fq_edge(c, a, p, sg);
 }
 
+// distance from p to the segment a-b
+float fq_seg(float2 a, float2 b, float2 p)
+{
+    float2 d = b - a;
+    float l2 = dot(d, d);
+    float t = l2 > 0 ? saturate(dot(p - a, d) / l2) : 0.0f;
+    return length(p - (a + d * t));
+}
+
+// F_SEAM: is p within tol (internal dots) of the quad's outer edges? (a band along each edge segment, not a half-plane: no spikes at sharp corners)
+bool fq_near(float2 A, float2 B, float2 C, float2 D, float2 p, float tol)
+{
+    return min(min(fq_seg(A, B, p), fq_seg(B, C, p)), min(fq_seg(C, D, p), fq_seg(D, A, p))) <= tol;
+}
+
 // t for a root s of the map p = A + e s + (f + g s) t; pen: how far (s, t) is outside the unit square (a root outside is wrong)
 void fq_root(float2 e, float2 f, float2 g, float2 h, float s, out float t, out float pen)
 {
@@ -252,7 +267,7 @@ bool fq_dot(Cmd c, int2 px, out uint col, out uint g, out uint d24)
     float2 C = float2(asfloat(c.xc), asfloat(c.yc)), D = float2(asfloat(c.xd), asfloat(c.yd));
     float2 p = float2((float)px.x, (float)px.y);
     bool in1 = fq_tri(A, B, C, p);
-    if (!in1 && !fq_tri(A, C, D, p)) return false;
+    if (!in1 && !fq_tri(A, C, D, p) && !((c.flags & F_SEAM) != 0 && fq_near(A, B, C, D, p, SEAM_DOTS * (float)p_scale))) return false;
     float s, t;
     bool ok = false;
     float4 iw = float4(asfloat(c.g2), asfloat(c.g3), asfloat((uint)c.n), asfloat((uint)c.thick));
