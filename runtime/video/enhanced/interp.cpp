@@ -672,7 +672,6 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
     else if (focal_cut) { pr_.cut = true; pr_.why = "focal"; }
     else if (cam.known && (pr_.cam_move > params.cam_move || pr_.cam_degrees > params.cam_degrees)) { pr_.cut = true; pr_.why = "camera"; }
     else if (pr_.matched && jumps * 2 > pr_.matched) { pr_.cut = true; pr_.why = "jumps"; }
-    else if (pr_.reused > 0 && pr_.cam_move >= 100) { pr_.cut = true; pr_.why = "pool"; }      // (9.23) a big pan with pool blocks given other blocks: B's cannot be placed in between
     // no camera could be found for a scene of many objects (nothing in it stands still in the world): the objects would each move
     // their own way, so the whole frame is drawn as A
     else if (params.camera && !cam.known && pr_.objects >= 10 && pr_.matched * 10 < pr_.objects * 7) { pr_.cut = true; pr_.why = "no camera"; }
