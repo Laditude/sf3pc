@@ -679,6 +679,20 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
         e = files_rec.get(key)
         m = CODE_NAME.match(name)
         src = unit = None
+        if not e and m and dpath and name == m.group(1) + '.BIN':
+            # (3 Dec 2026, bankguard) a bank directory's own extent of an engine module with no builder record entry of its
+            # own (SF3Sync e615186b's image: S1/X011.BIN and S1/X021.BIN, byte for byte the root's, kept as extents of
+            # their own): the root's module (its entry, its bank-step data) in the program's layout, with its unit. Laid
+            # out as the image's bytes they were the relinked Saturn build with no UNIT row: the program ran that SH-2 code
+            # where the original's exports are, and S1 stopped at the first call into X021 (S1's opening 40.1 at frame
+            # 29,147, S1's church at 3,299). One whose bytes are not the root's cannot be laid out: the step stops
+            r0 = files_rec.get(name)
+            rr0 = next((x for x in dirs['']['recs'][2:] if x['name'] == name and not x['flags'] & 2), None)
+            if r0 and rr0 and r0.get('layout') in ('relinked', 'packed'):
+                if img.read(rr['lba'], rr['size']) != img.read(rr0['lba'], rr0['size']):
+                    raise RuntimeError(f'{key}: a bank directory\'s own build of {name} (no builder record entry; not the root\'s '
+                                       'bytes): the install cannot lay it out in the program\'s layout')
+                e = r0
         if e and m and e.get('layout') in ('relinked', 'packed'):
             mod = m.group(1)
             base = open(os.path.join(s3_dir, mod + '.BIN'), 'rb').read()

@@ -2492,6 +2492,17 @@ builder bakes the image's places, the install lays the files out at its own, so 
 this branch from an export since 6543ea0e has tables that send the program to other sectors; the guard refuses such an
 install ("laid out by an older installer").
 
+**Checks** (the e615186b program: wfixchk's unit objects relinked with this platform; scratch `Work/sf3pc/v2/bankguard`):
+- the 28 Nov install `release_test/smoke_us` (940e0803, 76-byte files): `--check-install` and a start both stop with
+  "smoke_us/banks/files/root/_BANK1.BIN: this install's scenario files are from an older version: run the installer again
+  (... 00010267 000005A5)", exit 1;
+- a fresh install from the e615186b export with this branch's installer (the owner's US S1 and the translation's S2 and S3,
+  normal build, about 100 minutes with P: busy): `bank files' directory tables: _BANK0.BIN (root, 1204 entries); _BANK1.BIN
+  (S1, 1464 entries); _BANK2.BIN (S2, 1521 entries)`, every entry another place than the image's (the rest of each file
+  equal); the installer's program check and `--check-install` pass;
+- SYNTHETIC: that install's layout with the image's own `_BANK1.BIN` (what the installer before this branch writes): refused
+  ("laid out by an older installer ... no directory at its first entry's place").
+
 **The play check's rule** (`tools/p5_story.py`, `tools/m2_runs.py`): 1ST's `s1st_cd_error` (0x06011AF0) sets the byte
 0x06021550 when it shows the CD error screen (a queued read not ended within 300 frames, a part read failed 999 times, a
 file that would not open); the next read that ends clears it. Every story run watches the byte each frame (`CD_ERROR` in

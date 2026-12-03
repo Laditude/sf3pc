@@ -436,6 +436,13 @@ runs that recipe once and lays the image's directories out again as the install'
    directories record for record (else the step stops: the install would send the program to other sectors). Bank files of
    the 76-byte head (exports before 6543ea0e) have no table and are left as they are. The report line: `bank files' directory
    tables: _BANK0.BIN (root, N entries); ...`; the record's `banks.dir_tables`.
+   (3 Dec 2026) **A bank directory's own extents of engine modules.** SF3Sync e615186b's image lists X011, X012, X013, X015,
+   X017, X021 and X045 again in S1's directory as extents of their own (placed beside S1's files), byte for byte the root's,
+   with no entry of their own in the builder's record. The step took them as "the bank tools' files": the image's relinked
+   Saturn bytes with no `UNIT` row, so the program ran that SH-2 code where the original's exports are (S1's opening 40.1
+   stopped at frame 29,147 at the first call into X021, S1's church at 3,299: unmapped read 0x19670704, "kept SH-2 code at
+   0x06068078 stopped"). `compose` now lays such a copy out as the root's module (its entry, its bank-step data, in the
+   program's layout) with its `UNIT` row; a copy whose bytes are not the root's stops the step (no way to lay it out).
 6. (2 Dec 2026) **The program check.** After the banks step the program that will run the install (the one placed in a
    portable install, else the one found as for the saves) opens `FOLDER/banks` as a start does (`sf3pc64 --check-install
    FOLDER/banks`: the layout, the files' sizes, the bank files' head and tables against the program's own; PC_NATIVE.md 30).
