@@ -683,6 +683,46 @@ def t28_directory_room(inst):
     check(28, 'an area shorter than its size stops it too', 'S1' in said and '1024 of its 2048' in said, said)
 
 
+def t29_dir_tables(inst):
+    """(bankguard, 2 Dec 2026) a bank file's baked directory table gets the install's places (banks.rebake_tables)"""
+    m = load(inst)
+    import banks
+    def rec(lba, size, name, flags=0): return dict(off=0, len=34, name=name, lba=lba, size=size, flags=flags)
+    # the image's root: ".", "..", S1 (a directory), _BANK1.BIN; S1: ".", "..", A.BIN
+    dirs = {'': dict(recs=[rec(20, 2048, '.', 2), rec(20, 2048, '..', 2), rec(22, 2048, 'S1', 2), rec(30, 4096, '_BANK1.BIN')]),
+            'S1': dict(recs=[rec(22, 2048, '.', 2), rec(20, 2048, '..', 2), rec(40, 1000, 'A.BIN')])}
+    newpl = {'': [(16, 2048), (16, 2048), (17, 2048), (50, 4096)], 'S1': [(17, 2048), (16, 2048), (60, 1000)]}
+    def table(recs):
+        t = bytearray(b''.join(struct.pack('>IIBBBB', r['lba'] + 150, r['size'], 0, 0, 0, 0x80 if r['flags'] & 2 else 0) for r in recs))
+        t[-1] |= 1
+        return t
+    bdir = scratch('t29', 'banks')
+    os.makedirs(os.path.join(bdir, 'files', 'root'), exist_ok=True)
+    def bank(tab, at=2048):
+        b = bytearray(at) + tab + bytearray((-len(tab)) % 2048)
+        b[:4] = b'BANK'
+        struct.pack_into('>II', b, 76, at, len(tab) // 12 if tab else 0)
+        return b
+    p = os.path.join(bdir, 'files', 'root', '_BANK1.BIN')
+    out = {('img', 30): dict(src='files/root/_BANK1.BIN')}
+    ext = {('img', 30): ('', dirs['']['recs'][3], '_BANK1.BIN')}
+    def w(path, data): open(path, 'wb').write(data)
+    w(p, bank(table(dirs['S1']['recs'])))
+    done = banks.rebake_tables(out, ext, dirs, newpl, bdir, w)
+    d = open(p, 'rb').read()
+    got = [struct.unpack_from('>II', d, 2048 + 12 * i) for i in range(3)]
+    check(29, 'the S1 table found by its records and written with the install\'s places', got == [(17 + 150, 2048), (16 + 150, 2048), (60 + 150, 1000)]
+          and d[2048 + 35] & 1 and done and 'S1' in done[0], f'{got} {done}')
+    w(p, bank(table(dirs['S1']['recs'][:2] + [rec(41, 1000, 'A.BIN')])))
+    try: banks.rebake_tables(out, ext, dirs, newpl, bdir, w); said = ''
+    except RuntimeError as e: said = str(e)
+    check(29, 'a table that is none of the image\'s directories stops the step', '_BANK1.BIN' in said and 'none of the image' in said, said)
+    old = bytearray(6144); old[:4] = b'BANK'; struct.pack_into('>II', old, 76, 0x00010267, 0x5A5)      # (the 76-byte head: S1's first row)
+    w(p, bytes(old))
+    done = banks.rebake_tables(out, ext, dirs, newpl, bdir, w)
+    check(29, 'a bank file of the 76-byte head is left as it is', not done and open(p, 'rb').read() == bytes(old), str(done))
+
+
 def t18_upgrade_banks(inst):
     """upgrade keeps a failed banks step's reason (tries it again), and an install made with --no-banks stays without them"""
     m = load(inst)
@@ -989,7 +1029,8 @@ def t27_preflight(inst):
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
-         23: t23_cleanups, 24: t24_pointer, 26: t26_shortcut, 27: t27_preflight, 28: t28_directory_room, 99: t25_leftovers}
+         23: t23_cleanups, 24: t24_pointer, 26: t26_shortcut, 27: t27_preflight, 28: t28_directory_room, 29: t29_dir_tables,
+         99: t25_leftovers}
 
 
 def main():

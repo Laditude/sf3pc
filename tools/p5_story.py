@@ -77,9 +77,14 @@ SCENE_TABLE = 0x0602F7D0                  # X002's scene table in RAM (16-byte r
 DREAM = (1, 2, 163)                       # Gabriel's room (X1DREAM)
 ENDING = (3, 124, 164)                    # X1ENDING (the staff roll), X1FEDEND, X1EPILOG
 CHURCHES = ('X1FNKA01', 'X1FNKA6', 'X1BEERCH', 'X1LECHA')   # where a lost battle wakes the force, besides *_C rooms
+# (2 Dec 2026, bankguard) the game's CD error screen: 1ST's s1st_cd_error (0x06011AF0) sets this byte when a queued read did
+# not end within 300 frames, a part read failed 999 times or a file would not open, and shows "CD READ ERROR! PLEASE CHECK
+# CD AND PICKUP LENS."; the next read that ends clears it (1ST's load step). On the PC a read ends at once, so the byte
+# set at any frame is a fault (cd_error): p6b_s2_save "reached" scene 54 on the 28 Nov install sitting on that screen
+CD_ERROR = 0x06021550
 WATCH = [(GS, 0x350), (FLAGS, 0x200), (MSG, 4), (WINDOWS, 12 * 56), (FIELD, 0x20), (0x0602A050, 0x20),
          (0x06023AB0, 4), (0x06023AD0, 12), (SCENE_HDR, 0x20), (0x0603C160, 96), (0x0606A5D4, 4), (0x06029A18, 4),
-         (0x060FFC10, 8), (0x060FFF3C, 4)]
+         (0x060FFC10, 8), (0x060FFF3C, 4), (CD_ERROR, 1)]
 
 
 class Retro:
@@ -183,6 +188,7 @@ class Story:
         os.makedirs(self.out, exist_ok=True)
         self.f0 = time.time()
         self.steps, self.events = [], []
+        self.cd_error, self.cd_error_frames = None, 0         # (the CD error screen: the first frame it was up, how many)
         self.side = 'pc' if a.host == 'pc' else 'emu'
         self.saves = os.path.join(self.out, 'saves' if a.host == 'pc' else 'bram')
         shutil.rmtree(self.saves, ignore_errors=True); os.makedirs(self.saves)
@@ -291,8 +297,13 @@ class Story:
         return r
 
     def after_frame(self):
-        """--dump-frames: work RAM and the VDP snapshot at those frames (the PC)"""
+        """--dump-frames: work RAM and the VDP snapshot at those frames (the PC); the CD error screen (CD_ERROR) counted"""
         a, h = self.a, self.h
+        if h.alive and h.read(CD_ERROR, 1)[0]:
+            if self.cd_error is None:
+                self.cd_error = h.frame
+                self.say(f'  the game\'s CD error screen is up (0x{CD_ERROR:08X} set: "CD READ ERROR!")')
+            self.cd_error_frames += 1
         if a.dump_frames and h.frame in a.dump_frames and a.host == 'pc':
             os.makedirs(os.path.join(self.out, 'shots'), exist_ok=True)
             h._cmd(f'd {os.path.join(self.out, "shots", f"dump_{h.frame}")}')
@@ -997,6 +1008,9 @@ class Story:
         code = h.exit if pc else 0
         m = re.search(r'frames done \(frame (\d+)', text)
         faults = M2.faults(text, 0 if m and code == 0 else (code if code is not None else 0)) if pc else []
+        if self.cd_error is not None:
+            faults.append(dict(kind='cd_error', what=f"the game's CD error screen (1ST s1st_cd_error: 0x{CD_ERROR:08X} set) from "
+                                                     f"frame {self.cd_error}, {self.cd_error_frames} frame(s) up"))
         if self.steps: self.steps[-1].setdefault('result', 'run ended')
         if self.logf: self.logf.close()
         full = os.path.join(self.out, f'{self.side}_full.logic')
@@ -1026,7 +1040,7 @@ class Story:
         L += ['', 'Reads of the BIOS area (--low-log): ' + ('; '.join(f"{x['kind']} 0x{x['addr']}/{x['size']} at frame "
               f"{x['frame']} (calls {' '.join(x['calls'])})" for x in res['bios']) or 'none')]
         open(os.path.join(self.out, f'story{tag}.md'), 'w', encoding='utf-8').write('\n'.join(L) + '\n')
-        ok = not any(x['kind'] in ('stop', 'crash', 'hang') for x in faults) and why in ('until', 'frames', 'plan')
+        ok = not any(x['kind'] in ('stop', 'crash', 'hang', 'cd_error') for x in faults) and why in ('until', 'frames', 'plan')
         self.say(f'{"PASS" if ok else "FAIL"}: {why}, {len(self.steps)} steps, faults: '
                  + ('; '.join(f'{x["kind"]}: {x["what"]}' for x in faults) or 'none'))
         if self.a.shots: self.render_shots()

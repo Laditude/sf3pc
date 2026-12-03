@@ -363,7 +363,9 @@ instead of a cue. The disc layer
 (`p0/src/cdfile.cpp`) reads `layout.txt`, makes each folder file an image file of 2,048-byte sectors at its LBA (opened
 per read; the RAM copy thread as for an image), and the CD block, GFS, the residency checks and IP.BIN's and 1ST's loads
 read it as they read a disc. A file whose size isn't its directory entry's stops the start ("the install is damaged"),
-and so does a layout whose audio track starts inside the sectors before it.
+and so does a layout whose audio track starts inside the sectors before it. So do scenario bank files of another format
+than the program's (2 Dec 2026: "this install's scenario files are from an older version: run the installer again", and the
+reverse; PC_NATIVE.md 30): a play start shows the message in a box as well as on the console.
 
 **S3 from the folder = S3 from the disc** (S3's original disc installed, 15,500 frames headless from power-on with the
 nightly's seed, through the opening film, the title loaded at 6,173, the attract loop and the title again at 14,467): the
@@ -424,6 +426,22 @@ runs that recipe once and lays the image's directories out again as the install'
 4. The record's `banks` entry: the layout, the image and its record, the directories, the ids, the switches, per file
    its source, place, size and unit, and `build`: how the builder ran (`mode` data-only or normal, the layout record and
    its SHA-1, the data-only manifest's counts and known differences, or the normal build's own record).
+
+5. (2 Dec 2026, branch `bankguard`) **The bank files' directory tables.** Since SF3Sync 6543ea0e (1 Dec) each bank file
+   `_BANK0`-`_BANK2` carries its directory's table (BankFile grew from 76 to 84 bytes: `dirtab_at` at +76, `dirtab_n` at +80;
+   12-byte GFS entries {extent + 150, size, unit, gap, file number, attributes}, one per record of the bank's directory,
+   "." and ".." first, the last one's bit 0 set; the builder's `bake_dirs`), which the layer reads instead of the directories.
+   The builder writes the **image's** places into it; the install lays every file out at its own places (step 3), so
+   `rebake_tables` writes each entry again with the install's place and size. A table must match one of the image's
+   directories record for record (else the step stops: the install would send the program to other sectors). Bank files of
+   the 76-byte head (exports before 6543ea0e) have no table and are left as they are. The report line: `bank files' directory
+   tables: _BANK0.BIN (root, N entries); ...`; the record's `banks.dir_tables`.
+6. (2 Dec 2026) **The program check.** After the banks step the program that will run the install (the one placed in a
+   portable install, else the one found as for the saves) opens `FOLDER/banks` as a start does (`sf3pc64 --check-install
+   FOLDER/banks`: the layout, the files' sizes, the bank files' head and tables against the program's own; PC_NATIVE.md 30).
+   A refusal is said (`warning: the program and this install's scenario files do not go together: ...`; the window shows
+   it among the step's lines, no box of its own) and kept in the record (`program_check`); the install still ends normally.
+   A program older than the check says "unknown option": `program check: not made`.
 
 `sf3pc64 FOLDER` runs `FOLDER/banks` when it is there (the Campaign select), else `FOLDER/S3`; `FOLDER/S3` itself stays
 S3's original disc as files. The step adds the image (about 640 MB), the builder's work folder and `banks/files`

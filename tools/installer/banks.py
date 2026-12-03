@@ -577,6 +577,51 @@ def stage_ids(r):
 
 
 # ---- the install's banks -------------------------------------------------------------------------------------------
+# (2 Dec 2026, bankguard) SF3Sync 6543ea0e (1 Dec) bakes each bank file's directory table into it (BankFile grew from 76 to
+# 84 bytes: dirtab_at at +76, dirtab_n at +80; banks_build.py bank_reserve / bake_dirs): 12-byte GFS entries {fad = extent +
+# 150, size, unit, gap, file number, attributes}, one per record of the bank's directory ("." and ".." first), the last
+# one's attribute bit 0 set, in whole sectors at the file's end. They hold the IMAGE's places; the install lays the files
+# out at its own (compose), so the tables are written again with the install's (the program reads a bank's files through
+# its table: p0/src/cdfile.cpp bank_guard refuses a table that names other places than the install's directory)
+TAB_HEAD, TAB_AT = 84, 76
+
+
+def dir_table(data):
+    """(dirtab_at, dirtab_n) of a bank file of the 84-byte head whose table is baked in, else None (a file of the 76-byte
+    head: its +76 bytes are its first block's, never a sector-aligned table with the end marker)"""
+    if len(data) < TAB_HEAD or data[:4] != b'BANK': return None
+    at, n = struct.unpack_from('>II', data, TAB_AT)
+    if not (at and at % 2048 == 0 and at >= TAB_HEAD and n and at + 12 * n <= len(data) and data[at + 12 * n - 1] & 1):
+        return None
+    return at, n
+
+
+def rebake_tables(out, ext, dirs, newpl, bdir, write_file):
+    """the root's bank files (_BANKn.BIN) with a baked table: each entry's place and size the install's (NEWPL: each
+    directory's records' new (lba, size) in order); the table must be one of the image's directories record for record
+    (else RuntimeError: the step fails rather than lay out an install the program would read wrongly). -> lines for the report"""
+    done = []
+    for k, f in sorted(out.items(), key=lambda kv: kv[1]['src']):
+        dpath, rr, key = ext[k]
+        if dpath or not re.match(r'^_BANK\d\.BIN$', rr['name']) or f['src'].startswith('../'): continue
+        p = os.path.join(bdir, *f['src'].split('/'))
+        data = bytearray(open(p, 'rb').read())
+        tab = dir_table(data)
+        if not tab: continue
+        at, n = tab
+        ents = [struct.unpack_from('>II', data, at + 12 * i) for i in range(n)]
+        path = next((q for q, d in dirs.items() if len(d['recs']) == n and
+                     all(e == (r_['lba'] + 150, r_['size']) for e, r_ in zip(ents, d['recs']))), None)
+        if path is None:
+            raise RuntimeError(f'{rr["name"]}: its directory table ({n} entries at {at}) is none of the image\'s directories: '
+                               'the install cannot write its own places into it')
+        for i, (nl, ns) in enumerate(newpl[path]):
+            struct.pack_into('>II', data, at + 12 * i, nl + 150, ns)
+        write_file(p, bytes(data))
+        done.append(f'{rr["name"]} ({path or "root"}, {n} entries)')
+    return done
+
+
 def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=None):
     """FOLDER/banks: layout.txt (SF3PC-DISC 2), _disc/system.bin, files/<dir>/... -> the record's `banks` entry"""
     progress = progress or (lambda *a: None)
@@ -723,6 +768,7 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
         if sk in lba_new: return lba_new[sk]
         if old_lba >= ndata and t2 is not None and audio: return audio[0][2] + (old_lba - t2), old_size
         raise RuntimeError(f'an entry at {old_lba} names no file the install keeps')
+    newpl = {}                                       # (each directory's records' new places, in order: the bank files' tables)
     for path, d in dirs.items():
         data = d['data']
         for k, rr in enumerate(d['recs']):
@@ -736,8 +782,10 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
                 except RuntimeError as ex: raise RuntimeError(f'directory {path or "root"}, entry {rr["name"]}: {ex}')
             struct.pack_into('<I', data, rr['off'] + 2, nl); struct.pack_into('>I', data, rr['off'] + 6, nl)
             struct.pack_into('<I', data, rr['off'] + 10, ns); struct.pack_into('>I', data, rr['off'] + 14, ns)
+            newpl.setdefault(path, []).append((nl, ns))
         o = dir_at[path] * 2048
         sysb[o:o + len(data)] = data
+    rebaked = rebake_tables(out, ext, dirs, newpl, bdir, write_file)
     o = pt_at * 2048
     sysb[o:o + len(ptl)] = ptl
     sysb[o + npt * 2048:o + npt * 2048 + len(ptm)] = ptm
@@ -801,9 +849,12 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
         + ', '.join(f'{v} {k}' for k, v in sorted(stats.items())))
     say(f'  ids: {", ".join(f"{k} {v}" for k, v in sorted(ids.items()))}; {len(sw)} switches ({", ".join(left) or "none"} '
         f'compile-time here)')
+    say('  bank files\' directory tables: ' + ('; '.join(rebaked) + ' (the install\'s places written in)' if rebaked else
+                                                 'none (bank files of the 76-byte head, before SF3Sync 6543ea0e)'))
     return dict(layout='banks/layout.txt', image=os.path.relpath(cue, folder).replace('\\', '/'),
                 builder_record=os.path.relpath(recp, folder).replace('\\', '/'), template=r.get('template'),
                 dirs={p or 'root': dict(entries=len(dirs[p]['recs']), lba=dir_at[p]) for p in names},
                 banks={'0': 'root', '1': 'S1', '2': 'S2'}, ids=ids, switches=sw, switches_compile_time=left, switches_left_out=left_out,
+                dir_tables=rebaked,
                 files={f['key']: dict(src=f['src'], lba=f['lba'], size=f['size'], unit=f['unit']) for f in out.values()},
                 stats=stats)

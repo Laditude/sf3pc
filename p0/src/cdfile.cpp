@@ -391,6 +391,25 @@ bool disc_track(int i, int *number, bool *audio, u32 *lba)
 }
 u32 disc_leadout(void) { return g_leadout; }
 
+// a directory's records in their order ("." and ".." first: GFS's file ids), from its extent
+static void read_dir(u32 lba, u32 size, std::vector<DirEnt> &out)
+{
+    std::vector<u8> d((size + 2047) & ~2047u);
+    disc_read(lba, (u32)d.size() / 2048, d.data());
+    for (u32 o = 0; o < d.size();) {
+        u32 len = d[o];
+        if (!len) { o = (o / 2048 + 1) * 2048; continue; }
+        if (o + 33 > d.size() || o + 33 + d[o + 32] > d.size()) break;
+        u32 l = d[o + 2] | d[o + 3] << 8 | d[o + 4] << 16 | (u32)d[o + 5] << 24;
+        u32 s = d[o + 10] | d[o + 11] << 8 | d[o + 12] << 16 | (u32)d[o + 13] << 24;
+        std::string name((const char *)&d[o + 33], d[o + 32]);
+        size_t semi = name.find(';');
+        if (semi != std::string::npos) name.resize(semi);
+        out.push_back({name, l, s, d[o + 25]});
+        o += len;
+    }
+}
+
 // the root directory (GFS's file ids) from the volume descriptor at sector 16
 bool read_root(const char *path, char *why, size_t n)
 {
@@ -400,18 +419,92 @@ bool read_root(const char *path, char *why, size_t n)
     }
     u32 root = pvd[156 + 2] | pvd[156 + 3] << 8 | pvd[156 + 4] << 16 | (u32)pvd[156 + 5] << 24;
     u32 rsize = pvd[156 + 10] | pvd[156 + 11] << 8 | pvd[156 + 12] << 16 | (u32)pvd[156 + 13] << 24;
-    std::vector<u8> d((rsize + 2047) & ~2047u);
-    disc_read(root, (u32)d.size() / 2048, d.data());
-    for (u32 o = 0; o < d.size();) {
-        u32 len = d[o];
-        if (!len) { o = (o / 2048 + 1) * 2048; continue; }
-        u32 lba = d[o + 2] | d[o + 3] << 8 | d[o + 4] << 16 | (u32)d[o + 5] << 24;
-        u32 size = d[o + 10] | d[o + 11] << 8 | d[o + 12] << 16 | (u32)d[o + 13] << 24;
-        std::string name((const char *)&d[o + 33], d[o + 32]);
-        size_t semi = name.find(';');
-        if (semi != std::string::npos) name.resize(semi);
-        g_dir.push_back({name, lba, size, d[o + 25]});
-        o += len;
+    read_dir(root, rsize, g_dir);
+    return true;
+}
+
+static u32 be32(const u8 *p) { return (u32)p[0] << 24 | (u32)p[1] << 16 | (u32)p[2] << 8 | p[3]; }
+
+// (2 Dec 2026, bankguard; docs/PC_NATIVE.md section 30) the head of the scenario bank files this program reads (banks.h
+// BankFile in the export its units were built from: m3/build.py writes bankfmt.cpp; P0's build: 0, no check)
+extern "C" const int sf3_pc_bank_head, sf3_pc_bank_dirtab;
+
+// SF3Sync 6543ea0e (1 Dec 2026) grew the head from 76 to 84 bytes: dirtab_at (+76) and dirtab_n (+80), the bank's
+// directory table baked into the file's end (12-byte GFS entries {fad, size, unit, gap, file number, attributes}, the
+// last one's attribute bit 0 set; banks_build.py bank_reserve / bake_dirs), sector-aligned. BANK_MAGIC and the version
+// word stayed, so the two words are all that tells the heads apart. A program of an older export knows this much of
+// the newer head, to refuse an install of it
+static const u32 NEWER_HEAD = 84, NEWER_DIRTAB = 76;
+
+// The install's bank files (the layout's `ID BANK_FILE_*` ids, root file ids) against this program, before the game
+// runs: a program whose head has the table (sf3_pc_bank_dirtab >= 0; the PC builds BANK_ALL, whose layer takes a bank
+// file only with its table: banks.c bank_load_block, dirtab_n 0 is no bank file) needs, in each file, dirtab_at a
+// multiple of 2048, at or past the head, dirtab_n entries that end inside the file (the decomp session's rule, with
+// dirtab_n not 0), and the table's entries must be the install's directory records (the installer lays the files out
+// at other places than the builder's image: an installer that copied the image's table unchanged left the image's
+// places in it). A program whose head has none refuses a file that carries a table (the newer head): its +76 word a
+// multiple of 2048 at or past 84, its +80 count not 0, the table inside the file and its last entry the end marker.
+// An older file read as the newer head faulted in X005 after Gabriel's farewell (S1 and S2 new games on the 28 Nov
+// install) and showed "CD READ ERROR!" for S2's save: its +76 bytes are the first block's (S1's scene rows: 0x00010267)
+static bool bank_guard(const std::string &dir, const std::vector<std::pair<std::string, int>> &ids,
+                const std::map<u32, std::string> &paths, char *why, size_t n)
+{
+    if (sf3_pc_bank_head <= 0) return true;
+    for (const auto &b : ids) {
+        if (b.first.compare(0, 10, "BANK_FILE_") || b.second <= 1) continue;          // (0: no bank file of that scenario)
+        if (b.second >= (int)g_dir.size() || (g_dir[b.second].flags & 2)) {
+            snprintf(why, n, "%s/layout.txt: %s names file %d, which the install's root directory does not have (the install "
+                     "is damaged: run the installer again)", dir.c_str(), b.first.c_str(), b.second);
+            return false;
+        }
+        const DirEnt &e = g_dir[b.second];
+        auto pi = paths.find(e.lba);
+        std::string where = dir + "/" + (pi != paths.end() ? pi->second : e.name);
+        std::vector<u8> f(((size_t)e.size + 2047) & ~(size_t)2047);
+        if (e.size < 8 || disc_read(e.lba, (u32)(f.size() / 2048), f.data()) != (int)(f.size() / 2048)) {
+            snprintf(why, n, "%s: the scenario file cannot be read (the install is damaged: run the installer again)", where.c_str());
+            return false;
+        }
+        if (be32(&f[0]) != 0x42414E4B) {
+            snprintf(why, n, "%s: not a scenario bank file (no BANK at its start; the install is damaged: run the installer again)",
+                     where.c_str());
+            return false;
+        }
+        if (sf3_pc_bank_dirtab < 0) {                       // an older export's program: the newer head refused
+            u32 at = e.size >= NEWER_HEAD ? be32(&f[NEWER_DIRTAB]) : 0, cnt = e.size >= NEWER_HEAD ? be32(&f[NEWER_DIRTAB + 4]) : 0;
+            if (at && at % 2048 == 0 && at >= NEWER_HEAD && cnt && (u64)at + (u64)cnt * 12 <= e.size && (f[at + cnt * 12 - 1] & 1)) {
+                snprintf(why, n, "%s: this install's scenario files are from a newer version than this program: start the program "
+                         "the installer put in the install, or run this program's own installer again (the bank file's head has "
+                         "the directory table at +%u, which this program does not read)", where.c_str(), NEWER_DIRTAB);
+                return false;
+            }
+            continue;
+        }
+        u32 hd = (u32)sf3_pc_bank_head, dt = (u32)sf3_pc_bank_dirtab;
+        u32 at = e.size >= hd ? be32(&f[dt]) : 0, cnt = e.size >= hd ? be32(&f[dt + 4]) : 0;
+        if (!(e.size >= hd && at % 2048 == 0 && at >= hd && cnt && (u64)at + (u64)cnt * 12 <= e.size)) {
+            snprintf(why, n, "%s: this install's scenario files are from an older version: run the installer again (the bank "
+                     "file's head has no directory table at +%u, which this program reads: %08X %08X)", where.c_str(), dt, at, cnt);
+            return false;
+        }
+        // the table against the install's own directory: its first entry ("." ) is the directory's extent
+        const u8 *t = &f[at];
+        u32 self = be32(t) - 150;
+        std::vector<DirEnt> sub;
+        const std::vector<DirEnt> *recs = nullptr;
+        if (!g_dir.empty() && self == g_dir[0].lba) recs = &g_dir;
+        for (size_t i = 2; !recs && i < g_dir.size(); i++)
+            if ((g_dir[i].flags & 2) && g_dir[i].lba == self) { read_dir(g_dir[i].lba, g_dir[i].size, sub); recs = &sub; }
+        u32 bad = !recs ? 0 : recs->size() != cnt ? cnt : ~0u;
+        for (u32 k = 0; recs && bad == ~0u && k < cnt; k++)
+            if (be32(t + 12 * k) != (*recs)[k].lba + 150 || be32(t + 12 * k + 4) != (*recs)[k].size) bad = k;
+        if (bad != ~0u) {
+            snprintf(why, n, "%s: this install's scenario files were laid out by an older installer: run the installer again "
+                     "(the bank file's directory table names other places than the install's directory%s)", where.c_str(),
+                     !recs ? ": no directory at its first entry's place"
+                           : recs->size() != cnt ? ": another number of entries" : "");
+            return false;
+        }
     }
     return true;
 }
@@ -453,6 +546,7 @@ bool open_folder(std::string dir, char *why, size_t n)
     int data_track = 1;
     u32 data_lba = 0, sys_sectors = 0, leadout = 0;
     std::string sys_file;
+    std::vector<std::pair<std::string, int>> ids;        // (the bank guard: the layout's ids)
     g_folder_data_end = 0;
     while (read_line(c, line)) {
         // (a field is never longer than its line: buffers of the line's size, no fixed limit on a path or a name)
@@ -471,6 +565,7 @@ bool open_folder(std::string dir, char *why, size_t n)
             if (sscanf(lp, "ID %s %lli", nm, &v) != 2 || !sf3_pc_id_set(nm, (int)v)) {
                 fclose(c); snprintf(why, n, "%s/layout.txt: %s: not an id this program takes", dir.c_str(), nm); return false;
             }
+            ids.push_back({nm, (int)v});
         }
         else if (v2 && sscanf(lp, "OPTS %[^\r\n]", a) == 1) g_install_opts = dir + "/" + a;
         else if (v2 && !strncmp(lp, "UNIT ", 5)) {
@@ -544,6 +639,11 @@ bool open_folder(std::string dir, char *why, size_t n)
         g_tracks.push_back({a.track, true, a.lba1, (int)g_files.size() - 1});
     }
     g_leadout = leadout ? leadout : g_files.back()->lba0 + g_files.back()->sectors;
+    if (v2) {                                            // (2 Dec 2026) the bank files' head against this program's
+        std::map<u32, std::string> paths;
+        for (const Ext &e : ext) paths[e.lba] = e.path;
+        if (!bank_guard(dir, ids, paths, why, n)) return false;
+    }
     cache_start();
     at_build();
     printf("sf3pc: disc: the installed folder %s (%zu files, %zu audio track(s)%s)\n", dir.c_str(), order.size(), aud.size(),

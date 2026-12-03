@@ -515,6 +515,17 @@ def link(a, out, env, g, t0, info, nopt, nunits=None):
     the sound (runtime/audio: the SCSP model, SDL3's audio, the 68000 driver's C built natively into DIR/drv) and the
     link with the units' objects listed in DIR/link.rsp"""
     t3 = time.time()
+    # (2 Dec 2026, bankguard) the bank files' head this program reads, from the export its units were built from (a relink:
+    # the last build's; p0/src/cdfile.cpp bank_guard, docs/PC_NATIVE.md section 30)
+    broot = (info or {}).get('root')
+    if not broot and os.path.isfile(os.path.join(out, 'build_info.json')):
+        broot = json.load(open(os.path.join(out, 'build_info.json'), encoding='utf-8')).get('root')
+    broot = broot if broot and os.path.isdir(broot) else p0.ROOT
+    bf = pc_layer.bank_format_cpp(broot)
+    bfp = os.path.join(out, 'bankfmt.cpp')
+    if not os.path.exists(bfp) or open(bfp, encoding='utf-8').read() != bf: open(bfp, 'w', newline='\n').write(bf)
+    bh, bdt = pc_layer.bank_head(broot)
+    print(f'bank files\' head: {bh} bytes, directory table {"at +%d" % bdt if bdt is not None else "none"} ({broot})')
     sh2 = os.path.join(REPO, 'runtime', 'sh2')
     tests = os.path.join(REPO, 'tests', 'pc_funcdiff')       # test entries linked into the program (--funcdiff)
     aud = os.path.join(REPO, 'runtime', 'audio')
@@ -528,7 +539,7 @@ def link(a, out, env, g, t0, info, nopt, nunits=None):
                                                             os.path.join(REPO, 'runtime', 'video', 'scene', 'texkey.cpp'),
                                                             *HD_SOURCES,
                                                             os.path.join(out, 'units_reg.cpp'), os.path.join(out, 'opts.cpp'),
-                                                            os.path.join(out, 'trv.cpp')]
+                                                            os.path.join(out, 'trv.cpp'), bfp]
     plat += [os.path.join(aud, 'sound.cpp'), os.path.join(aud, 'audio_out.cpp'), os.path.join(aud, 'scsp', 'scsp.cpp'),
              os.path.join(aud, 'scsp', 'scsp_dsp.cpp'), os.path.join(aud, 'drv', 'drv_native.cpp')]
     gen, gpub = frontend_gen(out)

@@ -73,6 +73,7 @@ std::string frontend_saves_ini(int *cartridge);                   // sf3pc.ini's
 std::string frontend_saves_default(void);                         // SDL's preference path + "saves"
 int frontend_cpu_budget_ini(void);                                // sf3pc.ini's [run] cpu_budget (-1: none, empty)
 int frontend_quick_turns_ini(void);                               // sf3pc.ini's [run] quick_enemy_turns (-1: none, empty)
+void frontend_start_refused(const char *why);                     // a play start refused before the game: the message in a box
 #endif
 bool sound_option(int argc, char **argv, int *i);                 // runtime/audio/sound.cpp: its options
 void sound_init(void);
@@ -248,8 +249,10 @@ int main(int argc, char **argv)
     const char *sgl_cap = 0, *sgl_mode = 0, *sgl_frames = 0, *sgl_check = 0, *tex_report = 0, *sgl_nat_check = 0, *hd_pack = 0, *tex_dump = 0, *sgl_e2 = 0, *shop_spec = 0;
     int sgl_native = -1;
     bool sgl_tap_selftest = false, vacated_watch = false;
+    const char *check_install = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--saves") && i + 1 < argc) saves_dir = argv[++i];
+        else if (!strcmp(argv[i], "--check-install") && i + 1 < argc) check_install = argv[++i];   // (bankguard) the installer's check
         else if (!strcmp(argv[i], "--install-pointer") && i + 1 < argc) pointer_arg = argv[++i];
         else if (!strcmp(argv[i], "--cpu-budget") && i + 1 < argc) {
             budget = atoi(argv[++i]);
@@ -394,6 +397,12 @@ int main(int argc, char **argv)
         return saves::export_image(export_path, export_fmt, from);
     }
     char why[512];
+    if (check_install) {         // (2 Dec 2026) the folder opened as a start opens it (its layout, its files' sizes, the bank
+        disc_cache_mode(0);      // guard), no game run: exit 0 when it would start, 1 with the reason (tools/installer)
+        if (!disc_open(check_install, why, sizeof why)) { printf("sf3pc: check-install: refused: %s\n", why); return 1; }
+        printf("sf3pc: check-install: ok: this program starts %s\n", check_install);
+        return 0;
+    }
     if (!mem_init(why, sizeof why)) { fprintf(stderr, "sf3pc: %s\n", why); mem_report(); return 1; }
     if (vacated_watch) { void vw_enable(void); vw_enable(); }   // (before anything is loaded: the watch sees every load)
     if (layout) mem_report();
@@ -404,7 +413,15 @@ int main(int argc, char **argv)
         disc = install_dir.c_str();
     }
     if (!disc) { fprintf(stderr, "usage: sf3pc DISC.cue|FOLDER [--headless] [--frames N] [--input FILE] ... (p0/src/main.cpp)\n"); return 1; }
-    if (!disc_open(disc, why, sizeof why)) { fprintf(stderr, "sf3pc: %s\n", why); return 1; }
+    if (!disc_open(disc, why, sizeof why)) {
+        fprintf(stderr, "sf3pc: %s\n", why);
+#ifdef SF3PC_FRONTEND
+        // (2 Dec 2026, bankguard) a play start (a window would open) refused here: the player sees the reason in a box,
+        // not only in the console that closes with the program (headless runs and tests: the console only)
+        if (!headless && (window || !(test_out || stop || dump_at || logic_log))) frontend_start_refused(why);
+#endif
+        return 1;
+    }
     {   // the translation's engine values (p0/src/transl_values.cpp): the install's translation/trv_<scenario>.json, if it has them
         bool trv_init(const char *, bool, char *, size_t);
         char w[300];

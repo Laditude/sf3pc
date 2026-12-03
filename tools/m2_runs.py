@@ -615,11 +615,11 @@ def ref_finish(a, exe, results, specs):
 
 
 def verdict(res):
-    """FAULT (a stop, crash or hang), SPLIT (logic parted from Beetle's with the random state equal), WARN (an
-    unmapped access), PASS"""
+    """FAULT (a stop, crash or hang; a story run that showed the game's CD error screen, cd_error), SPLIT (logic parted
+    from Beetle's with the random state equal), WARN (an unmapped access), PASS"""
     if res.get('expect') == 'hang':                           # the detector's own check: the hang must be seen
         return 'PASS' if any(f['kind'] == 'hang' for f in res['faults']) else 'FAULT'
-    if any(f['kind'] in ('stop', 'crash', 'hang', 'stuck', 'e0', 'e1') for f in res['faults']): return 'FAULT'
+    if any(f['kind'] in ('stop', 'crash', 'hang', 'stuck', 'e0', 'e1', 'cd_error') for f in res['faults']): return 'FAULT'
     if res.get('parity', {}).get('class') == 'split': return 'SPLIT'
     return 'WARN' if res['faults'] else 'PASS'
 

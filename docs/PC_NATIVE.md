@@ -2443,3 +2443,57 @@ step says "skipped (no SF3PC)". So the command line (`--src`, `--units`, `--chan
 `--out`) and the exit codes (0 all compile, 1 a unit failed with one line each, 2 a bad unit name) stay stable: a change to either is
 told to the decomp session before it lands on SF3PC main, and so is any need for a newer toolchain or a download (their step then
 says "skipped (toolchain)" rather than fail).
+
+## 31. Scenario bank files of another format refused before the game runs (2 Dec 2026, branch `bankguard`)
+
+Handover: `Work/runs/agents/2026-12-02_bankguard_handover.md`; scratch `Work/sf3pc/v2/bankguard/`.
+
+**What was seen.** wfixchk's program (SF3Sync e615186b) on the 28 Nov install `release_test/smoke_us` (export 940e0803): S1's
+and S2's new games faulted in X005 right after Gabriel's farewell (frames 2,763-3,201, about 1,270 unmapped reads at
+0x0603D194 / 0x0603D174), and the owner's S2 save loaded onto the game's "CD READ ERROR! PLEASE CHECK CD AND PICKUP LENS."
+screen while p6b_s2_save still passed ("scene 54 reached").
+
+**Why.** SF3Sync 6543ea0e (1 Dec) grew the bank file's head (banks.h `BankFile`) from 76 to 84 bytes: `dirtab_at` (+76) and
+`dirtab_n` (+80), the bank's directory table baked into the file's end (12-byte GFS entries {extent + 150, size, unit, gap,
+file number, attributes}, sector-aligned, the last entry's attribute bit 0 set; banks_build.py `bank_reserve` / `bake_dirs`).
+Under BANK_ALL (the PC's fixed define) the layer reads a bank's files through that table (banks.c `bank_load_block`; a file
+with `dirtab_n` 0 is no bank file). `BANK_MAGIC` and the version word stayed, so a 76-byte file is read with its first
+block's bytes as the pair (S1's first scene row: 0x00010267 / 0x000005A5) and the table is garbage.
+
+**The check (`p0/src/cdfile.cpp` `bank_guard`).** In `open_folder`, for an install's banks (layout 2), before the RAM copy
+starts: each file the layout's `ID BANK_FILE_*` lines name (root ids) is read whole and must start with `BANK`. Then, by the
+head this program was built for (`sf3_pc_bank_head` / `sf3_pc_bank_dirtab`: `m3/build.py` writes `bankfmt.cpp` at every link
+from the export's banks.h, `m3/tools/pc_layer.py` `bank_head`, a small struct reader that stops the build on anything it
+cannot size; a relink takes the last build's export; P0: 0, no check):
+- *a program with the table* (84): `dirtab_at` a multiple of 2048 and at or past the head, `dirtab_n` not 0, the table inside
+  the file (the decomp session's rule, with `dirtab_n` 0 refused too, as the layer refuses it), and every entry's {fad,
+  size} equal to the install's own directory record (the "." entry names the directory: the root, or the bank's
+  subdirectory read from the system sectors). Messages: "PATH: this install's scenario files are from an older version: run
+  the installer again (the bank file's head has no directory table at +76, which this program reads: ...)", and "PATH: this
+  install's scenario files were laid out by an older installer: run the installer again (the bank file's directory table
+  names other places than the install's directory ...)";
+- *a program without it* (76): a file that carries a table in the newer head's place (+76 a multiple of 2048 at or past 84,
+  +80 not 0, inside the file, the last entry's end bit) is refused: "PATH: this install's scenario files are from a newer
+  version than this program: start the program the installer put in the install, or run this program's own installer
+  again ...". A newer file with no table (0 / 0) cannot be told from an older one by its head; every bank file of an
+  all-in-one install made since 6543ea0e has one (bake_dirs bakes `_BANK0`-`_BANK2`). (A 76-byte program would read such a
+  file's 76-byte part correctly, the blocks' offsets are absolute; it is refused because the rest of the install is of
+  another version too.)
+
+PATH is the file's place in the install (`FOLDER/banks/files/root/_BANK1.BIN`). The runtime has no wording file (its other
+refusals are plain lines too: "the install is damaged: tools/installer verify"); the message goes to the console as
+`sf3pc: ...`, exit code 1, and a play start (a window would open) also shows it in a message box ("The game cannot start:"
+and the message; `frontend_start_refused`, runtime/app/frontend.cpp), since the console closes with the program. Headless
+and test runs: the console only. `sf3pc64 --check-install FOLDER` opens a folder as a start does (no game, no RAM copy) and
+exits 0 or 1 with the reason: the installer's check (INSTALL.md "The banks", 6).
+
+**The installer writes the tables again** (`tools/installer/banks.py` `rebake_tables`, INSTALL.md "The banks", 5): the
+builder bakes the image's places, the install lays the files out at its own, so an install made by the installer before
+this branch from an export since 6543ea0e has tables that send the program to other sectors; the guard refuses such an
+install ("laid out by an older installer").
+
+**The play check's rule** (`tools/p5_story.py`, `tools/m2_runs.py`): 1ST's `s1st_cd_error` (0x06011AF0) sets the byte
+0x06021550 when it shows the CD error screen (a queued read not ended within 300 frames, a part read failed 999 times, a
+file that would not open); the next read that ends clears it. Every story run watches the byte each frame (`CD_ERROR` in
+`WATCH`); set at any frame, the run gets the fault `cd_error` ("the game's CD error screen ... from frame N, K frame(s) up"),
+a FAULT in m2_runs' verdict. On the PC a read ends at once, so no healthy run shows it.

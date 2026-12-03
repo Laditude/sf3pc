@@ -889,6 +889,34 @@ def place_program(folder, kind, exe_arg):
     return os.path.join(folder, PROGRAM_FILES[0])
 
 
+def program_check(folder, rec, exe):
+    """(2 Dec 2026, bankguard) the program that will run the install opens its banks as a start does (`sf3pc64 --check-install
+    FOLDER/banks`: the layout, the files' sizes, the scenario bank files' head and directory tables against the program's,
+    p0/src/cdfile.cpp bank_guard): a program and scenario files of different SF3Sync versions are said here, at the install,
+    and not first at the player's start. Says what it found; never fails the install. -> the record's `program_check`"""
+    banks = os.path.join(folder, 'banks')
+    if not exe or not os.path.isfile(exe) or not os.path.isfile(os.path.join(banks, 'layout.txt')): return None
+    try:
+        r = subprocess.run([exe, '--check-install', banks], capture_output=True, text=True, timeout=300,
+                           creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    except (OSError, subprocess.TimeoutExpired) as ex:
+        say(f'program check: not made ({type(ex).__name__}: {ex})')
+        return dict(state='not made', why=str(ex))
+    text = (r.stdout or '') + (r.stderr or '')
+    m = re.search(r'check-install: refused: (.*)', text)
+    if r.returncode == 0:
+        say('program check: the program opens this install\'s scenario banks')
+        return dict(state='ok', program=exe)
+    if m:
+        say(f'warning: the program and this install\'s scenario files do not go together: {m.group(1).strip()}')
+        return dict(state='refused', program=exe, why=m.group(1).strip())
+    if 'unknown option --check-install' in text:
+        say('program check: not made (the program is older than the check, 2 Dec 2026)')
+        return dict(state='not made', program=exe, why='the program has no --check-install')
+    say(f'program check: not made (exit {r.returncode}: {text.strip()[-200:]})')
+    return dict(state='not made', program=exe, why=text.strip()[-200:])
+
+
 def need_images(discs, slots):
     """a pipeline step reads these images: each must be there (an `upgrade` with one away keeps its recorded steps, but a step
     that has to run again cannot)"""
@@ -1214,6 +1242,9 @@ def install_run(a):
             sc['build'].update(commit=pipe.get('commit'), export=pipe.get('export'), decomp_sha1=pipe['decomp_sha1'])
         rec['files'] = hash_tree(folder)
         if a.build: units_check(folder, rec, a.build)
+        if steps.get('banks', {}).get('state') == 'done':        # (the program that will run it, against the scenario banks)
+            pc_ = program_check(folder, rec, own_exe if own_exe and os.path.isfile(own_exe) else find_program(getattr(a, 'program', None)))
+            if pc_: rec['program_check'] = pc_
         rec['updated'] = now()
         steps['record'] = dict(state='done', ended=now())
         save_record(folder, rec)

@@ -1539,6 +1539,15 @@ std::string frontend_saves_ini(int *cartridge)
     return ini.get("saves.folder", "");
 }
 
+// (2 Dec 2026, bankguard) a play start refused before the game runs (p0/src/main.cpp: the install could not be opened,
+// e.g. its scenario files are of another version than the program): the reason in a box, as the console closes with
+// the program; no window is open yet (main thread, before frontend_run)
+void frontend_start_refused(const char *why)
+{
+    std::string t = std::string("The game cannot start:\n\n") + why;
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "SF3PC", t.c_str(), nullptr);
+}
+
 // sf3pc.ini's [run] cpu_budget for play (p0/src/main.cpp; headless runs don't read it): 1-16, or -1 when the key is
 // missing or empty (the program's default then)
 int frontend_cpu_budget_ini(void)
