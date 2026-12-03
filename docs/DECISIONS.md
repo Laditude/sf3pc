@@ -307,3 +307,25 @@ comes later as its own step, once that code builds for the PC (the X007 signatur
 exist (the scenario bank files' head grew from 76 to 84 bytes on 1 Dec, so installs made before must be rebuilt).
 
 **The graphics tour's full run** (tools/gfxtour, GFXTOUR.md): "do it overnight, start after 2am".
+
+## 3 Dec 2026, round 12 (the sheet; archive sf3pc_questions_answers_12_archive.xlsx)
+
+**120 on a 60 Hz display (F3).** "A)": the options menu offers only the rates the display can show; a saved 120 runs as
+60 on a 60 Hz display. 120 itself waits: "Just focus on 60FPS and if that's already done, we'll leave 120FPS for now."
+
+**Widescreen (W1-W3), for when the game side supports a wide view.**
+- W1 "A)": the corner boxes (HP boxes in combat, status boxes on the map) move out to the wide screen's corners; menus
+  and text boxes stay centred at 4:3.
+- W2 "A)": a scene whose background layer ends at the 4:3 edge shows at 4:3 with black side bars (nothing invented,
+  nothing stretched).
+- W3 "a) if that's the best and it's reliable": any width from 4:3 to 21:9, with 16:9 the shape reviewed scene by scene.
+  The condition stands: a width that isn't reliable in review falls back to the nearest one that is.
+
+**Data ids (D5).** "A)": a row that points at an entry its own mod adds names the mod's own name as the parent.
+
+**How public SF3PC gets the private game code (S4).** "A), assuming this means people can still download and use the
+installer with nothing but the discs on their PC." Owner builds take the game code through a private link; public
+releases are the compiled program and the installer, and a player needs only their discs.
+
+Still open: R1 (pictures as single files in one folder), F1 and F2 (the clips must be viewable without WebP), D6 (the
+owner's question back), and the repository layout (being reviewed with the decomp session, 3 Dec).
