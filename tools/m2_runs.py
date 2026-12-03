@@ -37,8 +37,9 @@ runtime/scu_dsp/tests/lockstep_input.py's `pc` (headless, the logic log, the anc
   and AI choices follow it: the AI-drift rule), "split" otherwise (to look at: event flags or other game state
   parting, or logic parting with the random state equal, is not the drift the rule allows).
 - with --record-ref FILE / --check-ref FILE: the PC reference (docs/PC_NATIVE.md, "The PC reference set"): every run's
-  measurements as numbers and hashes (course, end frame, E0 totals, the logic logs' and the saves' hashes) written to
-  FILE, or a rerun compared with it (any difference: exit 1);
+  measurements as numbers and hashes (course, end frame, E0 totals, the logic logs' and the saves' hashes; a save's hash
+  without the program's version string) written to FILE, or a rerun compared with it (any difference: exit 1);
+  --rehash-saves REF converts a format-1 reference (its save hashes over the whole file) from its kept run folders;
 OUT_DIR/summary.txt (one page) and summary.json; exit 0 when no run had a fault or a hang (and, with --beetle, no
 "split"), 1 otherwise. Inputs that aren't there (the player's saves are never in git) skip their run, listed.
 """
@@ -449,7 +450,9 @@ def run_one(a, spec, exe):
 
 
 # ---- the PC reference set (docs/PC_NATIVE.md, "The PC reference set"): what a rerun must reproduce ----
-REF_FORMAT = 1
+# format 2 (3 Dec 2026): a save's hash leaves out the program's version string (save_sha); format 1 hashed the whole file,
+# so every rebuilt program changed every save hash
+REF_FORMAT = 2
 # not compared on a check: the wall time (a machine's speed, not the game's)
 REF_SKIP = ('seconds',)
 
@@ -460,6 +463,63 @@ def sha_file(path):
         for blk in iter(lambda: f.read(1 << 22), b''):
             h.update(blk)
     return h.hexdigest()
+
+
+def save_sha(path):
+    """a save file's SHA-256 for the reference. An SF3PC container (docs/SAVES.md, format 1) is hashed without the program's
+    version string: its mod record's "runtime" key is taken out (the other keys in their order, written compact), and the
+    header's two lengths that follow from the record's (the header size at 10, the record's size at 52) and the padding are
+    left out; everything else is hashed as written (the format, the save's size and CRC-32, device, language, block count,
+    name, comment, date, the block list, the save's bytes). A rebuilt program so gives the same hash for the same save. Any
+    other file: its plain SHA-256"""
+    b = open(path, 'rb').read()
+    if len(b) < 64 or b[:8] != b'SF3PCSAV' or struct.unpack_from('<H', b, 8)[0] != 1:
+        return hashlib.sha256(b).hexdigest()
+    h, n = struct.unpack_from('<HI', b, 10)
+    nb, rl = struct.unpack_from('<H', b, 22)[0], struct.unpack_from('<I', b, 52)[0]
+    if 64 + rl + 2 * nb > h or h + n > len(b): return hashlib.sha256(b).hexdigest()
+    text = b[64:64 + rl].decode('utf-8', 'replace')
+    try:
+        rec = json.loads(text)
+        rec.pop('runtime')
+        rec = json.dumps(rec, separators=(',', ':'), ensure_ascii=False)
+    except (ValueError, AttributeError, KeyError):        # (not a JSON object, or no key: the key's text taken out as written)
+        rec = re.sub(r'"runtime"\s*:\s*"(?:[^"\\]|\\.)*"\s*,?\s*', '', text)
+    return hashlib.sha256(b'SF3PCSAV/2' + b[8:10] + b[12:52] + b[56:64] + rec.encode('utf-8')
+                          + b[64 + rl:64 + rl + 2 * nb] + b[h:h + n]).hexdigest()
+
+
+def saves_hashes(sv, fn=save_sha):
+    """{the file's path in the run's save folder: its hash} for every file there"""
+    return {os.path.relpath(os.path.join(r, f), sv).replace(os.sep, '/'): fn(os.path.join(r, f))
+            for r, _, fs in os.walk(sv) for f in sorted(fs)}
+
+
+def rehash_saves(path, dirs):
+    """--rehash-saves REF (format 1) with the recording's run folders (OUT_DIR, then each --rehash-from DIR): every run's save
+    hashes taken again by save_sha from the first <DIR>/<run>/saves whose files' plain SHA-256 are the recorded ones (so they are
+    the files the reference was made from); the file becomes format 2, the old one is kept as <REF>.format1.json. A run whose
+    files are not found keeps no save hashes but "saves_unverified" (its saves are then not compared: re-record it)"""
+    ref = json.load(open(path))
+    if ref.get('format', 1) >= 2: sys.exit(f'{path}: already format {ref["format"]}')
+    lines, missing = [], []
+    for name, e in sorted(ref['runs'].items()):
+        if 'saves_sha256' not in e: continue
+        hit = next((sv for sv in (os.path.join(d, name, 'saves') for d in dirs)
+                    if os.path.isdir(sv) and saves_hashes(sv, sha_file) == e['saves_sha256']), None)
+        if hit:
+            e['saves_sha256'] = saves_hashes(hit)
+            lines.append(f'{name}: re-hashed from {hit}')
+        else:
+            del e['saves_sha256']
+            e['saves_unverified'] = 'format 1 hashes; the recorded files were not found to re-hash'
+            missing.append(name)
+            lines.append(f'{name}: NOT RE-HASHED (no run folder with the recorded files)')
+    shutil.copyfile(path, os.path.splitext(path)[0] + '.format1.json')
+    ref['format'] = REF_FORMAT
+    json.dump(ref, open(path, 'w'), indent=1, sort_keys=True)
+    print('\n'.join(lines + [f'{path}: format {REF_FORMAT}; {len(missing)} run(s) not re-hashed' + (f': {", ".join(missing)}' if missing else '')]))
+    return 1 if missing else 0
 
 
 def scenario_of(spec):
@@ -501,18 +561,16 @@ def ref_entry(a, spec, res, d):
     for k, f in (('logic_sha256', 'pc.logic'), ('logic_full_sha256', 'pc_full.logic')):
         if os.path.exists(os.path.join(d, f)): e[k] = sha_file(os.path.join(d, f))
     sv = os.path.join(d, 'saves')
-    if os.path.isdir(sv):
-        e['saves_sha256'] = {os.path.relpath(os.path.join(r, f), sv).replace(os.sep, '/'): sha_file(os.path.join(r, f))
-                             for r, _, fs in os.walk(sv) for f in sorted(fs)}
+    if os.path.isdir(sv): e['saves_sha256'] = saves_hashes(sv)        # (without the program's version string: save_sha)
     e['seconds'] = res.get('pc_seconds')
     return json.loads(json.dumps(e))                          # (as the file reads back: tuples are lists)
 
 
-def ref_diff(old, new):
+def ref_diff(old, new, skip=()):
     """the differences between a recorded entry and a rerun's: [(field, recorded, rerun)]"""
     out = []
     for k in sorted(set(old) | set(new)):
-        if k in REF_SKIP: continue
+        if k in REF_SKIP or k in skip: continue
         if old.get(k) != new.get(k):
             if isinstance(old.get(k), list) and isinstance(new.get(k), list):
                 i = next((i for i, (x, y) in enumerate(zip(old[k], new[k])) if x != y), min(len(old[k]), len(new[k])))
@@ -537,11 +595,17 @@ def ref_finish(a, exe, results, specs):
     lines, ok = [], True
     if ref['exe']['sha256'] != sha_file(exe):
         lines.append(f"note: the exe differs from the recorded one (recorded {ref['exe']['commit']}, {ref['exe']['sha256'][:12]}; now {sha_file(exe)[:12]})")
+    old_saves = ref.get('format', 1) < 2
+    if old_saves:
+        lines.append(f"note: the reference is format {ref.get('format', 1)}: its save hashes include the program's version string, so the "
+                     "saves are not compared (--rehash-saves converts it)")
     for r in results:
         n = r['name']
         if n not in ref['runs']: lines.append(f'{n}: NOT IN THE REFERENCE'); ok = False; continue
         if 'ref' not in r: lines.append(f'{n}: no measurement ({r["result"]})'); ok = r['result'] == 'SKIP' and ok; continue
-        df = ref_diff(ref['runs'][n], r['ref'])
+        unver = 'saves_unverified' in ref['runs'][n]
+        if unver: lines.append(f'{n}: note: its saves are not compared ({ref["runs"][n]["saves_unverified"]})')
+        df = ref_diff(ref['runs'][n], r['ref'], ('saves_sha256', 'saves_unverified') if old_saves or unver else ())
         if not df: lines.append(f'{n}: EQUAL (end frame {r["ref"]["end_frame"]})')
         else:
             ok = False
@@ -633,7 +697,13 @@ def main():
     ap.add_argument('--export-commit', default='unknown', help="--record-ref: the decomp export's commit the program was built on")
     ap.add_argument('--group', default='all', choices=['all', 'proof', 'synthetic'], help="the runs marked SYNTHETIC are their own group")
     ap.add_argument('--summarize', action='store_true', help="no runs: OUT_DIR's results classified and summed up again")
+    ap.add_argument('--rehash-saves', metavar='REF', help="no runs: a format-1 reference's save hashes taken again without the "
+                    "program's version string, from the run folders in OUT_DIR (and --rehash-from); the file becomes format 2")
+    ap.add_argument('--rehash-from', action='append', default=[], metavar='DIR', help="--rehash-saves: another folder of the recording's runs")
     a = ap.parse_args()
+    if a.rehash_saves: return rehash_saves(a.rehash_saves, [a.out] + a.rehash_from)
+    if a.record_ref and a.merge_ref and os.path.exists(a.record_ref) and json.load(open(a.record_ref)).get('format', 1) != REF_FORMAT:
+        sys.exit(f'{a.record_ref} is another reference format than {REF_FORMAT}: --rehash-saves it first, or record a new file')
     os.makedirs(a.out, exist_ok=True)
     exe = os.path.abspath(a.exe)
     specs = json.load(open(a.runs))['runs']
