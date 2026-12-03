@@ -372,3 +372,16 @@ installs, then the owner is asked before the pin moves. Not wasteful: the checks
 copy's differences (the wide-ids fixes, the X007 fix) were already tested on the PC on 2 and 3 Dec. Not unstable: the
 pinned copy only moves after the checks pass and the owner agrees, and the program refuses an install in the other bank
 format instead of running it.
+
+## 3 Dec 2026, round 15 (the sheet; archive sf3pc_questions_answers_15_archive.xlsx; answered in chat: "A) for both")
+
+**Which copy of the game code the first pin takes (S8).** "A)": SF3 Decomp ec706581 plus only the fix for the scene
+after S3 battle 23 (141.6, X1BTLAHL), which loops for ever on the PC since the wide-ids change: its class test reads the
+PC's class tables, which never see the promotion (the Saturn is not affected). The fix comes as one commit on a branch
+from ec706581. The two runs that hung and the quick checks run again on it, the reference runs are recorded, and then
+the pin moves without another question (this answer is the OK). The decomp's later changes (faster combat loading,
+Battle Skip, the S1-style Smart Target, Restored Friendships 3, the PD Special Battle backgrounds fix, battle-prep film
+backgrounds, the PD's Cursed Siren and Dazzle Curse rules) come in the next move with their own checks.
+
+**Pushing SF3PC from now on (S9).** "A)": push after each merge once its checks pass; the owner gets the results
+afterwards. This replaces asking before each push.
