@@ -2386,3 +2386,10 @@ data/translation changed (a git archive's mtimes cannot be trusted), so a rerun 
 decomp's names (X007, 1ST, PD/X026, E17, S3/X1BTL329, a bare X1BTL329 for every disc) or units.py's. `--changed-since REV` takes
 the units whose covered C files changed (git diff, plus the working tree), or all when decomp/include or tools/decomp did.
 Measured times and what each depth catches: the handover file of 3 Dec (Work/runs/agents).
+
+**A contract with the decomp's checks.** The decomp session's fitcheck runs it once per branch
+(`--changed-since <merge-base with main>`, a failure fails the fitcheck) and its nightly on all units; without an SF3PC checkout the
+step says "skipped (no SF3PC)". So the command line (`--src`, `--units`, `--changed-since`, `--jobs`, `--full`, `--list-units`,
+`--out`) and the exit codes (0 all compile, 1 a unit failed with one line each, 2 a bad unit name) stay stable: a change to either is
+told to the decomp session before it lands on SF3PC main, and so is any need for a newer toolchain or a download (their step then
+says "skipped (toolchain)" rather than fail).
