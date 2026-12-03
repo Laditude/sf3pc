@@ -352,3 +352,23 @@ renamed on GitHub only) with all the game C for both platforms (the PC's own C i
 never built into the Saturn's images); SF3 Tools (public: the builder and the decomp tool); SF3PC (public: the engine and
 the installer). The PC builds from a pinned commit of SF3 Decomp, moved only when the owner chooses, after the PC gates.
 This replaces round 10's S1 (a) (a separate private SF3PC-decomp) and the Saturn sheet's SC6 (five repositories).
+
+## 3 Dec 2026, round 14 (the sheet; archive sf3pc_questions_answers_14_archive.xlsx)
+
+**What 60 fps and widescreen look like (R1 follow-up 4).** "I only saw the still comparison so I didn't know if there
+were animation benefits - we might as well just include them then, especially if already built." Read as: round 13's drop
+is undone. The enhanced drawing and the options built on it stay in as built, off by default as first offered (enhanced
+3D, perspective-correct textures, 24-bit colour, the HD pack loader). 60 fps and widescreen use the enhanced drawing as it
+is (follow-up 4's (b)), with no extra work to make it look like the Saturn's. Faults found in it are fixed, starting with
+the PD Dark Kraken floor drawn as a checkerboard (GFXTOUR.md, the first full sweep). This reading was given to the owner
+the same day.
+
+**Pushing SF3PC after the combined checks (S6).** "A)": push as soon as every check passes, then remove the finished
+worktrees; the owner gets the results afterwards.
+
+**When to take a fresh copy of the game code (S7).** "A), assuming this approach isn't wasteful or unstable": right after
+the S6 push, as its own step: a new copy (candidate SF3Sync ec706581), the full checks and the picture tour on it, new test
+installs, then the owner is asked before the pin moves. Not wasteful: the checks are the ones every push runs, and the
+copy's differences (the wide-ids fixes, the X007 fix) were already tested on the PC on 2 and 3 Dec. Not unstable: the
+pinned copy only moves after the checks pass and the owner agrees, and the program refuses an install in the other bank
+format instead of running it.
