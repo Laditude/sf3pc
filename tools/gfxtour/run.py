@@ -27,6 +27,7 @@ GATE = os.path.join(WORK, 'sf3pc', 'bdata', 'gate.ps1')
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gstate import WATCH            # the game-state ranges a window run logs (gstate.py: the key of a moment)
 HEADLESS_RTC = '2026-11-22T12:00'
+DEFAULT_INSTALL = os.path.join(WORK, 'sf3pc', 'release_test', 'smoke_us')   # the S1/S2 runs' install ({install}) unless --install
 
 
 def timing_args(sc, flags, side):
@@ -53,7 +54,7 @@ def known_flags(exe):
 
 
 def sub(s, a):
-    return s.replace('{base}', a.base).replace('{project}', PROJECT).replace('{work}', WORK).replace('{saves}', WORK + r'\saves')
+    return s.replace('{install}', getattr(a, 'install', '') or DEFAULT_INSTALL).replace('{base}', a.base).replace('{project}', PROJECT).replace('{work}', WORK).replace('{saves}', WORK + r'\saves')
 
 
 def gate(n):
@@ -116,6 +117,7 @@ def main():
     p.add_argument('--out', default=''); p.add_argument('--timeout', type=int, default=5400)
     p.add_argument('--no-gate', action='store_true'); p.add_argument('--skip-done', action='store_true')
     p.add_argument('--side', choices=('ref', 'new')); p.add_argument('--burst', default='')
+    p.add_argument('--install', default='', help='the install folder the S1/S2 runs start from ({install} in scenes.json); default release_test\\smoke_us')
     p.add_argument('--shots-from', default='', help="a survey label: the frames are its shots.txt's (aligned moments)")
     a = p.parse_args()
     a.side = a.side or ('ref' if a.label.startswith('ref') else 'new')

@@ -175,6 +175,7 @@ def main():
     p.add_argument('--burst', default='0,2,4'); p.add_argument('--clock', choices=('frame', 'game'), default='frame')
     p.add_argument('--keep', action='store_true', help='keep the snapshots (dumps/)')
     p.add_argument('--scenes', default=os.path.join(HERE, 'scenes.json'))
+    p.add_argument('--install', default='', help='the install folder the S1/S2 runs start from ({install} in scenes.json); default release_test\\smoke_us')
     p.add_argument('--base', default=os.path.join(R.WORK, r'sf3pc\v2\gfxtour'))
     p.add_argument('--out', default=''); p.add_argument('--no-gate', action='store_true')
     a = p.parse_args()

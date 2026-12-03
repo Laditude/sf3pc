@@ -36,6 +36,8 @@ UNREACHED) or a picture differs as a whole (WHOLE), and those are reported apart
   `runs\L\SET\ID\shots\`, and the game-state log `logic.bin` of every run. Sets: A exact path, scale 2, filter off; B
   exact, scale 1; C enhanced 3D (`--sgl-enhanced 1 --sgl-persp 1 --scene-list 1`), scale 2; D C plus `--window-sync 1
   --frame-rate 60`. A program without a switch is not given it.
+  `--install FOLDER` (run.py and survey.py): the install the S1/S2 runs start from (`{install}` in scenes.json; default
+  `release_test\smoke_us`). Two programs of different versions need an install each (the bank guard refuses the other's).
 - `compare.py REF_DIR NEW_DIR`: the pixel check (below), pictures paired by key.
 - Timing on both kinds of run (`run.timing_args`), so a window run's frames are its survey's: the play defaults, as the
   owner sees the game: `--cpu-budget 4` (the window's default since 27 Nov; headless runs default to 1, where timing faults

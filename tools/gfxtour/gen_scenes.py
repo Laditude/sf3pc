@@ -6,7 +6,7 @@ viewchecks replays of a story run: pad script + pokes), {work}.
 import json
 
 S3DISC = r'{project}\SF3Sync\Shining Force III - Scenario 3 - Hyouheki no Jashinguu (Japan).cue'   # run.py fills {project}
-INSTALL = r'{work}\sf3pc\release_test\smoke_us'
+INSTALL = r'{install}'   # run.py and survey.py fill {install} from --install (default {work}\sf3pc\release_test\smoke_us)
 VC = r'{work}\sf3pc\v2\viewchecks'
 PD_DISC = r'{work}\nightly\2026-11-26pcreq21\img_pd\banks\images\pd\SF3 Definitive Standalone PD.cue'
 
