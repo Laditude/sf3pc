@@ -2501,10 +2501,36 @@ install ("laid out by an older installer").
   (S1, 1464 entries); _BANK2.BIN (S2, 1521 entries)`, every entry another place than the image's (the rest of each file
   equal); the installer's program check and `--check-install` pass;
 - SYNTHETIC: that install's layout with the image's own `_BANK1.BIN` (what the installer before this branch writes): refused
-  ("laid out by an older installer ... no directory at its first entry's place").
+  ("laid out by an older installer ... no directory at its first entry's place");
+- on the fresh install (e615186b program): S1's new game to 40.1 (7,389), S2's to 46.1 / 47.1, the Synchronology's to 46.1 /
+  47.1, p6b_s2_save to 54.1 at 2,700 (3,300) with S2's scene unit loaded: all past the old faults, no unmapped access;
+- the 431d4a4f program (vacated's units relinked with this platform): smoke_us passes the check and p6b_s2_save at 2,850 (the
+  expected number); the fresh install is refused ("... from a newer version than this program ...").
+- e615186b with SF3Sync 767c8e55's X007 fix (export `e615186b+x007`, full build, 663 of 663 units): the quick set with gate E0
+  equal (opening 21,579/21,580 to 36,515, the x006 fix's; town 2,652/2,653; selftest 16,210/16,211; battle 13.4
+  15,245/15,246; shop 3,914/3,915) and on the fresh install (recomposed, below) p6b_s1_battle1 36,706 (battle 6 by the forced
+  move at 29,747), p6b_s2_save 3,300, p6b_s3_battle1 37,825. Against 431d4a4f on smoke_us (35,825 / 2,850 / 34,065) the S1
+  and S2 runs spend longer in Gabriel's room: the same lines (0x9D4-0x9E1 for S1) stay up longer on the fresh install (80-320
+  frames each against 20-50; its 126 switches against smoke_us's 112, not narrowed further), and the bank loads take a
+  little longer (S2's Load to 54.1: 158 frames against 70); no fault, no logic split looked for.
+
+**A second installer finding: a bank directory's own module extents** (INSTALL.md "The banks", 5). The e615186b image lists
+X011, X012, X013, X015, X017, X021 and X045 again in S1's directory as extents of their own (the root's bytes; no builder
+record entry). The installer laid them out as the image's relinked Saturn bytes with no `UNIT` row, so the program ran that
+SH-2 code where the original's exports are: S1's opening stopped at frame 29,147 in 40.1 (unmapped read 0x19670704, "kept
+SH-2 code at 0x06068078 stopped (4) at 0x0603A9B6", X021's export slot) and S1's church at 3,299. `compose` now lays such a
+copy out as the root's module with its unit (the fresh install recomposed: exactly 7 `UNIT` lines more, CRCs the root
+units').
 
 **The play check's rule** (`tools/p5_story.py`, `tools/m2_runs.py`): 1ST's `s1st_cd_error` (0x06011AF0) sets the byte
 0x06021550 when it shows the CD error screen (a queued read not ended within 300 frames, a part read failed 999 times, a
 file that would not open); the next read that ends clears it. Every story run watches the byte each frame (`CD_ERROR` in
 `WATCH`); set at any frame, the run gets the fault `cd_error` ("the game's CD error screen ... from frame N, K frame(s) up"),
-a FAULT in m2_runs' verdict. On the PC a read ends at once, so no healthy run shows it.
+a FAULT in m2_runs' verdict. On the PC a read ends at once, so no healthy run shows it. Checked: wfixchk's program (no guard)
+on smoke_us, the release_test p6b_s2_save: FAULT, "the game's CD error screen (1ST s1st_cd_error: 0x06021550 set) from frame
+2236, 601 frame(s) up" (before: PASS at 2,836); every other story run above (the play checks, the new games, the quick set's
+shop, the SYNTHETIC runs) had the byte clear throughout.
+
+**Not done.** The box a refused play start shows was not opened in a test (it would appear on the owner's desktop). A newer
+file without a table cannot be told by a 76-byte program (none is made since 6543ea0e's bake). The test install's record
+keeps the earlier hashes of the seven recomposed files (`verify` names them).
