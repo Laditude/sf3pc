@@ -2348,10 +2348,10 @@ draws the window's real blocks instead of what lay at 0x0604AD00: in the drawing
 entries / 1,024 records instead of 0 / 0 (battle_s4, frame 8,584), 186 / 1,100 instead of 122 / 76 (s16, 8,589), 74 / 1,034
 instead of 10 / 10 (s28, 8,592). (Runs through X1BTL319, battle_s22 and story_ch5, have the same lists before and after and did
 not change.) Bisected without a build on two programs that differ only in the export (`Work/sf3pc/v2/vacated/build_base` and
-`build_x006`, both SF3PC a64f8cb with no palette guard): battle_s16 and s28 reproduce the old reference on the first and the new
-one on the second, s4, s6 and s15 the new one on the second (logic hashes, course, E0; the saves equal without the version string),
-so none of the platform changes bd45147..10423d6 (bdpal, SG8, wideview, the open bus, the vacated watch) moves anything; the
-opening agrees (`x006chk` = new, `speckle/build2` = old). At `--cpu-budget 16` (no game frame spills past its V-blank) the unfixed and the fixed program write the
+`build_x006`, both SF3PC a64f8cb with no palette guard): battle_s4, s6, s15, s16 and s28 each reproduce the old reference on the
+first and the new one on the second (logic hashes, course, E0; the saves equal without the version string), so none of the
+platform changes bd45147..10423d6 (bdpal, SG8, wideview, the open bus, the vacated watch) moves anything; the
+opening agrees (`x006chk` = new, `speckle/build2` = old), and story_ch1 on `build_x006` equals the new reference. At `--cpu-budget 16` (no game frame spills past its V-blank) the unfixed and the fixed program write the
 same logic log (the opening, x006chk's why runs) and, for battle_s16, the same full log, every frame's random state included (both
 win at 22,007), so the fix acts through counted time only. The mechanism, from the full logs: the extra drawing is master work, some
 game frames then end on the other side of a V-blank (battle_s4 frame 9,365: the same place words, x written before the V-blank on
