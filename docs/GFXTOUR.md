@@ -93,6 +93,20 @@ SGL's random state of every later program parts from the 26 Nov program's at sce
 another battle on them; a reference from 30 Nov (`Work\sf3pc\wide\crash512after\build`, the deck drawn: 375 VDP1
 commands at 11,800) should keep battle 1 comparable, and is the wide-ids reference too.
 
+## The first full sweep (3 Dec 2026, SF3PC main 10423d6 on export 431d4a4f + the X006 fix, budget 4)
+References: S3 and S2 `Work\sf3pc\wide\crash512after\build` (30 Nov); S1 `Work\sf3pc\v2\speckle\build2` (guarded);
+PD `Work\sf3pc\p6next\build_pd` (26 Nov, no enhanced switches). The 29 Nov program (`Work\sf3pc\sync\build`) cannot be
+the S2 reference: on the current install its story takes another route (scenes 4.1, 39.1, 40.1, not 46, 47, 7), so all
+41 moments came out UNREACHED.
+- Both known faults gone: the S3 opening silent at 53 moments (pixels A and C: 0); S1 battle 1 silent at 35 moments.
+- The palette-5 race (PC_NATIVE 29) was on S3 too: 189 V2COLOUR NBG0 + 4 RBG0 flags in 17 of the 18 S3 battle runs, every
+  one the 30 Nov reference's palette 5 wrong (01f2fe36 or other values) and the new program's right; all 133 pixel flags
+  of set A (REGION / SPECKLE / WHOLE) sit at those moments, and set C repeats them. The guard fixes it on S3 as on S1.
+- PD set C only: REGION at 9 moments + SPECKLE at 6,300 (scene 4.4, the Dark Kraken map and combat, 5,700-15,000): the
+  new program's enhanced path draws parts of the floor as a dithered checkerboard where the exact reference is solid;
+  set A equal, no structural flag. Enhanced against exact (no enhanced PD reference exists); an enhanced-3D fault, open.
+- Not run: the S1 and S2 window sets (their install was on P: during the 3 Dec P: hold).
+
 ## Size and time of the full sweep (measured 2 Dec, not run)
 22 runs in scenes.json (S3: opening, town, 17 battles; S1, S2, PD). Frames per run (the last picture): opening 40,004,
 town 11,504, battles 24,004 each, S1 35,004, S2 23,004, PD 15,004: 532,500 in all.
