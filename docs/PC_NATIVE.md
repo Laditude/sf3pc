@@ -2366,3 +2366,23 @@ run: no renderer file changed. S2's and the PD's combats were not run (the same 
 
 **For the game C (optional).** `x014_backdrop_load` could copy the palette at once (as `x014_scenery_init` copies colour RAM)
 instead of queueing it from a buffer X005 reuses; the guard would then find nothing to do.
+
+## 30. The PC compile check (3 Dec 2026, branch `pccheck`)
+
+`tools/pc_check.py` answers one question for the decomp session before a merge: does the SF3Sync checkout's game C still
+compile for the PC? It is the PC's real compile, not a syntax check. `-DPLATFORM_PC -fsyntax-only` on the original C misses
+what the switch rewrite (section 19) breaks: in x007.c (COMBAT_FADE_PCT, 2 Dec) a file-scope `#if COMBAT_FADE_ON` chose
+`x007_map_return`'s signature while the body's `#if` became a runtime `if`, so `fade` was undeclared; with the switch off both
+`#if`s read 0 and only the rewrite and the PC front end see it.
+
+    python -I tools/pc_check.py --src {checkout} [--units X007 S3/X1BTL329 ...] [--changed-since REV] [--jobs 2] [--full]
+
+Exit 0 all compile; 1 a short list (unit, step, file: first error); 2 a bad unit name (the valid ones are listed).
+It runs m3/build.py (new `--stop-after front|objects`, no link and no run): the units (units.py), the rt rewrite (into
+OUT/build/rt) and the i686 front end with `-DPLATFORM_PC`. `--full` adds the ir_m3 rewrite and the x86-64 objects.
+The checkout is read only: everything goes to `{work}/pc_check/<leaf>_<hash of the path>` (SF3_WORK; `--out` to move it), which
+also holds the cache: units and the rewrite are made again only when the content fingerprint of decomp/, tools/decomp and
+data/translation changed (a git archive's mtimes cannot be trusted), so a rerun is the front end alone. `--units` takes the
+decomp's names (X007, 1ST, PD/X026, E17, S3/X1BTL329, a bare X1BTL329 for every disc) or units.py's. `--changed-since REV` takes
+the units whose covered C files changed (git diff, plus the working tree), or all when decomp/include or tools/decomp did.
+Measured times and what each depth catches: the handover file of 3 Dec (Work/runs/agents).

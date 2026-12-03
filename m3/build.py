@@ -234,6 +234,8 @@ def main():
     ap.add_argument('--units-dir', help='the units and their tables (default Work/pc_p1/units)')
     ap.add_argument('--preset', help='the switches on (decomp/presets/<NAME>.txt or a file): compiled in as the Saturn '
                     'build does (-DOPT_X=N), and the runtime flags\' values')
+    ap.add_argument('--stop-after', choices=['front', 'objects'], help='compile only, no link: stop after the IR front end (step 3) or '
+                    'after the objects (step 6); exit 1 when a unit failed (tools/pc_check.py)')
     ap.add_argument('--image', help='a built image\'s units (m3/tools/image_units.py\'s folder): the program for that image')
     ap.add_argument('--no-rt', action='store_true', help='(P8) the switch sites compiled as options.h sets them, without '
                     'the runtime-switch transform (--preset and --image never use it)')
@@ -356,6 +358,14 @@ def main():
             if ll: lls[name] = ll
             else: res[name] = dict(kind=allu[index[name]]['kind'], step='front end', error=first_error(txt))
     t_fe = time.time() - t1
+    if a.stop_after == 'front':                  # (tools/pc_check.py) the transform and the front end are the check
+        for u in units: res.setdefault(u['name'], dict(kind=u['kind'], step='front end', error=None))
+        for u in units:
+            if u['name'] in lls: res[u['name']] = dict(kind=u['kind'], step='front end', error=None)
+        json.dump(res, open(os.path.join(out, 'results.json'), 'w', encoding='utf-8'), indent=1)
+        bad = [u['name'] for u in units if res[u['name']]['error']]
+        print(f'{len(units)} units: {len(units) - len(bad)} compiled, {len(bad)} failed (units {t_units:.0f} s, IR {t_fe:.0f} s)')
+        return 1 if bad else 0
     # (SG5) item 6's PC-only function with no ORIG() address, sgl_slave_resume (1st_sgl7.c): nothing in the game C takes its
     # address, so it would be dropped; the unit's layout gives it a fixed PC address (ir_m3's pcfn_at), which the registry's
     # pc_dsyms hands the platform (p0/src/sglnative.cpp)
@@ -424,6 +434,7 @@ def main():
     print(f'{len(units)} units: {len(objs)} objects, {len(bad)} failed'
           f' (units {t_units:.0f} s, IR {t_fe:.0f} s, rewrite and objects {t_back:.0f} s)')
     for n in bad[:30]: print(f'  {n}: {res[n]["step"]}: {res[n]["error"]}')
+    if a.stop_after == 'objects': return 1 if bad else 0
     if bad and not a.keep_going: raise SystemExit(f'{len(bad)} units failed (results.json); --keep-going links the rest')
     # 7. the unit registry and the link
     okn = {n for n, _ in objs}
@@ -575,4 +586,4 @@ def link(a, out, env, g, t0, info, nopt, nunits=None):
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main() or 0)
