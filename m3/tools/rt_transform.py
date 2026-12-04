@@ -249,7 +249,7 @@ class FileT:
             c = DEFINED.sub(lambda m: '1' if self.is_switch(m.group(1) or m.group(2)) or (m.group(1) or m.group(2)) == 'PLATFORM_PC'
                             else '0' if self.known_undefined(m.group(1) or m.group(2)) else m.group(0), self.norm(a[0], a[1]))
             if DEFINED.search(c): return False
-            c = re.sub(r'PLATFORM_PC', '1', c)
+            c = re.sub(r'\bPLATFORM_PC\b', '1', c)
             try:
                 c = self.expand(self.fold(c))
             except NotRuntime:
