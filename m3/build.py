@@ -77,7 +77,7 @@ PCFN_REGION = 0x10000000                   # PC function addresses (functions wi
 PCFN_STEP = 0x10000
 BLOCK_AREA = units_mod.BLOCK_AREA          # the overlay data blocks' area (units.py): the PC data region ends below it
 DSYMS = ('sgl_pc_record', 'sgl_pc_frame_end', 'sgl_slv_nlists')   # 1ST's variables the platform needs by address
-WC_DSYMS = tuple(n for n, _, _ in wcdata.ARRAYS)                  # X014's weapon colours tables (tools/installer/wcdata.py): p0/src/wcdata.cpp fills them
+WC_DSYMS = tuple(n for n, _, _ in wcdata.ARRAYS) + ('wc_head',)   # X014's weapon colours tables (tools/installer/wcdata.py; either layout): p0/src/wcdata.cpp fills them
 
 
 def newest(paths):
@@ -515,7 +515,7 @@ def main():
     if wc_stub and 's3_x014' in okn and os.path.exists(dj):       # (wcpc) the weapon colours tables' addresses, and the caps the file must hold
         allds = json.load(open(dj, encoding='utf-8'))
         ds.update({k: allds[k] for k in WC_DSYMS if k in allds})
-    caps = wcdata.caps_list() if all(k in ds for k in WC_DSYMS) else []
+    caps = wcdata.caps_list() if wcdata.symbols_complete(ds) else []
     reg += [f'extern const unsigned pc_wc_caps[] = {{{", ".join(str(c) for c in caps) or "0"}}};', f'extern const int pc_wc_caps_n = {len(caps)};']
     reg += ['extern const PcDsym pc_dsyms[] = {' + (', '.join(f'{{"{k}", 0x{v:08X}u}}' for k, v in sorted(ds.items())) or '{0, 0}') + '};',
             f'extern const int pc_dsyms_n = {len(ds)};']

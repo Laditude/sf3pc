@@ -15,6 +15,13 @@ once for every disc, so:
 The file's layout (all numbers big-endian, as the Saturn's data region holds them): `SF3WCT01`, the number of arrays (8), per array its
 capacity (u32; the program's pc_wc_caps must be equal), then the arrays in ARRAYS' order at their capacities (a u16 array 2 bytes an
 entry), then a u32 CRC-32 of everything before it.
+
+Where the arrays are in the program (the decomp's two layouts; p0/src/wcdata.cpp looks for either): the first one (X014's data) had all
+eight as arrays of their own; the second (weapon-colours-room, X039's data, 5 Dec 2026) keeps wc_items, wc_roles, wc_pal and wc_off as
+arrays and puts the rest in one `struct wc_head` {items, roles, pal, off: pointers; hash[WC_MODELS] u16; idx[WC_MODELS] u8;
+t0[WC_TEXN] u8}: the file's wc_hash / wc_idx / wc_t0 go to wc_head + HEAD_AT[...] (ILP32: 4-byte pointers, the decomp's own rule), the
+four pointers are never written. On the PC the includer (x014.c) defines that data in its own file (PLATFORM_PC); its region address is
+what the program is given.
 """
 import re, struct, zlib
 
@@ -27,6 +34,9 @@ ARRAYS = (('wc_hash', 2, 320), ('wc_pal', 2, 256), ('wc_off', 2, 256), ('wc_idx'
           ('wc_items', 1, 2400), ('wc_roles', 1, 4800), ('wc_body', 2, 2))
 CAPS = {n: c for n, _, c in ARRAYS}
 MAGIC = b'SF3WCT01'
+# the second layout: the members of struct wc_head the file's arrays go to (byte offsets; WC_MODELS = the wc_hash cap)
+HEAD_AT = {'wc_hash': 16, 'wc_idx': 16 + 2 * CAPS['wc_hash'], 'wc_t0': 16 + 3 * CAPS['wc_hash']}
+HEAD_SIZE = 16 + 3 * CAPS['wc_hash'] + CAPS['wc_t0']
 
 # the tool's header: each array's INIT macro (numbers, comma separated)
 INITS = {'wc_hash': 'WC_HASH_INIT', 'wc_pal': 'WC_PAL_INIT', 'wc_off': 'WC_OFF_INIT', 'wc_idx': 'WC_IDX_INIT',
@@ -57,6 +67,12 @@ def stub_header():
 
 def caps_list():
     return [c for _, _, c in ARRAYS]
+
+
+def symbols_complete(names):
+    """the program has every array the file fills: by its own name (the first layout), or wc_hash / wc_idx / wc_t0 through wc_head
+    (the second)"""
+    return all(n in names or (n in HEAD_AT and 'wc_head' in names) for n, _, _ in ARRAYS)
 
 
 class TooBig(ValueError):
@@ -96,9 +112,15 @@ def pack(d):
         if len(v) > cap: raise TooBig(f'{name}: {len(v)} entries, the program holds {cap}')
         if name == 'wc_hash': v += [pad_hash(v)] * (cap - len(v))
         elif name == 'wc_body': pass
+        elif name == 'wc_idx': v += [len(d['wc_off'])] * (cap - len(v))       # (an empty blob, below)
+        elif name == 'wc_off' and len(v) < cap: v += [len(d['wc_roles'])] + [0] * (cap - len(v) - 1)
         else: v += [0] * (cap - len(v))
         arrs[name] = v
     if len(d['wc_pal']) > 255: raise TooBig('wc_pal: more than 255 colours')
+    # the padded models (past the real ones) name blob len(wc_off), which starts at a zero byte past the real roles: a polygon count of 0,
+    # which no model with polygons has, so a model whose hash were the pad value still gets nothing, as when the Saturn finds no entry
+    if len(d['wc_off']) >= min(CAPS['wc_off'], 256) or len(d['wc_roles']) >= CAPS['wc_roles']:
+        raise TooBig('no room for the empty blob the padded models name')
     b = bytearray(MAGIC + struct.pack('>I', len(ARRAYS)))
     for _, _, cap in ARRAYS: b += struct.pack('>I', cap)
     for name, w, cap in ARRAYS:

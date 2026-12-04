@@ -644,6 +644,15 @@ class FileT:
         rest = chain[chain.index(g) + 1:]
         return bool(rest) and all(len(x.arms) == 1 and x.arms[0][0] == 'if' and cs.blank(x.arms[0][1]).strip() == '1' for x in rest)
 
+    def dead_line(self, line):
+        """(wcpc, 4 Dec 2026) the line lies in a group whose only arm is `#if 0` (what model.has_include_fold makes of
+        `#if __has_include("x_gen.h")` when the header is not there): never compiled, so it gets no gate (x013's friendship
+        rates, whose friendship_gen.h the PC does not make, took a gate of its own that nothing read)"""
+        for x in self.s.groups:
+            if not (x.line < line <= (x.end or x.line)) or len(x.arms) != 1 or x.arms[0][0] != 'if': continue
+            if cs.blank(x.arms[0][1]).strip() == '0' and self.arm_of(x, line) == 0: return True
+        return False
+
     def file_arms(self, g):
         """every arm's definitions compiled; ORIG and DATA_AT gated by the arm's condition; macros merged"""
         own_defs = [d for d in self.s.defines if d[4] and (d[4][-1] is g or self.nested_true(g, d))]
@@ -752,6 +761,7 @@ class FileT:
                 ln = self.out[i]
                 if not ('ORIG' in ln or 'DATA_AT' in ln or '.orig.' in ln) or cs.DIRECTIVE.match(self.B[i]): continue
                 if not (ORIG_USE.search(ln) or DATA_AT_USE.search(ln) or SECTION_USE.search(ln)): continue
+                if self.dead_line(i): continue
                 gid = self.tr.gates.get(self.gate_expr(self.enclosing_chain(i)))
                 ln2 = ORIG_USE.sub(lambda m: f'{m.group(1)}_G({m.group(2)}, {gid})', ln)
                 ln2 = SECTION_USE.sub(lambda m: f'{m.group(1)}.g{gid}{m.group(2)}', ln2)

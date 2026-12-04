@@ -164,6 +164,8 @@ def faults(text, code):
     if code == 2 and fatal:
         msg = fatal[-1]
         out.append(dict(kind='hang' if msg.startswith('hang:') else 'stop', what=msg, calls=calls, at=at))
+    elif code is None:                  # (no exit code and no "frames done": the program never ran, e.g. it could not start)
+        out.append(dict(kind='crash', what='no exit code: the program did not report (did it start? see pc_stdout.txt)', calls=calls, at=at))
     elif code not in (0, 2):
         out.append(dict(kind='crash', what=f'exit code {code} ({code & 0xFFFFFFFF:#x})', calls=calls, at=at))
     return out

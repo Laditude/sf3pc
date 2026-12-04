@@ -166,7 +166,10 @@ def main():
                        '#define DEMO_ON 1', '#endif', '#endif', ''])
         H_C = NL.join(['#include "sf3.h"', '#include "options.h"', '#include "g.h"', 'void hh(void)', '{', '#ifdef DEMO_ON', '    demo_call();',
                        '#endif', '}', ''])
-        write(hr, {'s3/g.h': G_H, 's3/h.c': H_C})
+        # (and data under a generated header that is not there, as x013's friendship rates: no gate of its own)
+        K_C = NL.join(['#include "sf3.h"', '#include "options.h"', '#if OPT_DEMO_B && defined(__has_include)', '#if __has_include("absent_gen.h")',
+                       'DATA_AT(0x06001000) const unsigned char k_tab[4] = {', '#include "absent_gen.h"', '};', '#endif', '#endif', ''])
+        write(hr, {'s3/g.h': G_H, 's3/h.c': H_C, 's3/k.c': K_C})
         gd = os.path.join(tmp, 'gen')
         os.makedirs(gd)
         open(os.path.join(gd, 'demo_gen.h'), 'w').write('void demo_call(void);' + NL)
@@ -175,6 +178,9 @@ def main():
             pth, _g, _s = rts.transform_build(hr, [], os.path.join(hr, 'out_' + label), log=lambda *x: None, gen_dirs=gens)
             ht = open(pth[hp], encoding='utf-8').read()
             gt = open(os.path.join(hr, 'out_' + label, 'decomp', 's3', 'g.h'), encoding='utf-8').read()
+            kt = open(pth[os.path.normpath(os.path.join(hr, 'decomp', 's3', 'k.c'))], encoding='utf-8').read()
+            check(f'__has_include, {label} a --gen-include folder: data under an absent generated header takes no gate',
+                  'DATA_AT(0x06001000)' in kt and 'DATA_AT_G' not in kt, kt)
             if label == 'without':
                 check('__has_include, no generated header: the group is off, the call is not under a switch',
                       '#if 0' in gt and 'OPT_DEMO_A' not in ht.split('hh(void)')[1])

@@ -1,6 +1,7 @@
 // Weapon colours' tables from the install (docs/PC_NATIVE.md section 32, branch wcpc; tools/installer/wcdata.py).
 //
-// The game C of OPT_WEAPON_COLOURS (X014's wc_apply, decomp/include/weapon_colours.h) reads eight arrays (wc_hash ... wc_roles, wc_body).
+// The game C of OPT_WEAPON_COLOURS (X014's wc_apply, decomp/include/weapon_colours.h) reads eight arrays (wc_hash ... wc_roles, wc_body;
+// in the decomp's second layout three of them are struct wc_head's members, head_member below).
 // The program holds them as zeros of the capacities the build compiled with (m3/build.py's stub header); the player's own tables, made
 // by the installer from the player's disc into FOLDER/derived/weapon_colours.bin, are written over them here. X014's file is loaded
 // again for each combat and a load puts the unit's C-defined data back to its initial bytes (dispatch.cpp unit_data_reset), so the
@@ -54,6 +55,26 @@ u32 be32(const unsigned char *p) { return (u32)p[0] << 24 | (u32)p[1] << 16 | (u
 const struct { const char *name; int w; } ARR[] = {{"wc_hash", 2}, {"wc_pal", 2}, {"wc_off", 2}, {"wc_idx", 1},
                                                    {"wc_t0", 1}, {"wc_items", 1}, {"wc_roles", 1}, {"wc_body", 2}};
 const int NARR = 8;
+
+u32 dsym(const char *name)
+{
+    for (int k = 0; k < pc_dsyms_n; k++)
+        if (!strcmp(pc_dsyms[k].name, name)) return pc_dsyms[k].at;
+    return 0;
+}
+
+// the decomp's second layout (weapon-colours-room, 5 Dec 2026): wc_hash, wc_idx and wc_t0 are members of struct wc_head {items, roles,
+// pal, off: 4-byte pointers (ILP32); hash[WC_MODELS] u16; idx[WC_MODELS] u8; t0[WC_TEXN] u8}, WC_MODELS being the wc_hash cap
+// (tools/installer/wcdata.py HEAD_AT). The four pointers are the program's own (the data's initial bytes) and are never written
+u32 head_member(const char *name)
+{
+    u32 head = dsym("wc_head"), n = pc_wc_caps[0];
+    if (!head) return 0;
+    if (!strcmp(name, "wc_hash")) return head + 16;
+    if (!strcmp(name, "wc_idx")) return head + 16 + 2 * n;
+    if (!strcmp(name, "wc_t0")) return head + 16 + 3 * n;
+    return 0;
+}
 }
 
 // at the start, after the disc is open: reads FOLDER/derived/weapon_colours.bin (beside the install's disc folder). Always true: a table that
@@ -92,9 +113,8 @@ bool wc_init(const char *file_arg)
     g_blob.assign(b.begin() + head, b.end() - 4);
     g_at.clear();
     for (int i = 0; i < NARR; i++) {
-        u32 at = 0;
-        for (int k = 0; k < pc_dsyms_n; k++)
-            if (!strcmp(pc_dsyms[k].name, ARR[i].name)) at = pc_dsyms[k].at;
+        u32 at = dsym(ARR[i].name);
+        if (!at) at = head_member(ARR[i].name);
         if (!at) { g_blob.clear(); g_why = std::string("this program has no ") + ARR[i].name; return true; }
         size_t sz = (size_t)ARR[i].w * pc_wc_caps[i];
         g_at.push_back({at, sz});

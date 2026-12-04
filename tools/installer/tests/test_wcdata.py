@@ -39,6 +39,16 @@ check('the file has the capacities\' size', len(b) == 12 + 4 * 8 + sum(w * c for
 check('the hash padding is a halfword no model has', len(set(u['wc_hash'][12:])) == 1 and u['wc_hash'][12] not in d['wc_hash'])
 check('big-endian halfwords (the data region\'s order)', b[12 + 32:12 + 32 + 2] == struct.pack('>H', d['wc_hash'][0]))
 check('every other array is zero padded', all(x == 0 for x in u['wc_roles'][40:]) and all(x == 0 for x in u['wc_items'][7:]))
+check('the padded models name an empty blob (idx -> off -> a zero polygon count past the real roles)',
+      set(u['wc_idx'][12:]) == {4} and u['wc_off'][4] == 40 and u['wc_roles'][40] == 0 and all(x == 0 for x in u['wc_off'][5:]))
+check('the real models keep their blobs', u['wc_idx'][:12] == d['wc_idx'] and u['wc_off'][:4] == d['wc_off'])
+n = wcdata.CAPS['wc_hash']
+check('wc_head members (second layout): hash +16, idx +16+2N, t0 +16+3N',
+      wcdata.HEAD_AT == {'wc_hash': 16, 'wc_idx': 16 + 2 * n, 'wc_t0': 16 + 3 * n} and wcdata.HEAD_SIZE == 16 + 3 * n + wcdata.CAPS['wc_t0'])
+first = {k for k, _, _ in wcdata.ARRAYS}
+second = (first - set(wcdata.HEAD_AT)) | {'wc_head'}
+check('either layout\'s symbols are complete; one missing array is not', wcdata.symbols_complete(first) and wcdata.symbols_complete(second)
+      and not wcdata.symbols_complete(second - {'wc_head'}) and not wcdata.symbols_complete(first - {'wc_pal'}))
 try:
     wcdata.pack(wcdata.parse_header(header(wcdata.CAPS['wc_hash'] + 1, 3)))
     check('too many models are refused (TooBig)', False)

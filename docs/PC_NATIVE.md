@@ -2641,3 +2641,45 @@ The two image's tables are equal for two runs on the same disc (sha1 equal). 5 s
   program ran with; a real install run adds only the record and `verify` around it).
 
 `--gen-include DIR` (section 30) is how a check or this build gives the compile the generated headers.
+
+**The decomp's second layout (weapon-colours-room, 5 Dec 2026).** A real Definitive build ran X014 out of room, so the decomp moved the
+data to X039 (resident in every combat): `wc_items`, `wc_roles`, `wc_pal` and `wc_off` stay arrays of their own, and the rest is one
+`struct wc_head` {items, roles, pal, off: pointers; hash[WC_MODELS] u16; idx[WC_MODELS] u8; t0[WC_TEXN] u8}. On the Saturn, x039.c
+defines it (`WC_DEFINE_DATA`) and X014's `wc_apply` asks the pin `x039_wc_head` (0x060C0584) for it. On the PC the includer defines it in
+its own file (`PLATFORM_PC`) and `WC_HEAD()` is `&wc_head`, so x014's own copy is what the hook reads (x039.c's static copy is unused).
+The game C is ILP32 and its data pointers are Saturn addresses, so the member offsets are the decomp's own rule:
+- hash at +16;
+- idx at 16 + 2N;
+- t0 at 16 + 3N (N = the wc_hash cap, 320).
+
+What changes on the PC side:
+- `m3/build.py` hands the program `wc_head` too.
+- `wcdata.symbols_complete` accepts either layout.
+- `p0/src/wcdata.cpp head_member` writes the file's wc_hash / wc_idx / wc_t0 into the members and never writes the four pointers. The
+  file's format is unchanged.
+- The decomp's x039.c has to include weapon_colours.h *outside* its `#if OPT_WEAPON_COLOURS` arm, as x014.c does: the header holds
+  literal `.orig.` section strings, which the rewrite cannot gate inside an arm (rtgate's stop). The decomp was asked for this move
+  on 4 Dec.
+
+**Two smaller fixes with it.**
+- *Padding.* The padded model entries (past the disc's real ones) name an empty blob: idx = the real blob count, and its wc_off
+  entry points at a zero byte past the real roles, which reads as a polygon count of 0. So a model whose hash happened to equal the pad
+  value still gets nothing, as when the Saturn finds no entry; before, it named blob 0.
+- *A phantom gate.* `rt_transform.dead_line`: an ORIG/DATA_AT line inside a group whose only arm is `#if 0` gets no gate. That is what
+  `has_include_fold` makes of a generated header the PC does not make (x013's `friendship_gen.h`). Before, it took a gate of its own
+  that nothing read, and every later gate number moved by one in 23 units.
+
+**Proofs, second layout** (4 Dec):
+- *The decomp's branch.* weapon-colours-room 8fa38a34, with x039.c's include moved above the arm as the decomp then did in 2167418e.
+  The program builds (663 units, 208 switches). `pc_dsyms` holds wc_head, wc_items, wc_roles, wc_pal, wc_off and wc_body, and the
+  caps are all 8.
+- *The tables.* That commit's generator finds Turk by character number now, so the Japanese S3 disc gives 176 models, 71 textured,
+  91 blobs, 2,251 role bytes, and body ids 916 / 920.
+- *The battle.* `battle_s12_1_ch3_01`, switch on against off, VDP1 dumps at the same frames, same as the first layout's proof:
+  - frames 8,800-12,760: 9 to 22 polygon commands per frame get another CMDCOLR (e.g. 86F8 to 9EBA);
+  - frames 12,640-12,760: 7,634 texel words in 0x243E0-0x2821A differ;
+  - from 12,800 the runs part: on won at 20,032, off at 21,473, the pin's own end.
+- *The pin.* This branch on the pin 0cdec33c: objects equal to main's except `plat_dispatch.o`, `plat_main.o`, `plat_units_reg.o`
+  and the new `plat_wcdata.o`. The phantom gate's 23 units are equal again.
+- *Unit checks.* `tools/installer/tests/test_wcdata.py` 14 PASS (new: the empty blob, the head offsets, either layout);
+  `m3/tools/rt_gate_check.py` PASS (new: data under an absent generated header takes no gate; it fails without `dead_line`).
