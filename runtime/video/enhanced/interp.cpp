@@ -344,8 +344,17 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
                 double T[9], P[9];
                 transpose3(d.R, T);
                 mul3(T, d.R, P);
-                for (int k = 0; k < 9 && orth; k++) orth = std::fabs(P[k] - (k % 4 == 0 ? 1.0 : 0.0)) < 0.05;
+                for (int k = 0; k < 9 && orth; k++) orth = std::fabs(P[k] - (k % 4 == 0 ? 1.0 : 0.0)) < 0.12;
                 if (!orth) continue;
+                {   // (9.29) the matrices stand up to 0.04 off square, so B's over A's is no rotation either: the nearest rotation is the camera's
+                    double q4[4], n4 = 0;
+                    rot_to_quat(d.R, q4);
+                    for (int k = 0; k < 4; k++) n4 += q4[k] * q4[k];
+                    n4 = std::sqrt(n4);
+                    if (n4 < 1e-9) continue;
+                    for (int k = 0; k < 4; k++) q4[k] /= n4;
+                    quat_to_rot(q4, d.R);
+                }
                 double pa[3];
                 mulv(d.R, MA[i].t, pa);
                 for (int k = 0; k < 3; k++) d.t[k] = MB[j].t[k] - pa[k];
