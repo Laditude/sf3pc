@@ -66,6 +66,9 @@ _spec.loader.exec_module(units_mod)
 _spec = importlib.util.spec_from_file_location('build_drv', os.path.join(REPO, 'runtime', 'audio', 'drv', 'build_drv.py'))
 build_drv = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(build_drv)
+_spec = importlib.util.spec_from_file_location('wcdata', os.path.join(REPO, 'tools', 'installer', 'wcdata.py'))
+wcdata = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(wcdata)
 CC64, CXX64 = p0.CC64, p0.CXX64          # (lists: the program and its target arguments; p0/targets.py)
 UNITS_DIR = os.path.join(p0.WORK, 'pc_p1', 'units')
 BOOT = ['s3_1st', 's3_x001', 's3_x002']
@@ -74,6 +77,7 @@ PCFN_REGION = 0x10000000                   # PC function addresses (functions wi
 PCFN_STEP = 0x10000
 BLOCK_AREA = units_mod.BLOCK_AREA          # the overlay data blocks' area (units.py): the PC data region ends below it
 DSYMS = ('sgl_pc_record', 'sgl_pc_frame_end', 'sgl_slv_nlists')   # 1ST's variables the platform needs by address
+WC_DSYMS = tuple(n for n, _, _ in wcdata.ARRAYS)                  # X014's weapon colours tables (tools/installer/wcdata.py): p0/src/wcdata.cpp fills them
 
 
 def newest(paths):
@@ -117,6 +121,9 @@ def gen_units(regen, units_dir, cflags):
 RT_HAND = os.path.join(HERE, 'tools', 'rt_hand.json')
 
 
+GEN_INC = []        # --gen-include folders (main sets them): the rewrite's __has_include finds the headers in them
+
+
 def runtime_transform(man, units_dir, rt_dir, force):
     """(P8, m3/tools/rt_switch.py) the transformed copy of the game C in rt_dir, made again when the C, the units or
     the transform changed: {original path: transformed path} and the gates' conditions"""
@@ -124,7 +131,8 @@ def runtime_transform(man, units_dir, rt_dir, force):
     pc_defs = pc_layer.generic_defines(p0.ROOT)           # (every unit of the generic program gets these: the transform must know them)
     key = dict(root=p0.ROOT, units=os.path.getmtime(os.path.join(units_dir, 'units.json')),
                tools=max(os.path.getmtime(t) for t in tools + [RT_HAND] if os.path.exists(t)),
-               decomp=newest([os.path.join(p0.ROOT, 'decomp')]), defines=pc_defs)
+               decomp=newest([os.path.join(p0.ROOT, 'decomp')]), defines=pc_defs,
+               gen=[[d, sorted(os.listdir(d)) if os.path.isdir(d) else None] for d in GEN_INC])
     stamp = os.path.join(rt_dir, 'stamp.json')
     if not force and os.path.exists(stamp) and json.load(open(stamp, encoding='utf-8')) == key:
         d = json.load(open(os.path.join(rt_dir, 'rt_sites.json'), encoding='utf-8'))
@@ -134,7 +142,7 @@ def runtime_transform(man, units_dir, rt_dir, force):
     paths, gates, sites = rts.transform_build(p0.ROOT, man['units'], rt_dir,
                                               force_variants=[tuple(x) for x in hand.get('variants', [])],
                                               force_ct=hand.get('compile_time', []),
-                                              fixed=sorted(hand.get('fixed', {})), defines=pc_defs)
+                                              fixed=sorted(hand.get('fixed', {})), defines=pc_defs, gen_dirs=GEN_INC)
     paths = {os.path.normpath(k): v for k, v in paths.items()}
     json.dump(paths, open(os.path.join(rt_dir, 'paths.json'), 'w', encoding='utf-8'), indent=0)
     json.dump(dict(gates=gates, sites=sites), open(os.path.join(rt_dir, 'rt_sites.json'), 'w', encoding='utf-8'), indent=0)
@@ -254,7 +262,19 @@ def main():
     ap.add_argument('--image', help='a built image\'s units (m3/tools/image_units.py\'s folder): the program for that image')
     ap.add_argument('--no-rt', action='store_true', help='(P8) the switch sites compiled as options.h sets them, without '
                     'the runtime-switch transform (--preset and --image never use it)')
+    ap.add_argument('--gen-include', action='append', default=[], metavar='DIR', help='repeatable: a folder of generated headers '
+                    '(weapon_colours_gen.h, ...) put as -I DIR before the other include folders, for the compiles of the game units '
+                    '(game C only, not the platform files); in the order given')
     a = ap.parse_args()
+    GEN_INC[:] = [os.path.abspath(d) for d in a.gen_include]
+    wc_stub = False
+    if not (a.stop_after or a.preset or a.image or a.no_rt) and not any(os.path.isfile(os.path.join(d, 'weapon_colours_gen.h')) for d in GEN_INC):
+        # (wcpc) the program's weapon colours hook: the arrays at the caps' sizes, zeros; the install's file fills them (p0/src/wcdata.cpp)
+        sd = os.path.join(os.path.abspath(a.out), 'gen_wc')
+        os.makedirs(sd, exist_ok=True)
+        open(os.path.join(sd, 'weapon_colours_gen.h'), 'w', newline=chr(10)).write(wcdata.stub_header())
+        GEN_INC.append(sd)
+        wc_stub = True
     t0 = time.time()
     out = a.out
     if a.clean and os.path.exists(out): shutil.rmtree(out)
@@ -334,6 +354,7 @@ def main():
         # (P8) an overlay's own switch (-DOPT_X=1, units.py) is the runtime flag's in the transformed copy
         defs = [d for d in u.get('defines', []) if not (rt_map is not None and d.startswith('-DOPT_'))]
         inc = (['-I', gen_inc] if generic else []) + inc            # (P6) the generic program's banks_map.h first
+        inc = [x for d in GEN_INC for x in ('-I', d)] + inc   # --gen-include: generated headers before all
         rc, txt = run([p0.CC, *p0.GAME_CFLAGS, *g, '-DPLATFORM_PC', *opt_flags, *pc_defs, *defs, '-include', prelude,
                        '-include', opts_h, *inc, '-S', '-emit-llvm', source(u), '-o', ll], env=env)
         if rc: open(os.path.join(out, 'll', u['name'] + '.err'), 'w', encoding='utf-8').write(txt)
@@ -417,7 +438,7 @@ def main():
                '--pcfn-base', hex(PCFN_REGION + PCFN_STEP * index[name]),
                '--pcfn-end', hex(PCFN_REGION + PCFN_STEP * index[name] + (pc_layer.STUB_OFFSET if name == 'ov_banks' else PCFN_STEP)),
                '--stats']
-        if name == 's3_1st': cmd += ['--dsyms', os.path.join(out, 'll', 's3_1st.dsyms.json')]   # (SG5: pc_dsym)
+        if name == 's3_1st' or (name == 's3_x014' and wc_stub): cmd += ['--dsyms', os.path.join(out, 'll', name + '.dsyms.json')]   # (SG5: pc_dsym; wcpc: X014's tables)
         if u.get('syms'): cmd += ['--syms', u['syms']]
         if name in bases: cmd += ['--data-base', hex(bases[name])]
         if len(u.get('bss_syms') or []) == 2 and not u.get('data_linked'): cmd += ['--bss-syms', ','.join(u['bss_syms'])]
@@ -490,6 +511,12 @@ def main():
         allds = json.load(open(dj, encoding='utf-8'))
         ds = {k: allds[k] for k in DSYMS if k in allds}
         ds.update(sg5_fn)
+    dj = os.path.join(out, 'll', 's3_x014.dsyms.json')
+    if wc_stub and 's3_x014' in okn and os.path.exists(dj):       # (wcpc) the weapon colours tables' addresses, and the caps the file must hold
+        allds = json.load(open(dj, encoding='utf-8'))
+        ds.update({k: allds[k] for k in WC_DSYMS if k in allds})
+    caps = wcdata.caps_list() if all(k in ds for k in WC_DSYMS) else []
+    reg += [f'extern const unsigned pc_wc_caps[] = {{{", ".join(str(c) for c in caps) or "0"}}};', f'extern const int pc_wc_caps_n = {len(caps)};']
     reg += ['extern const PcDsym pc_dsyms[] = {' + (', '.join(f'{{"{k}", 0x{v:08X}u}}' for k, v in sorted(ds.items())) or '{0, 0}') + '};',
             f'extern const int pc_dsyms_n = {len(ds)};']
     blk = sorted((k, v) for u in allu if u['name'] in okn for k, v in (u.get('data_blocks') or {}).items())

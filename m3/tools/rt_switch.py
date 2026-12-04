@@ -15,6 +15,7 @@ import os, re, sys, json, argparse, collections
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rt_cscan as cs
 from rt_model import Model, switch_defaults, c_files, SKIP_DIRS, NOT_DERIVED, BUILDER_SWITCHES  # noqa: F401 (m3/build.py uses them)
+import rt_model as rtm
 
 
 def arm_props(lines):
@@ -132,13 +133,14 @@ def table(sv):
     return '\n'.join(lines)
 
 
-def transform_build(root, units, out, force_variants=(), force_ct=None, fixed=(), log=print, defines=()):
+def transform_build(root, units, out, force_variants=(), force_ct=None, fixed=(), log=print, defines=(), gen_dirs=()):
     """the build's copy of the game C, transformed (rt_transform.py), in OUT: decomp/ mirrored (every .c and .h; the
     68000 driver's left out) and the units' generated sources (units/src) in OUT/units_src. Returns the path map
     {original: transformed}, the gates and the sites. DEFINES: the -D flags every unit gets besides its own (the generic
     program's, pc_layer.generic_defines)"""
     import rt_transform as rtt, time
     t0 = time.time()
+    rtm.GEN_DIRS[:] = [os.path.abspath(d) for d in gen_dirs]          # (--gen-include: what __has_include finds)
     files = c_files(root, skip=set())                       # (the 68000 driver's C too: runtime/audio/drv builds it)
     dec = os.path.normpath(os.path.join(root, 'decomp'))
     gen, inc = [], {}

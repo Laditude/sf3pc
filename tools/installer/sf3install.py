@@ -684,6 +684,81 @@ def step_trv(folder, rec):
     rec['translation_values'] = dict(reader='tools/builder/transl_values.py', reader_sha1=trv_tools_sha(), scenarios=info)
 
 
+WC_DIR = 'derived'                      # FOLDER/derived/weapon_colours.bin (p0/src/wcdata.cpp reads it; tools/installer/wcdata.py)
+
+
+def wc_file(folder):
+    return os.path.join(folder, WC_DIR, 'weapon_colours.bin')
+
+
+def wc_images(rec):
+    """the images the weapon colours' tables are read from: the S3 disc the translation's text was linked to (its names find the
+    Turk anchor's body parts), else the S3 disc, with the Premium Disc when the install has it"""
+    src = rec.get('sources', {})
+    out = []
+    for slot in ('S3', 'PD'):
+        e = src.get('linked:' + slot) or src.get(slot)
+        if e and e.get('path'): out.append((slot, e['path'], e.get('content_sha1')))
+    return out
+
+
+def wc_tools_sha():
+    """what the tables are made with: the decomp's generator and its item data, and the packer"""
+    root = discid.sf3sync_root()
+    h = hashlib.sha1()
+    for rel in ('tools/builder/weapon_colours.py', 'data/weapon_models/item_colours.json', 'data/weapon_models/weapon_roles.json'):
+        p = os.path.join(root, *rel.split('/'))
+        h.update(sha1_file(p).encode() if os.path.isfile(p) else b'-')
+    h.update(sha1_file(os.path.join(HERE, 'wcdata.py')).encode())
+    return h.hexdigest()
+
+
+def step_wcdata(folder, rec):
+    """weapon colours' tables (OPT_WEAPON_COLOURS, docs/PC_NATIVE.md section 32): the decomp's generator
+    (tools/builder/weapon_colours.py --disc ... --out) reads the player's S3 image (and the Premium Disc) and writes its header; the
+    header's tables are packed at the program's capacities into FOLDER/derived/weapon_colours.bin. The tables are the player's disc data:
+    only this file, never the program. An image the generator cannot read, or tables that do not fit the program's capacities, leave
+    the feature without a table (the step is done, no file, the reason in the record): the option then changes nothing, the install
+    is not failed for it"""
+    import wcdata
+    images = wc_images(rec)
+    p = wc_file(folder)
+    rec.pop('weapon_colours', None)
+    if not any(s == 'S3' for s, _, _ in images):
+        if os.path.isfile(p): os.remove(p)
+        rec['weapon_colours'] = dict(state='none', why='no S3 image')
+        say('  weapon colours: no S3 image: no table')
+        return
+    tool = os.path.join(discid.sf3sync_root(), 'tools', 'builder', 'weapon_colours.py')
+    with tempfile.TemporaryDirectory(prefix='sf3pc_wc_') as td:
+        out = os.path.join(td, 'weapon_colours_gen.h')
+        env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1')
+        r = subprocess.run([sys.executable, '-I', tool, '--out', out, '--disc', *[i for _, i, _ in images]], capture_output=True,
+                           text=True, errors='replace', env=env, cwd=td)
+        if r.returncode != 0 or not os.path.isfile(out):
+            why = ((r.stderr or r.stdout).strip().splitlines() or ['no output'])[-1][:300]
+            if os.path.isfile(p): os.remove(p)
+            rec['weapon_colours'] = dict(state='unavailable', why=f'the generator failed: {why}')
+            say(f'  weapon colours: unavailable ({why})')
+            return
+        text = open(out, encoding='utf-8').read()
+    try:
+        d = wcdata.parse_header(text)
+        blob = wcdata.pack(d)
+    except (ValueError, wcdata.TooBig) as ex:
+        if os.path.isfile(p): os.remove(p)
+        rec['weapon_colours'] = dict(state='unavailable', why=str(ex))
+        say(f'  weapon colours: unavailable ({ex})')
+        return
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p + '.part', 'wb') as f: f.write(blob)
+    os.replace(p + '.part', p)
+    rec['weapon_colours'] = dict(state='done', file=f'{WC_DIR}/weapon_colours.bin', images=[s for s, _, _ in images],
+                                 models=d['models'], textured=d['texn'], items_bytes=len(d['wc_items']), roles_bytes=len(d['wc_roles']),
+                                 body_models=[x for x in d['wc_body'] if x >= 0], tools_sha1=wc_tools_sha())
+    say(f'  weapon colours: {d["models"]} models, {len(d["wc_items"])} item bytes, {len(d["wc_roles"])} role bytes -> {WC_DIR}/weapon_colours.bin')
+
+
 def step_banks(folder, rec, discs):
     """the scenario banks (tools/installer/banks.py): the bank tools' all-in-one from the install's discs, laid out as
     FOLDER/banks"""
@@ -796,6 +871,8 @@ def step_sig(rec, name):
     if name == 'pipeline:ports': return dict(disc('S3', 'S1', 'S2'), **tools)
     if name == 'pipeline:pd': return dict(disc('S3', 'PD'), **tools)
     if name == 'banks': return dict(disc('S3', 'S1', 'S2', 'PD'), **tools)
+    if name == 'wcdata':
+        return dict({s: sha for s, _, sha in wc_images(rec)}, wc_tools=wc_tools_sha())
     if name == 'trv':
         return dict({'translation image ' + s: sha for s, (_, sha) in trv_sources(rec).items()}, translation_reader=trv_tools_sha())
     return None
@@ -1225,6 +1302,8 @@ def install_run(a):
                 except OSError: pass
             rec.pop('translation_values', None)
             say("trv: no translated image linked: the originals' engine values")
+        if 'S3' in discs_all or 'S3' in linked_all:      # (weapon colours' tables: one small file made from the S3 image, optional)
+            run('wcdata', lambda: step_wcdata(folder, rec), WC_DIR + '/')
         if a.pipeline:
             if all(s in pdiscs_all for s in ('S3', 'S1', 'S2')):
                 run('pipeline:ports', ports_step, 'pipeline/from_disc/')

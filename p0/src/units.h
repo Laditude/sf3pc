@@ -41,6 +41,8 @@ struct PcBlock { const char *name; uint32_t at; };
 struct PcDsym { const char *name; uint32_t at; };
 extern const PcDsym pc_dsyms[];
 extern const int pc_dsyms_n;
+extern const unsigned pc_wc_caps[];          // (wcpc) the weapon colours tables' capacities the program was built with (tools/installer/wcdata.py), 0 entries without
+extern const int pc_wc_caps_n;
 extern const PcBlock pc_blocks[];
 extern const int pc_blocks_n;
 // (P8) the build's gates: whether gate g's condition on the runtime switches holds now (m3/build.py writes it from the

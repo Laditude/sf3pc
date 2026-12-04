@@ -570,7 +570,7 @@ function renderRun() {
   const banks = banksMode();
   const order = ['identify', 'files', ...(banks ? ['ports', 'build', 'compose'] : []), 'record'];
   const p = R.progress;
-  const stageOf = step => step === null || step === undefined || step === 'preflight' ? 'identify' : step.startsWith('files') || step === 'trv' ? 'files' : step === 'pipeline:ports' ? 'ports'
+  const stageOf = step => step === null || step === undefined || step === 'preflight' ? 'identify' : step.startsWith('files') || step === 'trv' || step === 'wcdata' ? 'files' : step === 'pipeline:ports' ? 'ports'
     : step === 'banks' ? (p && p.step === 'banks:files' ? 'compose' : 'build') : step;
   const failed = R.phase === 'failed';
   // the engine goes on to the record after a step failed ("failed: banks (run again to retry)"): the failed stage is that one

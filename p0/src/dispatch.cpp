@@ -203,10 +203,15 @@ const char *disp_name(u32 addr)
     return h != g_hle.end() ? h->second.name : 0;
 }
 
+void wc_data_fill(u32 data_at, u32 data_n);               // wcdata.cpp (wcpc): the install's weapon colours tables over X014's zeros
+
 void unit_data_reset(int k)
 {
     const PcUnit *u = g_units[k].u;
-    if (*u->data_n) memcpy(sat_ptr(*u->data_at), u->data, *u->data_n);
+    if (*u->data_n) {
+        memcpy(sat_ptr(*u->data_at), u->data, *u->data_n);
+        wc_data_fill(*u->data_at, *u->data_n);              // (only the unit that holds the tables: they are put back after every reset)
+    }
 }
 
 // a unit's DATA_AT() bytes over its file's, all of them (residency_load writes those inside each load)

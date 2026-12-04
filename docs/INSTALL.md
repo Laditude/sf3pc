@@ -114,6 +114,18 @@ code is equal (the units stand for the port's files, equal in the earlier instal
 as `TRV(SITE_ID)`; the installer's `trv` step takes their values from the translated modules ("The translation's engine
 values" below), so the English menus have the translation's layout.
 
+### Weapon colours' tables (4 Dec 2026, branch `wcpc`; docs/PC_NATIVE.md section 32)
+
+The decomp's Weapon Colours option reads tables made from the player's disc. Nothing of them is in the program.
+- **Step `wcdata`** (after `trv`; run when an S3 image is there): the decomp's generator, `tools/builder/weapon_colours.py --disc <the
+  linked translation's S3 image, else the S3 disc> [<the Premium Disc>] --out <temp>/weapon_colours_gen.h`, from `SF3SYNC_ROOT` (about
+  5 seconds, no builder work folder), then `tools/installer/wcdata.py` packs the header's seven tables, padded to the program's
+  capacities, into `FOLDER/derived/weapon_colours.bin`. The record (`weapon_colours`) names the images, the table sizes (the translated
+  S3 gives 176 models and Turk's anchor's two body model numbers, the Japanese original 170 and none) and the tools' SHA-1. A generator
+  failure or tables over the capacities give no file and the reason in the record: the install does not fail, the option changes
+  nothing. Redone when an image or the generator, its data or `wcdata.py` changes.
+- **The program** reads it at the start (`--wc-file FILE` for a test) and says on stderr why it did not use it when the switch is on.
+
 ### The translation's engine values (27 Nov 2026, branch `trv`; SF3Sync 22800530, `docs/TRANSLATION_CHANGES.md`)
 
 The translation patcher changes 19 menu constants (columns and offsets, in X003, X011, X017 and X032) that the English text

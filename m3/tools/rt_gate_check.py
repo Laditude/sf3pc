@@ -158,6 +158,29 @@ def main():
             check('value range: 0, 2..4 pass; 1, 5, -3 are refused',
                   all(not cexpr(vr['expr'], dict(z, DEMO_V=v)) for v in (0, 2, 3, 4)) and all(cexpr(vr['expr'], dict(z, DEMO_V=v)) for v in (1, 5, -3)))
             check('the names are listed', cf['switches'] == ['DEMO_A', 'DEMO_B'], str(cf['switches']))
+        # (wcpc, 4 Dec 2026) `defined(__has_include)` / `__has_include("x_gen.h")`: the compiler's names are not "names no file defines"
+        hr = os.path.join(tmp, 'hasinc')
+        write(hr, {k: v for k, v in FILES.items() if k.startswith('include/')})
+        NL = chr(10)
+        G_H = NL.join(['#if OPT_DEMO_A && defined(__has_include)', '#if __has_include("demo_gen.h")', '#include "demo_gen.h"',
+                       '#define DEMO_ON 1', '#endif', '#endif', ''])
+        H_C = NL.join(['#include "sf3.h"', '#include "options.h"', '#include "g.h"', 'void hh(void)', '{', '#ifdef DEMO_ON', '    demo_call();',
+                       '#endif', '}', ''])
+        write(hr, {'s3/g.h': G_H, 's3/h.c': H_C})
+        gd = os.path.join(tmp, 'gen')
+        os.makedirs(gd)
+        open(os.path.join(gd, 'demo_gen.h'), 'w').write('void demo_call(void);' + NL)
+        hp = os.path.normpath(os.path.join(hr, 'decomp', 's3', 'h.c'))
+        for label, gens in (('without', []), ('with', [gd])):
+            pth, _g, _s = rts.transform_build(hr, [], os.path.join(hr, 'out_' + label), log=lambda *x: None, gen_dirs=gens)
+            ht = open(pth[hp], encoding='utf-8').read()
+            gt = open(os.path.join(hr, 'out_' + label, 'decomp', 's3', 'g.h'), encoding='utf-8').read()
+            if label == 'without':
+                check('__has_include, no generated header: the group is off, the call is not under a switch',
+                      '#if 0' in gt and 'OPT_DEMO_A' not in ht.split('hh(void)')[1])
+            else:
+                check('__has_include, header in a --gen-include folder: the call is under the runtime switch',
+                      'OPT_DEMO_A' in ht.split('hh(void)')[1] and 'demo_call();' in ht)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print('PASS' if not fails else 'FAIL: ' + ', '.join(fails))

@@ -2,7 +2,7 @@
 A fast pre-merge check for the decomp session: the PC's real compile (m3/build.py's steps 1-3, optionally 5-6), no link, no run.
 
     python -I tools/pc_check.py --src CHECKOUT [--units X007 S3/X1BTL329 ...] [--changed-since REV] [--jobs 2]
-                                [--full] [--out DIR] [--regen] [--list-units]
+                                [--full] [--out DIR] [--regen] [--list-units] [--gen-include DIR ...]
 
 Exit 0: every checked unit compiles. Exit 1: a short list, one line per failed unit (unit, file:line, the first error).
 Exit 2: a bad argument (a unit name the checkout does not have: the valid names are listed).
@@ -96,6 +96,8 @@ def main():
     ap.add_argument('--full', action='store_true', help='also the ir_m3 rewrite and the x86-64 objects (no link)')
     ap.add_argument('--out', help='the output and cache folder (default {work}/pc_check/<leaf>_<hash of the path>)')
     ap.add_argument('--regen', action='store_true', help='make the units and the switch rewrite again')
+    ap.add_argument('--gen-include', action='append', default=[], metavar='DIR', help='repeatable: a folder of generated headers '
+                    '(weapon_colours_gen.h, ...), passed to build.py as -I DIR before the other include folders of the game units')
     ap.add_argument('--list-units', action='store_true', help='print the valid unit names and stop')
     a = ap.parse_args()
     src = os.path.normpath(os.path.abspath(a.src))
@@ -143,6 +145,7 @@ def main():
     cmd = [sys.executable, '-I', os.path.join(REPO, 'm3', 'build.py'), '--out', build_dir, '--units-dir', units_dir,
            '--units', ','.join(sel) if sel is not None else 'all', '--jobs', str(a.jobs), '--keep-going',
            '--stop-after', 'objects' if a.full else 'front']
+    for d in a.gen_include: cmd += ['--gen-include', os.path.abspath(d)]
     t1 = time.time()
     r = subprocess.run(cmd, capture_output=True, text=True, errors='replace', env=env)
     t_build = time.time() - t1

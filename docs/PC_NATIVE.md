@@ -2479,11 +2479,16 @@ data/translation changed (a git archive's mtimes cannot be trusted), so a rerun 
 decomp's names (X007, 1ST, PD/X026, E17, S3/X1BTL329, a bare X1BTL329 for every disc) or units.py's. `--changed-since REV` takes
 the units whose covered C files changed (git diff, plus the working tree), or all when decomp/include or tools/decomp did.
 Measured times and what each depth catches: the handover file of 3 Dec (Work/runs/agents).
+`--gen-include DIR` (repeatable, 4 Dec 2026, branch `wcpc`; also a `m3/build.py` option) puts `-I DIR` before the other include
+folders of the compiles of the game units (game C only, never the platform files), in the order given. A decomp check that
+generates headers from the player's images (weapon_colours_gen.h, the friendship, restored_* and transl_values ones) into a temp
+folder passes it this way instead of CPATH. Example: pc_check of one unit with and without a folder holding weapon_colours_gen.h:
+WC_ON's code (`wc_apply`) is in the unit's .ll only with it.
 
 **A contract with the decomp's checks.** The decomp session's fitcheck runs it once per branch
 (`--changed-since <merge-base with main>`, a failure fails the fitcheck) and its nightly on all units; without an SF3PC checkout the
 step says "skipped (no SF3PC)". So the command line (`--src`, `--units`, `--changed-since`, `--jobs`, `--full`, `--list-units`,
-`--out`) and the exit codes (0 all compile, 1 a unit failed with one line each, 2 a bad unit name) stay stable: a change to either is
+`--out`, `--gen-include`) and the exit codes (0 all compile, 1 a unit failed with one line each, 2 a bad unit name) stay stable: a change to either is
 told to the decomp session before it lands on SF3PC main, and so is any need for a newer toolchain or a download (their step then
 says "skipped (toolchain)" rather than fail).
 
@@ -2577,3 +2582,62 @@ shop, the SYNTHETIC runs) had the byte clear throughout.
 **Not done.** The box a refused play start shows was not opened in a test (it would appear on the owner's desktop). A newer
 file without a table cannot be told by a 76-byte program (none is made since 6543ea0e's bake). The test install's record
 keeps the earlier hashes of the seven recomposed files (`verify` names them).
+
+## 32. Weapon colours on the PC: the tables come from the install, not the program (4 Dec 2026, branch `wcpc`)
+
+Handover: `Work/runs/agents/2026-12-04_wcpc_handover.md`. The decomp's OPT_WEAPON_COLOURS (X014's `wc_apply`, `decomp/include/weapon_colours.h`)
+reads seven arrays that `tools/builder/weapon_colours.py` writes from the player's disc into `weapon_colours_gen.h` (disc data: never in the
+program or a repository). The PC program is one program for every disc, so the arrays are made at install time and loaded at start.
+
+**What the PC did before.** Nothing, silently, for two reasons. (1) No generated header in a plain export. (2) Even with one: the switch rewrite
+(section 19) read `defined(__has_include)` and `__has_include("x_gen.h")` as names no file defines (0), so `#if OPT_WEAPON_COLOURS &&
+defined(__has_include)` was decided off for every run (`#if 0` in the build's copy), and likewise x013's friendship group and
+`transl_values.h`'s gen include. `m3/tools/rt_model.py` `has_include_fold` now turns `defined(__has_include)` into 1 and each
+`__has_include("f")` into 1 or 0 by whether f is in the file's folder, `decomp/include` or a `--gen-include` folder (the folders the compile
+searches), in the model's text; `rt_transform.py` `nested_true` lets a macro defined under such a `#if 1` inside a switch group count as that
+group's own (WC_ON: x014's `#ifdef WC_ON wc_apply(m)` becomes `if (OPT_WEAPON_COLOURS && 1) wc_apply(m)`, a runtime switch, not called
+with the switch off). The transform's stamp holds the `--gen-include` folders' file lists.
+
+**The design.**
+- *Build* (`m3/build.py`, for the program, not `--stop-after`/`--preset`/`--image`): `tools/installer/wcdata.py` `stub_header()` writes a
+  `weapon_colours_gen.h` of zeros at fixed capacities (320 models, 160 textured, 256 palette colours, 256 blobs, 2,400 item bytes,
+  4,800 role bytes; the real tables are 170-176 / 67-71 / 102 / 87-88 / 1,193 / 2,045-2,157) into `OUT/gen_wc`, put last on the units'
+  include path, so the hook is compiled in. Its arrays are `static const` with zero initialisers, yet **nothing folds**: the front end runs
+  with `-disable-llvm-passes` and `ir_m3.py` takes C-defined data out of the IR into the PC data region, so every read is a `pc_ld` of
+  the region's address (checked in the .ll). Turk's anchor's two model numbers (`WC_BODY_ID_A/B`, compile-time in the decomp's header)
+  are `wc_body[2]` in the stub, so they are tables too. `m3/tools/ir_m3.py --dsyms` for `s3_x014` gives the arrays' region addresses to the
+  program (`pc_dsyms`: `wc_hash ... wc_body`), `pc_wc_caps` the capacities.
+- *Install* (`tools/installer/sf3install.py`, step `wcdata`, after `trv`): the decomp's generator runs on the S3 image (the linked
+  translation image when there is one: its text names Turk, so the body weapon's parts are in; the original Japanese text finds no body
+  weapon) and the Premium Disc, and `wcdata.pack` writes the arrays padded to the capacities as `FOLDER/derived/weapon_colours.bin`
+  (magic, capacities, arrays big-endian, CRC-32). A disc whose tables do not fit, or a generator failure, leaves the step done with no
+  file and the reason in the record (`weapon_colours`): the option then changes nothing; the install does not fail.
+- *Start* (`p0/src/wcdata.cpp`): `wc_init` reads the file (`--wc-file` for tests), refuses another capacity set or a bad CRC (reason printed
+  when the switch is on), and `wc_data_fill`, called from `dispatch.cpp unit_data_reset`, writes the arrays over X014's data every time
+  the unit's data is put back (each load of X014's file). Without a file the arrays stay zero: `wc_apply` finds no item row and returns.
+- Padding: the hash array's unused entries hold a halfword no real model has (`pad_hash`), so they are never found.
+
+**What differs between discs** (the generator, S3 original Japan vs the translated V25.1 image, both without or with the Premium Disc,
+which adds nothing): 170 models / 67 textured / 87 blobs / 2,157 role bytes / body ids none, against 176 / 71 / 88 / 2,045 / 916 and 920.
+The two image's tables are equal for two runs on the same disc (sha1 equal). 5 seconds a run, no work folder.
+
+**Proofs** (the program built on SF3Sync main d7365dd7 with the stub; the S3 Japan original; the player's Ch3 save 12.1, AI against AI,
+`battle_s12_1_ch3_01`; VDP1 VRAM read from the run's `--dump-at` snapshots, switch on against switch off at the same frames):
+- *Switch on* (`--opt WEAPON_COLOURS --wc-file <the Japanese disc's file>`): 10 to 22 polygon commands in the command table have another
+  CMDCOLR from the first weapon on screen (frame 8,800) on, e.g. a blade 86F8 off, 9EBA on; no other command word differs (frames
+  8,800-12,320); at frames 12,640-12,760 7,634 texel words in the textures area (0x243E0-0x2821A: 152 runs, every one a texel with bit
+  15 set before and after) differ, a grey-brown steel texel 8863 becoming a blue one 8C42, and the polygons that use them change colour
+  too. A frame later the two runs part (the on run is shorter, won at 20,032 against 21,473: `wc_apply` costs counted cycles, so the
+  battle's random draws fall differently, which is fine).
+- *Switch off*, the first pin's export 0cdec33c (no weapon colours in it), this branch's program: `battle_s12_1_ch3_01` with gate E0 against
+  `ref_pin1.json` `--check-ref`: ALL EQUAL (end frame 40,000; E0 15,624 equal, 1 without a scene list). The rewrite's other change
+  (`__has_include`) moves gate numbers in 9 units of that export (x013 friendship group, transl_values.h's include group, ...): their
+  objects differ from the rtgate merge check's, their behaviour not (the run above).
+- *Unit check*: `python -I m3/tools/rt_gate_check.py` (new case: a made-up header group under `OPT_X && defined(__has_include)`, with
+  and without a `--gen-include` folder holding the header); `pc_check --units X014 --full` of the export with no folder: 0 `wc_` symbols
+  in the unit's .ll; with a folder holding a weapon_colours_gen.h (stub or the real tool's): the hook and the seven arrays are there.
+- Not proven: a second X014 load (its reset and the fill again), the DMAC wait spinning (the run passes it; whether it ever polled more
+  than once was not counted), the installer step inside a whole install (`step_wcdata` was called alone on the Japanese S3 disc: 170 models, a file equal to the one the
+  program ran with; a real install run adds only the record and `verify` around it).
+
+`--gen-include DIR` (section 30) is how a check or this build gives the compile the generated headers.

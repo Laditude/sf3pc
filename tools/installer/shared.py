@@ -10,7 +10,7 @@
 import os, time
 
 DEFAULT_KIND = 'per-user'      # a record with no `kind` is from before portable installs: the per-user layout
-KNOWN_STEPS = ('identify', 'files:S1', 'files:S2', 'files:S3', 'files:PD', 'trv', 'pipeline:ports', 'pipeline:pd', 'banks', 'record')
+KNOWN_STEPS = ('identify', 'files:S1', 'files:S2', 'files:S3', 'files:PD', 'trv', 'wcdata', 'pipeline:ports', 'pipeline:pd', 'banks', 'record')
 LOCK = 'sf3pc_install.lock'    # in the install folder, held by the process that runs an install there
 MAX_FOLDER = 150               # the longest install folder (characters; 150 is what was tested). The builder's deepest file is about 133
                                # characters below it, so a folder over SHORT_FOLDER is worked on in its extended-length form (long_path)

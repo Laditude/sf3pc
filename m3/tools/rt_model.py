@@ -70,6 +70,23 @@ def c_files(root, skip=SKIP_DIRS):
     return out
 
 
+GEN_DIRS = []             # --gen-include folders (m3/build.py): the generated headers `__has_include` can find (below)
+HAS_INCLUDE = re.compile(r'__has_include\s*\(\s*["<]([^">]+)[">]\s*\)')
+DEFINED_HAS = re.compile(r'\bdefined\s*\(\s*__has_include\s*\)|\bdefined\s+__has_include\b')
+
+
+def has_include_fold(text, f, dec):
+    """(4 Dec 2026, wcpc) the compiler's `defined(__has_include)` and `__has_include("x.h")` in the file's text as the constants
+    the compile will read: 1, and whether x.h is in the file's own folder, decomp/include or a --gen-include folder (the
+    folders the units' compiles search). Without this the model read both as names no file defines (0), and every
+    `#if OPT_X && defined(__has_include)` header (weapon_colours.h, friendship_gen.h's x013 group ...) was decided off
+    for every run of the program, with or without the generated header"""
+    if '__has_include' not in text: return text
+    dirs = [os.path.dirname(f), os.path.join(dec, 'include')] + list(GEN_DIRS)
+    text = DEFINED_HAS.sub('1', text)
+    return HAS_INCLUDE.sub(lambda m: '1' if any(os.path.isfile(os.path.join(d, m.group(1))) for d in dirs) else '0', text)
+
+
 class Def:
     __slots__ = ('file', 'line', 'name', 'params', 'body', 'groups', 'ids', 'opts', 'paste')
 
@@ -98,7 +115,8 @@ class Model:
         self.files = files or c_files(root)
         # (the builder's defines taken as switches read as OPT_<NAME>: BUILDER_SWITCHES; the transform writes this text)
         self.builder = sorted(n for n in builder_defaults(root) if n not in self.fixed)
-        self.text = {f: rename(open(f, encoding='utf-8', errors='replace').read(), self.builder) for f in self.files}
+        self.text = {f: has_include_fold(rename(open(f, encoding='utf-8', errors='replace').read(), self.builder), f, self.dec)
+                     for f in self.files}
         self._visibility()
         self.scans = {f: cs.FileScan(t) for f, t in self.text.items()}
         self.defs = collections.defaultdict(list)

@@ -241,7 +241,7 @@ int main(int argc, char **argv)
     const char *disc = 0, *dump = "pc", *vdp2 = 0, *dump_at = 0, *logic_log = 0, *logic = "";
     u32 stop = 0, nth = 1, frames = 0;
     bool cart_check = false, layout = false, headless = false, window = false, test_out = false;
-    std::string saves_dir, export_path, export_fmt, rtc, pointer_arg, install_dir, trv_dir;
+    std::string saves_dir, export_path, export_fmt, rtc, pointer_arg, install_dir, trv_dir, wc_file;
     bool no_trv = false;
     std::vector<std::pair<bool, const char *>> opt_args;      // --opt / --opts in order (a file: true)
     std::vector<std::string> imports, lists;
@@ -348,6 +348,7 @@ int main(int argc, char **argv)
         }
         else if (!strcmp(argv[i], "--trv-dir") && i + 1 < argc) trv_dir = argv[++i];     // (transl_values.cpp) the translation's engine values
         else if (!strcmp(argv[i], "--no-trv")) no_trv = true;
+        else if (!strcmp(argv[i], "--wc-file") && i + 1 < argc) wc_file = argv[++i];                  // (wcdata.cpp) weapon colours' tables file (default: the install's derived/)
         else if (!strcmp(argv[i], "--input") && i + 1 < argc) {
             char why[512];
             if (!pad_script(argv[++i], why, sizeof why)) { fprintf(stderr, "sf3pc: %s\n", why); return 1; }
@@ -423,6 +424,10 @@ int main(int argc, char **argv)
 #endif
         return 1;
     }
+    {   // (wcpc, p0/src/wcdata.cpp) weapon colours' tables from the install's derived/weapon_colours.bin (--wc-file), once the disc is open
+        bool wc_init(const char *);
+        wc_init(wc_file.empty() ? nullptr : wc_file.c_str());
+    }
     {   // the translation's engine values (p0/src/transl_values.cpp): the install's translation/trv_<scenario>.json, if it has them
         bool trv_init(const char *, bool, char *, size_t);
         char w[300];
@@ -451,6 +456,7 @@ int main(int argc, char **argv)
 #endif
             return 1;
         }
+        { const char *wc_report(void); if (const char *why = wc_report()) fprintf(stderr, "sf3pc: weapon colours is on, but %s: no weapon colour changes\n", why); }
     }
     io_init();
     sound_init();

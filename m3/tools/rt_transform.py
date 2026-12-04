@@ -635,9 +635,18 @@ class FileT:
             return b
         raise NotRuntime(f'#undef {name}: an object-like redefinition of a function-like macro')
 
+    def nested_true(self, g, d):
+        """(wcpc, 4 Dec 2026) the definition d lies in g, inside nested groups that are each `#if 1` (what model.has_include_fold
+        makes of `#if __has_include("x_gen.h")` when the header is there) and in the first arm: g's own definition for the
+        always-defined rule (WC_ON, defined under `#if OPT_WEAPON_COLOURS && 1` > `#if 1`)"""
+        chain = d[4]
+        if g not in chain: return False
+        rest = chain[chain.index(g) + 1:]
+        return bool(rest) and all(len(x.arms) == 1 and x.arms[0][0] == 'if' and cs.blank(x.arms[0][1]).strip() == '1' for x in rest)
+
     def file_arms(self, g):
         """every arm's definitions compiled; ORIG and DATA_AT gated by the arm's condition; macros merged"""
-        own_defs = [d for d in self.s.defines if d[4] and d[4][-1] is g]
+        own_defs = [d for d in self.s.defines if d[4] and (d[4][-1] is g or self.nested_true(g, d))]
         inner = [(c.line, c.end) for c in g.children]
         undefs = {x[2].split()[0]: x for x in g.directives if x[1] == 'undef'
                   and not any(a <= x[0] <= b for a, b in inner)}
