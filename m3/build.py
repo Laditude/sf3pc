@@ -128,7 +128,7 @@ def runtime_transform(man, units_dir, rt_dir, force):
     stamp = os.path.join(rt_dir, 'stamp.json')
     if not force and os.path.exists(stamp) and json.load(open(stamp, encoding='utf-8')) == key:
         d = json.load(open(os.path.join(rt_dir, 'rt_sites.json'), encoding='utf-8'))
-        return json.load(open(os.path.join(rt_dir, 'paths.json'), encoding='utf-8')), d['gates']
+        return json.load(open(os.path.join(rt_dir, 'paths.json'), encoding='utf-8')), d['gates'], start_checks(d['sites'])
     hand = json.load(open(RT_HAND, encoding='utf-8')) if os.path.exists(RT_HAND) else {}
     if os.path.isdir(rt_dir): shutil.rmtree(rt_dir)
     paths, gates, sites = rts.transform_build(p0.ROOT, man['units'], rt_dir,
@@ -139,10 +139,20 @@ def runtime_transform(man, units_dir, rt_dir, force):
     json.dump(paths, open(os.path.join(rt_dir, 'paths.json'), 'w', encoding='utf-8'), indent=0)
     json.dump(dict(gates=gates, sites=sites), open(os.path.join(rt_dir, 'rt_sites.json'), 'w', encoding='utf-8'), indent=0)
     json.dump(key, open(stamp, 'w', encoding='utf-8'))
-    return paths, gates
+    return paths, gates, start_checks(sites)
 
 
-def gen_opts(out, preset, gates=None, fixed=None, ids=None):
+def start_checks(sites):
+    """the dropped `#error` checks of the game C (options.h's value ranges, the conflicts) as [(C condition over the
+    flags, message)]: gen_opts writes them into opts.cpp, and the program refuses to start when one holds"""
+    out = []
+    for s in sites:
+        for c in s.get('checks') or []:
+            out.append((c['expr'], c['msg'] + ' [options: ' + ', '.join(c['switches']) + ']'))
+    return out
+
+
+def gen_opts(out, preset, gates=None, fixed=None, ids=None, checks=None):
     """sf3_opts.h and opts.cpp from options.h (and the registry headers' two): every switch a runtime flag (s32), with
     options.h's value (or the preset's); (P8) the runtime-switch transform's gates (pc_gate_holds) and its macros"""
     vals = rts.switch_defaults(p0.ROOT)
@@ -178,6 +188,11 @@ def gen_opts(out, preset, gates=None, fixed=None, ids=None):
           '            *sf3_opt_table[i].v = v; return 1;', '        }',
           '    return 0;', '}']
     # (P8) the gates: whether gate g's condition on the switches holds now (1-based; 0 always holds)
+    # (rtgate, 4 Dec 2026) the game C's dropped `#error` checks (value ranges, conflicts): the message of the first that
+    # holds, else 0; p0/src/main.cpp refuses to start on it, once the switches are set
+    c += ['const char *sf3_opt_conflict(void) {']
+    c += [f'    if ({e}) return {json.dumps(m)};' for e, m in checks or []]
+    c += ['    return 0;', '}']
     c += ['int pc_gate_holds(int g) {', '    switch (g) {']
     c += [f'    case {k + 1}: return {e};' for k, e in enumerate(gates or [])]
     c += ['    default: return 1;', '    }', '}']
@@ -265,9 +280,9 @@ def main():
         units_dir = (a.units_dir or UNITS_DIR) + ('_' + os.path.splitext(os.path.basename(a.preset))[0] if a.preset else '')
         man = gen_units(a.regen, units_dir, ' '.join(opt_flags))
     # (P8) the runtime-switch transform of the build's copy of the C: every switch site it can follow the runtime flags
-    rt_map, gates, fixed = None, [], None
+    rt_map, gates, fixed, checks = None, [], None, []
     if not (a.no_rt or a.preset or a.image):
-        rt_map, gates = runtime_transform(man, units_dir, os.path.join(out, 'rt'), a.regen)
+        rt_map, gates, checks = runtime_transform(man, units_dir, os.path.join(out, 'rt'), a.regen)
         fixed = sorted(json.load(open(RT_HAND, encoding='utf-8')).get('fixed', {})) if os.path.exists(RT_HAND) else []
     t_units = time.time() - t0
     # (P6) the generic program: the scenario layer a unit of it, the install's ids runtime values (m3/tools/pc_layer.py)
@@ -277,7 +292,7 @@ def main():
         bad = [f'{f}: {ln}' for f in sorted(os.listdir(hd)) if f.endswith('.h')
                for ln in pc_layer.id_ifs(open(os.path.join(hd, f), encoding='utf-8', errors='replace').read())]
         if bad: raise SystemExit(f'#if on an install id without PLATFORM_PC (reads 0 on PC): {bad}')
-    nopt = gen_opts(out, preset, gates, fixed, pc_layer.opts_lines(p0.ROOT) if generic else None)
+    nopt = gen_opts(out, preset, gates, fixed, pc_layer.opts_lines(p0.ROOT) if generic else None, checks)
     allu_index = {u['name']: k for k, u in enumerate(man['units'])}
     pc_defs = pc_layer.generic_defines(p0.ROOT) if generic else []
     gen_inc = os.path.join(out, 'gen_inc')

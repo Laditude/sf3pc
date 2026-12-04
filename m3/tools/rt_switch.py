@@ -186,7 +186,8 @@ def main():
     s.add_argument('--out')
     t = sub.add_parser('transform')
     t.add_argument('--root', default=os.environ.get('SF3SYNC_ROOT'))
-    t.add_argument('--units', required=True, help="the build's units.json")
+    t.add_argument('--units', help="the build's units.json (none: the decomp's own files only, as the include audit needs)")
+    t.add_argument('--includes', action='store_true', help='print the includes inside switch arms and how each is gated')
     t.add_argument('--out', required=True)
     t.add_argument('--hand', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rt_hand.json'))
     c = sub.add_parser('classes')
@@ -204,14 +205,18 @@ def main():
         print(', '.join(f'{k} {v}' for k, v in sorted(n.items())))
         return
     if a.cmd == 'transform':
-        man = json.load(open(a.units, encoding='utf-8'))
+        import pc_layer
+        man = json.load(open(a.units, encoding='utf-8')) if a.units else {'units': []}
         hand = json.load(open(a.hand, encoding='utf-8')) if os.path.exists(a.hand) else {}
         paths, gates, sites = transform_build(a.root, man['units'], a.out, [tuple(x) for x in hand.get('variants', [])],
                                               hand.get('compile_time', []),
-                                              sorted(hand.get('fixed', {})))
+                                              sorted(hand.get('fixed', {})), defines=pc_layer.generic_defines(a.root))
         json.dump(dict(gates=gates, sites=sites), open(os.path.join(a.out, 'rt_sites.json'), 'w', encoding='utf-8'), indent=0)
         c = collections.Counter((x['disposition'], x.get('kind')) for x in sites)
         for k, n in sorted(c.items(), key=str): print(f'  {n:5d}  {k}')
+        if a.includes:
+            for x in sorted((x for x in sites if x.get('kind') == 'include'), key=lambda x: (x['file'], x['line'])):
+                print(f"  {x['file']}:{x['line']}  {x['cond']}  ({', '.join(x['switches'])})  {x['reason']}")
         return
     m = Model(a.root)
     sv = survey(m)

@@ -1287,9 +1287,10 @@ edited; DIR/rt/rt_sites.json lists every site's disposition):
 | Whole statements in a function | `if (C) { ... } else { ... }` (C the condition as C; builder names folded: an undefined name is 0, a default `#ifndef M / #define M 0` its number, any other defined name through a helper the preprocessor sets at the site) |
 | Anything else in a function (an expression's part, a head, a declaration, a case label, a nested block's local) | the function written once per combination of its conditions the switches can produce (`NAME__rt<k>`, identical bodies shared), the function itself (its ORIG() address) picking one by the conditions' runtime values; macros merged in the same file whose conditions the key holds are pinned per combination |
 | Macro definitions under a switch | one definition that picks at run time: `(C ? (a) : (b))`; a statement block `{ if (C) a else b }`; after `#undef`, the new body or the one before; a macro in one arm and a function of the name in another: the function `NAME__rtf`, the macro picks; a macro defined only under the switch is always defined and `defined(M)` is the condition |
-| File-scope definitions | always compiled; an ORIG() function under a switch is **gated** (`ORIG_G(addr, gate)`, ir_m3's `@pc_gate_<unit>`, dispatch.cpp: used only while its gate holds, before the unit's own entry at that address, so off the address runs what it ran before); a function defined in several arms is each arm's behind one by its name |
+| File-scope definitions | always compiled; an ORIG() function under a switch is **gated** (`ORIG_G(addr, gate)`, ir_m3's `@pc_gate_<unit>`, dispatch.cpp: used only while its gate holds, before the unit's own entry at that address, so off the address runs what it ran before); a function defined in several arms is each arm's behind one by its name; a header `#include`d inside an arm is gated at the include (below) |
 | DATA_AT() under a switch | gated patches (PcPatch.gate): written over a load only while the condition holds (class On load) |
-| `_Static_assert` / `#error` on a switch's value | left out (the values are runtime flags; listed) |
+| `#error` on a switch's value (a range, a conflict) | the program **refuses to start** with its message while the condition holds (below) |
+| `_Static_assert` on a switch's value | left out (the values are runtime flags; listed) |
 
 Coverage in the program (decomp/ and the driver, 534 conditionals at the transform's level): 122 switch definitions,
 94 sites as `if`, 155 sites in 66 functions written per combination, 87 file-scope groups compiled always (52 with
@@ -1300,6 +1301,31 @@ whose arms differ only in Saturn placement or GCC attributes (x002 0x06038600's 
 on PC), x014's PD battle-tint rows (a data initialiser), x014's `x014_model_scale_of` and `x014_monster_model` under
 WIDE_MONSTER_IDS (an arm ends in a function's head, its body after the `#endif`). The units' generated sources (scene
 files' and effect blocks' library copies) add 65 (41 runtime, 24 decided by compile-time switches). 26 gates.
+
+**A header included inside a switch arm** (rtgate, 4 Dec 2026). The group stays "always compiled", but what the header
+writes follows the switch too: before, only the lines of the .c file itself in the arm were gated, so x019.c's
+`#include "x019_crit.h"` under OPT_ENEMY_CRITICALS wrote its 97 `DATA_AT` bytes (Critical Hit on 11 enemy records in
+story_ch4) with the switch off. Now `rt_transform.py` (`gate_includes`) puts `#pragma push_macro` / `#undef` / `#define
+DATA_AT(a) DATA_AT_G(a, gate)` (the same for `ORIG` and `ORIG_KEPT`) around the `#include` and `#pragma pop_macro` after it,
+so every use the preprocessor reaches inside it (the headers it includes in turn too) is the gated form, with the gate of
+the arm (nested arms' chain included). Stops the build (SystemExit, the file and the reason named) where gating cannot
+be done: a header that writes a `.orig.`/`.data_at.` section name as a literal (the macros cannot redirect it), a header
+with ORIG/DATA_AT under a switch of its own (the section would need both gates), a guarded header another file
+includes too (the first inclusion decides for all), an include inside a function or structure with such a header, a
+header that defines the macros and was not included before. A header that holds none is left alone; one the export
+does not have (a builder-written `_gen.h`, `banks_map.h`) is listed as not seen. Every `#include` inside a switch arm
+is a site of kind `include` in rt_sites.json (gated, none in it, today's arm only, not seen):
+`python -I m3/tools/rt_switch.py transform --root EXPORT --out DIR --includes` prints them (decomp files only, no build).
+`python -I m3/tools/rt_gate_check.py` is the unit check (a made-up tree; with clang the preprocessor's output).
+
+**Start-up checks.** The game C's `#error` lines on a switch (options.h: HAGGLE_SIXTEENTHS 0 or 2-16, COMBAT_FADE_PCT
+0 or 50-100, ENEMY_MOVE_SPEED 0-5, QUIET_WALCURAY 0-5, SELL_RETURN 0 or 75-100, ATTACK_AREA 0-2, SHOW_HIGH_HP with
+HIDDEN_HP) were dropped by the rewrite and nothing replaced them. Now each is a C condition over the flags
+(`rt_sites.json` `checks`; `m3/build.py` start_checks) in the build's opts.cpp `sf3_opt_conflict()`, and `p0/src/main.cpp`
+calls it once every switch is set (the install's, then --opt/--opts): the program prints `refused: the options do not go
+together: <message> [options: A, B]` (a box in the play start) and exits 1. The ranges are those options.h declares,
+so a new value check in the decomp becomes a refusal by itself; a check under `#ifndef PLATFORM_PC` (the WIDE_* PC-only
+one) holds on no PC build; one under another conditional stops the build.
 
 **Hand entries** (`compile_time` in the same file) name their `#if` block by its condition (`if`), with `next` (the start of the line after it) or `n` (which match) where the condition repeats in the file; `line` is only a hint, so lines added above a block do not break it. An entry matching no block, or several, stops the build with the entry named.
 

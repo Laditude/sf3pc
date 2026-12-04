@@ -23,6 +23,8 @@ Per site (rt_model.py finds them: a conditional naming a switch, or a macro deri
   @pc_gate_<unit>), so with the switch off the address runs what it ran before (the other arm, another unit, the
   original code). DATA_AT() bytes under a switch are gated the same way: written over a load only while the condition
   holds (class On load). A function defined in several arms is each arm's (`NAME__rt<k>`) behind one by its name.
+  A header `#include`d inside an arm is gated at the include (`gate_includes`: push_macro and a gated ORIG/DATA_AT around it,
+  what cannot be gated stops the build); a dropped `#error` check becomes a start-up refusal (`error_checks`).
 - **Conditions on the builder's own defines** (`-DBANK_ALL`, `BANKS_SELF`...): a name no file defines is 0 (as the
   preprocessor has it); a defined one is read through a helper the preprocessor sets at the site (RTV_/RTD_). A
   conditional that depends on no switch once they are folded stays the preprocessor's. The builder's defines the PC
@@ -44,6 +46,9 @@ STORAGE = re.compile(r'\b(static|inline|__inline__|__inline|extern|register)\b')
 ORIG_USE = re.compile(r'\b(ORIG|ORIG_KEPT)\s*\(\s*(0x[0-9A-Fa-f]+)\s*\)')
 SECTION_USE = re.compile(r'(section\s*\(\s*"\.orig\.0x[0-9A-Fa-f]+)(")')
 DATA_AT_USE = re.compile(r'\bDATA_AT\s*\(\s*(0x[0-9A-Fa-f]+)\s*\)')
+HDR_MACRO_USE = re.compile(r'\b(ORIG|ORIG_KEPT|DATA_AT)\s*\(')
+HDR_DEFINER = re.compile(r'^[ \t]*#[ \t]*define[ \t]+(ORIG|ORIG_KEPT|DATA_AT)\b', re.M)
+HDR_SECTION_LIT = re.compile(r'"\.(orig|data_at)\.')
 NUM = re.compile(r'\b(0[xX][0-9A-Fa-f]+|\d+)[uUlL]*\b')
 DEFINED = re.compile(r'\bdefined\s*\(\s*(\w+)\s*\)|\bdefined\s+(\w+)')
 # the two caps on a function's runtime variants (a refusal keeps the function compile-time and is printed, see CapRefused):
@@ -138,6 +143,7 @@ class FileT:
         self.display = (display or f).replace('\\', '/')
         self.dir_end = {a: b for (a, b, r, t) in self.s.lines if cs.DIRECTIVE.match(t)}
         self.sites = []
+        self.inc_done = set()     # includes in switch arms (gate_includes)
         self.defined_cond = {}        # macro -> its definedness as a runtime condition (made always defined here)
         self.done = set()             # groups handled (by id)
         self.helpers = {}             # (kind, name, at) -> emitted
@@ -497,6 +503,7 @@ class FileT:
         for g in groups:                                    # (in a function the scan didn't find: compile-time)
             if id(g) not in self.done and not self.default_guard(g):
                 self.compile_time(g, 'in code the scan could not place')
+        self.audit_includes(groups)
         self.static_checks()
         text = []
         for i, ln in enumerate(self.out):
@@ -546,7 +553,11 @@ class FileT:
         dirs = g.directives
         if any(k == 'error' for _, k, _ in dirs) and not any(code):
             for i in range(g.line, g.end + 1): self.out[i] = ''
-            self.site(g, 'runtime', 'a value check (#error): the platform checks the flags\' values', 'check')
+            checks = self.error_checks(g)
+            self.site(g, 'runtime', 'a value check (#error): the program refuses to start when it holds ('
+                      + (str(len(checks)) + ' check' + ('s' if len(checks) != 1 else '') if checks else 'none on the PC') + ')',
+                      'check')
+            self.sites[-1]['checks'] = checks
             return
         # attributes only (a function's head written per arm: its Saturn placement or GCC's optimisation options)
         if self.attr_only(g):
@@ -557,6 +568,44 @@ class FileT:
             self.file_arms(g)
         except NotRuntime as e:
             self.compile_time(g, str(e))
+
+    def error_checks(self, g):
+        """the `#error` lines of a dropped check group as [{expr, msg, switches}]: expr is the C condition over the runtime
+        flags (the arm's, and every enclosing switch arm's) under which the Saturn build would not compile; m3/build.py
+        writes them into opts.cpp (sf3_opt_conflict) and the program refuses to start when one holds. A group under an
+        #ifndef PLATFORM_PC holds on no PC build (no entry); any other enclosing conditional that is not a switch's stops
+        the build (SystemExit): its condition is unknown here"""
+        out = []
+        outer = []
+        p = g.parent
+        while p is not None:
+            if not p.switch and p.arms[0][0] == 'ifndef' and len(p.arms) == 1 and any(
+                    d[1] == 'define' and d[2].split()[:1] == p.arms[0][1].split()[:1] for d in p.directives):
+                pass                                                          # (an include guard)
+            elif not p.switch:
+                k = self.arm_of(p, g.line)
+                for kw, cond, truth in (self.arm_chain(p, k) if k is not None else []):
+                    n = self.norm(kw, cond)
+                    if n not in ('defined(PLATFORM_PC)', '!defined(PLATFORM_PC)'):
+                        raise SystemExit(f'rt_transform: cannot turn the #error check at {self.display}:{g.line + 1} into a start-up '
+                                         f'refusal: it sits under `#{kw} {cond}`, which is not a switch condition')
+                    if (n == 'defined(PLATFORM_PC)') != truth: return []        # never holds on the PC
+            p = p.parent
+        for (line, kw, rest) in g.directives:
+            if kw != 'error': continue
+            k = self.arm_of(g, line)
+            m = re.match(r'\s*#\s*error\s+"(.*)"\s*$', self.L[line])
+            if k is None or not m:
+                raise SystemExit(f'rt_transform: cannot turn the #error at {self.display}:{line + 1} into a start-up refusal '
+                                 f'(an arm or a message the transform does not read)')
+            conds = self.enclosing_chain(g.line) + self.arm_chain(g, k)
+            try:
+                expr = self.gate_expr(conds)
+            except NotRuntime as e:
+                raise SystemExit(f'rt_transform: cannot turn the #error at {self.display}:{line + 1} into a start-up refusal: {e}')
+            sw = sorted(self.m.cond_switches(' '.join(c for _, c, _ in conds), self.f))
+            out.append(dict(expr=expr, msg=m.group(1), switches=sw, line=line + 1))
+        return out
 
     def attr_only(self, g):
         code = [''.join(t).strip() for t in g.arm_text]
@@ -706,10 +755,140 @@ class FileT:
             if k is not None and fn[0]: names[fn[0]].append((k, fi))
         for name, lst in names.items():
             if len(lst) > 1: self.two_arm_function(g, name, lst)
-        gated = any('_G(' in self.out[i] or '.g' in self.out[i] and '.orig.' in self.out[i] for i in range(g.line, g.end + 1))
+        inc_gated = self.gate_includes(g)
+        gated = inc_gated or any('_G(' in self.out[i] or '.g' in self.out[i] and '.orig.' in self.out[i]
+                                 for i in range(g.line, g.end + 1))
         self.site(g, 'runtime', 'always compiled' + ('; ORIG/DATA_AT gated' if gated else '')
+                  + ('; headers gated at the #include' if inc_gated else '')
                   + ('; macros merged' if merged else '') + ('; a function per arm' if any(len(v) > 1 for v in names.values()) else ''),
                   'file')
+
+    # ---- headers included inside a switch arm (rtgate, 4 Dec 2026) ------------------------------------------------
+    def header_uses(self, p):
+        """what a file contributes that a switch must gate: (macro uses ORIG/ORIG_KEPT/DATA_AT, literal .orig./.data_at.
+        section strings), and the lines of the first kind"""
+        t = self.m.text[p]
+        if HDR_DEFINER.search(t): return [], [], True            # (the file that defines the macros: sf3.h)
+        code = self.m.scans[p].blanked
+        macro = [code.count('\n', 0, m.start()) for m in HDR_MACRO_USE.finditer(code)]
+        nocom = re.sub(r'/\*.*?\*/|//[^\n]*', lambda m: re.sub(r'[^\n]', ' ', m.group(0)), t, flags=re.S)
+        lit = [nocom.count('\n', 0, m.start()) for m in HDR_SECTION_LIT.finditer(nocom)]
+        return macro, lit, False
+
+    def include_closure(self, p):
+        """p and every file it includes in turn (any condition: a superset of what one compile reads)"""
+        seen, todo = [], [p]
+        while todo:
+            x = todo.pop(0)
+            if x in seen: continue
+            seen.append(x)
+            todo += self.m.includes.get(x, [])
+        return seen
+
+    def included_before(self, x, line):
+        """x is in the closure of an include of this file above `line`"""
+        for i in range(line):
+            m = re.match(r'\s*#\s*include\s+"([^"]+)"', self.L[i])
+            q = self.m.resolve(self.f, m.group(1)) if m else None
+            if q is not None and x in self.include_closure(q): return True
+        return False
+
+    def guarded(self, p):
+        t = self.m.scans[p].blanked
+        if re.search(r'^\s*#\s*pragma\s+once\b', t, re.M): return True
+        ds = [m for m in re.finditer(r'^\s*#\s*(\w+)\s*(\w*)', t, re.M)][:2]
+        return len(ds) == 2 and ds[0].group(1) == 'ifndef' and ds[1].group(1) == 'define' and ds[0].group(2) == ds[1].group(2)
+
+    def include_hits(self, line, g):
+        """the #include on `line` inside switch group g: (name, resolved path or None, [(file, n)] what its closure
+        contributes). SystemExit for what cannot be gated: a literal section string in a header, a header with gates of
+        its own (the section would need both), a guarded header another file includes too (only the first inclusion
+        reads it), a file that defines the macros and was not included before this one"""
+        m = re.match(r'\s*#\s*include\s+"([^"]+)"', self.L[line])
+        if not m: return None
+        name = m.group(1)
+        p = self.m.resolve(self.f, name)
+        where = f'{self.display}:{line + 1} `#include "{name}"` under `#{g.arms[0][0]} {g.arms[0][1]}`'
+        if p is None:
+            return name, None, []
+        hit = []
+        for x in self.include_closure(p):
+            macro, lit, definer = self.header_uses(x)
+            rel = os.path.relpath(x, self.m.dec).replace('\\', '/')
+            if definer:
+                if not self.included_before(x, line):
+                    raise SystemExit(f'rt_transform: cannot gate {where}: it brings in {rel}, which defines the macros, '
+                                     f'before this file has included it (the include would redefine them)')
+                continue
+            if lit:
+                raise SystemExit(f'rt_transform: cannot gate {where}: {rel} line {lit[0] + 1} writes a section name '
+                                 f'(.orig./.data_at.) as a literal, which the include\'s macros cannot redirect. Write it with '
+                                 f'ORIG()/DATA_AT() in the header, or take the include out of the switch arm')
+            if not macro: continue
+            for h in self.m.scans[x].groups:
+                if h.switch and any(h.line < l <= (h.end or h.line) for l in macro):
+                    raise SystemExit(f'rt_transform: cannot gate {where}: {rel} has ORIG/DATA_AT under a switch of its own '
+                                     f'(line {h.line + 1}); the section would need both gates')
+            inc = [f2 for f2, lst in self.m.includes.items() for h2 in lst if h2 == x]
+            if self.guarded(x) and len(inc) > 1:
+                raise SystemExit(f'rt_transform: cannot gate {where}: {rel} has an include guard and is included from '
+                                 f'{len(inc)} places: the first inclusion decides for all of them')
+            hit.append((rel, len(macro)))
+        return name, p, hit
+
+    def gate_includes(self, g):
+        """a header included inside a switch arm: its ORIG()/ORIG_KEPT()/DATA_AT() (and those of what it includes in
+        turn) are gated by the arm's condition, as the .c file's own lines are. The macros are redefined around the
+        #include (`#pragma push_macro`, `#define DATA_AT(a) DATA_AT_G(a, gate)`, `#pragma pop_macro` after it), so every
+        use the preprocessor reaches inside it takes the gated form. True when one was gated (include_hits: what stops
+        the build)"""
+        done = False
+        for (line, kw, rest) in g.directives:
+            if kw != 'include' or line in self.inc_done or self.arm_of(g, line) is None: continue
+            r = self.include_hits(line, g)
+            if r is None: continue
+            name, p, hit = r
+            if p is None: what = 'not in the export (a header the build or the builder writes: not seen here)'
+            elif not hit: what = 'no ORIG/DATA_AT/section in it'
+            else:
+                gid = self.tr.gates.get(self.gate_expr(self.enclosing_chain(line)))
+                self.pre[line] += ['#pragma push_macro("DATA_AT")', '#pragma push_macro("ORIG")', '#pragma push_macro("ORIG_KEPT")',
+                                   '#undef DATA_AT', '#undef ORIG', '#undef ORIG_KEPT',
+                                   f'#define DATA_AT(a) DATA_AT_G(a, {gid})', f'#define ORIG(a) ORIG_G(a, {gid})',
+                                   f'#define ORIG_KEPT(a) ORIG_KEPT_G(a, {gid})']
+                end = self.dir_end.get(line, line)
+                self.pre[end + 1][0:0] = ['#pragma pop_macro("DATA_AT")', '#pragma pop_macro("ORIG")', '#pragma pop_macro("ORIG_KEPT")']
+                what = f'gated (gate {gid}): ' + ', '.join(f'{rel} {n} uses' for rel, n in hit)
+                done = True
+            self.inc_done.add(line)
+            self.include_site(g, line, name, 'file', what)
+        return done
+
+    def include_site(self, g, line, name, how, what):
+        self.sites.append(dict(file=self.display, line=line + 1, end=line + 1, cond=f'#include "{name}"', ctx=g.ctx, func=g.func,
+                               switches=sorted(self.m.cond_switches(' '.join(a[1] for a in g.arms), self.f)), kind='include',
+                               disposition='runtime' if how == 'file' else how, reason=what))
+
+    def audit_includes(self, groups):
+        """every other #include inside a switch arm (a group that is not file-scope runtime: a function's, a structure's, a
+        compile-time or preprocessor one): listed with what it brings; an ORIG/DATA_AT one inside a function or a
+        structure stops the build (only a file-scope arm is gated)"""
+        for g in groups:
+            for (line, kw, rest) in g.directives:
+                if kw != 'include' or line in self.inc_done or self.arm_of(g, line) is None: continue
+                if re.match(r'\s*#\s*include\s+<', self.L[line]): continue
+                r = self.include_hits(line, g)
+                if r is None: continue
+                name, p, hit = r
+                self.inc_done.add(line)
+                ct = id(g) in self.tr_ct
+                if hit and not ct:
+                    raise SystemExit(f'rt_transform: cannot gate {self.display}:{line + 1} `#include "{name}"` under '
+                                     f'`#{g.arms[0][0]} {g.arms[0][1]}`: the header has ORIG/DATA_AT ({hit[0][0]}) and the '
+                                     f'conditional is not at file scope')
+                how = 'compile-time' if ct else 'preprocessor'
+                self.include_site(g, line, name, how, (('today\'s arm only: ' if ct else 'the preprocessor\'s: ')
+                                                       + ('; '.join(f'{rel} {n} uses' for rel, n in hit) or 'no ORIG/DATA_AT/section in it')))
 
     def nested_arms(self, g, by_name, undefs):
         """a macro an arm of g defines inside a conditional of its own on the builder's defines, and another arm defines

@@ -118,7 +118,7 @@ def main():
             'extern const int pc_image_remap_n = 0; extern const unsigned pc_image_alias[][2] = {{0, 0}};',
             'extern const int pc_image_alias_n = 0;',            # (P6: no built image, m3/build.py --image)
             'int pc_gate_holds(int g) { return 1; }',            # (P8: no gates; the transform is M3's)
-            'int sf3_opt_set(const char *, int) { return 0; }',
+            'int sf3_opt_set(const char *, int) { return 0; }', 'const char *sf3_opt_conflict(void) { return 0; }',
             'int sf3_trv[1] = {0}; extern const int sf3_trv_default[1] = {0}; extern const char *const sf3_trv_names[] = {0};',
             'extern const int sf3_trv_n = 0; extern const unsigned sf3_trv_campaign = 0;',     # (no translation values in P0)
             'int sf3_pc_id_set(const char *, int) { return 0; }',

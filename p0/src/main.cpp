@@ -75,6 +75,7 @@ int frontend_cpu_budget_ini(void);                                // sf3pc.ini's
 int frontend_quick_turns_ini(void);                               // sf3pc.ini's [run] quick_enemy_turns (-1: none, empty)
 void frontend_start_refused(const char *why);                     // a play start refused before the game: the message in a box
 #endif
+extern "C" const char *sf3_opt_conflict(void);                    // the build's opts.cpp: the message of a dropped #error check that holds, else 0
 bool sound_option(int argc, char **argv, int *i);                 // runtime/audio/sound.cpp: its options
 void sound_init(void);
 void shop_test_set(const char *spec);                              // shoptest.cpp (TEST, SYNTHETIC)
@@ -437,6 +438,19 @@ int main(int argc, char **argv)
             if (!(o.first ? switches_file(o.second, w, sizeof w) : switches_arg(o.second, w, sizeof w))) {
                 fprintf(stderr, "sf3pc: %s\n", w); return 1;
             }
+        // (rtgate, 4 Dec 2026) the game C's `#error` checks (options.h's value ranges, the conflicts), dropped by the switch
+        // rewrite and written into the build's opts.cpp: the start is refused with the check's message when one holds
+        if (const char *bad = sf3_opt_conflict()) {
+            fprintf(stderr, "sf3pc: refused: the options do not go together: %s\n", bad);
+#ifdef SF3PC_FRONTEND
+            if (!headless && (window || !(test_out || stop || dump_at || logic_log))) {
+                char m[500];
+                snprintf(m, sizeof m, "the options do not go together: %s", bad);
+                frontend_start_refused(m);
+            }
+#endif
+            return 1;
+        }
     }
     io_init();
     sound_init();
