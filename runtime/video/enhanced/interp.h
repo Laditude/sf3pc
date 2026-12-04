@@ -138,7 +138,7 @@ public:
     // the polygons the last build() drew with B's records (entering blocks, and polygons of matched objects A did not draw)
     u32 from_b() const { return from_b_; }
 private:
-    struct Pose { double s[3]; double q[4]; double t[3]; bool ok; };
+    struct Pose { double s[3]; double q[4]; double t[3]; bool ok; double err[9]; };   // err: the matrix's 3x3 less the one its pose composes to (9.26)
     struct SpriteMove { u32 rec_a; int d[8]; int key_a, key_b; bool moves; };   // A's record, the move of each coordinate word 6-13, the keys
     std::shared_ptr<const scene::SceneFrame> a_, b_;
     std::shared_ptr<const Frame> fra_;

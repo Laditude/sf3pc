@@ -368,9 +368,29 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
         if (prev_cam_) { Cam c; c.t[0] = prev_cam_t_[0]; c.t[1] = prev_cam_t_[1]; c.t[2] = prev_cam_t_[2]; cs.push_back(c); }
         for (Cam &c : cs) {
             u32 n = 0;
-            for (size_t j = 0; j < EB.size(); j++) {
-                if (!candb[j]) continue;
-                for (int i : *candb[j]) if (explained(MA[i], MB[j], c)) { n++; break; }
+            // (9.25) the candidate's translation is refined to what the objects it explains say: the median over them of B's place less the
+            // rotated A's (a candidate that explains an object within the tolerance, 0.75 unit, may stand that far from where the object really
+            // went: a still scene was drawn with a camera drifting by the tolerance, every in-between picture off the two real ones). Twice,
+            // the second time with the objects the refined move explains.
+            for (int pass = 0; pass < 3; pass++) {
+                std::vector<double> dv[3];
+                n = 0;
+                for (size_t j = 0; j < EB.size(); j++) {
+                    if (!candb[j]) continue;
+                    for (int i : *candb[j]) {
+                        if (!explained(MA[i], MB[j], c)) continue;
+                        double p[3];
+                        mulv(c.R, MA[i].t, p);
+                        for (int k = 0; k < 3; k++) dv[k].push_back(MB[j].t[k] - p[k]);
+                        n++;
+                        break;
+                    }
+                }
+                if (pass == 2 || n < 3) break;
+                for (int k = 0; k < 3; k++) {
+                    std::nth_element(dv[k].begin(), dv[k].begin() + dv[k].size() / 2, dv[k].end());
+                    c.t[k] = dv[k][dv[k].size() / 2];
+                }
             }
             c.inliers = n;
         }
@@ -501,6 +521,17 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
             Pose &A = pa_[ia], &B = pb_[ia];
             decompose(MA[ia], A.s, A.q, A.t, A.ok);
             decompose(Bp, B.s, B.q, B.t, B.ok);
+            // (9.26) a pose drops what is not a rotation times a scale (a matrix whose columns are up to 0.03 off square): the difference
+            // from the real matrix is kept, so the pose at u = 0 and u = 1 is the matrix itself and in between the difference runs from A's to B's
+            for (int w = 0; w < 2; w++) {
+                Pose &Q = w ? B : A;
+                const Aff &M = w ? Bp : MA[ia];
+                for (int k = 0; k < 9; k++) Q.err[k] = 0;
+                if (Q.ok) {
+                    Aff cq = compose(Q.s, Q.q, Q.t);
+                    for (int k = 0; k < 9; k++) Q.err[k] = M.R[k] - cq.R[k];
+                }
+            }
             double dx = B.t[0] - A.t[0], dy = B.t[1] - A.t[1], dz = B.t[2] - A.t[2];
             dist = std::sqrt(dx * dx + dy * dy + dz * dz);
             if (A.ok && B.ok) deg = rot_degrees(A.q, B.q);
@@ -855,6 +886,7 @@ const scene::SceneFrame &Interpolator::build(float t, const Reader &rd, Frame &f
                     for (int k = 0; k < 3; k++) { s[k] = A.s[k] + (B.s[k] - A.s[k]) * u; tr[k] = A.t[k] + (B.t[k] - A.t[k]) * u; }
                     slerp(A.q, B.q, u, qq);
                     P = compose(s, qq, tr);
+                    for (int k = 0; k < 9; k++) P.R[k] += (1 - u) * A.err[k] + u * B.err[k];      // (9.26)
                 } else {
                     // (not a rotation times a scale: element by element) B's matrix in A's camera frame
                     const Entry &eb = b_->entries[pair_b_[i]];
