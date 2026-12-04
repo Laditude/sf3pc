@@ -594,11 +594,41 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
         std::vector<int> mate(SB.size(), -1);           // per B sprite: its A partner
         std::vector<int> mate_a(SA.size(), -1);
         auto compat = [&](const Rf &x, const Rf &y) { return (x.ctrl & 0x0F3F) == (y.ctrl & 0x0F3F) && x.size == y.size; };
+        // (9.27) the same sprite in another group: the groups are the submitter's entries, and a window that opens may have its pieces in
+        // other entries in B than in A (a frame's corners in one group in A and in the next in B). The group alignment then paired the
+        // corners with the new, larger window's pieces (moves of 9 and 40 dots) and the group's common move, which A's unmatched sprites
+        // follow, moved the portrait inside the frame by 20 dots. A sprite whose twin in the other list (the same words, texture, colour and
+        // place) stands in another group, with no twin in its own, is that twin's partner and stands still.
+        std::vector<int> pre(SB.size(), -1), pre_a(SA.size(), -1);
+        {
+            auto ident = [&](const Rf &x, const Rf &y) {
+                if (!compat(x, y) || x.srca != y.srca || x.colr != y.colr) return false;
+                const scene::Rec &ra = a_->recs[x.rec], &rb = b_->recs[y.rec];
+                for (int k = 6; k < 6 + SPR_WORDS; k++) if (w16(ra, k) != w16(rb, k)) return false;
+                return true;
+            };
+            std::vector<char> a_own(SA.size(), 0), b_own(SB.size(), 0);     // has a twin in its own group
+            for (size_t j = 0; j < SB.size(); j++)
+                for (int i : ga[SB[j].group]) if (ident(SA[i], SB[j])) { a_own[i] = 1; b_own[j] = 1; }
+            for (size_t j = 0; j < SB.size(); j++) {
+                if (b_own[j]) continue;
+                for (size_t i = 0; i < SA.size(); i++) {
+                    if (a_own[i] || pre_a[i] >= 0 || SA[i].group == SB[j].group || !ident(SA[i], SB[j])) continue;
+                    pre[j] = (int)i; pre_a[i] = (int)j;
+                    break;
+                }
+            }
+            for (u32 g = 0; g < ng; g++) {
+                ga[g].erase(std::remove_if(ga[g].begin(), ga[g].end(), [&](int i) { return pre_a[i] >= 0; }), ga[g].end());
+                gb[g].erase(std::remove_if(gb[g].begin(), gb[g].end(), [&](int j) { return pre[j] >= 0; }), gb[g].end());
+            }
+        }
         // the alignment of one group: the lists keep their order from one frame to the next, so the pairing is a monotone alignment
         // that minimises the places' distances (after the common move) with a gap price of half the limit
         auto align = [&](double shx, double shy, double lim, bool collect, std::vector<double> *dxs, std::vector<double> *dys) {
             std::fill(mate.begin(), mate.end(), -1);
             std::fill(mate_a.begin(), mate_a.end(), -1);
+            for (size_t j = 0; j < SB.size(); j++) if (pre[j] >= 0) { mate[j] = pre[j]; mate_a[pre[j]] = (int)j; }
             const double gap = lim * 0.5;
             std::vector<float> dp;
             std::vector<signed char> bt;
