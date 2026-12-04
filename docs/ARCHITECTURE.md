@@ -8,8 +8,9 @@ Condensed from the planning documents of 25 Nov 2026. "Decided" marks the projec
 The game's C (about 456,000 lines: S3's engine, 1ST, Sega's libraries, every scene of S1, S2, S3 and the PD, the
 effect blocks, the 68000 sound driver) is compiled for the PC and runs against a platform layer that stands in for
 the Saturn's hardware. **The game C stays in the SF3Sync repository** and is consumed at build time (`SF3SYNC_ROOT`,
-later a lock file naming a commit). No game C is copied into this repository. A nightly build from SF3Sync's head
-shows breakage early; releases build from the pinned commit.
+pointing at an export of the pinned commit). No game C is copied into this repository. A nightly build from SF3Sync's
+head shows breakage early; releases build from the pinned commit, named in [`decomp.lock`](../decomp.lock) (since
+4 Dec 2026: SF3 Decomp 0cdec33c, tag pc-pin-1). The pin moves only after the checks on the new commit pass.
 
 PC-only alternatives inside the game C (`PLATFORM_PC`, about a dozen header-level sites) are made in SF3Sync, in
 windows agreed with the Saturn work. With the macro unset the Saturn build is unchanged. Decided (Q8).

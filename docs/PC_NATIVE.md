@@ -2369,6 +2369,23 @@ drawing starts are those 8,141 frames spent after the battle, where the scenes d
 trial reference's courses were the ones made with the fault (the hooks reading the film's leftovers); the x006 reference draws
 the blocks the Saturn draws.
 
+**The first pin's reference (4 Dec 2026).** The pin (`decomp.lock`) is SF3 Decomp 0cdec33c, tag pc-pin-1: ec706581 plus
+one PC-only fix in X1BTLAHL, where `sc_whirl` now gets the original's 6 arguments instead of 4 (scene 141.6 after S3
+battle 23 hung on the PC). The reference is `Work/sf3pc/v2/pin1/ref_pin1.json` (84 runs: 76 PASS, 8 WARN, the known
+BIOS-area and 0x012C0002 reads) and `ref_pin1_us.json` (36,706 / 3,300 / 37,825). It was recorded on SF3PC eaa2809 at
+`--jobs 1` with `--slim`.
+- Main set: 70 runs.
+- p6b set: 5 runs, re-recorded on the new install (`runs_p6b.json`) and merged.
+- P6 runs: 14 runs with their own image-built programs, merged.
+- p6b_sync_newgame is dropped, as in the ec706581 reference: no sync install of the new format exists.
+
+Against the ec706581 reference (`Work/sf3pc/v2/fresh7/ref_ec706581.json`), 82 of 84 runs are identical: logic and
+full-log hashes, saves, end frames. The other two are the runs that hung there and now end:
+- battle_s23_1_ch5_05 ends at frame 39,999 (it had stopped at 23,503);
+- story_ch5 ends at frame 121,898 (it had stopped at 86,035).
+
+The US set is identical. So the fix changes nothing but the scene it fixes.
+
 ## 29. The speckled combat backdrop: X014's queued palette at a CPU budget above 1 (2 Dec 2026, branch `speckle`)
 
 Handover: `Work/runs/agents/2026-12-02_speckle_handover.md`; scratch `Work/sf3pc/v2/speckle/` (pictures there, not committed).

@@ -383,5 +383,11 @@ the pin moves without another question (this answer is the OK). The decomp's lat
 Battle Skip, the S1-style Smart Target, Restored Friendships 3, the PD Special Battle backgrounds fix, battle-prep film
 backgrounds, the PD's Cursed Siren and Dazzle Curse rules) come in the next move with their own checks.
 
+*Correction (4 Dec 2026): the cause given above was wrong. X1BTLAHL's `f_0605F9E4` called `sc_whirl` with 4 arguments where
+the original passes 6 (dy 0x140000, step 91). On the PC the last two came from leftover host stack, so the whirl's loops
+never ended. The class tables were not involved. The fix (SF3 Decomp 0cdec33c, tag pc-pin-1) passes both under
+`PLATFORM_PC`; Saturn builds are unchanged. The pin moved to it on 4 Dec 2026 (`decomp.lock`; checks in `PC_NATIVE.md`
+§28).*
+
 **Pushing SF3PC from now on (S9).** "A)": push after each merge once its checks pass; the owner gets the results
 afterwards. This replaces asking before each push.

@@ -47,7 +47,8 @@ build time; its Work folder's analysis caches and scene originals too), the pinn
 and x86-64) and Python 3.
 
 ```
-set SF3SYNC_ROOT=P:\path\to\SF3Sync\sf3sync   (default: ..\SF3Sync\sf3sync next to this repository)
+set SF3SYNC_ROOT=P:\path\to\SF3Sync\sf3sync   (default: ..\SF3Sync\sf3sync next to this repository;
+                                               releases: an export of the commit in decomp.lock)
 set SF3PC_LLVM=P:\path\to\llvm-mingw\bin       (default: ..\Toolchain\llvm-mingw-20261117\...\bin)
 python -I m3/build.py                          the 64-bit program, every unit of the game C (Work/pc_p1/build)
 python -I m3/build.py --units boot             only 1ST, X001 and X002 (a quick boot check)
