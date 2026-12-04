@@ -373,7 +373,7 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
             // went: a still scene was drawn with a camera drifting by the tolerance, every in-between picture off the two real ones). Twice,
             // the second time with the objects the refined move explains.
             for (int pass = 0; pass < 3; pass++) {
-                std::vector<double> dv[3];
+                std::vector<std::pair<double, double>> dv[3];      // (value, weight)
                 n = 0;
                 for (size_t j = 0; j < EB.size(); j++) {
                     if (!candb[j]) continue;
@@ -381,15 +381,19 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
                         if (!explained(MA[i], MB[j], c)) continue;
                         double p[3];
                         mulv(c.R, MA[i].t, p);
-                        for (int k = 0; k < 3; k++) dv[k].push_back(MB[j].t[k] - p[k]);
+                        const double z = std::max(std::fabs(MA[i].t[2]), 1.0), wt = 1.0 / (z * z);       // (9.28) as the eye sees it: a near object's place counts by its dots
+                        for (int k = 0; k < 3; k++) dv[k].push_back({MB[j].t[k] - p[k], wt});
                         n++;
                         break;
                     }
                 }
                 if (pass == 2 || n < 3) break;
                 for (int k = 0; k < 3; k++) {
-                    std::nth_element(dv[k].begin(), dv[k].begin() + dv[k].size() / 2, dv[k].end());
-                    c.t[k] = dv[k][dv[k].size() / 2];
+                    std::sort(dv[k].begin(), dv[k].end());
+                    double tot = 0, acc = 0;
+                    for (const auto &x : dv[k]) tot += x.second;
+                    c.t[k] = dv[k].back().first;
+                    for (const auto &x : dv[k]) { acc += x.second; if (acc >= tot * 0.5) { c.t[k] = x.first; break; } }       // the weighted median
                 }
             }
             c.inliers = n;
