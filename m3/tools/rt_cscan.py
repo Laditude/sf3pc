@@ -97,18 +97,29 @@ class FileScan:
     def __init__(self, raw):
         self.raw = raw
         self.blanked = blank(raw)
-        self.lines = logical_lines(raw, self.blanked)
+        lines = logical_lines(raw, self.blanked)
         # a directive's text without comments, strings kept (a macro's body as written): first line -> text
         unc = blank(raw, keep_strings=True).split('\n')
-        self.unc = {a: ' '.join(x.rstrip().rstrip('\\') for x in unc[a:b + 1]) for (a, b, r, t) in self.lines
+        self.unc = {a: ' '.join(x.rstrip().rstrip('\\') for x in unc[a:b + 1]) for (a, b, r, t) in lines
                     if DIRECTIVE.match(t)}
+        del unc
+        # (memcut, 5 Dec 2026) a directive's first line -> its last (its continuations). The per-line tuples of `lines`
+        # (about half of the model's memory) are not kept: the property below makes them again when something asks
+        self.dir_end = {a: b for (a, b, r, t) in lines if DIRECTIVE.match(t)}
         self.groups = []              # every conditional group, in order
         self.defines = []             # (line, name, params or None, body, enclosing groups [Group...])
         self.funcs = []               # (name, header start line, body open line, body close line, header text)
         self.code_uses = []           # (line, ident, ctx, func) for identifiers in code lines (filled by uses())
-        self._scan()
+        self._scan(lines)
+        del lines
+        self.unc = None
 
-    def _scan(self):
+    @property
+    def lines(self):
+        """[(first line index, last line index, raw text, blanked text)] (logical_lines), made when asked for"""
+        return logical_lines(self.raw, self.blanked)
+
+    def _scan(self, lines):
         # the scan state: brace stack (kinds), paren depth, the head's tokens since the last top-level ';' or '}', the
         # head's first line, the function being read (its index in funcs), the last significant token
         st = dict(stack=[], paren=0, header=[], header_line=None, func=None, prev=None)
@@ -126,7 +137,7 @@ class FileScan:
         def scanning():
             return all(f[2] for f in follow)
 
-        for (a, b, rawtxt, txt) in self.lines:
+        for (a, b, rawtxt, txt) in lines:
             d = DIRECTIVE.match(txt)
             if d:
                 kw, rest = d.group(1), d.group(2).strip()

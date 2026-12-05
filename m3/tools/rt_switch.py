@@ -177,7 +177,13 @@ def transform_build(root, units, out, force_variants=(), force_ct=None, fixed=()
         sites += ss
     tr.check_hand()
     log(f'rt_switch: {len(sites)} switch sites, {len(tr.gates.exprs)} gates ({time.time() - t0:.0f} s)')
-    return paths, tr.gates.exprs, sites
+    gates = tr.gates.exprs
+    # (memcut, 5 Dec 2026) the model (every file's text and scan, in reference cycles) is not needed past this point: freed
+    # now, not at some later collection, so the build's front end and the rest run without it
+    del tr, model
+    import gc
+    gc.collect()
+    return paths, gates, sites
 
 
 def main():

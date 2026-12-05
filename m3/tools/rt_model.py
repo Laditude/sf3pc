@@ -137,6 +137,9 @@ class Model:
                     sw = self._is_switch(g)
                     if sw != g.switch: g.switch = sw; changed = True
             if not changed: break
+        # (memcut, 5 Dec 2026) the derivation is done: a definition's identifier sets were only read by _derive_file
+        for ds in self.defs.values():
+            for d in ds: d.ids = d.opts = None
         # today's arms: the first arm whose condition holds with every switch at its default
         for f in self.files:
             self.cur = f

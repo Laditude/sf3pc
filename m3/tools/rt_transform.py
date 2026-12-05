@@ -141,7 +141,7 @@ class FileT:
         self.out = list(self.L)
         self.pre = collections.defaultdict(list)
         self.display = (display or f).replace('\\', '/')
-        self.dir_end = {a: b for (a, b, r, t) in self.s.lines if cs.DIRECTIVE.match(t)}
+        self.dir_end = self.s.dir_end
         self.sites = []
         self.inc_done = set()     # includes in switch arms (gate_includes)
         self.defined_cond = {}        # macro -> its definedness as a runtime condition (made always defined here)
