@@ -237,7 +237,10 @@ WARN_SET = ['-Wall', '-Wextra', '-Wno-unused-parameter', '-Wno-unused-variable',
             '-Wint-conversion', '-Wincompatible-pointer-types', '-Wincompatible-function-pointer-types', '-Wreturn-type',
             '-Wuninitialized', '-Wsometimes-uninitialized', '-Warray-bounds', '-Wshift-count-overflow', '-Wshift-count-negative',
             '-Wconstant-conversion', '-Wunsequenced', '-Wparentheses', '-Wformat', '-Wsign-compare', '-Wtautological-compare',
-            '-Wimplicit-fallthrough']
+            '-Wimplicit-fallthrough',
+            # clang makes these errors once they are named (-Wno-everything had silenced them); the IR must stay the same
+            '-Wno-error=implicit-function-declaration', '-Wno-error=int-conversion', '-Wno-error=incompatible-pointer-types',
+            '-Wno-error=incompatible-function-pointer-types']
 
 
 def run(cmd, **kw):
