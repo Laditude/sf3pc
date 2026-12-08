@@ -391,3 +391,12 @@ never ended. The class tables were not involved. The fix (SF3 Decomp 0cdec33c, t
 
 **Pushing SF3PC from now on (S9).** "A)": push after each merge once its checks pass; the owner gets the results
 afterwards. This replaces asking before each push.
+
+## 8 Dec 2026, in chat (the history's identity)
+
+**Every commit under the project's identity.** The owner decided to rewrite the history to the Laditude identity while
+the repository is private ("Rewrite it now"; confirmed for this repository: "Push, fix both"). The first commit
+(22 Nov, the P0 spike) carried a personal identity, and GitHub's site was the committer of the "Initial commit"
+(25 Nov). Both are now Laditude, and all 23 branches were force-pushed. Only the author and committer lines changed:
+each commit keeps its files, dates, message and parents, but every hash is new. Hashes from before 8 Dec 2026 in these
+docs and in reference files are the old ones; [HISTORY_MAP.txt](HISTORY_MAP.txt) gives each one's new hash.
