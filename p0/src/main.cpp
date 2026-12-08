@@ -443,6 +443,13 @@ int main(int argc, char **argv)
             if (!(o.first ? switches_file(o.second, w, sizeof w) : switches_arg(o.second, w, sizeof w))) {
                 fprintf(stderr, "sf3pc: %s\n", w); return 1;
             }
+        // (optimp, 8 Dec 2026) options.h's implications, in its order, once every switch is set: a switch that brings
+        // another (FIX_STATUS_CASTERS_ALL -> FIX_STATUS_CASTERS; CART_CODE_TEST, EXTENDED_SPELLS, SKILL_TREE -> CART_CODE)
+        // or one forced off without the one it needs (TURN_STRIP_ANIM without TURN_ORDER_STRIP), as the Saturn's
+        // preprocessor applies them after the defaults (m3/tools/rt_model.py implications, the build's opts.cpp; switches.cpp
+        // names each switch they change on stderr)
+        void switches_imply(void);
+        switches_imply();
         // (rtgate, 4 Dec 2026) the game C's `#error` checks (options.h's value ranges, the conflicts), dropped by the switch
         // rewrite and written into the build's opts.cpp: the start is refused with the check's message when one holds
         if (const char *bad = sf3_opt_conflict()) {

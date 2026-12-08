@@ -14,7 +14,8 @@ disposition: runtime, with how, or compile-time, with why).
 import os, re, sys, json, argparse, collections
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rt_cscan as cs
-from rt_model import Model, switch_defaults, c_files, SKIP_DIRS, NOT_DERIVED, BUILDER_SWITCHES  # noqa: F401 (m3/build.py uses them)
+from rt_model import (Model, switch_defaults, c_files, SKIP_DIRS, NOT_DERIVED, BUILDER_SWITCHES,  # noqa: F401 (m3/build.py uses them)
+                      implications, imply_c, imply_values)
 import rt_model as rtm
 
 
@@ -177,6 +178,13 @@ def transform_build(root, units, out, force_variants=(), force_ct=None, fixed=()
         sites += ss
     tr.check_hand()
     log(f'rt_switch: {len(sites)} switch sites, {len(tr.gates.exprs)} gates ({time.time() - t0:.0f} s)')
+    # (optimp, 8 Dec 2026) a switch block of macro definitions the transform could not make follow the flags, and no hand
+    # entry keeps compile-time on purpose: its macros stay at the switches' default arm whatever the flags (listed, not
+    # silent: the reason says what the merge could not take)
+    held = [s for s in sites if s['disposition'] == 'compile-time' and s.get('macros') and not s.get('hand')]
+    for s in held:
+        log(f"rt_switch: compile-time macro block (its macros keep the default arm whatever the flags): {s['file']}:{s['line']} "
+            f"`{s['cond'][:80]}` ({', '.join(s['macros'][:6])}{' ...' if len(s['macros']) > 6 else ''}): {s['reason'][:160]}")
     gates = tr.gates.exprs
     # (memcut, 5 Dec 2026) the model (every file's text and scan, in reference cycles) is not needed past this point: freed
     # now, not at some later collection, so the build's front end and the rest run without it

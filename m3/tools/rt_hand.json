@@ -70,6 +70,13 @@
    "line": 1075,
    "optional": true,
    "why": "the 4 MB cartridge's boot set-up (SF3Sync cart-all, 6-7 Dec 2026: s1st_cd_init's CART_BOOT_CALL; CART_USERS = RAMCART_CACHE, SPECIALS_CART, BANK_DIR_ON_CART, CART_CODE, which EXTENDED_SPELLS, SKILL_TREE and CART_CODE_TEST bring): Saturn hardware (the A-bus set and refresh registers, the cartridge's initialisation word, a write and read-back on the cartridge, the system menu when it fails). cart_map.h defines cart_setup only off PLATFORM_PC, so the arm cannot compile on the PC; the PC has no cartridge to set up and its installer leaves the cartridge-only items out (Saturn-only), so the boot call is (void)0 here whatever the flags say. The users that read the cartridge check its ID byte themselves (CART_PRESENT)"
+  },
+  {
+   "file": "s3/1st.c",
+   "if": "CFG_HAS_TOWNS && !(defined(PLATFORM_PC) || CFG_HAS_BSOUNDS || CFG_HAS_MSOUNDS || CFG_HAS_MAPSOUNDS)",
+   "line": 2320,
+   "optional": true,
+   "why": "(optimp, 8 Dec 2026) false on the PC whatever the switches (`!defined(PLATFORM_PC)`): the Saturn's section order for s1st_sound (SOUND_ORDER is GCC's no_reorder, a placement attribute: the same C on PC). Listed so that it is not reported as a macro block the flags cannot reach: the transform's constant test cannot read CFG_HAS_TOWNS (defined per arm) and its #undef SOUND_ORDER redefines one made under another switch conditional"
   }
  ],
  "variants": [

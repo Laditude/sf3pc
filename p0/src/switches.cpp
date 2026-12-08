@@ -8,7 +8,9 @@
 //                                  or a builder record (an image's .sf3sync.json: its "switches" list)
 //
 // A name the build doesn't know stops the start (a typo would otherwise run without the switch). No mod manager or
-// profile here: the PC's mod manager (later) sets the same flags.
+// profile here: the PC's mod manager (later) sets the same flags. Once every switch is set, switches_imply applies
+// options.h's implications (a switch that brings another, or one forced off without the one it needs), as the Saturn's
+// preprocessor does after the defaults.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -16,6 +18,25 @@
 #include <vector>
 
 extern "C" int sf3_opt_set(const char *name, int v);         // the build's opts.cpp (m3/build.py): 0 for an unknown name
+extern "C" void sf3_opt_imply(void);                        // the build's opts.cpp: options.h's implications, in its order
+struct Sf3Opt { const char *name; int *v; int def; };
+extern "C" const Sf3Opt sf3_opt_table[];
+extern "C" const int sf3_opt_count;
+
+// (optimp, 8 Dec 2026) options.h's implications (m3/tools/rt_model.py implications, written into opts.cpp as sf3_opt_imply):
+// FIX_STATUS_CASTERS_ALL brings FIX_STATUS_CASTERS, CART_CODE_TEST / EXTENDED_SPELLS / SKILL_TREE bring CART_CODE,
+// TURN_STRIP_ANIM is off without TURN_ORDER_STRIP. Called by main once the install's and the command line's switches are
+// set, before the start-up checks; each switch it changes is named on stderr
+void switches_imply(void)
+{
+    std::vector<int> before((size_t)sf3_opt_count);
+    for (int i = 0; i < sf3_opt_count; i++) before[(size_t)i] = *sf3_opt_table[i].v;
+    sf3_opt_imply();
+    for (int i = 0; i < sf3_opt_count; i++)
+        if (*sf3_opt_table[i].v != before[(size_t)i])
+            fprintf(stderr, "sf3pc: switch %s %d -> %d (options.h's implications)\n", sf3_opt_table[i].name, before[(size_t)i],
+                    *sf3_opt_table[i].v);
+}
 
 static bool set_one(std::string s, char *why, size_t n)
 {

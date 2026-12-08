@@ -15,7 +15,8 @@ Steps (output in DIR, default Work/pc_p1/build):
    when the C, the units or the transform change; --no-rt, --preset and --image compile the C as written). sf3_opts.h
    (`extern int sf3_opt_<NAME>;` for every switch options.h and the registry headers define, which OPT(X) and the
    transformed copy read under PLATFORM_PC; the gated ORIG/DATA_AT macros) and opts.cpp (each defined with options.h's
-   value, a name table, sf3_opt_set for --opt / --opts, and pc_gate_holds: the transform's gate conditions).
+   value, a name table, sf3_opt_set for --opt / --opts, sf3_opt_imply: options.h's implications applied once the
+   switches are set, sf3_opt_conflict: the dropped #error checks, and pc_gate_holds: the transform's gate conditions).
 3. **IR.** Per unit, the i686 front end as P0's (ILP32 layouts), -DPLATFORM_PC, P0's prelude and sf3_opts.h first.
 4. **Data.** Each unit's C-defined data (tables, strings, state of the overlays) gets a place in the PC data region
    (0x18000000 up, outside the Saturn's address space): sizes from the IR, one block per unit.
@@ -201,6 +202,19 @@ def gen_opts(out, preset, gates=None, fixed=None, ids=None, checks=None):
     c += ['const char *sf3_opt_conflict(void) {']
     c += [f'    if ({e}) return {json.dumps(m)};' for e, m in checks or []]
     c += ['    return 0;', '}']
+    # (optimp, 8 Dec 2026) options.h's implications (m3/tools/rt_model.py implications: a switch another brings, or one
+    # forced off without the switch it needs), in options.h's order, as its preprocessor applies them after the defaults:
+    # p0/src/main.cpp calls this once the switches are set (the install's, --opt, --opts), before sf3_opt_conflict. Every
+    # build has it: OPT(X) reads the flags in a --preset or --image build too, whose C took them at compile time
+    c += ['void sf3_opt_imply(void) {']
+    for b in rts.implications(p0.ROOT, names=names):
+        for k, (kw, cond, sets) in enumerate(b['arms']):
+            head = 'if' if k == 0 else '} else' if kw == 'else' else '} else if'
+            body = ' '.join(f'sf3_opt_{t} = {rts.imply_c(v)};' for t, v in sets)
+            c += [f'    {head}' + ('' if kw == 'else' else f' ({rts.imply_c(cond)})') + f' {{    // options.h {b["line"]}',
+                  f'        {body}']
+        c += ['    }']
+    c += ['}']
     c += ['int pc_gate_holds(int g) {', '    switch (g) {']
     c += [f'    case {k + 1}: return {e};' for k, e in enumerate(gates or [])]
     c += ['    default: return 1;', '    }', '}']

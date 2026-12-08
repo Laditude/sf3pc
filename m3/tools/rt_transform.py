@@ -7,6 +7,9 @@ Per site (rt_model.py finds them: a conditional naming a switch, or a macro deri
 - **The switches themselves** (options.h's `#ifndef OPT_X / #define OPT_X v / #endif`): `#define OPT_X ((int)sf3_opt_X)`,
   so every use in code, and every derived macro's, reads the runtime flag. A switch left in a preprocessor condition
   would not compile (the cast), so none is left by mistake.
+- **options.h's implications** (`#if OPT_A && !OPT_B / #undef OPT_B / #define OPT_B 1 / #endif`, rt_model.implications):
+  dropped from the copy; the build's opts.cpp applies them to the flags at start-up (sf3_opt_imply, options.h's order).
+  Any other #define/#undef of a switch stops the transform (switch_redefs): no override is left at the defaults unseen.
 - **Inside a function, whole statements** (every arm a complete statement list, no declaration, no case label, after a
   statement's end): `#if C` / `#elif C` / `#else` / `#endif` become `if (C) {` / `} else if (C) {` / `} else {` / `}`.
 - **Inside a function, anything else** (an expression's part, a statement's head, a declaration, a case label): the
@@ -17,7 +20,8 @@ Per site (rt_model.py finds them: a conditional naming a switch, or a macro deri
   statement block `{ if (C) a else b }`; a redefinition after `#undef`: the new body or the old); a macro defined only
   under the switch is always defined (its users are under the switch) and `defined(M)` of it is the condition. An arm's
   definitions inside a conditional of its own on the builder's defines (`#ifdef SPLIT_REC_ADDR`) are renamed per arm and
-  the merge picks that name (`nested_arms`).
+  the merge picks that name (`nested_arms`). A string per arm is merged when each use is a value in a function
+  (`string_uses`); a helper an arm both defines and #undefs is left to that arm (`arm_local`).
 - **File-scope definitions under a switch** (functions, data, includes): always compiled. An ORIG() function under a
   switch is gated: its dispatch entry is used only while its condition holds (`ORIG_G(addr, gate)`, ir_m3's
   @pc_gate_<unit>), so with the switch off the address runs what it ran before (the other arm, another unit, the
@@ -39,6 +43,7 @@ name the original lines.
 import os, re, sys, zlib, itertools, collections
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rt_cscan as cs
+from rt_model import REDEF
 
 ATTR_CALL = re.compile(r'\b(ORIG|ORIG_KEPT|HELPER|ENTRY|TAIL|MIDDLE|KEEP|KEEPR0|SAVEMAC|LIB|LIBSYM|LIBTAIL|__attribute__|'
                        r'__asm__|DATA_AT)\s*\(')
@@ -422,6 +427,10 @@ class FileT:
                                cond=' | '.join(f'#{a[0]} {a[1]}'.strip() for a in g.arms),
                                switches=sorted(self.m.cond_switches(' '.join(a[1] for a in g.arms), self.f)),
                                ctx=g.ctx, func=g.func, kind=kind, disposition=disposition, reason=reason))
+        # (optimp) the macros its arms define or #undef (a compile-time one keeps them at the default arm: rt_switch lists them)
+        ms = sorted({re.split(r'[\s(]', rest.strip(), maxsplit=1)[0] for _, kw, rest in g.directives
+                     if kw in ('define', 'undef') and rest.strip()})
+        if ms: self.sites[-1]['macros'] = ms
 
     def compile_time(self, g, reason, values=None):
         """the group's conditions fixed: the switches as numbers (today's values unless values says otherwise)"""
@@ -477,7 +486,9 @@ class FileT:
     # ---- the file ------------------------------------------------------------------------------------------------
     def run(self):
         self.tr_ct = set()
-        groups = [g for g in self.s.groups if g.switch]
+        self.switch_redefs()
+        self.implication_groups()
+        groups = [g for g in self.s.groups if g.switch and id(g) not in self.done]
         forced = self.hand_sites(groups)
         by_fn = collections.defaultdict(list)
         for g in groups:
@@ -486,7 +497,9 @@ class FileT:
             own = g.arms[0][0] == 'ifndef' and self.is_switch(g.arms[0][1].split()[0])
             if id(g) in forced:                                          # (the hand list's, before any other rule)
                 why = forced[id(g)]                                      # (a reason, or (reason, {switch: value}))
-                self.compile_time(g, *(why if isinstance(why, tuple) else (why,))); continue
+                self.compile_time(g, *(why if isinstance(why, tuple) else (why,)))
+                self.sites[-1]['hand'] = True
+                continue
             if not own and not self.depends(g):
                 self.leave(g, 'depends on the builder\'s own defines only (no switch once they are folded)')
                 continue
@@ -515,6 +528,45 @@ class FileT:
                 text += self.pre[i] + [f'#line {i + 1} "{self.display}"']
             text.append(ln)
         return '\n'.join(text)
+
+    def switch_redefs(self):
+        """(optimp, 8 Dec 2026) a `#define` or `#undef` of a switch (OPT_<NAME>, options.h's or a builder switch's) anywhere
+        but its own `#ifndef OPT_X` default and options.h's implication blocks (rt_model.implications) stops the build: the
+        PC's flag would not follow it (before, options.h's implications fell back to compile-time at the switches'
+        defaults, so FIX_STATUS_CASTERS_ALL alone never brought FIX_STATUS_CASTERS, and nothing said so)"""
+        names = set(self.m.defaults) | self.m.fixed
+        imp = [(b['line'] - 1, b['end'] - 1) for b in self.m.implications] if self.f == self.m.imply_file else []
+        for i, ln in enumerate(self.B):
+            m = REDEF.match(ln)
+            if not m or m.group(2) not in names or any(a <= i <= b for a, b in imp): continue
+            if m.group(1) == 'define' and any(h.line < i <= (h.end or h.line) and h.arms[0][0] == 'ifndef' and len(h.arms) == 1
+                                              and h.arms[0][1].split()[:1] == ['OPT_' + m.group(2)] for h in self.s.groups):
+                continue
+            raise SystemExit(f'rt_transform: {self.display}:{i + 1}: `#{m.group(1)} OPT_{m.group(2)}` outside its #ifndef '
+                             f'default and options.h\'s implication blocks: the PC\'s runtime flag cannot follow it. Only '
+                             f'options.h\'s top-level `#if COND` / `#undef OPT_X` / `#define OPT_X value` / `#endif` is applied '
+                             f'at run time (m3/tools/rt_model.py implications, opts.cpp sf3_opt_imply)')
+
+    def implication_groups(self):
+        """(optimp, 8 Dec 2026) options.h's implication blocks (rt_model.implications: a switch brought by another, or forced
+        off without one): dropped from the copy, the start-up sets the flags instead (m3/build.py gen_opts writes them into
+        opts.cpp as sf3_opt_imply, in options.h's order; p0/src/main.cpp calls it once the switches are set, before the
+        checks). A block that sets a switch this build keeps compile-time (rt_hand.json "fixed") stops the build"""
+        if self.f != self.m.imply_file: return
+        imps = {b['line']: b for b in self.m.implications}
+        for g in self.s.groups:
+            b = imps.get(g.line + 1)
+            if b is None: continue
+            fx = sorted({t for _, _, sets in b['arms'] for t, _ in sets} & self.m.fixed)
+            if fx:
+                raise SystemExit(f'rt_transform: {self.display}:{g.line + 1}: an implication sets {", ".join(fx)}, which this '
+                                 f'build keeps compile-time (m3/tools/rt_hand.json "fixed"): the start-up cannot set it')
+            for i in range(g.line, g.end + 1):
+                if cs.DIRECTIVE.match(self.B[i]): self.set_line(i, '')
+            self.done.add(id(g))
+            self.site(g, 'runtime', 'an implication: applied to the runtime flags at start-up, in options.h\'s order '
+                      '(opts.cpp sf3_opt_imply, before the checks)', 'implication')
+            self.sites[-1]['implies'] = [dict(kw=kw, cond=c, sets=[list(x) for x in sets]) for kw, c, sets in b['arms']]
 
     def static_checks(self):
         """_Static_assert on a switch's value (or a macro of one): a check of the Saturn build's values; with the
@@ -616,6 +668,56 @@ class FileT:
         return (g.ctx == 'file' and any(code) and not any(';' in c or '{' in c for c in code)
                 and not any(k in ('define', 'undef', 'include') for _, k, _ in g.directives))
 
+    def arm_local(self, g, by_name):
+        """(optimp) the macros of g's arms that are local to one arm: every #define and #undef of the name in g is in that
+        arm (none in another arm, none in a nested conditional), the first a #define, the last an #undef, and no file this
+        one sees defines it anywhere else (an #undef that took away an outer definition is not local)"""
+        out = []
+        inner = [(c.line, c.end) for c in g.children]
+        for name, lst in by_name.items():
+            ks = {k for k, _ in lst}
+            if len(ks) != 1 or None in ks: continue
+            k = ks.pop()
+            ds = sorted((ln, kw) for ln, kw, rest in g.directives if kw in ('define', 'undef')
+                        and re.split(r'[\s(]', rest.strip(), maxsplit=1)[0] == name)
+            if not ds or ds[0][1] != 'define' or ds[-1][1] != 'undef': continue
+            if any(self.arm_of(g, ln) != k or any(a <= ln <= b for a, b in inner) for ln, _ in ds): continue
+            if any(not (d.file == self.f and g.line < d.line <= g.end) for d in self.m.vdefs(self.f).get(name, ())): continue
+            out.append(name)
+        return out
+
+    def string_uses(self, name, g):
+        """(optimp) whether `(C ? "a" : "b")` can stand for a string macro of a switch everywhere it is used: None when every
+        use is a value inside a function (an argument, an assignment's right side, a return, a conditional's arm), else
+        the first use that is not (next to another string: concatenation; under sizeof, &, an initialiser's brace or an
+        array's `=`; in a directive: another macro or a condition; outside a function: a constant initialiser)"""
+        pat = re.compile(r'\b%s\b' % re.escape(name))
+        for f2 in self.m.files:
+            if self.f not in self.m.vis[f2]: continue
+            s2 = self.m.scans[f2]
+            t = s2.blanked
+            if name not in t: continue
+            dirl = {i for a, b in s2.dir_end.items() for i in range(a, b + 1)}
+            spans = [(fn[2], fn[3]) for fn in s2.funcs if fn[3] is not None]
+            for m in pat.finditer(t):
+                line = t.count('\n', 0, m.start())
+                if f2 == self.f and g.line <= line <= (g.end or g.line): continue
+                where = f'{os.path.relpath(f2, self.m.dec).replace(os.sep, "/")}:{line + 1}'
+                if line in dirl: return f'used in a directive at {where}'
+                if not any(a <= line <= b for a, b in spans): return f'used outside a function at {where}'
+                before = re.findall(r'[A-Za-z_]\w*|\S', t[max(0, m.start() - 160):m.start()])
+                after = re.findall(r'[A-Za-z_]\w*|\S', t[m.end():m.end() + 160])
+                p1, p2 = (before[-1] if before else ''), (before[-2] if len(before) > 1 else '')
+                n1 = after[0] if after else ''
+                if p1 == '"' or n1 == '"': return f'next to another string (concatenated) at {where}'
+                if p1 in ('sizeof', '&', '{', '_Alignof', 'typeof', '__typeof__') or (
+                        p1 == '(' and p2 in ('sizeof', '_Alignof', 'typeof', '__typeof__')):
+                    return f'its array read (sizeof, &, an initialiser) at {where}'
+                if p1 == '=' and p2 == ']': return f'an array\'s initialiser at {where}'
+                if p1 not in ('(', ',', '=', '?', ':', 'return') or n1 not in (')', ',', ';', ':'):
+                    return f'in an expression the transform does not read at {where}'
+        return None
+
     def old_body(self, name, before, params, g=None):
         """the definition of name in force before line `before` (this file's last, else an unconditional one this file
         sees), as an expression taking params: (body) or (body)(params) for an object-like one"""
@@ -672,6 +774,13 @@ class FileT:
         for d in own_defs:
             k = self.arm_of(g, d[0])
             by_name.setdefault(d[1], []).append((k, d))
+        # (optimp, 8 Dec 2026) a helper an arm defines and #undefs again inside itself (hp_display.h's HPD_C in hpd_cram,
+        # under OPT_SHOW_HIGH_HP): nothing outside the arm sees it, so it is not merged and the arm keeps its lines. Before,
+        # its #undef sent the whole group to compile-time ("no earlier definition"), and HPD_CRAM / HPD_X011_TABLE stayed
+        # the switch's default arm whatever the flag
+        for n in self.arm_local(g, by_name):
+            by_name.pop(n, None)
+            undefs.pop(n, None)
         for n in undefs:
             if n not in by_name: raise NotRuntime(f'#undef {n} under a switch without a new definition')
         renames = self.nested_arms(g, by_name, undefs)          # ([(line, text)]: nested definitions renamed)
@@ -716,6 +825,13 @@ class FileT:
                 self.defined_cond[name] = self.gate_rt(g, k)
                 continue                                    # always defined: the definition stays where it is
             kinds = {self.body_kind(b) for b in bodies if b is not None}
+            if kinds == {'init'} and all(re.fullmatch(r'("\s*"\s*)+', cs.blank(b).strip()) for b in bodies if b is not None):
+                # (optimp, 8 Dec 2026) a string per arm (FIX_LEVEL_LABEL's LV_LOW / LV_UP: "L" or "Lv"): one expression
+                # `(C ? "a" : "b")` when every use is a value a pointer can stand for (string_uses); before, every string
+                # macro was compile-time as a possible initialiser
+                why = self.string_uses(name, g)
+                if why: raise NotRuntime(f'{name}: a string per arm, {why}')
+                kinds = {'expr'}
             fallback = next(x for x in reversed(bodies) if x is not None)
             conds = [self.rtc(a[0], a[1]) if a[0] != 'else' else None for a in g.arms]
             last = bodies[len(g.arms)] if len(bodies) > len(g.arms) else bodies[-1] if g.arms[-1][0] == 'else' else None
