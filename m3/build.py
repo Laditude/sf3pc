@@ -370,8 +370,7 @@ def main():
         cflags = p0.GAME_CFLAGS if not a.warn_census else [f for f in p0.GAME_CFLAGS if f != '-Wno-everything'] + WARN_SET
         rc, txt = run([p0.CC, *cflags, *g, '-DPLATFORM_PC', *opt_flags, *pc_defs, *defs, '-include', prelude,
                        '-include', opts_h, *inc, '-S', '-emit-llvm', source(u), '-o', ll], env=env)
-        if a.warn_census: open(os.path.join(a.warn_census, u['name'] + '.txt'), 'w', encoding='utf-8', newline='
-').write(txt)
+        if a.warn_census: open(os.path.join(a.warn_census, u['name'] + '.txt'), 'w', encoding='utf-8', newline=chr(10)).write(txt)
         if rc: open(os.path.join(out, 'll', u['name'] + '.err'), 'w', encoding='utf-8').write(txt)
         return u['name'], ll if rc == 0 else None, txt
 
