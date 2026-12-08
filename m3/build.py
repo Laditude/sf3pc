@@ -231,6 +231,18 @@ def gen_trv(out, campaign=0):
     return len(sites)
 
 
+# (--warn-census) the front end's warnings instead of -Wno-everything; warnings change no IR
+WARN_SET = ['-Wall', '-Wextra', '-Wno-unused-parameter', '-Wno-unused-variable', '-Wno-unused-function',
+            '-Wno-unused-but-set-variable', '-Wdeprecated-non-prototype', '-Wstrict-prototypes', '-Wimplicit-function-declaration',
+            '-Wint-conversion', '-Wincompatible-pointer-types', '-Wincompatible-function-pointer-types', '-Wreturn-type',
+            '-Wuninitialized', '-Wsometimes-uninitialized', '-Warray-bounds', '-Wshift-count-overflow', '-Wshift-count-negative',
+            '-Wconstant-conversion', '-Wunsequenced', '-Wparentheses', '-Wformat', '-Wsign-compare', '-Wtautological-compare',
+            '-Wimplicit-fallthrough',
+            # clang makes these errors once they are named (-Wno-everything had silenced them); the IR must stay the same
+            '-Wno-error=implicit-function-declaration', '-Wno-error=int-conversion', '-Wno-error=incompatible-pointer-types',
+            '-Wno-error=incompatible-function-pointer-types']
+
+
 def run(cmd, **kw):
     r = subprocess.run(cmd, capture_output=True, text=True, **kw)
     return r.returncode, (r.stdout + r.stderr)
@@ -265,7 +277,10 @@ def main():
     ap.add_argument('--gen-include', action='append', default=[], metavar='DIR', help='repeatable: a folder of generated headers '
                     '(weapon_colours_gen.h, ...) put as -I DIR before the other include folders, for the compiles of the game units '
                     '(game C only, not the platform files); in the order given')
+    ap.add_argument('--warn-census', metavar='DIR', help='the front end with a warning set instead of -Wno-everything: the '
+                    'compiler output of each unit in DIR/<unit>.txt (tools/warn_census.py counts it); the IR written is the same')
     a = ap.parse_args()
+    if a.warn_census: os.makedirs(a.warn_census, exist_ok=True)
     GEN_INC[:] = [os.path.abspath(d) for d in a.gen_include]
     wc_stub = False
     if not (a.stop_after or a.preset or a.image or a.no_rt) and not any(os.path.isfile(os.path.join(d, 'weapon_colours_gen.h')) for d in GEN_INC):
@@ -355,8 +370,10 @@ def main():
         defs = [d for d in u.get('defines', []) if not (rt_map is not None and d.startswith('-DOPT_'))]
         inc = (['-I', gen_inc] if generic else []) + inc            # (P6) the generic program's banks_map.h first
         inc = [x for d in GEN_INC for x in ('-I', d)] + inc   # --gen-include: generated headers before all
-        rc, txt = run([p0.CC, *p0.GAME_CFLAGS, *g, '-DPLATFORM_PC', *opt_flags, *pc_defs, *defs, '-include', prelude,
+        cflags = p0.GAME_CFLAGS if not a.warn_census else [f for f in p0.GAME_CFLAGS if f != '-Wno-everything'] + WARN_SET
+        rc, txt = run([p0.CC, *cflags, *g, '-DPLATFORM_PC', *opt_flags, *pc_defs, *defs, '-include', prelude,
                        '-include', opts_h, *inc, '-S', '-emit-llvm', source(u), '-o', ll], env=env)
+        if a.warn_census: open(os.path.join(a.warn_census, u['name'] + '.txt'), 'w', encoding='utf-8', newline=chr(10)).write(txt)
         if rc: open(os.path.join(out, 'll', u['name'] + '.err'), 'w', encoding='utf-8').write(txt)
         return u['name'], ll if rc == 0 else None, txt
 
