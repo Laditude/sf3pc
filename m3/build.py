@@ -274,8 +274,8 @@ def main():
     ap.add_argument('--gen-include', action='append', default=[], metavar='DIR', help='repeatable: a folder of generated headers '
                     '(weapon_colours_gen.h, ...) put as -I DIR before the other include folders, for the compiles of the game units '
                     '(game C only, not the platform files); in the order given')
-    ap.add_argument('--warn-census', metavar='DIR', help='the front end with a warning set instead of -Wno-everything: each unit's '
-                    'compiler output in DIR/<unit>.txt (tools/warn_census.py counts it); the IR written is the same')
+    ap.add_argument('--warn-census', metavar='DIR', help='the front end with a warning set instead of -Wno-everything: the '
+                    'compiler output of each unit in DIR/<unit>.txt (tools/warn_census.py counts it); the IR written is the same')
     a = ap.parse_args()
     if a.warn_census: os.makedirs(a.warn_census, exist_ok=True)
     GEN_INC[:] = [os.path.abspath(d) for d in a.gen_include]
