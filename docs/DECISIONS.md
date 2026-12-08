@@ -400,3 +400,9 @@ the repository is private ("Rewrite it now"; confirmed for this repository: "Pus
 (25 Nov). Both are now Laditude, and all 23 branches were force-pushed. Only the author and committer lines changed:
 each commit keeps its files, dates, message and parents, but every hash is new. Hashes from before 8 Dec 2026 in these
 docs and in reference files are the old ones; [HISTORY_MAP.txt](HISTORY_MAP.txt) gives each one's new hash.
+
+**The languages stay as they are.** The owner asked whether the PC version should move away from C (Rust, for one) and
+chose to keep what we have: "I'm happy to stick with what we have based on that reasoning". The game stays C: the same
+source builds the Saturn patches (the SH-2 has no supported Rust compiler), every function's C is checked against the
+original code, and the C works on Saturn memory by address, which Rust could only do in `unsafe` code. The platform
+layer stays C++. Its language can be looked at again when the runtime becomes a library shared with Shining Wisdom.
