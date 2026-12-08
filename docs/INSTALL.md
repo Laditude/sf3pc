@@ -691,11 +691,31 @@ into the disc box and the translation's image into the link box; a slot with no 
 never one the player set, and lists each image with where it went. What the slots mean for the install: S3 alone is the quick
 install; S1 and S2 install only together with S3 (the banks), so they show "Needs Scenarios 1, 2 and 3 together" until all three
 are linked, and each ready card has "Install this scenario" (unticking S1 or S2 unticks both, unticking S3 leaves nothing
-installable; so S3 alone with all three linked is one untick away). The PD is identified, never installed. A panel at the top says
+installable; so S3 alone with all three linked is one untick away). The PD is identified, never installed. A panel below the cards says
 what the linked slots will do (size, time) before anything starts: all three about 3.3 GB when finished, up to 4.5 GB of free
 space while the builder works, the first install about 20 to 35 minutes (measured, data-only: 20 to 32 minutes; 46 minutes before the data-only build); S3 alone
 about 0.45 GB, under a minute. The chosen paths live in the page's state (`S.slot`, `S.patch`), so going back to the page shows
 them as they were. Wording keys `ui.discs.*` and `ui.plan.*` (wording.xlsx and its mirror); `server.py check` is clean.
+
+**Fixed cards (8 Dec 2026, the owner: "can it have fixed window sizes/positions for the discs as with the Saturn builder?
+The windows per disc currently move around after adding a disc").**
+- **Why the cards moved:**
+  - they stood in one column;
+  - a card grew when its disc was recognised (the details, the link part and the tick box appeared);
+  - the plan panel appeared above the first card.
+- **Now the cards keep their place and size:**
+  - they sit in the builder's grid, two columns (Scenario 1 | 2, Scenario 3 | Premium Disc, the patch folder across both);
+  - every card draws the same parts in every state;
+  - the details are dashes until a disc is recognised;
+  - the link part is greyed until it applies, with a line saying why: `ui.discs.link_wait`, `ui.discs.link_not_needed`;
+  - the tick box is greyed when it does not apply;
+  - messages sit in a box of fixed height that scrolls;
+  - line counts are fixed: the heading's text 3 lines, "What it is" 2 lines, the other facts 1 line with "…" and the whole
+    text as the tooltip;
+  - the plan panel is below the cards.
+- **Measured** at the window's size (1120 x 780): all four slots plus their links filled by the folder search, every card the
+  same position and size as on the empty page.
+- Below 720 dots of width the grid falls back to one column.
 2 *Where to install* (the
 folder, the size the plan needs (those estimates, not the discs' sizes) against the drive's free space, and the "Don't make this my default install" tick, which
 passes `--pointer none`). 3 *Your saves* (optional: files or folders of emulator or Saturn saves, `saves import --plan` shows

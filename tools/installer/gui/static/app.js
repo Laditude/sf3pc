@@ -192,8 +192,14 @@ async function browse(kind, start, title) {
 // ---- drawing
 
 const bytesText = n => size(n);
+// the six facts setup reads from a disc; with no disc yet the same rows hold dashes, so the card keeps its size
+const DETAIL_KEYS = ['ui.discs.what_it_is', 'ui.discs.product_code', 'ui.discs.version', 'ui.discs.which_form', 'ui.discs.language', 'ui.discs.size'];
 function detailsList(info) {
+  if (!info) return h('div', { class: 'ident empty' }, h('dl', { class: 'kv' },
+    DETAIL_KEYS.map(k => [h('dt', null, t(k)), h('dd', null, '—')])));
   const tr = isTrans(info);
+  // (a value too long for its line ends in "…"; its whole text is the row's tooltip)
+  requestAnimationFrame(() => document.querySelectorAll('.disc-card .kv > dd').forEach(d => { d.title = d.textContent; }));
   return h('div', { class: 'ident' }, h('dl', { class: 'kv' },
     h('dt', null, t('ui.discs.what_it_is')), h('dd', null, info.title || info.name || ''),
     h('dt', null, t('ui.discs.product_code')), h('dd', null, info.product || ''),
@@ -204,13 +210,13 @@ function detailsList(info) {
 }
 
 // a path row: the full path in a box and Browse; the badge says what setup made of it
-function pathRow(slot, field, j, label, pickTitle, showLabel) {
+function pathRow(slot, field, j, label, pickTitle, showLabel, off) {
   const inp = h('input', { class: 'input mono', type: 'text', spellcheck: false, value: S.slot[slot][field], title: S.slot[slot][field], placeholder: t('ui.discs.path_placeholder'), 'aria-label': label,
-    onchange: e => setPath(slot, field, e.target.value), onkeydown: e => { if (e.key === 'Enter') setPath(slot, field, e.target.value); } });
-  return h('div', { class: 'link-row' },
+    disabled: !!off, onchange: e => setPath(slot, field, e.target.value), onkeydown: e => { if (e.key === 'Enter') setPath(slot, field, e.target.value); } });
+  return h('div', { class: 'link-row' + (off ? ' off' : '') },
     showLabel ? h('div', { class: 'link-label' }, h('span', null, label), j.path || j.busy ? h('span', { class: 'badge ' + j.badge[0] }, j.busy ? [h('span', { class: 'spinner' }), ' '] : null, j.badge[1]) : null) : null,
     h('div', { class: 'path-row' }, h('div', { style: { flex: 1, minWidth: 0 } }, inp),
-      h('button', { class: 'btn', type: 'button', onclick: async () => {
+      h('button', { class: 'btn', type: 'button', disabled: !!off, onclick: async () => {
         const p = await browse('disc', S.slot[slot][field] || S.discsFolder, pickTitle);
         if (p[0]) setPath(slot, field, p[0]);
       } }, t('ui.common.browse'))));
@@ -224,24 +230,28 @@ function discCard(slot) {
   const showLink = m.ok && !m.translated;
   const l = link(slot);
   const slotName = t('ui.slot.' + slot);
+  const canUse = installable(slot) && m.ok;
+  // every card draws the same parts in every state (details as dashes, the link part greyed until it applies, the messages
+  // in a box of their own), so a card keeps its size and place when a disc is added: the builder's fixed cards
+  const msgs = [m.msg ? h('div', { class: 'msg ' + (m.note ? 'note' : m.ok ? 'warn' : 'bad') }, m.msg) : null,
+    waits ? h('div', { class: 'msg note' }, t('ui.discs.waits_help')) : null,
+    needsSet ? h('div', { class: 'msg note' }, t('ui.discs.needs_set_help')) : null,
+    showLink && l.msg ? h('div', { class: 'msg bad' }, l.msg) : null];
   return h('div', { class: 'card disc-card' },
     h('div', { class: 'card-head' }, h('div', { class: 'card-icon' }, icon('disc')),
       h('div', null, h('h3', null, slotName), h('div', { class: 'sub' }, t('ui.discs.either_the_original_disc') + t(EXPECT[slot]) + t('ui.discs.or_the_translation_s_english_image'))),
       h('span', { class: 'badge ' + head[0] }, m.busy ? [h('span', { class: 'spinner' }), ' '] : null, head[1])),
     pathRow(slot, 'path', { ...m, badge: m.badge }, t('ui.discs.disc_image') + ' ' + slotName.toLowerCase(), t('ui.discs.choose_your_slot_disc_image', { slot: slotName })),
-    m.info && (m.ok || m.badge[1] === t('ui.discs.other_version')) ? detailsList(m.info) : null,
-    m.msg ? h('div', { class: 'msg ' + (m.note ? 'note' : m.ok ? 'warn' : 'bad') }, m.msg) : null,
-    waits ? h('div', { class: 'msg note' }, t('ui.discs.waits_help')) : null,
-    needsSet ? h('div', { class: 'msg note' }, t('ui.discs.needs_set_help')) : null,
-    showLink ? [h('div', { class: 'link-sep' }, t('ui.discs.link_head')),
-      pathRow(slot, 'link', l, t('ui.discs.link_label', { slot: slotName }), t('ui.discs.choose_link', { slot: slotName }), true),
-      l.info && l.ok ? detailsList(l.info) : null,
-      l.msg ? h('div', { class: 'msg bad' }, l.msg) : null,
-      h('div', { class: 'small muted' }, t('ui.discs.link_help'))] : null,
-    installable(slot) && m.ok ? h('label', { class: 'check use-box' },
-      h('input', { type: 'checkbox', checked: !S.skip[slot],
+    detailsList(m.info && (m.ok || m.badge[1] === t('ui.discs.other_version')) ? m.info : null),
+    h('div', { class: 'link-sep' + (showLink ? '' : ' off') }, t('ui.discs.link_head')),
+    pathRow(slot, 'link', showLink ? l : {}, t('ui.discs.link_label', { slot: slotName }), t('ui.discs.choose_link', { slot: slotName }), true, !showLink),
+    detailsList(showLink && l.info && l.ok ? l.info : null),
+    h('div', { class: 'small muted link-note' }, showLink ? t('ui.discs.link_help') : m.ok ? t('ui.discs.link_not_needed') : t('ui.discs.link_wait')),
+    h('div', { class: 'msgs' }, msgs),
+    h('label', { class: 'check use-box' + (canUse ? '' : ' off') },
+      h('input', { type: 'checkbox', checked: canUse && !S.skip[slot], disabled: !canUse,
         onchange: e => { setUse(slot, e.target.checked); renderDiscs(); nav(); } }),
-      t(S.st.banks_slots.includes(slot) ? 'ui.discs.use_banks' : 'ui.discs.use_s3')) : null);
+      t(S.st.banks_slots.includes(slot) ? 'ui.discs.use_banks' : 'ui.discs.use_s3')));
 }
 
 function patchCard() {
@@ -249,15 +259,16 @@ function patchCard() {
   const badge = !p.path ? ['', t('ui.discs.not_chosen')] : !i ? ['', t('ui.discs.checking')] : i.state === 'ok' ? ['ok', t('ui.discs.ready')] : !i.found ? ['bad', t('ui.discs.not_found')] : ['bad', t('ui.discs.not_this_disc')];
   const inp = h('input', { class: 'input mono', type: 'text', spellcheck: false, value: p.path, placeholder: t('ui.discs.patch_placeholder'), 'aria-label': t('ui.discs.patch_title'),
     onchange: e => setPatch(e.target.value), onkeydown: e => { if (e.key === 'Enter') setPatch(e.target.value); } });
-  return h('div', { class: 'card disc-card' },
+  const ok = i && i.state === 'ok';
+  return h('div', { class: 'card disc-card patch-card' },
     h('div', { class: 'card-head' }, h('div', { class: 'card-icon' }, icon('folder')),
       h('div', null, h('h3', null, t('ui.discs.patch_title')), h('div', { class: 'sub' }, t('ui.discs.patch_sub'))),
       h('span', { class: 'badge ' + badge[0] }, badge[1])),
     h('div', { class: 'path-row' }, h('div', { style: { flex: 1, minWidth: 0 } }, inp),
       h('button', { class: 'btn', type: 'button', onclick: async () => { const x = await browse('folder', p.path || S.discsFolder, t('ui.discs.choose_patch')); if (x[0]) setPatch(x[0]); } }, t('ui.common.browse'))),
-    i && i.state === 'ok' ? h('div', { class: 'ident' }, h('dl', { class: 'kv' }, h('dt', null, t('ui.discs.patch_items')), h('dd', null, String(i.items)),
-      h('dt', null, t('ui.discs.used')), h('dd', null, t('ui.discs.patch_used')))) : null,
-    i && i.state !== 'ok' && p.path ? h('div', { class: 'msg bad' }, t(i.found ? 'ui.discs.patch_none' : 'ui.discs.not_found_help')) : null,
+    h('div', { class: 'ident' + (ok ? '' : ' empty') }, h('dl', { class: 'kv' }, h('dt', null, t('ui.discs.patch_items')), h('dd', null, ok ? String(i.items) : '—'),
+      h('dt', null, t('ui.discs.used')), h('dd', null, ok ? t('ui.discs.patch_used') : '—'))),
+    h('div', { class: 'msgs short' }, i && i.state !== 'ok' && p.path ? h('div', { class: 'msg bad' }, t(i.found ? 'ui.discs.patch_none' : 'ui.discs.not_found_help')) : null),
     h('div', { class: 'msg note' }, t('ui.discs.patch_note')));
 }
 
@@ -358,8 +369,10 @@ function renderDiscs() {
     h('h3', { class: 'gold' }, t('ui.discs.your_discs')),
     h('p', { class: 'muted' }, t('ui.discs.intro')),
     resumeCallout(),
-    ticked().length ? planPanel() : h('p', { class: 'small muted' }, t('ui.discs.none_yet')),
-    h('div', { class: 'grid-cards one' }, SLOTS.map(discCard), patchCard()),
+    // the cards first, in fixed places (two columns, the patch folder across both); what the install will do comes after
+    // them, so its panel growing never moves a card
+    h('div', { class: 'grid-cards discs' }, SLOTS.map(discCard), patchCard()),
+    ticked().length ? planPanel() : h('p', { class: 'small muted plan-none' }, t('ui.discs.none_yet')),
     h('div', { class: 'section-title' }, h('h3', null, t('ui.discs.find_discs_in_a_folder'))),
     scanBox());
   // long paths: show their end (the file's name)
@@ -367,8 +380,8 @@ function renderDiscs() {
 }
 
 function pageDiscs(page) {
-  discBox = h('section', { class: 'panel wiz-one', 'aria-labelledby': 'wiz-title', 'aria-live': 'polite' });
-  page.append(h('div', { class: 'wiz-cols one-col' }, discBox));
+  discBox = h('section', { class: 'panel wiz-one wiz-discs', 'aria-labelledby': 'wiz-title', 'aria-live': 'polite' });
+  page.append(h('div', { class: 'wiz-cols one-col discs-cols' }, discBox));
   S.onExisting = renderDiscs;
   renderDiscs();
 }

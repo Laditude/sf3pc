@@ -38,6 +38,8 @@ ui.discs.language	Language
 ui.discs.link_head	English translation (optional)
 ui.discs.link_help	The translation project's image of this scenario. Setup takes the English text and art from it, and nothing else; the original disc stays the install's source.
 ui.discs.link_label	Translation image for {slot}
+ui.discs.link_not_needed	Not needed: the disc above is already the translation's English image, so its text comes from it.
+ui.discs.link_wait	Link the translation's image here once the disc above is recognised as an original disc.
 ui.discs.look	Look for discs
 ui.discs.looking	Reading your disc images… {n} looked at so far.
 ui.discs.needs_set	Needs Scenarios 1, 2 and 3 together
