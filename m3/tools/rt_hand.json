@@ -1,5 +1,5 @@
 {
- "about": "m3/tools/rt_switch.py's hand list (P8, docs/PC_NATIVE.md section 19). fixed: switches the PC build keeps compile-time everywhere (name: why); compile_time: {file, if (the #if line's condition), next (optional: the start of the first line after it), n (optional: which match), line (a hint only; blocks are found by condition), why, values (optional {switch: value})} sites kept compile-time (at today's values, or those given); an entry matching no block or several stops the build; variants: [file, function] written per combination even where an if would do.",
+ "about": "m3/tools/rt_switch.py's hand list (P8, docs/PC_NATIVE.md section 19). fixed: switches the PC build keeps compile-time everywhere (name: why); compile_time: {file, if (the #if line's condition), next (optional: the start of the first line after it), n (optional: which match), line (a hint only; blocks are found by condition), why, values (optional {switch: value})} sites kept compile-time (at today's values, or those given); an entry matching no block or several stops the build (optional: true lets it match none: a block only newer exports have); variants: [file, function] written per combination even where an if would do.",
  "fixed": {
   "RAMCART_CACHE": "Saturn only (SF3Sync 6baeab7e, the catalog's cart_only): 1ST caches the CD load queue's reads in the 4 MB RAM cartridge (0x22440000-0x227EFFFF, the RC_* macros); the PC reads from its own RAM copy of the disc, so the switch stays at options.h's 0 and --opt refuses another value",
   "CONFIG_PAGE": "the Saturn's own options page (X018): its table (x018_cfg's rows, CFG_ITEMS, the page's text) is built from the switches it lists at compile time; on PC the options are the program's own (the owner's redesigned config menu), so the page stays as options.h has it"
@@ -62,6 +62,14 @@
    "values": {
     "SPLIT_BATTLE": 1
    }
+  },
+  {
+   "file": "s3/1st.c",
+   "if": "CART_USERS",
+   "next": "#define CART_BOOT_CALL",
+   "line": 1075,
+   "optional": true,
+   "why": "the 4 MB cartridge's boot set-up (SF3Sync cart-all, 6-7 Dec 2026: s1st_cd_init's CART_BOOT_CALL; CART_USERS = RAMCART_CACHE, SPECIALS_CART, BANK_DIR_ON_CART, CART_CODE, which EXTENDED_SPELLS, SKILL_TREE and CART_CODE_TEST bring): Saturn hardware (the A-bus set and refresh registers, the cartridge's initialisation word, a write and read-back on the cartridge, the system menu when it fails). cart_map.h defines cart_setup only off PLATFORM_PC, so the arm cannot compile on the PC; the PC has no cartridge to set up and its installer leaves the cartridge-only items out (Saturn-only), so the boot call is (void)0 here whatever the flags say. The users that read the cartridge check its ID byte themselves (CART_PRESENT)"
   }
  ],
  "variants": [

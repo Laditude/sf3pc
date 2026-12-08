@@ -437,7 +437,8 @@ class FileT:
         """the hand list's compile-time entries for this file, matched to their #if blocks by condition (m3/tools/
         rt_hand.json: `if` the first arm's condition, `next` the start of the first line after it, `n` which of the
         remaining matches, `line` a hint only): {id(group): why}. An entry matching nothing or more than one block
-        stops the build"""
+        stops the build, except that an entry marked `optional` may match nothing (a block only newer exports have:
+        an older export builds as it did)"""
         out = {}
         for e in self.tr.force_ct.get(self.display, []):
             cond = ' '.join(e['if'].split())
@@ -455,6 +456,9 @@ class FileT:
                 raise SystemExit(f'rt_hand.json compile_time entry matches {len(cand)} blocks, not one (add "next" or "n"): '
                                  f'{where}; at lines {[g.line + 1 for g in cand]}')
             if n is not None: cand = cand[n - 1:n]
+            if not cand and e.get('optional'):          # (an entry for a block newer exports have: an older one builds as before)
+                self.tr.hand_used.add(id(e))
+                continue
             if not cand:
                 raise SystemExit(f'rt_hand.json compile_time entry matches no #if block: {where}')
             g = cand[0]
