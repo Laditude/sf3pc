@@ -52,6 +52,11 @@ ITEM_REMAP = {**{0x1D0 + k: 0x12C + k for k in range(12)}, **{0x1E0 + k: 0x138 +
 SCENE_BASE = 0x0605E000
 MODULE_BASE = {'X007': 0x06054500, 'X013': 0x06080000}            # (the modules the bank step puts code in)
 PC_FIXED = {'CONFIG_PAGE'}         # compile-time in the generic program (m3/tools/rt_hand.json "fixed"; BANK_BATTLES runtime since bdata)
+# Saturn-only by nature (m3/tools/rt_hand.json "fixed"): an item that turns one of these on is left out of a PC install.
+# (8 Dec 2026) Until now every "4MB only" item (the catalog's cart_only) was left out, for RAMCART_CACHE's sake. But
+# cart_only also marks items that only need the cartridge's memory (Extended Spells, Skill Tree, Spell Looks), and the PC
+# always has that memory (the 4 MB cartridge is mapped; PC_NATIVE.md "Memory"), so those stay in.
+SATURN_ONLY = {'RAMCART_CACHE'}
 # runtime in the program but left out of an install's switches: none now. SPLIT_BATTLE (the builder's recipe turns it on for
 # every engine stage) was left out from bdata (28 Nov 2026: p6b_s2_save's "write of 0x00000000" in su_cont at the Continue)
 # to splitrec (29 Nov 2026): save_unified.h's SU_CONT_REC came out 0 in the transformed C, because the transform's macro
@@ -114,7 +119,7 @@ DATA_ONLY_NOT = {'BATTLE_PREP': "the battle preparation screen (BATTLE_PREP) has
 # which name the layout record. Run by the export's own Python modules, read only (-B: no bytecode written)
 PLAN_PY = r'''
 import os, sys, json
-root, template, discs = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+root, template, discs, saturn_only = sys.argv[1], sys.argv[2], json.loads(sys.argv[3]), set(json.loads(sys.argv[4]))
 sys.path.insert(0, os.path.join(root, 'tools', 'builder'))
 import app_paths, server
 s = app_paths.load_settings()
@@ -122,9 +127,9 @@ s['discs'] = dict(s.get('discs') or {})
 s['discs'].update({k: os.path.abspath(v) for k, v in discs.items()})
 cat = server.get_catalog()
 tm = cat.items.get(template) or {}
-# (30 Nov 2026) "4MB only" mods (cart_only: the Saturn's RAM cartridge, e.g. RAMCART_CACHE) are Saturn-only: never on PC
+# items that turn on a Saturn-only switch (SATURN_ONLY, e.g. RAMCART_CACHE) are never on PC; other "4MB only" items stay
 sel = {'template': template, 'enabled': [i for i in dict.fromkeys(tm.get('defaults') or [])
-                                         if not (cat.items.get(i) or {}).get('cart_only')], 'disabled': []}
+                                         if not saturn_only & set((cat.items.get(i) or {}).get('switches') or [])], 'disabled': []}
 plan = server.make_plan(sel, s)
 print('PLAN ' + json.dumps({'template': plan.get('template'), 'recipe': plan.get('recipe'), 'switches': list(plan.get('switches') or [])}))
 '''
@@ -197,7 +202,7 @@ def toolchain(root):
 def plan_switches(root, env, discs, template=TEMPLATE):
     """the builder's switch list for TEMPLATE with DISCS (PLAN_PY in the builder's environment ENV) -> (list, None) or (None, why)"""
     try:
-        r = subprocess.run([sys.executable, '-I', '-B', '-c', PLAN_PY, root, template, json.dumps(discs)], cwd=root, env=env,
+        r = subprocess.run([sys.executable, '-I', '-B', '-c', PLAN_PY, root, template, json.dumps(discs), json.dumps(sorted(SATURN_ONLY))], cwd=root, env=env,
                            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=300)
     except (OSError, subprocess.SubprocessError) as ex:
         return None, f'{type(ex).__name__}: {ex}'
