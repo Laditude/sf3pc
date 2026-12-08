@@ -130,14 +130,23 @@ def arity(lldir, out):
         if up and nargs > 0: unproto.append((unit, caller, callee, nargs, n))
         if var: skipped_var += 1; continue
         if nargs != n: mism.append((unit, caller, callee, nargs, n))
+    # the same call sits in many units (a scene's shared code is compiled per scene) and a call site may repeat: one row per
+    # caller + callee + counts, with how many units and calls it stands for
+    uniq = {}
+    for unit, caller, callee, nargs, n in mism:
+        k = (caller, callee, nargs, n)
+        if k in uniq: uniq[k][1].add(unit); uniq[k][2] += 1
+        else: uniq[k] = [unit, {unit}, 1]
+    mism_raw = len(mism)
+    mism = [(v[0], k[0], k[1], k[2], k[3], len(v[1]), v[2]) for k, v in sorted(uniq.items())]
     with open(os.path.join(out, 'arity_mismatches.csv'), 'w', newline='', encoding='utf-8') as f:
-        w = csv.writer(f); w.writerow(['unit', 'caller', 'callee', 'args_in_call', 'params_in_definition'])
-        w.writerows(sorted(mism))
+        w = csv.writer(f); w.writerow(['first_unit', 'caller', 'callee', 'args_in_call', 'params_in_definition', 'units', 'calls'])
+        w.writerows(mism)
     with open(os.path.join(out, 'unprototyped_calls.csv'), 'w', newline='', encoding='utf-8') as f:
         w = csv.writer(f); w.writerow(['unit', 'caller', 'callee', 'args_in_call', 'params_in_definition'])
         w.writerows(sorted(unproto))
     return dict(defines=len(defs), direct_calls=len(calls), direct_to_defined=direct, by_address=sum(by_addr.values()),
-                variadic_skipped=skipped_var, ambiguous_static_skipped=skipped_amb, mismatches=mism, unproto=unproto)
+                variadic_skipped=skipped_var, ambiguous_static_skipped=skipped_amb, mismatches=mism, mismatches_raw=mism_raw, unproto=unproto)
 
 
 # ---- the report -------------------------------------------------------------------------------------------------
@@ -191,11 +200,17 @@ def main():
         L += ['']
     L += ['## Kinds most likely to be real bugs', '']
     if ar:
-        L += [f'### Arity mismatches (call and definition disagree): {len(ar["mismatches"])}', '',
+        few = [m for m in ar['mismatches'] if m[3] < m[4]]
+        L += [f'### Arity mismatches (call and definition disagree): {len(ar["mismatches"])} distinct '
+              f'({ar["mismatches_raw"]} calls over all units; {len(few)} pass fewer arguments than the definition has: the sc_whirl class)', '',
               f'{ar["defines"]} functions defined; {ar["direct_calls"]} direct calls, {ar["direct_to_defined"]} to a function '
               f'with a definition; {ar["variadic_skipped"]} to variadic callees (skipped); {ar["ambiguous_static_skipped"]} '
               f'to a name defined differently in several units (skipped); {ar["by_address"]} calls by address (counted only).', '']
-        L += [f'- {u}: `{c}` calls `{e}` with {n} args, definition has {p}' for u, c, e, n, p in sorted(ar['mismatches'])] or ['None.']
+        L += [f'- {u} (+{nu - 1} units): `{c}` calls `{e}` with {n} args, definition has {p}'
+              for u, c, e, n, p, nu, nc in ar['mismatches'] if n < p] or ['None.']
+        L += ['', 'Passing more arguments than the definition has:', '']
+        L += [f'- {u} (+{nu - 1} units): `{c}` calls `{e}` with {n} args, definition has {p}'
+              for u, c, e, n, p, nu, nc in ar['mismatches'] if n > p] or ['None.']
         L += ['', f'### Calls through an unprototyped type with arguments: {len(ar["unproto"])}', '']
         L += [f'- {u}: `{c}` calls `{e}` with {n} args (definition: {p} params)' for u, c, e, n, p in sorted(ar['unproto'])] or ['None.']
         L += ['']
@@ -220,7 +235,7 @@ def main():
     L += ['', 'Files: warnings_all.csv, warnings_merged.csv, by_flag.csv, by_file.csv, flag_by_file_top40.csv, '
           'arity_mismatches.csv, unprototyped_calls.csv.', '']
     open(os.path.join(a.outdir, 'REPORT.md'), 'w', encoding='utf-8', newline='\n').write('\n'.join(L))
-    print(f'{len(rows)} warnings, {len(mrows)} merged; arity mismatches: {len(ar["mismatches"]) if ar else "n/a"}')
+    print(f'{len(rows)} warnings, {len(mrows)} merged; arity mismatches: {len(ar["mismatches"]) if ar else "n/a"} distinct')
 
 
 if __name__ == '__main__':
