@@ -430,3 +430,16 @@ nothing. The most stable option is therefore (b): it stays off on the PC, with n
 sheet's recommendation of (a) had missed that the PC's reads are instant). `m3/tools/rt_hand.json` names the block with
 the reason, and with it every switch block the PC cannot follow is now either merged or hand-listed, so the build stops
 on a new one instead of logging it (`PC_NATIVE.md` section 19).
+
+## 9 Dec 2026, in development (the translation's layout values for every English-text scenario; for review)
+
+**Every scenario whose text is English gets the English layout values.** The 19 menu constants the translation changes
+(X003, X011, X017, X032) are the S3 engine's layout for the text it draws, and on the PC every scenario runs on S3's
+engine modules. Until now each scenario's values came from its own disc only, so S1's US disc had none (its English text
+was drawn with the Japanese layout values) and a translated S1 image gave only one. SF3 Decomp confirmed the rule: an
+English-text scenario (a translated image, the Patches folder, or S1's US disc) takes the engine's English table (its own
+image's values first, then the other translated images', then sites.json `english`, the project's own description of the
+English layout); a Japanese-text scenario keeps the originals' values. The Saturn compiles one table per build; the PC's
+choice by the active scenario keeps a mixed install right for both languages. Recorded as a fix, not asked: it changes no
+gameplay, only where English text is placed in four menus (status pages, the unit info window, names, the save slot's
+level). `INSTALL.md` "The translation's engine values".
