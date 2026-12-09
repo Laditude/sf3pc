@@ -2412,6 +2412,21 @@ full-log hashes, saves, end frames. The other two are the runs that hung there a
 
 The US set is identical. So the fix changes nothing but the scene it fixes.
 
+**The second pin (9 Dec 2026).** The owner moved the pin to SF3 Decomp 6697646e (decomp main, 8 Dec), after its candidate
+check and a test install of its setup ("Yes, move the pin to 6697646e"). The reference is `Work/sf3pc/v2/pin2/ref_pin2.json`
+(84 runs: 76 PASS, 8 WARN, as pin 1's) and `ref_pin2_us.json` (37,066 / 3,300 / 35,945), recorded on SF3PC 301e25a's
+candidate build (cand66) at `--jobs 1` with `--slim`. Against pin4c's (59179042) set, 82 of 84 runs are identical, and the
+US set is too. The other two differ in timing only (cause B): battle_s16_1_ch3_12 is lost at 23,856, not 24,016, and
+battle_s22_1_ch5_03's full-log hash differs. Their logic logs are byte-identical at `--cpu-budget 16`. The shift comes from
+the Spell Looks hooks in effects 1, 27 and 46 (SF3 Decomp cdb061f6): a runtime switch read on the PC, an `#if` on the Saturn.
+- The program needs one PC-side entry to build: rt_hand.json keeps 1ST's `#if CART_USERS` cartridge boot block
+  compile-time (`optional`). The decomp fixed it on 3c8dc913, so the entry can go when the pin reaches that commit.
+- The setup built from it (SF3PC 85be92b's installer) needed three installer fixes:
+  the layout record made with the install's builder environment, the films kept in their original form, and S1's
+  transplanted code turned back through the battle modules' relink maps only. With them, a fresh install of the owner's
+  discs (S1 US with its translation linked, translated S2/S3) passed p6b_s1_battle1 (36,706), p6b_s2_save (3,340) and
+  p6b_s3_battle1 (35,306).
+
 ## 29. The speckled combat backdrop: X014's queued palette at a CPU budget above 1 (2 Dec 2026, branch `speckle`)
 
 Handover: `Work/runs/agents/2026-12-02_speckle_handover.md`; scratch `Work/sf3pc/v2/speckle/` (pictures there, not committed).

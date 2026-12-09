@@ -406,3 +406,10 @@ chose to keep what we have: "I'm happy to stick with what we have based on that 
 source builds the Saturn patches (the SH-2 has no supported Rust compiler), every function's C is checked against the
 original code, and the C works on Saturn memory by address, which Rust could only do in `unsafe` code. The platform
 layer stays C++. Its language can be looked at again when the runtime becomes a library shared with Shining Wisdom.
+
+## 9 Dec 2026, in chat (the second pin)
+
+**The pin moves to SF3 Decomp 6697646e.** The owner chose decomp main 6697646e as the installer's base ("Decomp main
+6697646e"), and after its candidate check and a test install of its setup moved the pin to it: "Yes, move the pin to
+6697646e". The newer 3c8dc913 (1ST's cartridge boot call fixed in the game C) would have needed its own check first.
+Checks and the reference: `PC_NATIVE.md` §28, "The second pin".
