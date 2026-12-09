@@ -282,6 +282,21 @@ def main():
               by_line.get(20, {}).get('disposition') == 'runtime' and '#define PUT(n)' in mt and '#undef PUT' in mt
               and '#define FILL() ((OPT_DEMO_A) ? (fill()) : (((void)0)))' in mt and 'static inline void fill(void)' in mt
               and re.search(r'#define TABLE\(p\) \{ if \(OPT_DEMO_A\) \{ do \{', mt) is not None, str(by_line.get(20)) + mt[-900:])
+        # (rrpc, 9 Dec 2026) the build's strict mode: a compile-time macro block no hand entry names stops the transform;
+        # named in the hand list (as 1ST's SCENE_REREAD_SKIP), it goes through
+        try:
+            rts.transform_build(mr, [], os.path.join(mr, 'out_strict'), log=lambda *x: None, strict=True)
+            check('strict: an unlisted compile-time macro block stops the build', False, 'the transform went through')
+        except SystemExit as e:
+            check('strict: an unlisted compile-time macro block stops the build',
+                  's3/m.c:10' in str(e) and 's3/m.c:15' in str(e) and 'rt_hand.json' in str(e), str(e)[:600])
+        hand_m = [dict(file='s3/m.c', **{'if': 'OPT_DEMO_B'}, next='#define CAT', why='test'),
+                  dict(file='s3/m.c', **{'if': 'OPT_DEMO_B'}, next='#define SZ', why='test')]
+        try:
+            rts.transform_build(mr, [], os.path.join(mr, 'out_hand'), force_ct=hand_m, log=lambda *x: None, strict=True)
+            check('strict: the same blocks named in the hand list go through', True)
+        except SystemExit as e:
+            check('strict: the same blocks named in the hand list go through', False, str(e)[:600])
         if clang and os.path.exists(clang):
             hdr2 = os.path.join(tmp, 'sf3_opts2.h')
             open(hdr2, 'w').write(''.join(f'extern int sf3_opt_{n};\n' for n in ('DEMO_A', 'DEMO_B', 'DEMO_C', 'DEMO_D', 'DEMO_V')))

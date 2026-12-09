@@ -417,3 +417,16 @@ Checks and the reference: `PC_NATIVE.md` §28, "The second pin".
 *Round 16 (the sheet; archive sf3pc_questions_answers_16_archive.xlsx).* Its one row, S10 (move the pin to 59179042),
 had the answer "B),wait until some more items have been safely implemented by decomp" (5 Dec). The pin stayed until
 the chat answer above, which replaces it.
+
+## 9 Dec 2026, round 17 (the sheet's S11; archive sf3pc_questions_answers_17_archive.xlsx; answered in chat)
+
+**The scene re-read skip on the PC (S11).** The owner: "A) I'm assuming is fine, but I don't actually recall adding a
+re-read skip, since text can only be read in one direction (unless it's townsperson dialogue) in which case...I don't
+know, just go with the most stable option for PC." The skip is not about text: it came from the 1 Dec load study ("load
+times first", SF3 Decomp's SCENE_REREAD_SKIP, in the Definitive preset). On a field scene change the Saturn reads the
+leader's field sprite sheet from the disc again (40-45 sectors, before the screen lights) though memory often still
+holds it; the skip checks the memory and leaves the read out. The PC's reads complete at once, so there it saves
+nothing. The most stable option is therefore (b): it stays off on the PC, with no change to the decomp's code (the
+sheet's recommendation of (a) had missed that the PC's reads are instant). `m3/tools/rt_hand.json` names the block with
+the reason, and with it every switch block the PC cannot follow is now either merged or hand-listed, so the build stops
+on a new one instead of logging it (`PC_NATIVE.md` section 19).

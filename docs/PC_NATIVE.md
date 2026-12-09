@@ -1345,8 +1345,16 @@ it sets) stops the build with the place named, so a form the flags cannot follow
 next to another string, under sizeof or &, in an initialiser, a directive or at file scope it stays compile-time with
 that reason. A helper an arm defines and #undefs inside itself (hp_display.h's HPD_C in the SHOW_HIGH_HP block) no longer
 stops the merge of the group's other macros (HPD_CRAM and HPD_X011_TABLE followed the default arm before). A switch block
-of macro definitions that still falls back to compile-time without a hand entry is named in the build log (`rt_switch:
-compile-time macro block ...`; rt_sites.json lists each site's `macros`).
+of macro definitions that still falls back to compile-time without a hand entry stops the build (since 9 Dec 2026,
+`strict` in m3/build.py; the message names each block and the reason the merge refused it, as `rt_switch: compile-time
+macro block ...`; rt_sites.json lists each site's `macros`): the game C is made mergeable, or the block is named in
+rt_hand.json with the reason. Other callers of `transform_build` (the tests, rt_switch.py's own command line) only log it.
+
+**The scene re-read skip stays off on the PC** (the owner, 9 Dec 2026, sheet S11: "just go with the most stable option
+for PC"). 1ST's SCENE_REREAD_SKIP block (`s3/1st.c`, the RR_* macros and helpers in s1st_load_job and s1st_load_cb) is a
+hand entry: the Saturn's drive is spared a 40-45 sector read of the leader's field sprite sheet, but the PC's reads
+complete at once, so on the PC it would only add its checksum passes and a path no PC run has checked. The Definitive
+preset still sets the flag; nothing on the PC reads it.
 
 **Hand entries** (`compile_time` in the same file) name their `#if` block by its condition (`if`), with `next` (the start of the line after it) or `n` (which match) where the condition repeats in the file; `line` is only a hint, so lines added above a block do not break it. An entry matching no block, or several, stops the build with the entry named.
 
