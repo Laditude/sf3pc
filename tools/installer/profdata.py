@@ -50,7 +50,13 @@ def need(switches):
     return {'growth': g} if g else None
 
 
+def safe_id(pid):
+    """a profile id that names one folder in the install and nothing beyond it (no separators, not . or ..)"""
+    return isinstance(pid, str) and bool(pid) and pid not in ('.', '..') and not any(c in pid for c in '/\\:') and os.path.basename(pid) == pid
+
+
 def folder(install, pid):
+    if not safe_id(pid): raise ValueError(f'not a profile id: {pid!r}')
     return os.path.join(install, FOLDER + pid)
 
 

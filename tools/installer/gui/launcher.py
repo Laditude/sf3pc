@@ -306,6 +306,9 @@ def profiles():
 
 
 def get_profile(pid):
+    # (an id names one file in the profiles folder and nothing beyond it: its own data folder is made and removed by it)
+    import profdata
+    if not profdata.safe_id(pid): return None
     try: p = json.load(open(os.path.join(pdir(), pid + '.json'), encoding='utf-8'))
     except (OSError, ValueError): return None
     return dict(p, id=pid) if isinstance(p, dict) and p.get('format') == 'sf3pc-profile' else None
