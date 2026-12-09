@@ -458,3 +458,26 @@ Launch in place of Build (one catalog, two front ends: 26 Nov, round 2).
 **What the in-game options menu holds (M2).** "(a)" for now: only the items of 26 Nov (display, sound, controls,
 Difficulty, Battle > Rules); every other mod is set per profile in the launcher. The menu's contents are to be settled
 later.
+
+## 9 Dec 2026, round 19: the launcher (the sheet; archive sf3pc_questions_answers_19_archive.xlsx)
+
+The first launcher prototype is the builder's own Build tab with Launch in place of Build. These rows were about the parts
+of the builder that mean nothing on the PC.
+
+- **The Mods step's bars (L1): "A)".** The same bar row shows the PC's own limits: characters in the force (of 126),
+  items, specials. The Code space row and the "Built for / Saves to" row are left out: the PC has no Saturn memory,
+  disc or code-space limits and one target.
+- **Mods whose data setup makes (L2): "B)".** Map animations, sprite fixes, Jane's Premium Disc data, the growth
+  randomizer, effects from C: the launcher makes that data again for a profile that differs (some minutes, and disk
+  space per such profile, shown before it starts). A later phase.
+- **Discs on the Link step (L3): "a)".** Read-only, with one "Change in setup" button.
+- **Step 5 (L4): "This seems redundant? Why not b)".** (b): no step 5; the wizard is Link, Mods, Review, Launch. The
+  Launch step's game log already shows the game's messages and how it ended.
+- **Rename characters (L5): "A)".** A later phase, renames per profile.
+- **The Play and Profiles pages (L6): "A)".** As in the prototype's pictures, apart from layout fixes.
+
+Development calls made with these (phase 1's own list): the Launch confirmation shows PC rows only; a new profile gets
+its own saves folder; builder text is changed only where it is untrue on the PC; the films are always the original on the
+PC (a note says so; "none" still works); the builder's other items stay as they are (Add Custom Mod, templates the
+install lacks shown with the reason, the Developer Template tick, the voice language per profile, Stop in the game log);
+starting sf3pc64.exe directly uses the last profile through sf3pc.ini (`[run] opts`, `[saves] folder`).
