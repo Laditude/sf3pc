@@ -51,6 +51,9 @@ CODE_NAME = re.compile(r'^(?:_S[12]|_PD)?(1ST|X\d{3})\.BIN$')     # an engine mo
 ITEM_REMAP = {**{0x1D0 + k: 0x12C + k for k in range(12)}, **{0x1E0 + k: 0x138 + k for k in range(6)}}   # banks_build.py
 SCENE_BASE = 0x0605E000
 MODULE_BASE = {'X007': 0x06054500, 'X013': 0x06080000}            # (the modules the bank step puts code in)
+# the modules whose relinked maps the bank step links S1's transplanted code through (banks_build.py RELINKED_BATTLE + 1ST,
+# s1_transplant's remap): relink_back turns that code's words back with these maps only
+TRANSPLANT_MAPS = ('X001', 'X002', 'X003', 'X005', 'X006', 'X007', 'X011', 'X012', 'X013', 'X014', '1ST')
 PC_FIXED = {'CONFIG_PAGE'}         # compile-time in the generic program (m3/tools/rt_hand.json "fixed"; BANK_BATTLES runtime since bdata)
 # Saturn-only by nature (m3/tools/rt_hand.json "fixed"): an item that turns one of these on is left out of a PC install.
 # (8 Dec 2026) Until now every "4MB only" item (the catalog's cart_only) was left out, for RAMCART_CACHE's sake. But
@@ -557,16 +560,29 @@ def overlay(base, built, changed, whole=(), back=None, mbase=0):
 
 
 def relink_back(work):
-    """{relinked address: original} of every function the Saturn build moved (relink_modules.py maps: `OLD -> NEW`)"""
-    out = {}
-    for d in ('new_opt/relinked', 'new_opt/modules_high'):
-        p = os.path.join(work, *d.split('/'))
-        for f in sorted(os.listdir(p)) if os.path.isdir(p) else []:
-            if not f.endswith('.BIN.map'): continue
-            for ln in open(os.path.join(p, f), encoding='utf-8', errors='replace'):
-                m = re.match(r'^([0-9A-F]{8}) -> ([0-9A-F]{8})\s', ln)
-                if m and m.group(1) != m.group(2): out[int(m.group(2), 16)] = int(m.group(1), 16)
-    return out
+    """{relinked address: original} of the functions the Saturn build moved in the modules S1's transplanted code is linked
+    through (relink_modules.py maps: `OLD -> NEW`): TRANSPLANT_MAPS' maps in new_opt/relinked, as banks_build.py's
+    s1_transplant reads them (relinked_maps, module_of). Only those: the engine modules share addresses (X012 with X022,
+    X026, X027 and X044; X007 with X008; X003 with X009; X014 with X016 and X032), so one relinked address can be two
+    modules' functions. 9 Dec 2026 (SF3Sync 6697646e): one map of every module turned X012's x012_field_u8 (0607AE64,
+    relinked 0607ACE0) into X026's x026_ailing (0607B028, relinked 0607ACE0 too) in S1's terrain rules: the program ran
+    X012's bytes at 0607B028 as SH-2 code and S1's battle 1 stopped at its first land-effect window. Two of these modules
+    giving one relinked address two originals (a function kept at its address counts) stops the step (the transplanted
+    code's word could be either)"""
+    seen = {}                                                  # relinked -> (original, module), kept functions too
+    p = os.path.join(work, 'new_opt', 'relinked')
+    for mod in TRANSPLANT_MAPS:
+        f = os.path.join(p, mod + '.BIN.map')
+        if not os.path.isfile(f): continue
+        for ln in open(f, encoding='utf-8', errors='replace'):
+            m = re.match(r'^([0-9A-F]{8}) -> ([0-9A-F]{8})\s', ln)
+            if not m: continue
+            new, old = int(m.group(2), 16), int(m.group(1), 16)
+            if seen.get(new, (old,))[0] != old:
+                raise RuntimeError(f'the relinked address {new:08X} is {seen[new][1]}\'s {seen[new][0]:08X} and {mod}\'s '
+                                   f'{old:08X}: S1\'s transplanted code cannot be turned back to the original layout')
+            seen[new] = (old, mod)
+    return {new: old for new, (old, _) in seen.items() if new != old}
 
 
 def bank_code(work):
