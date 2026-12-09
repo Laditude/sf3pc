@@ -77,6 +77,13 @@
    "line": 2320,
    "optional": true,
    "why": "(optimp, 8 Dec 2026) false on the PC whatever the switches (`!defined(PLATFORM_PC)`): the Saturn's section order for s1st_sound (SOUND_ORDER is GCC's no_reorder, a placement attribute: the same C on PC). Listed so that it is not reported as a macro block the flags cannot reach: the transform's constant test cannot read CFG_HAS_TOWNS (defined per arm) and its #undef SOUND_ORDER redefines one made under another switch conditional"
+  },
+  {
+   "file": "s3/1st.c",
+   "if": "OPT_SCENE_REREAD_SKIP",
+   "next": "/* SCENE_REREAD_SKIP (options.h): a read whose",
+   "line": 1418,
+   "why": "(the owner, 9 Dec 2026, sheet S11: the most stable option for the PC) off on the PC whatever the flag: the scene re-read skip (1ST's load queue, s1st_load_job 0x06011CA0 and s1st_load_cb 0x06012238, the RR_* macros and helpers) saves the Saturn's drive a 40-45 sector read of the leader's field sprite sheet when its destination still holds it; the PC's reads complete at once (docs/ARCHITECTURE.md, the CD block), so it would save nothing and only add its checksum passes and a path no PC run has checked. The transform's macro merge can't take the block anyway (declarations and statement heads in its macros). The Definitive preset still sets the flag; nothing reads it on the PC"
   }
  ],
  "variants": [

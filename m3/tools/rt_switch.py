@@ -134,11 +134,13 @@ def table(sv):
     return '\n'.join(lines)
 
 
-def transform_build(root, units, out, force_variants=(), force_ct=None, fixed=(), log=print, defines=(), gen_dirs=()):
+def transform_build(root, units, out, force_variants=(), force_ct=None, fixed=(), log=print, defines=(), gen_dirs=(),
+                    strict=False):
     """the build's copy of the game C, transformed (rt_transform.py), in OUT: decomp/ mirrored (every .c and .h; the
     68000 driver's left out) and the units' generated sources (units/src) in OUT/units_src. Returns the path map
     {original: transformed}, the gates and the sites. DEFINES: the -D flags every unit gets besides its own (the generic
-    program's, pc_layer.generic_defines)"""
+    program's, pc_layer.generic_defines). STRICT (m3/build.py): a compile-time macro block no hand entry names stops
+    the transform instead of being logged"""
     import rt_transform as rtt, time
     t0 = time.time()
     rtm.GEN_DIRS[:] = [os.path.abspath(d) for d in gen_dirs]          # (--gen-include: what __has_include finds)
@@ -182,9 +184,15 @@ def transform_build(root, units, out, force_variants=(), force_ct=None, fixed=()
     # entry keeps compile-time on purpose: its macros stay at the switches' default arm whatever the flags (listed, not
     # silent: the reason says what the merge could not take)
     held = [s for s in sites if s['disposition'] == 'compile-time' and s.get('macros') and not s.get('hand')]
-    for s in held:
-        log(f"rt_switch: compile-time macro block (its macros keep the default arm whatever the flags): {s['file']}:{s['line']} "
-            f"`{s['cond'][:80]}` ({', '.join(s['macros'][:6])}{' ...' if len(s['macros']) > 6 else ''}): {s['reason'][:160]}")
+    lines = [f"rt_switch: compile-time macro block (its macros keep the default arm whatever the flags): {s['file']}:{s['line']} "
+             f"`{s['cond'][:80]}` ({', '.join(s['macros'][:6])}{' ...' if len(s['macros']) > 6 else ''}): {s['reason'][:160]}"
+             for s in held]
+    # (rrpc, 9 Dec 2026) the build stops on one: since the sheet's S11 every such block is either made to follow the
+    # flags or named in rt_hand.json with its reason, so a new one in a later export is a gap to settle, not a log line
+    if strict and lines:
+        raise SystemExit('\n'.join(lines) + '\nrt_switch: a switch block the PC cannot follow at run time: make the game C '
+                         'mergeable, or name it in m3/tools/rt_hand.json compile_time with the reason (docs/PC_NATIVE.md section 19)')
+    for ln in lines: log(ln)
     gates = tr.gates.exprs
     # (memcut, 5 Dec 2026) the model (every file's text and scan, in reference cycles) is not needed past this point: freed
     # now, not at some later collection, so the build's front end and the rest run without it

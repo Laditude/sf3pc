@@ -143,7 +143,8 @@ def runtime_transform(man, units_dir, rt_dir, force):
     paths, gates, sites = rts.transform_build(p0.ROOT, man['units'], rt_dir,
                                               force_variants=[tuple(x) for x in hand.get('variants', [])],
                                               force_ct=hand.get('compile_time', []),
-                                              fixed=sorted(hand.get('fixed', {})), defines=pc_defs, gen_dirs=GEN_INC)
+                                              fixed=sorted(hand.get('fixed', {})), defines=pc_defs, gen_dirs=GEN_INC,
+                                              strict=True)
     paths = {os.path.normpath(k): v for k, v in paths.items()}
     json.dump(paths, open(os.path.join(rt_dir, 'paths.json'), 'w', encoding='utf-8'), indent=0)
     json.dump(dict(gates=gates, sites=sites), open(os.path.join(rt_dir, 'rt_sites.json'), 'w', encoding='utf-8'), indent=0)
