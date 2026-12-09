@@ -109,7 +109,13 @@ def folder_names(disc, bank=0):
     d = disc
     if not os.path.isfile(os.path.join(d, 'layout.txt')):
         d = os.path.join(disc, 'banks') if os.path.isfile(os.path.join(disc, 'banks', 'layout.txt')) else os.path.join(disc, 'S3')
-    sysb = open(os.path.join(d, '_disc', 'system.bin'), 'rb').read()
+    sysf = os.path.join(d, '_disc', 'system.bin')
+    try:      # (a layout's SYSTEM line names the file: a profile's own data names the install's, ../banks/_disc/system.bin)
+        for ln in open(os.path.join(d, 'layout.txt'), encoding='ascii'):
+            w = ln.split(None, 2)
+            if len(w) == 3 and w[0] == 'SYSTEM': sysf = os.path.join(d, *w[2].strip().split('/')); break
+    except OSError: pass
+    sysb = open(sysf, 'rb').read()
     def recs(lba, size):
         out, o, b = [], 0, sysb[lba * 2048:lba * 2048 + size]
         while o < len(b):
