@@ -1062,11 +1062,36 @@ def t30_relink_back(inst):
     check(30, '... a function kept at that address counts', '0607ACE0' in said, said)
 
 
+def t31_patch_folder(inst):
+    """(9 Dec 2026) the install's own translation Patches folder reaches the shared pipeline as SF3_PATCH_FOLDER, and the
+    pipeline steps' inputs name it only when one is linked"""
+    m = load(inst)
+    rec = dict(sources={'S3': dict(content_sha1='a' * 40)}, pipeline=dict(tools_sha1='t', decomp_sha1='d'))
+    before = {n: m.step_sig(rec, n) for n in ('pipeline:ports', 'pipeline:pd', 'banks')}
+    os.environ['SF3_PATCH_FOLDER'] = 'C:/somewhere/else'
+    got = m.patch_folder_env(rec)
+    check(31, 'no translation linked: a variable already in the environment is dropped', got is None and 'SF3_PATCH_FOLDER' not in os.environ)
+    rec['sources']['translation'] = dict(path='X:/Patches', state='wrong', items={})
+    check(31, '... and a folder that is not the Patches folder is not passed', m.patch_folder_env(rec) is None)
+    check(31, "without a linked folder the pipeline steps' inputs are as before (an upgrade redoes nothing)",
+          all(m.step_sig(rec, n) == before[n] for n in before) and all('translation' not in before[n] for n in before))
+    rec['sources']['translation'] = dict(path='X:/Patches', state='ok', items={'English Translation Sc1': 'f' * 40})
+    got = m.patch_folder_env(rec)
+    check(31, "a linked folder is the pipeline's SF3_PATCH_FOLDER", got == 'X:/Patches' and os.environ.get('SF3_PATCH_FOLDER') == 'X:/Patches')
+    import banks
+    check(31, "... and the builder's runs get it", banks.builder_env('d', 't').get('SF3_PATCH_FOLDER') == 'X:/Patches')
+    sig1 = m.step_sig(rec, 'banks')
+    rec['sources']['translation']['items'] = {'English Translation Sc1': 'e' * 40}
+    check(31, "the ports and banks steps' inputs name the folder's items (another folder content runs them again)",
+          'translation' in sig1 and m.step_sig(rec, 'banks') != sig1 and 'translation' in m.step_sig(rec, 'pipeline:ports'))
+    os.environ.pop('SF3_PATCH_FOLDER', None)
+
+
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
          23: t23_cleanups, 24: t24_pointer, 26: t26_shortcut, 27: t27_preflight, 28: t28_directory_room, 29: t29_dir_tables,
-         30: t30_relink_back, 99: t25_leftovers}
+         30: t30_relink_back, 31: t31_patch_folder, 99: t25_leftovers}
 
 
 def main():
