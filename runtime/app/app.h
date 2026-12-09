@@ -112,6 +112,8 @@ struct Ini {
 };
 // rewrites the values of the keys given ("section.key") in the file, keeping its comments and order; appends missing
 bool ini_update(const std::string &path, const std::map<std::string, std::string> &values);
+// adds the keys of DEFAULTS (the default file's text) that the file lacks, with their comments; the number added, -1: not written
+int ini_add_missing(const std::string &path, const char *defaults);
 bool write_text(const std::string &path, const char *text);
 std::string exe_dir(void);
 

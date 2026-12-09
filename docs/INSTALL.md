@@ -1047,3 +1047,53 @@ format, `[run] opts` taken (absolute and relative), a missing file, `--opts` win
 `gui/launcher.py` and `gui/launcher/` go in), the bundle carries the whole export (`--whole-export`: the builder's static files
 and Python), and a traced launcher run (state, wording, plan, profiles, Launch, quit) imported no extension module the
 recorded trace hasn't.
+
+### A profile's own data, and the round 19 calls (9 Dec 2026, branch `launcher3`; DECISIONS.md round 19, L2 (b))
+
+**What the build-step switches need on the PC.** Of `catalog.BUILD_STEP_SWITCHES` on a Definitive install:
+- FIX_MAP_ANIMS, FIX_SPRITES, JANE_PD_DATA and PD_PORTRAITS belong to Core items (map-animations-fix,
+  tp-dantares-paladin-sprite-fix, jane-pd-data, tp-pd-portraits). The builder's plan keeps a locked item on whatever the
+  selection says, and PD_PORTRAITS needs the Premium Disc, so every profile of the install's template has them as the install
+  has them: they never differ (`banks.plan_switches` with the profile's items turned off gives the same 131 switches).
+- EFFECTS_FROM_C rebuilds EFFECT.BIN's code. The install's EFFECT.BIN is S3's own (`banks.compose`) and the program's units
+  are the effects' code, so it has no files on the PC: no warning, nothing made.
+- The Growth Randomizer (GROWTH_RANDOMIZER, GROWTH_METHOD, GROWTH_LEVEL_CAP, GROWTH_PROMO_CAP, GROWTH_SCOPE) rewrites the
+  class rows of X033, X031 and X046 after the module is compiled (SF3Sync `hybrid.py` `growth_pass`). The data-only build
+  skips that pass under SF3_DATA_ONLY and `compose` carries only the bank step's own changes onto S3's modules, so running the
+  banks step again could never make it, for setup either. None of these switches is tested by any C (only `options.h` names
+  them), so none changes the code layout or needs another layout record.
+
+**The profile's own data** (`tools/installer/profdata.py`): a profile whose plan has a growth seed gets
+`INSTALL/banks-<profile id>/`: the builder's own pass (`tools/builder/growth_randomizer.py` `apply_to_module`, read from
+SF3SYNC_ROOT) applied to every file of the install's `banks/layout.txt` whose UNIT is `s3_x033`, `s3_x031` or `s3_x046`
+(S3's three modules and S1's and S2's own X033, which run S3's rows), written as `files/...` there; its own `layout.txt` is the
+install's with those FILE lines pointing at them, their UNIT CRCs recomputed, and every other file named where the install
+has it (`../banks/files/...`, `../banks/_disc/system.bin`, `../banks/switches.txt`, `../S3/...`). On the release smoke
+install: 5 files, 266 KB, half a second. It is written into `banks-<id>.part` and renamed when whole; its stamp
+(`sf3pc_profile_data.json`: the values, the install layout's SHA-1, the tool's SHA-1, the DATA folder) makes it again when
+any of them changes. The program opens the folder as it opens `banks/` (the translation and `derived/` are found in its
+parent folder).
+
+**The launcher:** the plan shows a warning with the time and room while the data is not made (Launch pauses on it, as on any
+warning); Launch makes it in its job (its lines in the game log) and starts the program with that folder in place of the
+install folder; Use makes it and writes `[run] banks`. A profile that no longer needs it, or is deleted, has its folder taken
+away, and at the start a folder of this DATA folder whose profile is gone is taken away too. Only folders with the stamp are
+ever removed. An install of Scenario 3 alone has no banks to hold it: the profile can't be launched, with the reason.
+
+**The program:** `[run] banks` (`runtime/app/frontend.cpp` `frontend_run_banks_ini`, `p0/src/main.cpp`): started with no disc
+or folder, the install's folder from the pointer or the portable folder is replaced by that folder (a relative path is the
+install's). A folder with no `layout.txt` refuses the start, with the reason in a box (exit 1). `sf3pc.ini`'s defaults now list
+`[run] opts` and `[run] banks`. `--update-ini` (with `--config FILE` or the file beside the program) and every windowed start
+add the keys an existing file lacks with their defaults and comments, at the end of their sections, a missing section at the
+end, every line it had kept (`runtime/app/ini.cpp` `ini_add_missing`; round 19 Q-D (b)).
+
+**The round 19 calls:** the launcher writes the ini when it closes too (Quit, its window gone, setup opened: Q-A (c),
+`launcher.closing`); the usual saves folder is recorded at its first start (Q-F (b)); a scenario the install hasn't shows
+"Not installed." in its Link box, with no placeholder and none of the builder's help (Q-I (a), a `link.js` replacement); the
+films' disc space item is unavailable on the PC, with the reason (Q-J (b)); "Change in setup" closes the launcher and its page
+(Q-K (b)).
+
+**Checks:** `test_installer.py` finding 47: `profdata` on a synthetic layout with a stand-in pass (the files, the layout lines
+and CRCs, the install's files unchanged, the stamp, removal, a refused module), and the launcher over HTTP (Q-F, the leftover
+folder, Q-J, EFFECTS_FROM_C, Q-I, Q-K, `[run] banks`). `p0/tests/runopts_check.py ... --banks banks-<id>` adds `--update-ini`
+and `[run] banks` (missing, empty, a profile's folder) to the program's side.

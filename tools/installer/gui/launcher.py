@@ -28,6 +28,11 @@ DATA/launch/<profile>.txt (the program's --opts preset format, switches.cpp) and
 also the direct start's: sf3pc.ini beside the program gets [run] opts (its switches file) and [saves] folder (remember),
 every other line of the file kept. The switch names are checked against the program's own list (sf3pc64.exe
 --list-switches), or options.h's for an older program.
+
+A profile's own data (phase 3; tools/installer/profdata.py): a profile whose build-step mods change the install's files
+(today the Growth Randomizer's class rows) gets INSTALL/banks-<profile>/, made when it is used or launched (about a second),
+and the program opens that folder in place of banks/ (Launch passes it; the direct start: sf3pc.ini's [run] banks). The
+folder goes when the profile is deleted or no longer needs it.
 """
 import os, re, sys, json, time, secrets, threading, subprocess, importlib.util
 
@@ -64,8 +69,18 @@ PATCHES = {
          "    clear(root, cells);\n  }\n  ['plan', 'catalog'].forEach(ev => store.on(ev, render));\n"),
     ],
     # L3 (a): the discs and the translation folder are the install's: read only, no Browse, no "Look for discs in a folder",
-    # and one "Change in setup" button (/api/pc/setup: setup's own window for this install)
+    # and one "Change in setup" button (/api/pc/setup: setup's own window for this install; the launcher closes, Q-K (b)).
+    # Q-I (a): a scenario the install has no files for shows the install's words ("Not installed.") in its box, with no
+    # placeholder and none of the builder's help about which disc to choose
     'js/build/link.js': [
+        ("      else { mark = 'bad'; detail = d.message || d.summary || t('ui.link.not_found'); }\n    }\n",
+         "      else { mark = 'bad'; detail = d.message || d.summary || t('ui.link.not_found'); }\n    }\n"
+         "    const absent = d && d.installed === false;     // (the SF3PC launcher: a scenario the install has no files for)\n"
+         "    if (absent) { mark = 'none'; detail = ''; }\n"),
+        ("      key: 'disc:' + slot, label: store.catalog.slots[slot], placeholder: t('ui.common.path_to_the_cue_bin_or'),",
+         "      key: 'disc:' + slot, label: store.catalog.slots[slot], placeholder: absent ? '' : t('ui.common.path_to_the_cue_bin_or'),"),
+        ("      value: d && d.path && d.path !== '.' ? d.path : '', mark, detail,",
+         "      value: absent ? d.message : d && d.path && d.path !== '.' ? d.path : '', mark, detail,"),
         ("      h('p', { class: 'small muted lead-s' }, (t('ui.link.the_builder_reads_the_game_from') + ' '),\n"
          "        h('a', { href: '#discs' }, t('ui.link.look_for_discs_in_a_folder'))),\n",
          "      h('p', { class: 'small muted lead-s' }, t('launcher.link.discs_are_setup')),\n"),
@@ -82,6 +97,7 @@ PATCHES = {
          "          const r = await fetch('/api/pc/setup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });\n"
          "          const j = await r.json();\n"
          "          toast(r.ok ? t('launcher.link.setup_opened') : j.error);\n"
+         "          if (r.ok) setTimeout(() => window.close(), 1500);\n"
          "        } catch (e) { toast(e.message); }\n"
          "      } }, icon('disc'), ' ', t('launcher.link.change_in_setup'))), h('div', { class: 'lf-detail' }, t('launcher.link.change_in_setup_help'))),\n"
          "      h('hr', { class: 'wiz-rule' }),\n"),
@@ -290,6 +306,9 @@ def profiles():
 
 
 def get_profile(pid):
+    # (an id names one file in the profiles folder and nothing beyond it: its own data folder is made and removed by it)
+    import profdata
+    if not profdata.safe_id(pid): return None
     try: p = json.load(open(os.path.join(pdir(), pid + '.json'), encoding='utf-8'))
     except (OSError, ValueError): return None
     return dict(p, id=pid) if isinstance(p, dict) and p.get('format') == 'sf3pc-profile' else None
@@ -405,6 +424,8 @@ def profile_api(body):
         if len(profiles()) < 2: raise RuntimeError(t('launcher.msg.last_profile'))
         was = launcher_state().get('profile') == p['id']
         os.remove(os.path.join(pdir(), p['id'] + '.json'))
+        import profdata
+        if profdata.remove(L['install'], p['id']): log(t('launcher.log.data_removed', folder=profdata.FOLDER + p['id']))
         if was: use_profile(profiles()[0]['id'])
         return {'deleted': p['id']}
     raise RuntimeError(t('launcher.msg.unknown_action'))
@@ -451,11 +472,18 @@ def pc_settings():
     return out
 
 
+# items that change nothing on the PC (Q-J (b)): unavailable there, with the reason
+PC_NOTHING = ('film-space',)            # (the films' disc space: the PC has no disc to fit)
+
+
 def saturn_only_items(cat):
-    """{item: reason} for the items that turn on a switch only the Saturn has (banks.SATURN_ONLY: the RAM cartridge's read cache)"""
+    """{item: reason} for the items that turn on a switch only the Saturn has (banks.SATURN_ONLY: the RAM cartridge's read
+    cache), and those that change nothing on the PC (PC_NOTHING: the films' disc space)"""
     import banks
-    return {i: t('launcher.msg.saturn_only_item', switches=', '.join(sorted(banks.SATURN_ONLY & set(m.get('switches') or []))))
-            for i, m in cat.items.items() if banks.SATURN_ONLY & set(m.get('switches') or [])}
+    out = {i: t('launcher.msg.saturn_only_item', switches=', '.join(sorted(banks.SATURN_ONLY & set(m.get('switches') or []))))
+           for i, m in cat.items.items() if banks.SATURN_ONLY & set(m.get('switches') or [])}
+    out.update({i: t('launcher.msg.film_space_pc') for i in PC_NOTHING if i in cat.items})
+    return out
 
 
 def plan_env(s=None):
@@ -517,6 +545,40 @@ def launch_reasons(p, cat):
     return []
 
 
+def item_of(sw, p, cat):
+    """the item that sets switch SW: one the plan has on, else any (its switches or its settings' switches)"""
+    def sets(m):
+        return set(m.get('switches') or []) | {v.get('switch') for v in (m.get('setting_switches') or {}).values() if isinstance(v, dict)}
+    return next((i for i in p.get('on') or [] if sw in sets(cat.items.get(i) or {})), None) \
+        or next((i for i, m in cat.items.items() if sw in sets(m)), None)
+
+
+def size_text(n):
+    return f'{n / 1048576:.1f} MB' if n >= 1048576 else f'{max(1, round(n / 1024))} KB'
+
+
+def profile_data(p, cat, prof=None):
+    """the profile's own data its plan P needs (profdata.need), and whether it is made: {need, made, folder, seconds, bytes},
+    or None. Not made yet: a warning with its time and room (Launch pauses on it and makes it first). An install without
+    banks (Scenario 3 alone) can't hold it: a reason"""
+    import profdata
+    nd = profdata.need(p.get('switches'))
+    if not nd: return None
+    prof = prof or current()
+    who = item_of('GROWTH_RANDOMIZER', p, cat)
+    name = (cat.items.get(who) or {}).get('name') or 'GROWTH_RANDOMIZER'
+    if not os.path.isfile(os.path.join(L['install'], 'banks', 'layout.txt')):
+        p.setdefault('reasons', []).append(t('launcher.msg.profile_data_no_banks', name=name))
+        return {'need': nd, 'made': False, 'folder': None}
+    sec, size = profdata.estimate(L['install'])
+    ok = profdata.current(L['install'], prof['id'], nd, L['root'], L['data'])
+    folder = profdata.FOLDER + prof['id']
+    if not ok:
+        p['issues'].append({'level': 'warn', 'item': who, 'tech': f'pc: profile data {folder}',
+                            'text': t('launcher.msg.profile_data', name=name, seconds=sec, size=size_text(size), folder=folder)})
+    return {'need': nd, 'made': ok, 'folder': folder, 'seconds': sec, 'bytes': size}
+
+
 def pc_layer(p, cat, away):
     """the builder's plan as the PC sees it: the Saturn's budgets and verdicts kept aside (p['saturn']); its reasons less the
     image's (the discs: the install has them; the output folder), plus the install's own check"""
@@ -551,16 +613,20 @@ def pc_layer(p, cat, away):
     for x in p['issues']:
         if (x.get('tech') or '').startswith('include_planned:'): x['level'] = 'info'
     # the switches setup's banks step makes files for (catalog.BUILD_STEP_SWITCHES): a profile that differs from the install
-    # there would run without those files; the plan says so (a warning: Launch pauses on it, as the builder's Build does)
+    # there would run without those files; the plan says so (a warning: Launch pauses on it, as the builder's Build does).
+    # Phase 3 (profdata.py): the Growth Randomizer's are the profile's own data, which the launcher makes (a warning with its
+    # time and room, until it is made); EFFECTS_FROM_C has no files on the PC (profdata.NO_PC_DATA)
+    import profdata
     want = {x.split('=')[0]: x for x in p.get('switches') or []}
     inst = {x.split('=')[0]: x for x in install_switches()}
     for sw in sorted(B['catalog'].BUILD_STEP_SWITCHES):
+        if sw in profdata.GROWTH or sw in profdata.NO_PC_DATA: continue
         if want.get(sw) != inst.get(sw):
-            who = next((i for i in p.get('on') or [] if sw in (cat.items[i].get('switches') or [])), None) \
-                or next((i for i, m in cat.items.items() if sw in (m.get('switches') or [])), None)
+            who = item_of(sw, p, cat)
             p['issues'].append({'level': 'warn', 'item': who, 'tech': f'pc: {sw} profile {want.get(sw) or "off"}, install {inst.get(sw) or "off"}',
                                 'text': t('launcher.msg.needs_setup_step', name=(cat.items.get(who) or {}).get('name') or sw,
                                           state=t('launcher.msg.on') if sw in inst else t('launcher.msg.off'))})
+    p['profile_data'] = profile_data(p, cat)
     reasons = [r for r in p.get('reasons') or [] if r not in drop] + launch_reasons(p, cat)
     p['reasons'] = list(dict.fromkeys(reasons))
     p['can_build'] = not p['reasons']
@@ -753,10 +819,30 @@ def program_default_saves():
     return os.path.join(d, 'saves') if os.path.isfile(os.path.join(d, 'portable.txt')) else L['host'].default_saves()
 
 
-def remember(prof, path):
-    """the direct start (sf3pc64.exe with no --opts) runs this profile: sf3pc.ini's [run] opts names its switches file and
-    [saves] folder its saves (empty when that is the program's own default, so the usual folder stays the default). Every
-    other line of the file stays. A path the ini can't hold (a # starts a comment there) is left out, said in the console"""
+def own_data(prof, p, say=None):
+    """the profile's own data (profdata.py) as its plan P needs it: made when it is missing or out of date (SAY: the lines as
+    it goes; default the console); a profile that no longer needs it has its folder taken away. -> the folder the program
+    opens in place of the install's banks/ (its name in the install), or None (the install's)"""
+    import profdata
+    say = say or (lambda line: log(line))
+    nd = profdata.need(p.get('switches'))
+    if not nd:
+        if profdata.remove(L['install'], prof['id']): say(t('launcher.log.data_removed', folder=profdata.FOLDER + prof['id']))
+        return None
+    folder = profdata.FOLDER + prof['id']
+    if not profdata.current(L['install'], prof['id'], nd, L['root'], L['data']):
+        sec, size = profdata.estimate(L['install'])
+        say(t('launcher.log.data_making', folder=folder, seconds=sec, size=size_text(size)))
+        r = profdata.make(L['install'], prof['id'], nd, L['root'], L['data'], say=lambda *a: say(' '.join(str(x) for x in a).strip()))
+        say(t('launcher.log.data_made', folder=folder, files=r['files'], size=size_text(r['bytes']), seconds=r['seconds']))
+    return folder
+
+
+def remember(prof, path, banks=None):
+    """the direct start (sf3pc64.exe with no --opts) runs this profile: sf3pc.ini's [run] opts names its switches file,
+    [run] banks its own data's folder (BANKS, none: empty, the install's banks/) and [saves] folder its saves (empty when
+    that is the program's own default, so the usual folder stays the default). Every other line of the file stays. A path
+    the ini can't hold (a # starts a comment there) is left out, said in the console"""
     ini = ini_path()
     if not ini: return None
     st = launcher_state()
@@ -767,7 +853,7 @@ def remember(prof, path):
     folder = '' if same(saves, program_default_saves()) else saves
     # ([run] launcher_saves: the folder the launcher wrote, so a launcher that has lost its own record (DATA/launcher.json)
     # never takes a profile's folder for the player's usual one; the program doesn't read it)
-    vals = {'run.opts': path, 'saves.folder': folder, 'run.launcher_saves': folder}
+    vals = {'run.opts': path, 'run.banks': banks or '', 'saves.folder': folder, 'run.launcher_saves': folder}
     bad = [k for k, v in vals.items() if '#' in v]
     for k in bad:
         log(t('launcher.log.ini_hash', key=k, path=vals.pop(k)))
@@ -797,7 +883,7 @@ def use_profile(pid):
     prof = get_profile(pid)
     try:
         p, path, _ = prepare(prof)
-        if path: remember(prof, path)
+        if path: remember(prof, path, own_data(prof, p))
     except Exception as e:                # (the profile is in use either way; the console says why the ini wasn't written)
         log(t('launcher.log.ini_not_written', error=str(e)))
     return prof
@@ -813,10 +899,13 @@ def launch(body):
     p, path, parts = prepare(prof, sel)
     if not path: return {'ok': False, 'reasons': p['reasons']}
     on, off = parts[0], parts[1]
-    remember(prof, path)
+    import profdata
+    nd = profdata.need(p.get('switches'))
+    banks = profdata.FOLDER + prof['id'] if nd else None
     # (the install folder is named even to a portable install's own program, which would take its own folder without it:
-    # an SF3PC_INSTALL_POINTER in the environment would win over that; main.cpp install_from_pointer)
-    args = [exe, L['install'], '--opts', path]
+    # an SF3PC_INSTALL_POINTER in the environment would win over that; main.cpp install_from_pointer. A profile with its own
+    # data: that folder, whose layout names the install's files beside its own)
+    args = [exe, os.path.join(L['install'], banks) if banks else L['install'], '--opts', path]
     saves = prof.get('saves') or usual_saves()
     if os.path.normcase(os.path.abspath(saves)) != os.path.normcase(os.path.abspath(usual_saves())): args += ['--saves', saves]
     args += [x for x in os.environ.get(TEST_ARGS, '').split() if x]
@@ -824,6 +913,8 @@ def launch(body):
     names = t('launcher.log.names_program') if program_switches() else t('launcher.log.names_options_h')
 
     def run(job):
+        own_data(prof, p, say=lambda line: job.say(line, 'out'))       # (the profile's own data first, when it needs it)
+        remember(prof, path, banks)
         job.say(t('launcher.log.starting', name=prof.get('name'), on=len(on), off=len(off)))
         job.say(names)
         job.say(' '.join(f'"{a}"' if ' ' in a else a for a in args), 'out')
@@ -907,6 +998,7 @@ def api(path, body, query):
     if path in ('/api/build', '/api/pc/launch'): return launch(body)      # (the builder's Build button: Launch)
     if path == '/api/quit':
         if B['server'].RUNNER.busy(): raise RuntimeError(t('launcher.msg.running'))
+        closing()
         threading.Timer(0.3, L['server'].shutdown).start()
         return {}
     raise KeyError(path)
@@ -968,7 +1060,21 @@ def open_setup():
     if cfg.get('pointer'): args += ['--pointer', cfg['pointer']]
     if cfg.get('no_open'): args.append('--no-open')        # (a launcher with no window: tests; setup's server then has none either)
     p = subprocess.Popen(args, cwd=os.path.dirname(HERE))
+    # Q-K (b): one window at a time (setup may make the banks the launcher reads again): the launcher closes, its page with it
+    closing()
+    if L.get('server'): threading.Timer(1.0, L['server'].shutdown).start()
     return {'started': args, 'pid': p.pid}
+
+
+def closing():
+    """the launcher closes (its page's Quit, its window gone, setup opened): sf3pc.ini's direct start is the profile in use as
+    it is now (Q-A (c): a player who changed mods and closed without launching starts those). Once"""
+    if L.get('closed'): return
+    L['closed'] = True
+    try:
+        if L.get('host') and launcher_state().get('profile'): use_profile(current()['id'])
+    except Exception as e:                    # (the launcher is closing either way)
+        log(t('launcher.log.ini_not_written', error=str(e)))
 
 
 def init(host, install, data=None, root=None):
@@ -978,4 +1084,14 @@ def init(host, install, data=None, root=None):
     if not os.path.isfile(os.path.join(L['install'], 'sf3pc_install.json')):
         raise SystemExit(t('launcher.msg.not_an_install', folder=L['install']))
     load_builder(L['root'], L['data'])
+    # Q-F (b): the usual saves folder is recorded at the launcher's first start (before it writes sf3pc.ini), so it is the
+    # player's own in every case, also for one who edits the ini by hand later
+    if 'usual_saves' not in launcher_state(): write_state(usual_saves=usual_saves())
+    # a profile's own data whose profile this launcher no longer has (deleted by hand): taken away. Only this DATA folder's
+    # (another --data on the same install keeps its own)
+    import profdata
+    for pid, st in profdata.folders(L['install']).items():
+        if os.path.normcase(st.get('data') or '') == os.path.normcase(L['data']) and not get_profile(pid):
+            profdata.remove(L['install'], pid)
+            log(t('launcher.log.data_removed', folder=profdata.FOLDER + pid))
     return L

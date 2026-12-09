@@ -75,6 +75,8 @@ int frontend_run(const char *disc, void *(*start_game)(void));    // the window 
 std::string frontend_saves_ini(int *cartridge);                   // sf3pc.ini's [saves] folder ("": none) and cartridge
 std::string frontend_saves_default(void);                         // SDL's preference path + "saves"
 std::string frontend_run_opts_ini(void);                          // sf3pc.ini's [run] opts ("": none): the launcher's last profile
+std::string frontend_run_banks_ini(void);                         // sf3pc.ini's [run] banks ("": none): that profile's own data
+int frontend_update_ini(void);                                    // --update-ini: sf3pc.ini's missing settings added (-1: not asked)
 int frontend_cpu_budget_ini(void);                                // sf3pc.ini's [run] cpu_budget (-1: none, empty)
 int frontend_quick_turns_ini(void);                               // sf3pc.ini's [run] quick_enemy_turns (-1: none, empty)
 void frontend_start_refused(const char *why);                     // a play start refused before the game: the message in a box
@@ -367,6 +369,12 @@ int main(int argc, char **argv)
         else if (argv[i][0] == '-' && argv[i][1] == '-') { fprintf(stderr, "sf3pc: unknown option %s\n", argv[i]); return 1; }
         else disc = argv[i];
     }
+#ifdef SF3PC_FRONTEND
+    {   // (launcher phase 3) --update-ini: the settings file's missing keys with their defaults and comments, then exit
+        int r = frontend_update_ini();
+        if (r >= 0) return r;
+    }
+#endif
     // (wide ids phase 4) a view window above 8 blocks draws W x W x 16 map polygons (4,096 at 16, past SGL's 1,500 a frame): it needs the PC-sized
     // slave buffers and caps (sglbuf.cpp, --sgl-limits 1), so they come with it unless the command line said --sgl-limits itself
     {
@@ -417,6 +425,27 @@ int main(int argc, char **argv)
     if (!disc) {
         std::string pw;
         if (!install_from_pointer(pointer_arg, install_dir, pw)) { fprintf(stderr, "sf3pc: %s\n", pw.c_str()); return 1; }
+#ifdef SF3PC_FRONTEND
+        // (launcher phase 3, 9 Dec 2026) sf3pc.ini's [run] banks: the last profile's own data folder (INSTALL/banks-<profile>,
+        // its build-step mods' files; a relative path is the install's) in place of the install's banks/. A folder with no
+        // layout.txt refuses the start (the profile's switches file names mods whose files are not there): the launcher
+        // makes the folder again
+        std::string b = frontend_run_banks_ini();
+        if (!b.empty()) {
+            if (!(b[0] == '/' || b[0] == '\\' || (b.size() > 1 && b[1] == ':'))) b = install_dir + "/" + b;
+            FILE *t = fopen((b + "/layout.txt").c_str(), "rb");
+            if (!t) {
+                fprintf(stderr, "sf3pc: sf3pc.ini's [run] banks: %s has no layout.txt: the last profile's own data is not there "
+                        "(open the launcher and use or launch the profile again, which makes it)\n", b.c_str());
+                if (!headless) frontend_start_refused(("sf3pc.ini's [run] banks: " + b + " has no layout.txt: the last profile's own "
+                                                       "data is not there. Open the launcher and use or launch the profile again, which makes it.").c_str());
+                return 1;
+            }
+            fclose(t);
+            printf("sf3pc: the last profile's own data from sf3pc.ini's [run] banks: %s\n", b.c_str());
+            install_dir = b;
+        }
+#endif
         disc = install_dir.c_str();
     }
     if (!disc) { fprintf(stderr, "usage: sf3pc DISC.cue|FOLDER [--headless] [--frames N] [--input FILE] ... (p0/src/main.cpp)\n"); return 1; }

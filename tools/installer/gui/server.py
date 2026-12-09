@@ -756,6 +756,8 @@ def main():
         threading.Thread(target=watch, daemon=True).start()
     try: srv.serve_forever()
     except KeyboardInterrupt: pass
+    finally:
+        if CFG.get('mode') == 'launcher': launcher_module().closing()    # (Q-A (c): the direct start is the profile as it is now)
 
 
 if __name__ == '__main__':

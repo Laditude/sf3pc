@@ -101,6 +101,91 @@ bool ini_update(const std::string &path, const std::map<std::string, std::string
     return true;
 }
 
+// a comment-only line that continues the key line above it (the default file indents those under the comment's column)
+static bool continues(const std::string &l)
+{
+    return !l.empty() && l[0] == ' ' && l.find('#') != std::string::npos && trim(l.substr(0, l.find('#'))).empty();
+}
+
+// (launcher phase 3, 9 Dec 2026) the keys of DEFAULTS (the program's commented default file) that the file at PATH does not
+// have, added with their default value and their comment: a key's line and the comment lines that continue it go at the end
+// of their section; a section the file has not got goes at the end, with the comment lines above its header. Every line
+// the file has stays as it is. -> the number of keys added (0: the file is not touched), or -1 when it can't be written.
+// (An sf3pc.ini the launcher wrote first, or one from an older program, then gets the settings it lacks)
+int ini_add_missing(const std::string &path, const char *defaults)
+{
+    Ini have;
+    if (!have.load(path)) return 0;
+    std::vector<std::string> lines;
+    {
+        std::ifstream f(path);
+        std::string line;
+        while (std::getline(f, line)) lines.push_back(line);
+    }
+    struct Key { std::string sec, key; std::vector<std::string> text; };
+    std::vector<Key> keys;                              // the defaults' keys in order, each with its lines
+    std::map<std::string, std::vector<std::string>> sec_head;   // a section's header and the comment lines right above it
+    std::istringstream d(defaults);
+    std::string line, sec;
+    std::vector<std::string> pending;                   // comment lines not yet attached to a key or a header
+    bool after_key = false;
+    while (std::getline(d, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        std::string t = trim(line.substr(0, line.find('#')));
+        if (t.empty()) {
+            if (after_key && continues(line)) { keys.back().text.push_back(line); continue; }
+            after_key = false;
+            if (line.find('#') != std::string::npos) pending.push_back(line);
+            else pending.clear();
+            continue;
+        }
+        after_key = false;
+        if (t[0] == '[') {
+            sec = trim(t.substr(1, t.find(']') - 1));
+            sec_head[sec] = pending;
+            sec_head[sec].push_back(line);
+            pending.clear();
+            continue;
+        }
+        size_t eq = t.find('=');
+        if (eq == std::string::npos) { pending.clear(); continue; }
+        keys.push_back(Key{sec, trim(t.substr(0, eq)), pending});
+        keys.back().text.push_back(line);
+        pending.clear();
+        after_key = true;
+    }
+    std::map<std::string, size_t> sec_end;              // the file's sections: their last key or header line
+    sec.clear();
+    for (size_t i = 0; i < lines.size(); i++) {
+        std::string t = trim(lines[i].substr(0, lines[i].find('#')));
+        if (t.empty()) continue;
+        if (t[0] == '[') sec = trim(t.substr(1, t.find(']') - 1));
+        sec_end[sec] = i;
+    }
+    int added = 0;
+    for (auto &k : keys) {
+        if (have.kv.count(k.sec + "." + k.key)) continue;
+        auto it = sec_end.find(k.sec);
+        if (it == sec_end.end()) {
+            if (!lines.empty() && !trim(lines.back()).empty()) lines.push_back("");
+            for (auto &h : sec_head[k.sec]) lines.push_back(h);
+            sec_end[k.sec] = lines.size() - 1;
+            it = sec_end.find(k.sec);
+        }
+        size_t at = it->second + 1;
+        while (at < lines.size() && continues(lines[at])) at++;    // (past the section's last key's own comment lines)
+        lines.insert(lines.begin() + (long)at, k.text.begin(), k.text.end());
+        for (auto &e : sec_end) if (e.second >= at) e.second += k.text.size();
+        it->second = at + k.text.size() - 1;
+        added++;
+    }
+    if (!added) return 0;
+    std::ofstream o(path, std::ios::binary);
+    if (!o) return -1;
+    for (auto &l : lines) o << l << "\n";
+    return added;
+}
+
 bool write_text(const std::string &path, const char *text)
 {
     FILE *f = fopen(path.c_str(), "wb");
