@@ -1,7 +1,7 @@
 """The program's side of the launcher (docs/INSTALL.md "The launcher"): --list-switches and sf3pc.ini's [run] opts, checked
 on a built sf3pc64.exe and an install folder (headless, a few frames each):
 
-    python -I p0/tests/runopts_check.py EXE INSTALL [--out DIR]
+    python -I p0/tests/runopts_check.py EXE INSTALL [--out DIR] [--banks NAME]
 
 1. --list-switches: JSON (format sf3pc-switches), every switch once, its default an integer, fixed a bool, its class Live,
    On load or New game; no disc needed;
@@ -9,7 +9,12 @@ on a built sf3pc64.exe and an install folder (headless, a few frames each):
    and how many switches it set, as --opts would set them;
 3. [run] opts naming a file that isn't there: the start says so and goes on with the install's own switches (exit 0);
 4. a --opts FILE on the command line: the ini's [run] opts is not read;
-5. no [run] opts: nothing is said about it.
+5. no [run] opts: nothing is said about it;
+6. --update-ini (launcher phase 3): an existing sf3pc.ini gets the keys it lacks with their defaults and comments, at the
+   end of their sections, every line it had kept; a second run adds nothing;
+7. [run] banks, started with no disc (the install from --install-pointer): a folder with no layout.txt refuses the start
+   (exit 1, said); empty: the install's own banks; with --banks NAME (a profile's own data folder in INSTALL, made by
+   tools/installer/profdata.py) the start opens it in place of the install's banks/ and runs.
 Every run gets its own --config FILE and --saves DIR under OUT, so nothing is written beside the program or into the
 install. Exit 0 when every check passes.
 """
@@ -23,6 +28,7 @@ def main():
     ap.add_argument('exe')
     ap.add_argument('install')
     ap.add_argument('--out', default=os.path.join(os.environ.get('TMP') or '.', 'runopts_check'))
+    ap.add_argument('--banks', help="a profile's own data folder in INSTALL (banks-<profile>) to start through [run] banks")
     a = ap.parse_args()
     out = os.path.abspath(a.out)
     os.makedirs(out, exist_ok=True)
@@ -48,10 +54,10 @@ def main():
           str([x for x in sw if x.get('class') not in CLASSES][:3]))
     pick = next((x for x in sw if not x['fixed']), None)
 
-    def run(name, ini_text, extra=()):
+    def run(name, ini_text, extra=(), disc=True):
         cfg = os.path.join(out, name + '.ini')
         with open(cfg, 'w', encoding='utf-8', newline='\n') as f: f.write(ini_text)
-        args = [a.exe, a.install, '--headless', '--frames', '30', '--config', cfg, '--saves', os.path.join(out, 'saves')] + list(extra)
+        args = [a.exe] + ([a.install] if disc else []) + ['--headless', '--frames', '30', '--config', cfg, '--saves', os.path.join(out, 'saves')] + list(extra)
         p = subprocess.run(args, capture_output=True, timeout=600)
         return p.returncode, (p.stdout + p.stderr).decode('utf-8', 'replace')
 
@@ -71,6 +77,35 @@ def main():
           and f"sf3pc.ini's [run] opts: {missing} cannot be read: the install's own switches are used" in log, log[-400:])
     rc, log = run('none', '[run]\npacing = 1\n')
     check('no [run] opts: nothing about it', rc == 0 and '[run] opts' not in log, log[-400:])
+    # 6. --update-ini
+    cfg = os.path.join(out, 'update.ini')
+    head = '# my own settings\n[video]\nscale = 3               # mine\n'
+    with open(cfg, 'w', encoding='utf-8', newline='\n') as f: f.write(head + '\n[run]\npacing = 0\n')
+    r = subprocess.run([a.exe, '--update-ini', '--config', cfg], capture_output=True, timeout=60)
+    txt = open(cfg, encoding='utf-8').read()
+    lines = txt.split('\n')
+    at = lambda key: next((i for i, x in enumerate(lines) if x.startswith(key + ' ')), -1)
+    check('--update-ini: the missing keys added (exit 0, said), the file\'s own lines and values kept', r.returncode == 0
+          and b'added' in r.stdout and txt.startswith(head) and 'pacing = 0' in lines and 'pacing = 1' not in txt
+          and at('cartridge') > 0 and at('banks') > 0, txt[:600])
+    check('--update-ini: a missing key goes into its own section with its comment; a missing section at the end',
+          '[saves]' in lines and lines.index('[run]') < at('banks') < lines.index('[saves]') and lines.index('[video]') < at('vsync') < lines.index('[run]')
+          and lines.index('[saves]') > lines.index('[run]') and '# ' in lines[at('banks')], txt[:800])
+    r2 = subprocess.run([a.exe, '--update-ini', '--config', cfg], capture_output=True, timeout=60)
+    check('--update-ini a second time: nothing added, the file unchanged', r2.returncode == 0 and open(cfg, encoding='utf-8').read() == txt
+          and b'added' not in r2.stdout, r2.stdout.decode('utf-8', 'replace')[-300:])
+    # 7. [run] banks (no disc given: the install from a pointer)
+    ptr = os.path.join(out, 'pointer.json')
+    with open(ptr, 'w', encoding='utf-8') as f: json.dump({'format': 1, 'install': os.path.abspath(a.install)}, f)
+    rc, log = run('banks_missing', '[run]\nbanks = banks-not-there\n', ['--install-pointer', ptr], disc=False)
+    check("[run] banks naming a folder with no layout.txt: the start is refused (exit 1), said", rc == 1
+          and "sf3pc.ini's [run] banks: " in log and 'has no layout.txt' in log, log[-400:])
+    rc, log = run('banks_empty', '[run]\nbanks =\n', ['--install-pointer', ptr], disc=False)
+    check("[run] banks empty: the install's own banks, nothing said about it", rc == 0 and '[run] banks' not in log, log[-400:])
+    if a.banks:
+        rc, log = run('banks_given', f'[run]\nbanks = {a.banks}\n', ['--install-pointer', ptr], disc=False)
+        check(f"[run] banks = {a.banks}: the start opens that folder and runs", rc == 0
+              and "the last profile's own data from sf3pc.ini's [run] banks: " in log and a.banks in log, log[-400:])
     print('runopts_check:', 'PASS' if not bad else f'FAIL ({len(bad)})')
     sys.exit(1 if bad else 0)
 

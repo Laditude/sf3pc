@@ -1824,12 +1824,134 @@ def t41_launcher_direct(inst):
           and "call('/api/play'" in app)
 
 
+def t47_profile_data(inst):
+    """the launcher, phase 3: a profile's own data (profdata.py: INSTALL/banks-<profile>, its layout naming the install's other
+    files), [run] banks, the PC-only items and link box, the ini's missing keys"""
+    import re, zlib, importlib.util
+    gui = os.path.join(os.path.abspath(inst), 'gui')
+    if not os.path.isfile(os.path.join(os.path.abspath(inst), 'profdata.py')):
+        check(47, 'profdata.py is there', False)
+        return
+    spec = importlib.util.spec_from_file_location('profdata_t47', os.path.join(os.path.abspath(inst), 'profdata.py'))
+    P = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(P)
+    # a stand-in export: growth_randomizer.apply_to_module flips the module's first bytes by the seed
+    R = fresh('pd47root')
+    os.makedirs(os.path.join(R, 'tools', 'builder'))
+    open(os.path.join(R, 'tools', 'builder', 'growth_randomizer.py'), 'w', newline='\n').write(
+        'def apply_to_module(name, data, seed, method, lcap, pcap, scope=1):\n'
+        '    if data[:4] == b"NONE": return None\n'
+        '    for i in range(8): data[i] ^= (seed + i) & 0xFF\n'
+        '    return {"curves": 1, "promos": 2, "name": name}\n')
+    F = fresh('pd47')
+    for d in ('banks/files/S1', 'banks/_disc', 'S3'): os.makedirs(os.path.join(F, *d.split('/')))
+    mod = lambda tag: bytes(range(64)) + tag.encode() * 8
+    open(os.path.join(F, 'S3', 'X033.BIN'), 'wb').write(mod('x033'))
+    open(os.path.join(F, 'S3', 'X031.BIN'), 'wb').write(mod('x031'))
+    open(os.path.join(F, 'banks', 'files', 'S1', '_S1X033.BIN'), 'wb').write(mod('s1'))
+    crc = lambda b: f'{zlib.crc32(b):08X}'
+    lay = ['SF3PC-DISC 2', "# An install's banks (test)", 'SYSTEM 146 _disc/system.bin', 'AUDIO 2 10 20 ../S3/_disc/track02.bin',
+           'OPTS switches.txt', 'FILE 100 96 ../S3/X033.BIN', 'FILE 200 96 ../S3/X031.BIN', 'FILE 300 96 files/S1/_S1X033.BIN',
+           'FILE 400 10 files/S1/OTHER.BIN', f'UNIT s3_x033 100 0 96 {crc(mod("x033"))}', f'UNIT s3_x031 200 0 96 {crc(mod("x031"))}',
+           f'UNIT s3_x033 300 0 96 {crc(mod("s1"))}', 'UNIT s3_x001 400 0 10 00000000']
+    open(os.path.join(F, 'banks', 'layout.txt'), 'w', newline='\n').write('\n'.join(lay) + '\n')
+    before = {p: open(os.path.join(F, *p.split('/')), 'rb').read() for p in ('S3/X033.BIN', 'S3/X031.BIN', 'banks/files/S1/_S1X033.BIN', 'banks/layout.txt')}
+    sw = ['FIX_MAP_ANIMS', 'GROWTH_RANDOMIZER=5', 'GROWTH_METHOD=2', 'GROWTH_SCOPE=2']
+    check(47, 'what a plan needs: the Growth Randomizer\'s values (the builder\'s defaults where not set); none without a seed',
+          P.need(sw) == {'growth': dict(seed=5, method=2, level_cap=7, promo_cap=15, scope=2)} and P.need(['FIX_MAP_ANIMS']) is None
+          and P.need(['GROWTH_RANDOMIZER=0']) is None, str(P.need(sw)))
+    nd = P.need(sw)
+    r = P.make(F, 'mine', nd, R, os.path.join(F, 'launcher'), say=lambda *a: None)
+    d = os.path.join(F, 'banks-mine')
+    got = open(os.path.join(d, 'layout.txt'), encoding='ascii').read().split('\n')
+    ex = lambda b: bytes(x ^ ((5 + i) & 0xFF) if i < 8 else x for i, x in enumerate(b))
+    own = {p: open(os.path.join(d, *p.split('/')), 'rb').read() for p in ('files/S3/X033.BIN', 'files/S3/X031.BIN', 'files/S1/_S1X033.BIN')}
+    check(47, 'make: the class rows\' modules are the profile\'s own (S3\'s and S1\'s X033), changed by the builder\'s pass',
+          r['files'] == 3 and own['files/S3/X033.BIN'] == ex(mod('x033')) and own['files/S3/X031.BIN'] == ex(mod('x031'))
+          and own['files/S1/_S1X033.BIN'] == ex(mod('s1')), str(r))
+    check(47, "its layout names every other file where the install has it, and those units' CRCs are the new files'",
+          'FILE 100 96 files/S3/X033.BIN' in got and 'FILE 300 96 files/S1/_S1X033.BIN' in got and 'FILE 400 10 ../banks/files/S1/OTHER.BIN' in got
+          and 'SYSTEM 146 ../banks/_disc/system.bin' in got and 'OPTS ../banks/switches.txt' in got and 'AUDIO 2 10 20 ../S3/_disc/track02.bin' in got
+          and f'UNIT s3_x033 100 0 96 {crc(own["files/S3/X033.BIN"])}' in got and f'UNIT s3_x033 300 0 96 {crc(own["files/S1/_S1X033.BIN"])}' in got
+          and 'UNIT s3_x001 400 0 10 00000000' in got, '\n'.join(got))
+    check(47, "the install's own files are unchanged", all(open(os.path.join(F, *p.split('/')), 'rb').read() == b for p, b in before.items()))
+    check(47, 'it is current for the same plan; not for another seed, nor once the install\'s banks are made again',
+          P.current(F, 'mine', nd, R, 'x') and not P.current(F, 'mine', P.need(['GROWTH_RANDOMIZER=6']), R, 'x'))
+    open(os.path.join(F, 'banks', 'layout.txt'), 'a', newline='\n').write('# again\n')
+    check(47, '(the install\'s layout changed)', not P.current(F, 'mine', nd, R, 'x'))
+    os.makedirs(os.path.join(F, 'banks-hand'))
+    check(47, 'remove: a profile folder this module made goes; a folder without its stamp (or the install\'s banks) is never touched',
+          P.remove(F, 'mine') and not os.path.exists(d) and not P.remove(F, 'hand') and os.path.isdir(os.path.join(F, 'banks-hand'))
+          and os.path.isdir(os.path.join(F, 'banks')))
+    open(os.path.join(F, 'S3', 'X031.BIN'), 'wb').write(b'NONE' + mod('x031')[4:])
+    try:
+        P.make(F, 'bad', nd, R, 'x', say=lambda *a: None)
+        refused = False
+    except RuntimeError:
+        refused = True
+    check(47, 'a module without the class rows: refused, and no half-made folder left', refused and not os.path.exists(os.path.join(F, 'banks-bad'))
+          and not os.path.exists(os.path.join(F, 'banks-bad.part')))
+    # the launcher: the PC-only items, the link box, [run] banks
+    root = os.environ.get('SF3SYNC_ROOT') or ''
+    if not os.path.isfile(os.path.join(root, 'tools', 'builder', 'static', 'js', 'build', 'view.js')):
+        check(47, 'SF3SYNC_ROOT names an SF3Sync tree with the builder', False, root)
+        return
+    env = {k: v for k, v in os.environ.items() if not k.startswith('PYTHON')}
+    G = fresh('pd47launcher')
+    stub = synth_launcher_install(G, ['SCENARIO_BANKS'])
+    open(os.path.join(G, 'portable.txt'), 'w').write('portable\n')
+    os.makedirs(os.path.join(G, 'banks-gone'))
+    json.dump({'format': 1, 'data': os.path.join(G, 'launcher')}, open(os.path.join(G, 'banks-gone', P.STAMP), 'w'))
+    open(os.path.join(G, 'banks-gone', 'layout.txt'), 'w').write('SF3PC-DISC 2\n')
+    p = subprocess.Popen([sys.executable, '-I', '-B', os.path.join(gui, 'server.py'), 'launcher', '--install', G, '--no-open', '--export', root,
+                          '--program', stub], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+    try:
+        early = [p.stdout.readline() for _ in range(2)]      # (the leftover's removal is said before the address)
+        line = next((x for x in early if 'http://' in x), early[-1])
+        m = re.search(r'(http://127\.0\.0\.1:\d+/)', line)
+        check(47, "the leftover's removal is said in the console", any('banks-gone' in x for x in early), str(early))
+        if not m:
+            check(47, "the launcher's server starts", False, line.strip()[:200])
+            return
+        url = m.group(1)
+        st, hd, _ = lhttp(url, '/')
+        ck = (hd.get('Set-Cookie') or '').split(';')[0]
+        J = lambda r: json.loads(r[2] or b'null')
+        own = dict(ln.rstrip('\n').split('\t', 1) for ln in open(os.path.join(gui, 'text', 'wording.txt'), encoding='utf-8') if '\t' in ln)
+        lst = json.load(open(os.path.join(G, 'launcher', 'launcher.json'), encoding='utf-8'))
+        check(47, 'Q-F: the usual saves folder is recorded at the launcher\'s first start, before any write of sf3pc.ini',
+              os.path.normcase(lst.get('usual_saves') or '') == os.path.normcase(os.path.join(G, 'saves')) and not os.path.exists(os.path.join(G, 'sf3pc.ini')), str(lst))
+        check(47, 'a profile\'s own data whose profile is gone (this DATA folder\'s) is taken away at the start', not os.path.exists(os.path.join(G, 'banks-gone')))
+        s = J(lhttp(url, '/api/state', cookie=ck))
+        cat = s['catalog']['items']
+        defaults = list(cat['definitive'].get('defaults') or [])
+        sel = dict(template='definitive', enabled=defaults, disabled=[], settings={})
+        pl = J(lhttp(url, '/api/plan', 'POST', ck, dict(selection=sel)))
+        if 'film-space' in cat:
+            check(47, 'Q-J: the films\' disc space is unavailable on the PC, with the reason',
+                  (pl.get('unavailable') or {}).get('film-space') == own.get('launcher.msg.film_space_pc'), str((pl.get('unavailable') or {}).get('film-space')))
+        check(47, 'EFFECTS_FROM_C (no files on the PC) and a plan without the Growth Randomizer: no build-step warning, no own data',
+              not any('EFFECTS_FROM_C' in (x.get('tech') or '') for x in pl.get('issues') or []) and pl.get('profile_data') is None)
+        k = (lhttp(url, '/static/js/build/link.js')[2] or b'').decode('utf-8')
+        check(47, 'Q-I: a scenario the install hasn\'t shows "Not installed." in its box, no placeholder, no builder help; Q-K: setup closes the page',
+              'const absent = d && d.installed === false;' in k and "value: absent ? d.message" in k and "placeholder: absent ? ''" in k
+              and 'window.close()' in k)
+        lhttp(url, '/api/pc/profile', 'POST', ck, dict(action='use', id='default'))
+        ini = os.path.join(G, 'sf3pc.ini')
+        got = open(ini, encoding='utf-8').read() if os.path.isfile(ini) else ''
+        check(47, "[run] banks is written for the direct start: empty for a profile with no own data (the install's banks/)",
+              re.search(r'^banks =\s*$', got, re.M) is not None, got[:400])
+    finally:
+        p.kill()
+        p.wait()
+
+
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
          23: t23_cleanups, 24: t24_pointer, 26: t26_shortcut, 27: t27_preflight, 28: t28_directory_room, 29: t29_dir_tables,
          30: t30_relink_back, 31: t31_patch_folder, 32: t32_patch_plan, 33: t33_files_from_folder, 34: t34_trv_patch, 35: t35_patch_env, 36: t36_trv_english,
-         37: t37_launcher, 41: t41_launcher_direct, 99: t25_leftovers}
+         37: t37_launcher, 41: t41_launcher_direct, 47: t47_profile_data, 99: t25_leftovers}
 
 
 def main():

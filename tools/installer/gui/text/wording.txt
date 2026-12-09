@@ -13,6 +13,9 @@ launcher.link.change_in_setup	Change in setup
 launcher.link.change_in_setup_help	Opens setup's window for this install, where the discs and the translation are changed. Open the launcher again when setup has finished.
 launcher.link.discs_are_setup	Setup linked these when it installed the game; the launcher reads them as they are.
 launcher.link.setup_opened	Setup is opening in its own window.
+launcher.log.data_made	This profile's own data is made: {files} files in {folder}, {size}, {seconds} s.
+launcher.log.data_making	Making this profile's own data in {folder}: about {seconds} s and {size}.
+launcher.log.data_removed	Removed {folder}: a profile's own data that is no longer needed.
 launcher.log.ended	The game ended.
 launcher.log.ended_with	The game ended with code {rc}.
 launcher.log.ini_hash	sf3pc.ini can't hold {key} = {path} (a # starts a comment there): left out, so a direct start doesn't use it.
@@ -23,6 +26,7 @@ launcher.log.no_switch_list	{program} can't list its switches (a program older t
 launcher.log.starting	Starting the game with the profile "{name}": {on} switches on, {off} back to their default.
 launcher.log.title	SF3PC: {name}
 launcher.msg.discs_are_setup	The discs and the translation are the install's: setup changes them.
+launcher.msg.film_space_pc	On the PC there is no disc to fit: the films are always the originals, so this setting changes nothing here.
 launcher.msg.folder_not_there	That folder isn't there yet: the game makes it when it first saves.
 launcher.msg.last_profile	The last profile can't be deleted.
 launcher.msg.name_empty	A profile needs a name.
@@ -38,6 +42,8 @@ launcher.msg.off	off
 launcher.msg.on	on
 launcher.msg.patch_from_install	The install's translation ({count} items).
 launcher.msg.patch_stale	The builder's {file} has changed: the launcher's change to it no longer fits ({text}). The launcher needs updating for this builder.
+launcher.msg.profile_data	{name} needs this profile's own data, which setup didn't make: Launch makes it first, in about {seconds} s, and it takes {size} on the disk (the install's {folder} folder).
+launcher.msg.profile_data_no_banks	{name} needs this profile's own data, which an install of Scenario 3 alone can't hold yet.
 launcher.msg.recognised_not_installed	Recognised by setup, not installed.
 launcher.msg.rename_later	Renaming characters comes in a later version of the launcher, for each profile.
 launcher.msg.running	The game is running.

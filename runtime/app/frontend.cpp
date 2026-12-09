@@ -97,6 +97,7 @@ struct CmdLine {
     bool no_save = false;
     std::vector<u32> shot_at;
     std::string dump_dir;                   // --dump-frames DIR (test, r23): each --shot-at frame's snapshot (.vdps) and command classes (.cls)
+    bool update_ini = false;                // --update-ini (launcher phase 3): sf3pc.ini's missing keys added with their defaults, then exit
 } g_cl;
 
 struct Settings {
@@ -1554,6 +1555,39 @@ std::string frontend_run_opts_ini(void)
     return sl == std::string::npos ? f : cfg.substr(0, sl + 1) + f;
 }
 
+// (launcher phase 3, 9 Dec 2026) sf3pc.ini's [run] banks: the folder of the launcher's last profile's own data (its banks,
+// INSTALL/banks-<profile>: the files its build-step mods change, the rest named from the install's banks/), which main
+// opens in place of the install's banks/ when the program is started with no disc or folder (docs/INSTALL.md "The
+// launcher"); "" when the key is missing or empty. A relative path is the install folder's (main resolves it)
+std::string frontend_run_banks_ini(void)
+{
+    std::string cfg = g_cl.config.empty() ? exe_dir() + "sf3pc.ini" : g_cl.config;
+    Ini ini;
+    ini.load(cfg);
+    return ini.get("run.banks", "");
+}
+
+// the settings file with every setting: the default file when there is none; else the keys it lacks (an older program's
+// file, or one the launcher wrote first) added with their defaults and comments, every line it has kept
+static void ini_defaults(const std::string &cfg)
+{
+    if (!SDL_GetPathInfo(cfg.c_str(), nullptr)) {
+        if (write_text(cfg, def_sf3pc_ini)) printf("sf3pc: wrote the default settings to %s\n", cfg.c_str());
+        return;
+    }
+    int n = ini_add_missing(cfg, def_sf3pc_ini);
+    if (n > 0) printf("sf3pc: added %d setting%s the file lacked, with their defaults, to %s\n", n, n == 1 ? "" : "s", cfg.c_str());
+    else if (n < 0) fprintf(stderr, "sf3pc: %s could not be written (its missing settings are not added)\n", cfg.c_str());
+}
+
+// --update-ini: the same, then exit (no disc, no window: the launcher and tests); -1 when not asked
+int frontend_update_ini(void)
+{
+    if (!g_cl.update_ini) return -1;
+    ini_defaults(g_cl.config.empty() ? exe_dir() + "sf3pc.ini" : g_cl.config);
+    return 0;
+}
+
 // (2 Dec 2026, bankguard) a play start refused before the game runs (p0/src/main.cpp: the install could not be opened,
 // e.g. its scenario files are of another version than the program): the reason in a box, as the console closes with
 // the program; no window is open yet (main thread, before frontend_run)
@@ -1612,6 +1646,7 @@ int frontend_arg(int argc, char **argv, int i)
     bool v = i + 1 < argc;
     const char *n = v ? argv[i + 1] : "";
     if (a == "--config" && v) { g_cl.config = n; return 2; }
+    if (a == "--update-ini") { g_cl.update_ini = true; return 1; }
     if (a == "--input-map" && v) { g_cl.input_map = n; return 2; }
     if (a == "--scale" && v) { g_cl.scale = atoi(n); return 2; }
     if (a == "--vsync" && v) { g_cl.vsync = atoi(n); return 2; }
@@ -1671,8 +1706,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
     std::string imap = g_cl.input_map.empty() ? dir + "input.ini" : g_cl.input_map;
     if (!g_cl.vpad.empty()) SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) { fprintf(stderr, "sf3pc: SDL_Init: %s\n", SDL_GetError()); return 1; }
-    if (!SDL_GetPathInfo(cfg.c_str(), nullptr) && write_text(cfg, def_sf3pc_ini))
-        printf("sf3pc: wrote the default settings to %s\n", cfg.c_str());
+    ini_defaults(cfg);
     load_settings(cfg);
     std::string log;
     InputMap *imp = input_load(imap, log);
