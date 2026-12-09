@@ -1338,16 +1338,20 @@ def t34_trv_patch(inst):
         with contextlib.redirect_stdout(io.StringIO()):
             m.step_trv(F, rec)
         v = lambda s: json.load(open(os.path.join(F, 'translation', f'trv_{s}.json')))['values']
-        check(34, 'S3 takes every site\'s English layout value (extract patch=True, no image read)', v('S3') == {'A': 5, 'B': 6} and ({}, {}, True) in calls, str(calls))
-        check(34, "S1 keeps its translated image's own values (patch=False)", v('S1') == {'A': 7, 'B': 2} and ({'S1': 's1en.cue'}, {'S1': True}, False) in calls)
+        check(34, "S3 (text from the folder) takes the engine's English table: the translated images' values, then sites.json english "
+              "(extract patch=True)", v('S3') == {'A': 7, 'B': 6} and ({'S1': 's1en.cue'}, {'S1': True}, True) in calls, str(calls))
+        check(34, "S1 keeps its translated image's own values first, the English table for the rest",
+              v('S1') == {'A': 7, 'B': 6} and ({'S1': 's1en.cue'}, {'S1': True}, False) in calls, str(calls))
         check(34, 'S2 gets no file', not os.path.exists(os.path.join(F, 'translation', 'trv_S2.json')))
         tv_ = rec['translation_values']['scenarios']['S3']
-        check(34, 'the record names the folder as the source', tv_.get('source') == 'patch folder' and tv_.get('from_patch_folder') == 2 and tv_.get('differ') == 2, str(tv_))
+        check(34, 'the record names the folder as the source', tv_.get('source') == 'patch folder' and tv_.get('english') == 1
+              and tv_.get('from_other_images') == 1 and tv_.get('differ') == 2, str(tv_))
         sig = m.step_sig(rec, 'trv')
-        check(34, "the step's inputs name the folder's scenarios", sig.get('patch folder S3') == 's1' and 'patch folder S1' not in sig, str(sig))
+        check(34, "the step's inputs name the folder's scenarios and the rule", sig.get('patch folder S3') == 's1' and 'patch folder S1' not in sig
+              and sig.get('rule') == m.TRV_RULE, str(sig))
         rec2 = dict(rec, patch_text={})
-        check(34, '... and an install with no text from the folder has the inputs it had before (nothing is redone)',
-              set(m.step_sig(rec2, 'trv')) == {'translation image S1', 'translation_reader'})
+        check(34, '... and an install with no text from the folder has only its image, the reader and the rule',
+              set(m.step_sig(rec2, 'trv')) == {'translation image S1', 'translation_reader', 'rule'})
         rec['patch_text'] = {}
         with contextlib.redirect_stdout(io.StringIO()):
             m.step_trv(F, rec)
@@ -1392,12 +1396,85 @@ def t35_patch_env(inst):
             if v is None: os.environ.pop(k, None)
             else: os.environ[k] = v
 
+def t36_trv_english(inst):
+    """(trvall, 9 Dec 2026) every scenario whose text is English gets the engine's English table (its own image first, the
+    other translated images in source order, then sites.json english); an English release (S1 USA) counts; Japanese text none"""
+    m = load(inst)
+    import discid
+    F = fresh('t36')
+    calls = []
+    VALS = {'S3': {'A': 7}, 'S2': {'A': 8, 'B': 9}}
+
+    class TV:
+        class Mismatch(Exception): pass
+        @staticmethod
+        def sites(): return dict(source_order=['S3', 'PD', 'S2', 'S1'],
+                                 sites=[dict(id='A', default=1, english=5), dict(id='B', default=2, english=6)])
+        @staticmethod
+        def defaults(doc): return {s['id']: s['default'] for s in doc['sites']}
+        @staticmethod
+        def extract(discs, translated, doc=None, patch=False):
+            calls.append((dict(discs), dict(translated), patch))
+            v, src = TV.defaults(doc), {}
+            for t in doc['source_order']:
+                if translated.get(t) and discs.get(t):
+                    for k, x in VALS.get(t, {}).items():
+                        if k not in src: v[k], src[k] = x, t
+            if patch:
+                for s in doc['sites']:
+                    if s['id'] not in src: v[s['id']], src[s['id']] = s['english'], 'patch folder'
+            return v, src
+        @staticmethod
+        def write_json(values, path, doc=None):
+            json.dump({'format': 1, 'values': values}, open(path, 'w'))
+
+    hdr = lambda region, tr=False: dict(state='ok', region=region, translated=tr)
+    real_import = discid.sf3sync_import
+    discid.sf3sync_import = lambda *n: [TV] if n == ('transl_values',) else real_import(*n)
+    v = lambda s: json.load(open(os.path.join(F, 'translation', f'trv_{s}.json')))['values']
+    have = lambda s: os.path.exists(os.path.join(F, 'translation', f'trv_{s}.json'))
+    try:
+        # S1 USA with Japanese S2 and S3 originals, no translation at all
+        rec = dict(sources={'S1': dict(path='s1.cue', content_sha1='u' * 40, header=hdr('USA')),
+                            'S2': dict(path='s2.cue', content_sha1='j' * 40, header=hdr('Japan')),
+                            'S3': dict(path='s3.cue', content_sha1='k' * 40, header=hdr('Japan'))},
+                   pipeline=dict(tools_sha1='t', decomp_sha1='d'))
+        check(36, 'S1 USA is an English release; the Japanese originals are not', m.trv_release(rec) == {'S1': 'u' * 40} and m.trv_english(rec) == ['S1'])
+        with contextlib.redirect_stdout(io.StringIO()):
+            m.step_trv(F, rec)
+        check(36, "S1 USA takes the English layout values (no image, extract patch=True); S2 and S3 (Japanese text) get no file",
+              v('S1') == {'A': 5, 'B': 6} and ({}, {}, True) in calls and not have('S2') and not have('S3'), str(calls))
+        r1 = rec['translation_values']['scenarios']['S1']
+        check(36, "the record says why", r1.get('text') == 'English release' and r1.get('source') == 'english release' and r1.get('english') == 2, str(r1))
+        check(36, "the step's inputs name the release", m.step_sig(rec, 'trv').get('english release S1') == 'u' * 40)
+        # translated S2 and S3 images, S1 USA: each English scenario's own image first, then the others (S3, PD, S2, S1), then english
+        rec['sources'].update({'linked:S2': dict(path='s2en.cue', content_sha1='m' * 40), 'linked:S3': dict(path='s3en.cue', content_sha1='n' * 40)})
+        calls.clear()
+        with contextlib.redirect_stdout(io.StringIO()):
+            m.step_trv(F, rec)
+        check(36, "S3's file: its own A, then S2's B (another translated image)", v('S3') == {'A': 7, 'B': 9}, str(v('S3')))
+        check(36, "S2's file: its own A and B first", v('S2') == {'A': 8, 'B': 9}, str(v('S2')))
+        check(36, "S1 USA: the engine table (S3's A wins in source order, S2's B)", v('S1') == {'A': 7, 'B': 9}, str(v('S1')))
+        check(36, 'one engine table read with every translated image and patch=True',
+              ({'S2': 's2en.cue', 'S3': 's3en.cue'}, {'S2': True, 'S3': True}, True) in calls, str(calls))
+        # a translated S1 image is not an English release (its own image is the source)
+        rec['sources']['linked:S1'] = dict(path='s1en.cue', content_sha1='q' * 40)
+        check(36, 'a scenario with a translated image is not counted as a release', m.trv_release(rec) == {})
+        # Japanese text again: the file goes
+        rec = dict(sources={'S2': dict(path='s2.cue', content_sha1='j' * 40, header=hdr('Japan'))}, pipeline=dict(tools_sha1='t', decomp_sha1='d'))
+        with contextlib.redirect_stdout(io.StringIO()):
+            m.step_trv(F, rec)
+        check(36, 'a scenario whose text is no longer English loses its file', not have('S1') and not have('S2') and not have('S3'))
+    finally:
+        discid.sf3sync_import = real_import
+
+
 
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
          23: t23_cleanups, 24: t24_pointer, 26: t26_shortcut, 27: t27_preflight, 28: t28_directory_room, 29: t29_dir_tables,
-         30: t30_relink_back, 31: t31_patch_folder, 32: t32_patch_plan, 33: t33_files_from_folder, 34: t34_trv_patch, 35: t35_patch_env,
+         30: t30_relink_back, 31: t31_patch_folder, 32: t32_patch_plan, 33: t33_files_from_folder, 34: t34_trv_patch, 35: t35_patch_env, 36: t36_trv_english,
          99: t25_leftovers}
 
 

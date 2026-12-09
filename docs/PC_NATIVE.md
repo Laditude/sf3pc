@@ -1709,7 +1709,10 @@ python -I tools/p5_story.py OUT --exe sf3pc64.exe --disc INSTALL --campsel sync 
 
 The translation changes 19 menu constants SF3Sync's C reads as `TRV(ID)` (`decomp/include/transl_values.h`, generated from
 `data/translation/sites.json`; Saturn builds define them from the player's discs, the PC reads an array). The install holds
-them per scenario (INSTALL.md "The translation's engine values"); this is the program's side.
+them per scenario: since 9 Dec 2026 every scenario whose text is English (a translated image, the Patches folder, or S1's
+US disc) has the engine's English table, a Japanese-text one none (INSTALL.md "The translation's engine values"). A Saturn
+build compiles one table for every scenario; choosing by the active scenario lets a mixed install draw each text with its
+own layout. This is the program's side.
 - **The build** (`m3/build.py gen_trv`): `trv.cpp` defines `int sf3_trv[N]` in the site list's order (`TRVI_` order) with the
   originals' values (`TRV_DEFAULTS`), `sf3_trv_default[]`, the names, and `sf3_trv_campaign` (the scenario layer's campaign
   block). `sf3_trv` is a host variable of the IR rewrite (`m3/tools/ir_m3.py HOST_VAR`, like `sf3_opt_*`): the units read it

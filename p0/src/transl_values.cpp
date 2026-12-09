@@ -1,16 +1,16 @@
 // The translation's engine values (docs/PC_NATIVE.md "The translation's engine values", docs/INSTALL.md "The translation's
 // engine values"): the 19 menu constants the fan translation changes, which the game C reads as TRV(SITE_ID)
 // (decomp/include/transl_values.h) = sf3_trv[TRVI_<ID>] under PLATFORM_PC. The build's trv.cpp (m3/build.py gen_trv) defines
-// sf3_trv[] with the originals' values; an install with the translation's discs (original + --linked image, or a
-// translated image alone) holds one data file per scenario, FOLDER/translation/trv_<S3|S1|S2|PD>.json, in the pipeline's
-// own format ({"format": 1, "values": {"<site id>": n, ...}}; tools/installer/sf3install.py's `trv` step writes them from
-// the player's translated modules with the pipeline's tools/builder/transl_values.py). This reads them:
+// sf3_trv[] with the originals' values; an install holds one data file per scenario whose text is English (a translated
+// image, the Patches folder or S1's US disc; since 9 Dec 2026 each has the engine's English table),
+// FOLDER/translation/trv_<S3|S1|S2|PD>.json, in the pipeline's own format ({"format": 1, "values": {"<site id>": n, ...}};
+// tools/installer/sf3install.py's `trv` step writes them with the pipeline's tools/builder/transl_values.py). This reads them:
 //   - at the start, from the folder beside the install's disc folder (FOLDER/translation, found from the layout's folder),
 //     or --trv-dir DIR (a folder of such files; --no-trv: none, the originals' values);
 //   - sf3_trv[] is filled from the table of the scenario that is active: S3 (bank 0), S1, S2 or the PD (banks 1-3), looked
 //     up each frame in the scenario layer's campaign block (byte 1, banks.h BANK_ACTIVE), so a bank switch changes the
-//     values as the active scenario's translation has them. A scenario with no file (an original disc, nothing linked) has
-//     the originals' values. No file at all: nothing changes, the program runs as before.
+//     values as the active scenario's text needs them. A scenario with no file (Japanese text) has the originals'
+//     values. No file at all: nothing changes, the program runs as before.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>

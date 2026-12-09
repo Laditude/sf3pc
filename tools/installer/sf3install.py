@@ -818,6 +818,27 @@ def trv_patch(rec):
     return {s: v for s, v in (rec.get('patch_text') or {}).items() if s not in srcs}
 
 
+TRV_RULE = 'english-table-1'             # (9 Dec 2026) every English-text scenario gets the engine's English table: in the trv
+                                        # step's inputs, so installs made with the per-disc rule before it make their files again
+
+
+def trv_release(rec):
+    """{slot: content SHA-1}: the scenarios whose disc is itself an English release (the header's region USA: S1's US disc)
+    with no translated image: their text is English, so they take the English layout values too (step_trv)"""
+    src, srcs, out = rec.get('sources', {}), trv_sources(rec), {}
+    for s in SLOTS:
+        e = src.get(s) or {}
+        h = e.get('header') or {}
+        if s not in srcs and e.get('path') and h.get('region') == 'USA' and not h.get('translated'):
+            out[s] = e.get('content_sha1')
+    return out
+
+
+def trv_english(rec):
+    """the scenarios whose text is English: a translated image, the Patches folder or an English release (step_trv)"""
+    return [s for s in SLOTS if s in trv_sources(rec) or s in trv_patch(rec) or s in trv_release(rec)]
+
+
 def trv_file(folder, slot):
     return os.path.join(folder, TRV_DIR, f'trv_{slot}.json')
 
@@ -840,57 +861,70 @@ def trv_tools_sha():
 
 def step_trv(folder, rec):
     """the translation's engine values (the 19 menu constants the translation patcher changes: docs/INSTALL.md "The
-    translation's engine values"): per scenario with a translated image, the values read from that image's own modules by the
-    pipeline's reader (SF3Sync tools/builder/transl_values.py, sites in data/translation/sites.json), into
-    FOLDER/translation/trv_<slot>.json ({"format": 1, "values": {site id: value}}, every site). A scenario whose text comes
-    from the linked Patches folder and has no translated image (trv_patch) takes the pipeline's own English layout values
-    (sites.json `english`: transl_values.extract patch=True, as SF3Sync's builder does for a folder-linked translation). A
-    scenario with neither gets no file: the program keeps the originals' values for it"""
+    translation's engine values") as FOLDER/translation/trv_<slot>.json ({"format": 1, "values": {site id: value}}, every
+    site), read with the pipeline's reader (SF3Sync tools/builder/transl_values.py, sites in data/translation/sites.json).
+    The values are the S3 engine's layout for the text it draws (sites in X003, X011, X017 and X032: modules every scenario
+    runs on the PC), so (9 Dec 2026, SF3 Decomp's answer) every scenario whose text is English gets the English table: a
+    translated image (trv_sources), its text from the Patches folder (trv_patch) or an English release (trv_release: S1
+    USA). The table: the scenario's own translated image's values first, then the other translated images' in the
+    pipeline's source order (S3, PD, S2, S1), then sites.json `english` for every site no image gave (transl_values.extract
+    patch=True, as SF3Sync's builder with the folder linked). A scenario whose text is Japanese gets no file: the program
+    keeps the originals' values for it (p0/src/transl_values.cpp picks the active scenario's file)."""
     (tv,) = discid.sf3sync_import('transl_values')
-    srcs, pt = trv_sources(rec), trv_patch(rec)
+    srcs, pt, rel = trv_sources(rec), trv_patch(rec), trv_release(rec)
+    eng = [s for s in SLOTS if s in srcs or s in pt or s in rel]
     out_dir = os.path.join(folder, TRV_DIR)
     os.makedirs(out_dir, exist_ok=True)
     doc = tv.sites()
     dflt = tv.defaults(doc)
-    info = {}
-    for s in SLOTS:
-        p = trv_file(folder, s)
-        if s not in srcs and s not in pt:
-            if os.path.isfile(p): os.remove(p)
-            continue
-        if s not in srcs:                              # (the text from the Patches folder: the pipeline's English layout values)
-            if 'patch' not in inspect.signature(tv.extract).parameters:
-                raise StepFailed(f"{s}: the pipeline's values reader (transl_values.extract) has no English layout values (patch=True)")
-            try:
-                values, got = tv.extract({}, {}, doc, patch=True)
-            except (KeyError, ValueError) as ex:
-                raise StepFailed(f"{s}: the site list has no English layout values ({type(ex).__name__}: {ex})")
-            write_trv(tv, values, p, doc)
-            diff = {k: v for k, v in values.items() if v != dflt[k]}
-            info[s] = dict(file=f'{TRV_DIR}/trv_{s}.json', source='patch folder', patches=((rec['sources'].get('translation') or {}).get('path')),
-                           patches_sig=pt[s], sites=len(values), from_patch_folder=len(got), differ=len(diff), values={k: diff[k] for k in sorted(diff)})
-            say(f"  {s}: its text comes from the Patches folder: {len(got)} of {len(values)} sites take the pipeline's own English layout "
-                f"values (sites.json english), {len(diff)} differ from the originals"
-                + (': ' + ', '.join(f'{k}={v}' for k, v in sorted(diff.items())) if diff else ''))
-            continue
-        path, sha = srcs[s]
+    if eng and 'patch' not in inspect.signature(tv.extract).parameters:
+        raise StepFailed("the pipeline's values reader (transl_values.extract) has no English layout values (patch=True)")
+    own = {}
+    for s, (path, _sha) in srcs.items():
         try:
-            values, got = tv.extract({s: path}, {s: True}, doc)
+            own[s] = tv.extract({s: path}, {s: True}, doc)
         except tv.Mismatch as ex:
             raise StepFailed(f'{s}: {ex}')
         except (OSError, KeyError, ValueError) as ex:
             raise StepFailed(f'{s}: the translated image cannot be read for its engine values ({type(ex).__name__}: {ex})')
+    table, came = {}, {}
+    if eng:
+        try:
+            table, came = tv.extract({s: p for s, (p, _) in srcs.items()}, {s: True for s in srcs}, doc, patch=True)
+        except tv.Mismatch as ex:
+            raise StepFailed(f'the translated images: {ex}')
+        except (OSError, KeyError, ValueError) as ex:
+            raise StepFailed(f"the English layout values cannot be made ({type(ex).__name__}: {ex})")
+    info = {}
+    for s in SLOTS:
+        p = trv_file(folder, s)
+        if s not in eng:
+            if os.path.isfile(p): os.remove(p)
+            continue
+        values, src = dict(table), dict(came)
+        if s in own:
+            ov, og = own[s]
+            for k in og: values[k], src[k] = ov[k], s
         write_trv(tv, values, p, doc)
         diff = {k: v for k, v in values.items() if v != dflt[k]}
-        info[s] = dict(file=f'{TRV_DIR}/trv_{s}.json', source=path, source_sha1=sha, sites=len(values), from_image=len(got),
-                       differ=len(diff), values={k: diff[k] for k in sorted(diff)})
-        say(f'  {s}: {len(got)} of {len(values)} sites read from the translated image, {len(diff)} differ from the originals'
+        text = 'translated image' if s in srcs else 'Patches folder' if s in pt else 'English release'
+        n_own = sum(1 for k in values if src.get(k) == s)
+        n_other = sum(1 for k in values if src.get(k) in SLOTS and src.get(k) != s)
+        n_eng = sum(1 for k in values if k in src and src[k] not in SLOTS)
+        e = dict(file=f'{TRV_DIR}/trv_{s}.json', text=text, sites=len(values), from_image=n_own, from_other_images=n_other,
+                 english=n_eng, differ=len(diff), values={k: diff[k] for k in sorted(diff)})
+        if s in srcs: e.update(source=srcs[s][0], source_sha1=srcs[s][1])
+        elif s in pt: e.update(source='patch folder', patches=((rec['sources'].get('translation') or {}).get('path')), patches_sig=pt[s])
+        else: e.update(source='english release', source_sha1=rel[s])
+        info[s] = e
+        say(f"  {s}: English text ({text}): {n_own} of {len(values)} sites from its translated image, {n_other} from the other "
+            f"translated images, {n_eng} the pipeline's English layout values; {len(diff)} differ from the originals"
             + (': ' + ', '.join(f'{k}={v}' for k, v in sorted(diff.items())) if diff else ''))
-    for n in os.listdir(out_dir):                      # (a file of a scenario no longer linked)
-        if n.startswith('trv_') and n.endswith('.json') and n[4:-5] in SLOTS and n[4:-5] not in srcs and n[4:-5] not in pt:
+    for n in os.listdir(out_dir):                      # (a file of a scenario whose text is no longer English)
+        if n.startswith('trv_') and n.endswith('.json') and n[4:-5] in SLOTS and n[4:-5] not in eng:
             os.remove(os.path.join(out_dir, n))
-    rec['translation_values'] = dict(reader='tools/builder/transl_values.py', reader_sha1=trv_tools_sha(), scenarios=info)
-
+    rec['translation_values'] = dict(reader='tools/builder/transl_values.py', reader_sha1=trv_tools_sha(), rule=TRV_RULE,
+                                     scenarios=info)
 
 WC_DIR = 'derived'                      # FOLDER/derived/weapon_colours.bin (p0/src/wcdata.cpp reads it; tools/installer/wcdata.py)
 
@@ -1090,7 +1124,9 @@ def step_sig(rec, name):
         return dict({s: sha for s, _, sha in wc_images(rec)}, wc_tools=wc_tools_sha())
     if name == 'trv':           # (a scenario whose text comes from the Patches folder: its key only with one, so nothing else redoes it)
         return dict({'translation image ' + s: sha for s, (_, sha) in trv_sources(rec).items()},
-                    **{'patch folder ' + s: sig for s, sig in trv_patch(rec).items()}, translation_reader=trv_tools_sha())
+                    **{'patch folder ' + s: sig for s, sig in trv_patch(rec).items()},
+                    **{'english release ' + s: sha for s, sha in trv_release(rec).items()}, translation_reader=trv_tools_sha(),
+                    rule=TRV_RULE)
     return None
 
 
@@ -1509,8 +1545,8 @@ def install_run(a):
             return 2
         for s in SLOTS:
             if s in discs: run(f'files:{s}', lambda s=s: step_files(folder, rec, s, a.stop_after_files), f'{s}/')
-        if trv_sources(rec) or trv_patch(rec):    # (the translation's engine values: a small file per scenario with a translated image
-            run('trv', lambda: step_trv(folder, rec), TRV_DIR + '/')       #  or its text from the Patches folder)
+        if trv_english(rec):                      # (the translation's engine values: a small file per scenario whose text is English:
+            run('trv', lambda: step_trv(folder, rec), TRV_DIR + '/')       #  a translated image, the Patches folder, an English release)
         else:
             gone = [k for k in rec.get('files', {}) if k.startswith(TRV_DIR + '/trv_') and k.endswith('.json')]
             if steps.pop('trv', None) or gone:       # (only the files the record lists: the folder may hold the player's own)
@@ -1521,7 +1557,8 @@ def install_run(a):
                 try: os.rmdir(os.path.join(folder, TRV_DIR))
                 except OSError: pass
             rec.pop('translation_values', None)
-            say("trv: no translated image linked and no text from the Patches folder: the originals' engine values")
+            say("trv: no scenario's text is English (no translated image, no text from the Patches folder, no English release): "
+                "the originals' engine values")
         if 'S3' in discs_all or 'S3' in linked_all:      # (weapon colours' tables: one small file made from the S3 image, optional)
             run('wcdata', lambda: step_wcdata(folder, rec), WC_DIR + '/')
         if a.pipeline:
