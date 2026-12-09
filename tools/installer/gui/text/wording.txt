@@ -45,7 +45,7 @@ launcher.msg.patch_stale	The builder's {file} has changed: the launcher's change
 launcher.msg.profile_data	{name} needs this profile's own data, which setup didn't make: Launch makes it first, in about {seconds} s, and it takes {size} on the disk (the install's {folder} folder).
 launcher.msg.profile_data_no_banks	{name} needs this profile's own data, which an install of Scenario 3 alone can't hold yet.
 launcher.msg.recognised_not_installed	Recognised by setup, not installed.
-launcher.msg.rename_no_room	{name}: with these names the room text (X5DREAM) is {size} bytes, more than the {room} bytes its place in this install holds. Shorter names, or fewer of them, fit.
+launcher.msg.rename_no_room	{name}: with these names the room text (X5DREAM) is {size} bytes, more than the {room} bytes the game's memory holds for it. Shorter names, or fewer of them, fit.
 launcher.msg.running	The game is running.
 launcher.msg.saturn_only_call	The launcher doesn't {what}: that is the Saturn builder's.
 launcher.msg.saturn_only_item	Saturn only ({switches}).

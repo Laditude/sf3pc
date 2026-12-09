@@ -1129,14 +1129,28 @@ name letter by letter), so the AI battles start on other frames. With the same n
 install's frames (36,985 and 37,107): names change no game logic. In that run's work RAM the force's records hold the new
 names (0x06033BE0, records of 0xB0 bytes) and no old one is left.
 
-**Its room:** the file must fit its place in the install (to the next file: 21 sectors, 43,008 bytes, on the release); the 64 KB
-X5 area holds whatever fits there. All 60 names at their longest, at random, went to 43,160 bytes at worst in 40 tries, so only
-such extremes don't fit: the plan then says so with both sizes, and the profile can't be launched. A Premium Disc install's
-room text would be a second file (PD's own X5DREAM) the same way; there is no PD install yet.
+**Its room** (10 Dec 2026, branch `launcher4b`; the owner's L5 (c): the PC no tighter than the builder): the file keeps its place
+while it fits it (to the next file: 21 sectors, 43,008 bytes, on the release). Past it (60 long names can do it: 43,144 bytes
+with one random set of the builder's longest names), the profile's own data moves it past the data track's end, since the
+install's data track has no free sectors: its FILE line at the old end (after the last file's line), the DATA line's end that
+many sectors later, the audio tracks (`AUDIO`, both LBAs) and the `LEADOUT` as much later, its place and size in every
+directory record (both byte orders) and bank table entry, and the volume's size in the primary volume descriptor (+80, +84)
+when it was the track's end. Its old place is left out, so it reads as zeros. The program needs no change: its layout reader
+(`p0/src/cdfile.cpp` `open_folder`) takes a FILE below the DATA line's end, after the system sectors and the file before it, an
+audio track at or past the data track's end, and the TOC and the CD block follow the tracks as the layout gives them;
+`bank_guard` compares the tables with the directories, which agree. The only refusal left is the builder's own: the X5 area of
+the game's memory, 64 KB (`rename_names.apply`, limit None as the builder's cartridge builds), with both sizes in the plan's
+reason. A profile whose names fit is made as before, byte for byte. In play, on the release smoke install with all 60 names
+long (the room text moved from LBA 151,002 to 325,468, the track 22 sectors longer): the program opens the folder, and the
+smoke runs pass (S1 at frame 37,305, S2 3,300, S3 41,374: other frames, as names of other lengths give); at frame 30,000 of
+the S3 run the force's records hold all 60 new names and no old one. A Premium Disc install's room text would be a second
+file (PD's own X5DREAM) the same way; there is no PD install yet.
 
 **Checks:** `test_installer.py` finding 48: `profdata` on a synthetic install (a made-up bank encoded by the export's `x5lib`,
 system sectors with the root's and S1's directories, two bank files): the names as the builder's reader shows them, the sizes in
 the records and tables, the layout, the install unchanged, the stamp, the room it takes, growth and names in one folder, a name
-that changes nothing, names past the room refused; the launcher over HTTP: the window's files, `/api/rename`, the PC's words,
-the plan's warning, the item off, the builder's font check, the room reason, the profile's settings, Use, Launch, the folder
-taken away.
+that changes nothing, a size kept, names past the place (the move: the layout's lines, the records in both byte orders, the
+volume's size, the tables, the reader, the install unchanged), names past the X5 area's 64 KB refused (a bank made large with
+blank glyphs); the launcher over HTTP: the window's files, `/api/rename`, the PC's words, the plan's warning, the item off, the
+builder's font check, names past the place launchable, the profile's settings, Use, Launch, the folder taken away, the 64 KB
+reason.

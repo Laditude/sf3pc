@@ -27,9 +27,13 @@ names go into; this module writes it again with them. The file's size changes wi
 again), and every place that holds the size has it: the directory records at its place (the root's, and S1's and S2's, whose
 directories list the same file) in the system sectors, and the entries of the bank files' baked tables (_BANK0/1/2.BIN,
 p0/src/cdfile.cpp bank_guard). Those are the profile's own too (_disc/system.bin, files/root/_BANKn.BIN). The file keeps its
-place: the install's data track has no free sectors, so the names must fit the sectors the install gave it (21 sectors,
-43,008 bytes, for the 42,568-byte bank of the release smoke install); a bank past them is refused with its size. The X5 area's
-64 KB (rename_names.apply's own check, limit None as the builder's cartridge builds) still holds: the PC loads the bank at the
+place while it fits the sectors the install gave it (21 sectors, 43,008 bytes, for the 42,568-byte bank of the release smoke
+install). Past them (the owner's L5 (c), 9 Dec 2026: the PC no tighter than the builder) it moves past the data track's end:
+the install's data track has no free sectors, so the profile's layout makes the track longer by the file's sectors (its DATA
+line's end; the audio tracks after it and the lead-out as much later, which the program's TOC and the CD block follow), its
+FILE line at the old end, and the directory records (place and size, both byte orders), the bank tables' entries ({fad, size})
+and the volume's size in the primary volume descriptor say so; its old place is left as zeros. Only the X5 area's 64 KB
+(rename_names.apply's own check, limit None as the builder's cartridge builds) refuses names: the PC loads the bank at the
 same place in the game's memory. The Premium Disc's room text (the PD Standalone's, banks_build rename_root 'pd') would be a
 second file here, the PD install's own X5DREAM, made the same way; there is no PD install yet.
 """
@@ -194,8 +198,9 @@ class _System:
 def room_text(install):
     """the room text the install's program loads at a new game: the root directory's X5DREAM.BIN in the install's banks
     (banks/_disc/system.bin, its FILE line in banks/layout.txt) -> dict(src: its path in the layout, lba, size, data, room: the
-    bytes up to the next file's place or the data track's end, system: (SYSTEM line's sectors, its path), sysb: the system
-    sectors, dirs: banks.directories of them). None: the install has no banks (Scenario 3 alone)"""
+    bytes up to the next file's place or the data track's end, end: the data track's end (its sectors), system: (SYSTEM line's
+    sectors, its path), sysb: the system sectors, dirs: banks.directories of them). None: the install has no banks (Scenario 3
+    alone)"""
     import banks
     bdir = os.path.join(install, 'banks')
     if not os.path.isfile(os.path.join(bdir, 'layout.txt')): return None
@@ -211,55 +216,76 @@ def room_text(install):
     data = open(os.path.join(bdir, *src.split('/')), 'rb').read()
     if len(data) != size or size != rec['size']:
         raise RuntimeError(f'{src}: {len(data)} bytes, the layout says {size} and the directory {rec["size"]} (the install is damaged)')
-    end = int(datl[4]) if datl and len(datl) >= 5 else rec['lba'] + (size + 2047) // 2048
+    if not datl or len(datl) < 5: raise RuntimeError('the install\'s banks/layout.txt has no DATA line')
+    end = int(datl[4])
     nxt = min([lba for lba in files if lba > rec['lba']] + [end])
-    return dict(src=src, lba=rec['lba'], size=size, data=data, room=(nxt - rec['lba']) * 2048, system=(int(sysl[1]), sysl[2]),
-                sysb=sysb, dirs=dirs)
+    return dict(src=src, lba=rec['lba'], size=size, data=data, room=(nxt - rec['lba']) * 2048, end=end,
+                system=(int(sysl[1]), sysl[2]), sysb=sysb, dirs=dirs)
 
 
 class NoRoom(RuntimeError):
-    """the names make the room text larger than its place in the install: .size, .room (bytes)"""
+    """the names make the room text larger than the X5 area of the game's memory it is loaded into (64 KB): .size, .room (bytes)"""
     def __init__(self, size, room):
-        super().__init__(f'{ROOM} with the names is {size} bytes; its place in the install holds {room}')
+        super().__init__(f'{ROOM} with the names is {size} bytes; the X5 area holds {room}')
         self.size, self.room = size, room
+
+
+X5_PAST = re.compile(r' is (\d+) bytes with the names, past the X5 area \((\d+)\)')    # (rename_names.apply's words for it)
 
 
 def with_names(install, names, root, rt=None):
     """the room text with NAMES ({id: text}) written by the builder's rename_names.apply -> (new bytes, the report lines, RT:
-    room_text's). A name the bank's font or the windows can't take: RuntimeError (the builder's words for it); a bank past its
-    place in the install: NoRoom; past the X5 area's 64 KB: RuntimeError"""
+    room_text's). A name the bank's font or the windows can't take: RuntimeError (the builder's words for it); a bank past the
+    X5 area's 64 KB: NoRoom (a bank past its place in the install moves: names_part)"""
     rt = rt or room_text(install)
     if rt is None: raise RuntimeError('the install has no banks to hold the names (Scenario 3 alone)')
     rn = rename_module(root)
     try:
         new, rep = rn.apply(rt['data'], {int(k): v for k, v in (names or {}).items()}, None)
     except SystemExit as e:                       # (apply stops the way a build does: its own words)
-        raise RuntimeError(str(e.code if e.code is not None else e))
-    if len(new) > rt['room']: raise NoRoom(len(new), rt['room'])
+        why = str(e.code if e.code is not None else e)
+        m = X5_PAST.search(why)
+        if m: raise NoRoom(int(m.group(1)), int(m.group(2)))
+        raise RuntimeError(why)
     return bytes(new), rep, rt
 
 
+PVD_SPACE = 16 * 2048 + 80             # the primary volume descriptor's volume space size (both byte orders: +80, +84)
+
+
 def names_part(install, bdir, files, names, root, say):
-    """the files a profile's names change -> ({install src: (the profile's path, bytes)}, the system sectors or None). The room
-    text's directory records (every directory listing its place: the root's, S1's, S2's) and the bank files' table entries for it
-    get its new size; nothing when the names leave the bank as it is"""
+    """the files a profile's names change -> ({install src: (the profile's path, bytes)}, the system sectors or None, the move or
+    None). The room text's directory records (every directory listing its place: the root's, S1's, S2's) and the bank files'
+    table entries for it get its new size; nothing when the names leave the bank as it is. A bank past its place in the install
+    moves past the data track's end (the owner's L5 (c)): the move {lba: its place, to: the old end, shift: its sectors, by which
+    the data track's end, the audio tracks and the lead-out come later (make)}, and the records, the tables and the volume's size
+    say its new place"""
     import banks
     new, rep, rt = with_names(install, names, root)
     for x in rep: say(f'  {own_name(rt["src"])}: {x}')
-    if new == rt['data']: return {}, None
+    if new == rt['data']: return {}, None, None
     lba, old, n = rt['lba'], rt['size'], len(new)
     own = {rt['src']: (own_name(rt['src']), new)}
     if n == old:                                 # (the same size: the directories and the bank tables stay the install's)
         say(f'  {ROOM}: {n} bytes, as before: the directory records and the bank tables are the install\'s')
-        return own, None
+        return own, None, None
+    move, to = None, lba
+    if n > rt['room']:
+        to = rt['end']
+        move = dict(lba=lba, to=to, shift=(n + 2047) // 2048, end=rt['end'])
     sysb, recs = bytearray(rt['sysb']), 0
     for path, d in rt['dirs'].items():
         for r in d['recs'][2:]:
             if r['lba'] == lba and not r['flags'] & 2:
                 at = d['lba'] * 2048 + r['off']
+                struct.pack_into('<I', sysb, at + 2, to)
+                struct.pack_into('>I', sysb, at + 6, to)
                 struct.pack_into('<I', sysb, at + 10, n)
                 struct.pack_into('>I', sysb, at + 14, n)
                 recs += 1
+    if move and len(sysb) >= PVD_SPACE + 8 and struct.unpack_from('<I', sysb, PVD_SPACE)[0] == rt['end']:
+        struct.pack_into('<I', sysb, PVD_SPACE, rt['end'] + move['shift'])
+        struct.pack_into('>I', sysb, PVD_SPACE + 4, rt['end'] + move['shift'])
     tabs = []
     for flba, (size, src) in sorted(files.items()):
         if not BANK_NAME.match(os.path.basename(src)): continue
@@ -268,13 +294,14 @@ def names_part(install, bdir, files, names, root, say):
         if not t: continue
         at, cnt = t
         hit = [i for i in range(cnt) if struct.unpack_from('>II', data, at + 12 * i) == (lba + 150, old)]
-        for i in hit: struct.pack_into('>I', data, at + 12 * i + 4, n)
+        for i in hit: struct.pack_into('>II', data, at + 12 * i, to + 150, n)
         if hit:
             own[src] = (own_name(src), bytes(data))
             tabs.append(os.path.basename(src))
-    say(f'  {ROOM}: {old} -> {n} bytes at its place ({rt["room"]} bytes); its size in {recs} directory records and the tables of '
-        f'{", ".join(tabs) or "no bank file"}')
-    return own, bytes(sysb)
+    where = (f'past its place ({rt["room"]} bytes): moved from {lba} to the data track\'s end, {to}, which comes {move["shift"]} '
+             'sectors later, with the audio tracks; its place and size' if move else f'at its place ({rt["room"]} bytes); its size')
+    say(f'  {ROOM}: {old} -> {n} bytes {where} in {recs} directory records and the tables of {", ".join(tabs) or "no bank file"}')
+    return own, bytes(sysb), move
 
 
 def growth_module(root):
@@ -302,7 +329,8 @@ def make(install, pid, nd, root, data_dir, say=print):
     part = d + '.part'
     if os.path.isdir(part): shutil.rmtree(part)
     os.makedirs(part)
-    own, sysb = {}, None                             # (install src -> (the profile's path, its bytes); the own system sectors)
+    own, sysb, move = {}, None, None                 # (install src -> (the profile's path, its bytes); the own system sectors;
+                                                     #  the room text's move past the data track's end: names_part)
     try:
         g = nd.get('growth')
         if g:
@@ -319,7 +347,7 @@ def make(install, pid, nd, root, data_dir, say=print):
                 own[src] = (own_name(src), bytes(data))
                 say(f'  {own_name(src)}: Growth Randomizer, seed {g["seed"]}: {rep.get("curves")} curves, {rep.get("promos")} promotion rows')
         if nd.get('names'):
-            nown, sysb = names_part(install, bdir, files, nd['names'], root, say)
+            nown, sysb, move = names_part(install, bdir, files, nd['names'], root, say)
             own.update(nown)
     except BaseException:
         shutil.rmtree(part, ignore_errors=True)
@@ -335,7 +363,9 @@ def make(install, pid, nd, root, data_dir, say=print):
         with open(os.path.join(part, '_disc', 'system.bin'), 'wb') as f: f.write(sysb)
         nbytes += len(sysb)
     by_lba = {lba: own[src] for lba, (size, src) in files.items() if src in own}
-    out = []
+    k = move['shift'] if move else 0                # (the sectors the data track grows by: the moved room text's)
+    at = lambda x: move['to'] if move and x == move['lba'] else x
+    out, moved = [], None
     for ln in lines:
         w = ln.split()
         if w and w[0] == 'FILE' and len(w) >= 4:
@@ -343,7 +373,18 @@ def make(install, pid, nd, root, data_dir, say=print):
             # (the size by what the profile's file changes: the room text's with the names; a module's stays the layout's)
             size = int(w[2]) + (len(own[src][1]) - os.path.getsize(os.path.join(bdir, *src.split('/'))) if src in own else 0)
             src = own[src][0] if src in own else src if src.startswith('../') else '../banks/' + src
-            ln = f'FILE {w[1]} {size} {src}'
+            ln = f'FILE {at(int(w[1]))} {size} {src}'
+            if move and int(w[1]) == move['lba']:
+                moved = ln                          # (its line goes after the last file's: the layout's files in their order)
+                continue
+        elif w and w[0] == 'DATA' and len(w) >= 5 and move:
+            ln = f'DATA {w[1]} {w[2]} {w[3]} {int(w[4]) + k}'          # (the room text past the old end: the track that much longer)
+        elif w and w[0] == 'AUDIO' and len(w) >= 5 and move:
+            ln = f'AUDIO {w[1]} {int(w[2]) + k} {int(w[3]) + k} {" ".join(w[4:])}'     # (each audio track that much later)
+        elif w and w[0] == 'LEADOUT' and len(w) >= 2 and move:
+            ln = f'LEADOUT {int(w[1]) + k}'
+        elif w and w[0] == 'BLOCK' and len(w) == 5 and move and int(w[2]) == move['lba']:
+            ln = f'BLOCK {w[1]} {move["to"]} {w[3]} {w[4]}'
         elif w and w[0] in ('SYSTEM',) and len(w) >= 3 and sysb is not None:
             ln = f'SYSTEM {w[1]} _disc/system.bin'          # (the profile's own: the room text's size in its directory records)
         elif w and w[0] in ('SYSTEM',) and len(w) >= 3 and not w[2].startswith('../'):
@@ -352,11 +393,14 @@ def make(install, pid, nd, root, data_dir, say=print):
             ln = f'OPTS ../banks/{" ".join(w[1:])}'          # (the install's own switches: the launcher's file is applied over them)
         elif w and w[0] == 'UNIT' and len(w) == 6 and int(w[2]) in by_lba:
             o, n = int(w[3]), int(w[4])
-            ln = f'UNIT {w[1]} {w[2]} {w[3]} {w[4]} {zlib.crc32(by_lba[int(w[2])][1][o:o + n]):08X}'
+            ln = f'UNIT {w[1]} {at(int(w[2]))} {w[3]} {w[4]} {zlib.crc32(by_lba[int(w[2])][1][o:o + n]):08X}'
         elif ln.startswith('# An install\'s banks'):
             ln = (f'# A launcher profile\'s own data ({FOLDER}{pid}): written by tools/installer/profdata.py from the install\'s '
                   'banks/layout.txt; the program reads it (p0/src/cdfile.cpp)')
         out.append(ln)
+    if moved:
+        last = max((i for i, x in enumerate(out) if x.startswith('FILE ')), default=len(out) - 1)
+        out.insert(last + 1, moved)
     with open(os.path.join(part, 'layout.txt'), 'w', encoding='ascii', newline='\n') as f: f.write('\n'.join(out) + '\n')
     st = dict(stamp_for(install, nd, root, data_dir), profile=pid,
               files=sorted([r for r, _ in own.values()] + (['_disc/system.bin'] if sysb is not None else [])), bytes=nbytes,

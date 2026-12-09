@@ -639,8 +639,9 @@ def plan_need(p):
 
 
 def names_room(names):
-    """None when NAMES fit the room text's place in the install, else (bytes with them, bytes of the place); the builder's own
-    refusals (a name the font or the windows can't take) are its plan's issues, not this. Kept per names and install layout"""
+    """None when the room text with NAMES fits the X5 area of the game's memory (64 KB: past its place in the install, the
+    profile's data moves it, profdata.names_part), else (bytes with them, bytes of the area); the builder's own refusals (a name
+    the font or the windows can't take) are its plan's issues, not this. Kept per names and install layout"""
     import profdata
     try: sig = os.path.getmtime(os.path.join(L['install'], 'banks', 'layout.txt'))
     except OSError: return None
@@ -661,8 +662,8 @@ def names_room(names):
 def profile_data(p, cat, prof=None):
     """the profile's own data its plan P needs (plan_need), and whether it is made: {need, made, folder, seconds, bytes}, or
     None. Not made yet: a warning for each mod that needs it (the Growth Randomizer, Rename characters), with its time and
-    room (Launch pauses on it and makes it first). An install without banks (Scenario 3 alone) can't hold it, nor a room text
-    whose names don't fit its place in the install: a reason"""
+    room (Launch pauses on it and makes it first). An install without banks (Scenario 3 alone) can't hold it, nor the game's
+    memory a room text past the X5 area's 64 KB: a reason"""
     import profdata
     nd = plan_need(p)
     if not nd: return None

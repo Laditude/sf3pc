@@ -1964,9 +1964,10 @@ def t47_profile_data(inst):
 ROOM_NAMES = {c: 'W' * 14 if c == 0 else f'Ab{c}' for c in range(60)}     # the made-up bank's 60 names: 0 the widest (14 x 8 px)
 
 
-def synth_room_bank(x5, names, pad=0):
+def synth_room_bank(x5, names, pad=0, kanji=0):
     """a made-up room text (SYNTHETIC: no disc data): x5lib's own encoding (the export's) of 800 strings, NAMES at 0x13A + c, PAD
-    letters of filler after them; its base font draws 0x21-0x7E (W and M 8 px wide, the others 4; the space 3)"""
+    letters of filler after them; its base font draws 0x21-0x7E (W and M 8 px wide, the others 4; the space 3); KANJI blank
+    glyphs of 24 bytes after it (to make the bank as large as a test needs)"""
     font = bytearray()
     for k in range(224):
         c = 0x20 + k
@@ -1974,14 +1975,15 @@ def synth_room_bank(x5, names, pad=0):
     strings = [[ord(ch) for ch in f'Line {k}'] for k in range(800)]
     for c, n in names.items(): strings[0x13A + c] = [ord(ch) for ch in n]
     for k in range(0, pad, 60): strings[0x200 + k // 60] += [0x61 + (k // 60 + j) % 26 for j in range(min(60, pad - k))]
-    return bytes(x5.encode(strings, bytes(font), b''))
+    return bytes(x5.encode(strings, bytes(font), bytes(24 * kanji), check=False))
 
 
 def synth_room_install(d, bank, extra_files=()):
     """INSTALL D's banks (SYNTHETIC): system sectors 0-19 (the volume descriptor, the root directory at 18, S1's at 19), the room
     text X5DREAM.BIN at 20 (listed by the root and by S1, one extent), NEXT.BIN right after its sectors, _BANK0.BIN (the root's
-    baked table), _BANK1.BIN (S1's), S1's own OWN.BIN; EXTRA_FILES [(name, bytes, unit)] more root files with a UNIT row.
-    -> {name: lba}"""
+    baked table), _BANK1.BIN (S1's), S1's own OWN.BIN; EXTRA_FILES [(name, bytes, unit)] more root files with a UNIT row; an
+    audio track after the data track (its file not there: nothing here reads it) and the lead-out.
+    -> {name: lba, 'DATA_END': the data track's end}"""
     import zlib
     k = (len(bank) + 2047) // 2048
     place = {'X5DREAM.BIN': 20, 'NEXT.BIN': 20 + k}
@@ -2022,7 +2024,8 @@ def synth_room_install(d, bank, extra_files=()):
     bdir = os.path.join(d, 'banks')
     for sub in ('_disc', 'files/root', 'files/S1'): os.makedirs(os.path.join(bdir, *sub.split('/')), exist_ok=True)
     open(os.path.join(bdir, '_disc', 'system.bin'), 'wb').write(bytes(sysb))
-    lay = ['SF3PC-DISC 2', "# An install's banks (test)", f'DATA 1 MODE1/2352 0 {end}', 'SYSTEM 20 _disc/system.bin', 'OPTS switches.txt',
+    lay = ['SF3PC-DISC 2', "# An install's banks (test)", f'DATA 1 MODE1/2352 0 {end}', 'SYSTEM 20 _disc/system.bin',
+           f'AUDIO 2 {end} {end + 150} ../S3/_disc/track02.bin', f'LEADOUT {end + 300}', 'OPTS switches.txt',
            'ID BANK_FILE_S3 ' + str(next(i for i, r in enumerate(recs('')) if r[0] == '_BANK0.BIN')),
            'ID BANK_FILE_S1 ' + str(next(i for i, r in enumerate(recs('')) if r[0] == '_BANK1.BIN'))]
     for n, data in files.items():
@@ -2033,7 +2036,7 @@ def synth_room_install(d, bank, extra_files=()):
         lay.append(f'UNIT {unit} {place[name]} 0 {len(data)} {zlib.crc32(data):08X}')
     open(os.path.join(bdir, 'layout.txt'), 'w', newline='\n').write('\n'.join(lay) + '\n')
     if not os.path.isfile(os.path.join(bdir, 'switches.txt')): open(os.path.join(bdir, 'switches.txt'), 'w').write('# test\n')
-    return place
+    return dict(place, DATA_END=end)
 
 
 def t48_renames(inst):
@@ -2163,15 +2166,59 @@ def t48_renames(inst):
               and f'FILE {place["_BANK0.BIN"]} 4096 ../banks/files/root/_BANK0.BIN' in lk, '\n'.join(lk))
     else:
         check(48, '(set-up) a reordered name that keeps the made-up bank\'s size', False)
-    # past its place: refused with the sizes, nothing left
+    # past its place (the owner's L5 (c)): the room text moves past the data track's end, which comes that many sectors later
+    end = place['DATA_END']
     try:
-        P.make(F, 'big', P.need([], longer), R, 'x', say=lambda *a: None)
-        big = None
+        rb = P.make(F, 'big', P.need([], longer), R, 'x', say=lambda *a: None)
+    except Exception as ex:
+        rb = {'error': repr(ex)}
+    db = os.path.join(F, 'banks-big')
+    lb = open(os.path.join(db, 'layout.txt'), encoding='ascii').read().split('\n') if os.path.isfile(os.path.join(db, 'layout.txt')) else []
+    nb = open(os.path.join(db, 'files', 'root', 'X5DREAM.BIN'), 'rb').read() if os.path.isfile(os.path.join(db, 'files', 'root', 'X5DREAM.BIN')) else b''
+    kb = -(-len(nb) // 2048)
+    fl = [x for x in lb if x.startswith('FILE ')]
+    check(48, "names past the room text's place: made, the file at the old end of the data track (its line the last file's), the "
+          "track that much longer, the audio track and the lead-out as much later, its old place left out",
+          'error' not in rb and len(nb) > -(-len(bank) // 2048) * 2048 and fl and fl[-1] == f'FILE {end} {len(nb)} files/root/X5DREAM.BIN'
+          and f'DATA 1 MODE1/2352 0 {end + kb}' in lb and f'AUDIO 2 {end + kb} {end + kb + 150} ../S3/_disc/track02.bin' in lb
+          and f'LEADOUT {end + kb + 300}' in lb and not any(x.startswith(f'FILE {place["X5DREAM.BIN"]} ') for x in lb), str(rb) + '\n' + '\n'.join(lb))
+    sb = open(os.path.join(db, '_disc', 'system.bin'), 'rb').read() if os.path.isfile(os.path.join(db, '_disc', 'system.bin')) else b''
+    dirs_b = banks.directories(Sys(sb))[0] if sb else {}
+    recs_b = [(p_, x['lba'], x['size'], struct.unpack_from('>I', sb, dd['lba'] * 2048 + x['off'] + 6)[0],
+               struct.unpack_from('>I', sb, dd['lba'] * 2048 + x['off'] + 14)[0])
+              for p_, dd in dirs_b.items() for x in dd['recs'][2:] if x['name'] == 'X5DREAM.BIN']
+    check(48, "its directory records (the root's, S1's) name its new place and size in both byte orders, and the volume its new size",
+          sorted(recs_b) == [(p_, end, len(nb), end, len(nb)) for p_ in ('', 'S1')]
+          and struct.unpack_from('<I', sb, 16 * 2048 + 80)[0] == struct.unpack_from('>I', sb, 16 * 2048 + 84)[0] == end + kb, str(recs_b))
+    tabs_b = []
+    for n, path in (('_BANK0.BIN', ''), ('_BANK1.BIN', 'S1')):
+        bf = open(os.path.join(db, 'files', 'root', n), 'rb').read() if os.path.isfile(os.path.join(db, 'files', 'root', n)) else b''
+        t = banks.dir_table(bf)
+        ents = [struct.unpack_from('>II', bf, t[0] + 12 * i) for i in range(t[1])] if t else []
+        tabs_b.append(bool(dirs_b) and ents == [(x['lba'] + 150, x['size']) for x in dirs_b[path]['recs']] and (end + 150, len(nb)) in ents)
+    info_b = rn.Info(nb) if nb else None
+    after = {}
+    for dp, dn, fn in os.walk(bdir):
+        for f in fn: after[os.path.relpath(os.path.join(dp, f), bdir)] = open(os.path.join(dp, f), 'rb').read()
+    check(48, "the bank tables name its new place and size, record for record with the directories; the builder's reader shows the "
+          "names; the install's files unchanged", all(tabs_b) and len(tabs_b) == 2 and info_b is not None
+          and all(rn.show(info_b.names[int(k)]) == v for k, v in longer.items()) and after == before, str(tabs_b))
+    # past the X5 area of the game's memory (64 KB): the only refusal, with both sizes; nothing left
+    b0 = synth_room_bank(x5, ROOM_NAMES)
+    q = (0x10000 - len(b0)) // 24
+    while q > 0 and len(synth_room_bank(x5, ROOM_NAMES, 0, q)) > 0x10000: q -= 1
+    big64 = synth_room_bank(x5, ROOM_NAMES, 0, q)
+    F64 = fresh('pd48x5')
+    synth_room_install(F64, big64)
+    try:
+        P.make(F64, 'big', P.need([], longer), R, 'x', say=lambda *a: None)
+        over = None
     except P.NoRoom as ex:
-        big = ex
-    check(48, "names that take the room text past its place in the install (the next file's) are refused with both sizes, and no folder is left",
-          big is not None and big.size > big.room == -(-len(bank) // 2048) * 2048 and not os.path.exists(os.path.join(F, 'banks-big'))
-          and not os.path.exists(os.path.join(F, 'banks-big.part')), str(big))
+        over = ex
+    check(48, "names that take the room text past the X5 area's 64 KB (rename_names.apply's own limit, the builder's) are refused "
+          "with both sizes, and no folder is left", len(big64) <= 0x10000 and over is not None and over.size > over.room == 0x10000
+          and not os.path.exists(os.path.join(F64, 'banks-big')) and not os.path.exists(os.path.join(F64, 'banks-big.part')),
+          f'{len(big64)} {over!r}')
     # the launcher: the builder's window answered from the install's files, the plan, Use and Launch
     env = {k: v for k, v in os.environ.items() if not k.startswith('PYTHON')}
     G = fresh('pd48launcher')
@@ -2225,8 +2272,9 @@ def t48_renames(inst):
                                                        for x in kana.get('issues') or []), str(kana.get('reasons'))[:300])
         far = J(lhttp(url, '/api/plan', 'POST', ck, dict(selection=dict(sel, settings={'rename-characters': {'names': longer}}))))
         head = own_w.get('launcher.msg.rename_no_room', '?').split('{size}')[0].replace('{name}', cat['rename-characters']['name'])
-        check(48, "names past the room text's place in the install: a reason with both sizes, so the profile can't be launched",
-              far.get('can_build') is False and any(r_.startswith(head) for r_ in far.get('reasons') or []), str(far.get('reasons'))[:300])
+        check(48, "names past the room text's place in the install can be launched (its data moves it): no reason, the data's warning",
+              far.get('can_build') is True and not any(r_.startswith(head) for r_ in far.get('reasons') or [])
+              and any('pc: profile data' in (x.get('tech') or '') for x in far.get('issues') or []), str(far.get('reasons'))[:300])
         mysel = dict(template='definitive', enabled_by_template={'definitive': defaults + ['rename-characters']}, settings={'rename-characters': {'names': names}})
         lhttp(url, '/api/settings', 'POST', ck, dict(selection=mysel))
         prof = json.load(open(os.path.join(G, 'launcher', 'profiles', 'default.json'), encoding='utf-8'))
@@ -2253,6 +2301,12 @@ def t48_renames(inst):
         lhttp(url, '/api/settings', 'POST', ck, dict(selection=dict(mysel, settings={})))
         lhttp(url, '/api/pc/profile', 'POST', ck, dict(action='use', id='default'))
         check(48, 'the names taken away: the profile\'s folder goes', not os.path.exists(os.path.join(G, 'banks-default')))
+        # an install whose room text the names take past the X5 area's 64 KB: the reason, with both sizes
+        synth_room_install(G, big64)
+        x5r = J(lhttp(url, '/api/plan', 'POST', ck, dict(selection=dict(sel, settings={'rename-characters': {'names': longer}}))))
+        check(48, "names past the X5 area's 64 KB: a reason with both sizes, so the profile can't be launched",
+              x5r.get('can_build') is False and any(r_.startswith(head) and '65,536' in r_ for r_ in x5r.get('reasons') or []),
+              str(x5r.get('reasons'))[:300])
     finally:
         p.kill()
         p.wait()
