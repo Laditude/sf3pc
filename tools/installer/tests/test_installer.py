@@ -1087,11 +1087,318 @@ def t31_patch_folder(inst):
     os.environ.pop('SF3_PATCH_FOLDER', None)
 
 
+# ---- (tpfhook, 9 Dec 2026) an original's English files from the translation's Patches folder --------------------------
+def dirrec(name, lba, size, flags=0):
+    """an ISO 9660 directory record"""
+    n = name.encode() + (b';1' if name not in ('\0', '\1') else b'')
+    r = bytearray(33 + len(n))
+    r[2:6] = struct.pack('<I', lba); r[6:10] = struct.pack('>I', lba)
+    r[10:14] = struct.pack('<I', size); r[14:18] = struct.pack('>I', size)
+    r[25] = flags; r[32] = len(n); r[33:] = n
+    if len(r) & 1: r += b'\0'
+    r[0] = len(r)
+    return bytes(r)
+
+
+def synth_track(files, extra=(), product=b'GS-9203   V1.001', end=None):
+    """a made-up 2,048-byte data track (SYNTHETIC: no disc data): a system area with a product code and version at 0x20, the
+    volume descriptor, the root directory at sector 18, FILES [(name, lba, bytes)] from sector 20; EXTRA [(name, lba, size)]:
+    directory entries outside it (an audio track's). -> (the track's bytes, its sectors)"""
+    end = end or max(lba + (len(b) + 2047) // 2048 for _, lba, b in files)
+    d = dirrec('\0', 18, 2048, 2) + dirrec('\1', 18, 2048, 2) + b''.join(dirrec(n, lba, len(b)) for n, lba, b in files) \
+        + b''.join(dirrec(n, lba, size) for n, lba, size in extra)
+    t = bytearray(end * 2048)
+    t[0:16] = b'TEST BOOT SECTOR'
+    t[0x20:0x30] = product
+    pvd = 16 * 2048
+    t[pvd:pvd + 8] = b'\x01CD001\x01\x00'
+    t[pvd + 80:pvd + 88] = struct.pack('<I', end) + struct.pack('>I', end)
+    t[pvd + 156:pvd + 190] = dirrec('\0', 18, len(d), 2)[:34]
+    t[18 * 2048:18 * 2048 + len(d)] = d
+    for n, lba, b in files: t[lba * 2048:lba * 2048 + len(b)] = b
+    return bytes(t), end
+
+
+# the made-up S3 disc: X003.BIN (code a unit stands for), X5TEST.BIN (text), A.CHR (art), PLAIN.BIN (the same in both), the
+# audio track's directory entry (CDDA2) past the data track; its English form: the text a whole new file that grows (3
+# sectors: it moves to the data track's end), two bytes of the art and of the code changed (DFR edits), CDDA2 empty at the end
+SYN_CODE, SYN_TEXT, SYN_ART, SYN_PLAIN = bytes(range(256)) * 16, b'J' * 1000, b'c' * 2048, b'p' * 100
+SYN_TEXT_EN, SYN_ART_EN = b'E' * 5000, b'AB' + b'c' * 2046
+SYN_CODE_EN = bytes([0x55, 0x66]) + SYN_CODE[2:]
+
+
+def synth_original(d):
+    """the made-up original S3 disc in D: a .cue with its data track (2,048-byte sectors) and an audio track. -> the .cue"""
+    track, end = synth_track([('X003.BIN', 20, SYN_CODE), ('X5TEST.BIN', 22, SYN_TEXT), ('A.CHR', 23, SYN_ART), ('PLAIN.BIN', 24, SYN_PLAIN)],
+                             extra=[('CDDA2', 25 + 150, 200 * 2048)])
+    os.makedirs(d, exist_ok=True)
+    open(os.path.join(d, 's3.iso'), 'wb').write(track)
+    open(os.path.join(d, 's3_t2.bin'), 'wb').write(bytes(range(256)) * (200 * 2352 // 256) + bytes(200 * 2352 % 256))
+    cue = os.path.join(d, 's3.cue')
+    open(cue, 'w').write('FILE "s3.iso" BINARY\n  TRACK 01 MODE1/2048\n    INDEX 01 00:00:00\n'
+                         'FILE "s3_t2.bin" BINARY\n  TRACK 02 AUDIO\n    INDEX 00 00:00:00\n    INDEX 01 00:02:00\n')
+    return cue
+
+
+def synth_patches(d):
+    """the made-up Patches folder in D: the translation's two items (metadata.json each), the S3 product folder with the text as a
+    whole file and the art's and code's edits as DFR lines, and an item that is not the translation's"""
+    t1, t2 = os.path.join(d, 'English Translation Sc1'), os.path.join(d, 'English Translation Sc2-PD')
+    for p in (t1, t2, os.path.join(d, 'Some Fix')): os.makedirs(p, exist_ok=True); open(os.path.join(p, 'metadata.json'), 'w').write('{}')
+    os.makedirs(os.path.join(t2, 'GS-9203', 'V1.001'), exist_ok=True)
+    open(os.path.join(t2, 'GS-9203', 'X5TEST.BIN'), 'wb').write(SYN_TEXT_EN)
+    open(os.path.join(t2, 'GS-9203', 'A.CHR.DFR'), 'w').write('; made up\r\n0000,6363,4142\r\n')
+    open(os.path.join(t2, 'GS-9203', 'V1.001', 'X003.BIN.DFR'), 'w').write('0000,0001,5566\r\n')
+    return d
+
+
+class StandInMaker:
+    """patch_view's interface (make_folder, sig_for, PatchError) for a pipeline that has none: make_folder writes the made-up
+    disc's English form as an installed disc folder (the files, _disc/system.bin, layout.txt), as the pipeline's maker makes
+    it of the made-up disc and Patches folder above"""
+    class PatchError(Exception):
+        pass
+
+    def __init__(self, sig='s1'):
+        self.sig, self.made = sig, 0
+
+    def sig_for(self, source, patches):
+        return self.sig if os.path.isfile(os.path.join(patches, 'English Translation Sc2-PD', 'GS-9203', 'X5TEST.BIN')) else ''
+
+    def make_folder(self, original, patches, tag, out, log=print):
+        if tag != 'S3': raise self.PatchError('not S3')
+        self.made += 1
+        files = [('X003.BIN', 20, SYN_CODE_EN), ('A.CHR', 23, SYN_ART_EN), ('PLAIN.BIN', 24, SYN_PLAIN), ('X5TEST.BIN', 25, SYN_TEXT_EN)]
+        track, end = synth_track(files, extra=[('CDDA2', 28, 0)], end=28)
+        os.makedirs(os.path.join(out, '_disc'), exist_ok=True)
+        open(os.path.join(out, '_disc', 'system.bin'), 'wb').write(track[:20 * 2048])
+        for n, lba, b in files: open(os.path.join(out, n), 'wb').write(b)
+        open(os.path.join(out, 'layout.txt'), 'w', newline='\n').write(f'SF3PC-DISC 1\nDATA 1 MODE1/2352 0 {end}\nSYSTEM 20 _disc/system.bin\nLEADOUT {end}\n')
+        return out
+
+
+def patch_rec(m, cue, patches, take=('S3',)):
+    """an install record as identify and the plan leave it: the original S3 (its content hash), the Patches folder (ok)"""
+    return dict(sources={'S3': dict(path=cue, content_sha1='o' * 40, tracks=[dict(sha1='t')], known='kS3'),
+                         'translation': dict(path=patches, state='ok', items={'English Translation Sc2-PD': 'i' * 40})},
+                pipeline=dict(commit='c', export=None, decomp_sha1='d', tools_sha1='t'), patch_text={'S3': 's1'}, take_folder=list(take))
+
+
+def t32_patch_plan(inst):
+    """(tpfhook) which scenarios take their text from the Patches folder, and which take their files from it (S3 with no pipeline step)"""
+    m = load(inst)
+    F = fresh('t32')
+    pv = StandInMaker()
+    m.patch_view_mod = lambda: pv
+    pat = synth_patches(scratch('t32p', 'Patches'))
+    rec = dict(sources={'translation': dict(path=pat, state='ok', items={})})
+    with contextlib.redirect_stdout(io.StringIO()):
+        text, take = m.plan_patch_text(F, rec, {'S3': 'S3.cue'}, lambda s: False)
+    check(32, 'an original S3, the folder linked, no pipeline: its text and its files come from the folder', text == {'S3': 's1'} and take == ['S3']
+          and rec['patch_text'] == text and rec['take_folder'] == ['S3'], f'{text} {take}')
+    with contextlib.redirect_stdout(io.StringIO()):
+        text, take = m.plan_patch_text(F, rec, {'S3': 'S3.cue', 'S1': 'S1.cue'}, lambda s: True)
+    check(32, '... with a pipeline step for it: its text from the folder (the pipeline\'s), its files the original\'s', text == {'S3': 's1', 'S1': 's1'} and take == [], f'{text} {take}')
+    with contextlib.redirect_stdout(io.StringIO()):
+        text, take = m.plan_patch_text(F, rec, {}, lambda s: False)
+    check(32, 'a scenario with a translated image (not among the originals) takes nothing from the folder', text == {} and take == [])
+    pv.sig = ''
+    with contextlib.redirect_stdout(io.StringIO()):
+        text, take = m.plan_patch_text(F, rec, {'S3': 'S3.cue'}, lambda s: False)
+    check(32, 'a disc the folder has no patches for (sig_for "") keeps its own text', text == {} and take == [])
+    pv.sig = 's1'
+    rec['sources']['translation']['state'] = 'wrong'
+    with contextlib.redirect_stdout(io.StringIO()):
+        text, take = m.plan_patch_text(F, rec, {'S3': 'S3.cue'}, lambda s: False)
+    check(32, 'a folder that is not the translation\'s Patches folder gives nothing', text == {} and take == [])
+    rec['sources']['translation']['state'] = 'ok'
+    m.patch_view_mod = lambda: None
+    with contextlib.redirect_stdout(io.StringIO()):
+        text, take = m.plan_patch_text(F, rec, {'S3': 'S3.cue', 'S1': 'S1.cue'}, lambda s: s == 'S1')
+    check(32, 'a pipeline from before patch_view: no text from the folder, but S3 with no pipeline step is planned from it (its files step says why it cannot)',
+          text == {} and take == ['S3'], f'{text} {take}')
+    m.patch_view_mod = lambda: pv
+    rec.update(patch_text={'S3': 'old'}, take_folder=['S3'])
+    with contextlib.redirect_stdout(io.StringIO()):
+        text, take = m.plan_patch_text(F, rec, {'S3': 'S3.cue'}, lambda s: False, absent={'S3'})
+    check(32, 'an image that is not here (an upgrade with a drive away) keeps its recorded plan', text == {'S3': 'old'} and take == ['S3'])
+    os.makedirs(os.path.join(F, 'pipeline', 'english', 'S3'), exist_ok=True)
+    open(os.path.join(F, 'pipeline', 'english', 'S3.json'), 'w').write('{}')
+    with contextlib.redirect_stdout(io.StringIO()):
+        m.plan_patch_text(F, rec, {'S3': 'S3.cue'}, lambda s: True)
+    check(32, 'a made folder no longer planned (S3 now with a pipeline step) is removed', not os.listdir(os.path.join(F, 'pipeline', 'english')))
+
+
+def t33_files_from_folder(inst):
+    """(tpfhook) the S3 files step from the English files made from the Patches folder: text and art from it, code and boot code and audio the original's; made once"""
+    m = load(inst)
+    import discid
+    F = fresh('t33')
+    cue = synth_original(scratch('t33d'))
+    pat = synth_patches(scratch('t33p', 'Patches'))
+    real = m.patch_view_mod()
+    pv = real or StandInMaker()
+    made_n = [0]
+    real_make = pv.make_folder
+    def counted(*a, **k):
+        made_n[0] += 1
+        return real_make(*a, **k)
+    pv.make_folder = counted
+    m.patch_view_mod = lambda: pv
+    m.UNITS.update(rows=[dict(name='x003_test', disc='S3', file='X003.BIN', offset=0, size=16, crc=0)], sha1='u', src='test')
+    try:
+        rec = patch_rec(m, cue, pat)
+        rec['patch_text'] = {'S3': pv.sig_for(cue, pat)}
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            m.step_files(F, rec, 'S3', 0)
+        d = os.path.join(F, 'S3')
+        rd = lambda n: open(os.path.join(d, n), 'rb').read()
+        check(33, f"the text and art are the made folder's ({'the pipeline' if real else 'a stand-in'}'s maker)",
+              rd('X5TEST.BIN') == SYN_TEXT_EN and rd('A.CHR') == SYN_ART_EN, out.getvalue()[-300:])
+        check(33, "the code file a unit stands for and the unchanged file are the original's", rd('X003.BIN') == SYN_CODE and rd('PLAIN.BIN') == SYN_PLAIN)
+        sysb = rd(os.path.join('_disc', 'system.bin'))
+        check(33, "the boot sectors are the original's, the directory the made folder's (the text's new place and size)",
+              sysb[:16] == b'TEST BOOT SECTOR' and dirrec('X5TEST.BIN', 25, len(SYN_TEXT_EN))[2:18] in sysb)
+        lay = open(os.path.join(d, 'layout.txt')).read()
+        check(33, "the original's audio track, after the made folder's data track (28 sectors)", 'DATA 1 MODE1/2352 0 28' in lay and 'AUDIO 2 28 178 _disc/track02.bin' in lay
+              and rd(os.path.join('_disc', 'track02.bin')) == open(os.path.join(os.path.dirname(cue), 's3_t2.bin'), 'rb').read(), lay)
+        sc = rec['scenarios']['S3']
+        ft = sc.get('folder_text') or {}
+        check(33, 'the record: folder_text names the taken text and art, the kept code, the made folder; each taken file says "patches"',
+              set(ft.get('files', {})) == {'X5TEST.BIN', 'A.CHR'} and ft['files']['A.CHR']['kind'] == 'art' and set(ft.get('original_code', {})) == {'X003.BIN'}
+              and ft.get('made') == 'pipeline/english/S3' and sc['build']['files']['X5TEST.BIN'].get('source') == 'patches' and 'linked_text' not in sc, json.dumps(ft)[:300])
+        with contextlib.redirect_stdout(io.StringIO()):
+            m.step_files(F, rec, 'S3', 0)
+        check(33, 'run again with the same inputs: the made folder is kept, not made again', made_n[0] == 1, f'{made_n[0]} makes')
+        os.remove(os.path.join(F, 'pipeline', 'english', 'S3', 'PLAIN.BIN'))
+        with contextlib.redirect_stdout(io.StringIO()):
+            m.step_files(F, rec, 'S3', 0)
+        check(33, '... a made folder with a file gone is made again', made_n[0] == 2, f'{made_n[0]} makes')
+        rec['sources']['S3']['content_sha1'] = 'x' * 40
+        with contextlib.redirect_stdout(io.StringIO()):
+            m.step_files(F, rec, 'S3', 0)
+        check(33, '... and so is one whose original disc changed', made_n[0] == 3, f'{made_n[0]} makes')
+        sig = m.step_sig(rec, 'files:S3')
+        check(33, "the step's inputs: the original, the patch files' fingerprint, the maker, the unit table",
+              set(sig) == {'S3', 'patches S3', 'english maker', 'units_table'} and sig['patches S3'] == rec['patch_text']['S3'], str(sig))
+        rec['patch_text']['S3'] = 'other'
+        check(33, '... another fingerprint is another input (the step runs again)', m.step_sig(rec, 'files:S3') != sig)
+        files = m.hash_tree(F)
+        check(33, "the made folder is a work folder: not in the record's files", not any(k.startswith('pipeline/') for k in files) and 'S3/X5TEST.BIN' in files)
+        open(os.path.join(pat, 'English Translation Sc2-PD', 'GS-9203', 'A.CHR.DFR'), 'w').write('0000,FFFF,4142\r\n')
+        rec['sources']['S3']['content_sha1'] = 'y' * 40
+        if real:
+            try:
+                with contextlib.redirect_stdout(io.StringIO()): m.step_files(F, rec, 'S3', 0)
+                said = ''
+            except SystemExit as ex: said = str(ex.code)
+            check(33, "an edit whose old bytes are not the disc's stops the step, naming the file", 'A.CHR' in said and 'Patches folder' in said, said[:200])
+        else:
+            check(33, "(the pipeline has no maker: the stand-in's run stands for the old-bytes check)", True)
+    finally:
+        pv.make_folder = real_make
+        m.UNITS.update(rows=[], sha1=None, src=None)
+
+
+def t34_trv_patch(inst):
+    """(tpfhook) the trv step: a scenario whose text comes from the Patches folder takes the English layout values (extract patch=True); a translated image keeps its own"""
+    m = load(inst)
+    import discid
+    F = fresh('t34')
+    calls = []
+
+    class TV:
+        class Mismatch(Exception): pass
+        @staticmethod
+        def sites(): return dict(sites=[dict(id='A', default=1, english=5), dict(id='B', default=2, english=6)])
+        @staticmethod
+        def defaults(doc): return {s['id']: s['default'] for s in doc['sites']}
+        @staticmethod
+        def extract(discs, translated, doc=None, patch=False):
+            calls.append((dict(discs), dict(translated), patch))
+            v, src = TV.defaults(doc), {}
+            for t in discs:
+                if translated.get(t): v['A'], src['A'] = 7, t
+            if patch:
+                for s in doc['sites']:
+                    if s['id'] not in src: v[s['id']], src[s['id']] = s['english'], 'patch folder'
+            return v, src
+        @staticmethod
+        def write_json(values, path, doc=None):
+            json.dump({'format': 1, 'values': values}, open(path, 'w'))
+
+    real_import = discid.sf3sync_import
+    discid.sf3sync_import = lambda *n: [TV] if n == ('transl_values',) else real_import(*n)
+    try:
+        rec = dict(sources={'S3': dict(path='s3.cue', content_sha1='o' * 40), 'S1': dict(path='s1.cue', content_sha1='p' * 40),
+                            'linked:S1': dict(path='s1en.cue', content_sha1='q' * 40), 'S2': dict(path='s2.cue', content_sha1='r' * 40),
+                            'translation': dict(path='Patches', state='ok', items={})},
+                   pipeline=dict(tools_sha1='t', decomp_sha1='d'), patch_text={'S3': 's1', 'S1': 's1'})
+        check(34, 'the scenarios: S3 from the folder; S1 has a translated image (it wins); S2 neither', m.trv_patch(rec) == {'S3': 's1'} and set(m.trv_sources(rec)) == {'S1'})
+        with contextlib.redirect_stdout(io.StringIO()):
+            m.step_trv(F, rec)
+        v = lambda s: json.load(open(os.path.join(F, 'translation', f'trv_{s}.json')))['values']
+        check(34, 'S3 takes every site\'s English layout value (extract patch=True, no image read)', v('S3') == {'A': 5, 'B': 6} and ({}, {}, True) in calls, str(calls))
+        check(34, "S1 keeps its translated image's own values (patch=False)", v('S1') == {'A': 7, 'B': 2} and ({'S1': 's1en.cue'}, {'S1': True}, False) in calls)
+        check(34, 'S2 gets no file', not os.path.exists(os.path.join(F, 'translation', 'trv_S2.json')))
+        tv_ = rec['translation_values']['scenarios']['S3']
+        check(34, 'the record names the folder as the source', tv_.get('source') == 'patch folder' and tv_.get('from_patch_folder') == 2 and tv_.get('differ') == 2, str(tv_))
+        sig = m.step_sig(rec, 'trv')
+        check(34, "the step's inputs name the folder's scenarios", sig.get('patch folder S3') == 's1' and 'patch folder S1' not in sig, str(sig))
+        rec2 = dict(rec, patch_text={})
+        check(34, '... and an install with no text from the folder has the inputs it had before (nothing is redone)',
+              set(m.step_sig(rec2, 'trv')) == {'translation image S1', 'translation_reader'})
+        rec['patch_text'] = {}
+        with contextlib.redirect_stdout(io.StringIO()):
+            m.step_trv(F, rec)
+        check(34, 'a scenario no longer from the folder loses its file', not os.path.exists(os.path.join(F, 'translation', 'trv_S3.json')))
+    finally:
+        discid.sf3sync_import = real_import
+
+
+def t35_patch_env(inst):
+    """(tpfhook) the pipeline's views go under the install; with no Patches folder none is used; an old pipeline's S3-alone install stops with a reason"""
+    m = load(inst)
+    keep = {k: os.environ.get(k) for k in ('SF3_PATCH_FOLDER', 'SF3_VIEW_DIR', 'SF3_NO_DEV_DISCS')}
+    try:
+        F = fresh('t35')
+        rec = dict(sources={'translation': dict(path='X:/Patches', state='ok', items={})})
+        m.patch_folder_env(rec, F)
+        check(35, "a linked folder: the pipeline's views (SF3_VIEW_DIR) under the install's work folder pipeline/views",
+              os.path.normcase(os.environ.get('SF3_VIEW_DIR', '')) == os.path.normcase(os.path.join(F, 'pipeline', 'views')))
+        rec['sources']['translation']['state'] = 'missing'
+        m.patch_folder_env(rec, F)
+        check(35, "none linked: no folder and no view folder, and the pipeline takes no developer's default (SF3_NO_DEV_DISCS)",
+              'SF3_PATCH_FOLDER' not in os.environ and 'SF3_VIEW_DIR' not in os.environ and os.environ.get('SF3_NO_DEV_DISCS') == '1')
+        for rel in ('pipeline/views/k/X5A.BIN', 'pipeline/english/S3/X5A.BIN', 'pipeline/from_disc/k/a.bin'):
+            p = scratch('t35', *rel.split('/'))
+            open(p, 'wb').write(b'x')
+        files = m.hash_tree(F)
+        check(35, "the views and the made folder are not in the record's files; the pipeline's outputs are", set(files) == {'pipeline/from_disc/k/a.bin'}, str(sorted(files)))
+        # an install of an original S3 with the folder and a pipeline from before patch_view: the files step says why it stops
+        real_files = m.step_files
+        stub(m)
+        m.step_files = real_files
+        m.patch_view_mod = lambda: None
+        pat = synth_patches(scratch('t35p', 'Patches'))
+        G = fresh('t35i')
+        rc, out = install(m, G, '--per-user', '--pointer', 'none', '--translation', pat)
+        r = record(G)
+        check(35, "an old pipeline (no patch_view): the S3 files step stops and says so; nothing Japanese is installed unasked",
+              'patch_view' in str(rc) and r['steps'].get('files:S3', {}).get('state') == 'failed' and r.get('take_folder') == ['S3']
+              and not os.path.isdir(os.path.join(G, 'S3')), f'{rc} {out[-200:]}')
+    finally:
+        for k, v in keep.items():
+            if v is None: os.environ.pop(k, None)
+            else: os.environ[k] = v
+
+
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
          23: t23_cleanups, 24: t24_pointer, 26: t26_shortcut, 27: t27_preflight, 28: t28_directory_room, 29: t29_dir_tables,
-         30: t30_relink_back, 31: t31_patch_folder, 99: t25_leftovers}
+         30: t30_relink_back, 31: t31_patch_folder, 32: t32_patch_plan, 33: t33_files_from_folder, 34: t34_trv_patch, 35: t35_patch_env,
+         99: t25_leftovers}
 
 
 def main():

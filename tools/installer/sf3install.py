@@ -22,13 +22,19 @@ when run again with the same arguments, and a damaged file is written again:
               translation's text (X5*.BIN) and art (*.CHR) from the linked image (with its disc layout), keeping the
               original's boot code (IP.BIN), audio track and code files; any other differing file stops the install
               (rec["take_linked"], scenarios.S3.linked_text; docs/INSTALL.md "An original with the translation linked")
+              The original S3 with the translation's Patches folder (--translation) and no translated image, no pipeline
+              run for it: the same, with the English files SF3Sync's patch_view.make_folder makes from the original and the
+              folder (FOLDER/pipeline/english/S3, made once) in place of the linked image (rec["take_folder"],
+              scenarios.S3.folder_text; rec["patch_text"]: the scenarios whose text comes from the folder)
 2. files:<S>  the disc's files into FOLDER/<S> in their original layout (each file's bytes as the disc holds them,
               written to a .part file and renamed when whole; a file already there with the disc's SHA-1 is kept), the
               system sectors and the audio tracks into FOLDER/<S>/_disc, layout.txt (tools/installer/folderdisc.py)
 2b. trv       (a translated image linked or given as the disc) the translation's engine values: per scenario with a translated image,
               the 19 menu constants read from that image's X003/X011/X017/X032 by the pipeline's own reader (SF3Sync
               tools/builder/transl_values.py) into FOLDER/translation/trv_<slot>.json; the program fills sf3_trv[] from them
-              (docs/INSTALL.md "The translation's engine values"); none without a translated image
+              (docs/INSTALL.md "The translation's engine values"); a scenario whose text comes from the Patches folder
+              (rec["patch_text"]) takes the pipeline's own English layout values (sites.json english: extract patch=True);
+              none without either
 3. pipeline:ports   (--pipeline; S3, S1 and S2 linked) the shared pipeline's preparation from the discs as SF3Sync's
               builder runs it (tools/builder/workdisc.prepare 'ALL': the S1 and S2 ports to Scenario 3's layout and the
               data tables, into FOLDER/pipeline/from_disc/<key>; the builder's data folder is FOLDER/pipeline)
@@ -57,7 +63,7 @@ back as the program does (folderdisc.FolderDisc) and compares every sector with 
 raw sectors with their EDC/ECC), when the image is still where the record says.
 Test switches: --stop-after-files N (stop with exit code 3 after writing N files: an interrupted install).
 """
-import os, re, sys, json, time, zlib, shutil, struct, hashlib, argparse, subprocess, platform, tempfile
+import os, re, sys, json, time, zlib, shutil, struct, hashlib, inspect, argparse, subprocess, platform, tempfile
 
 # no bytecode anywhere: this process (the pipeline's modules it imports) and the child processes it starts, so a read-only
 # install location (a bundle under Program Files) is never written to. (A child started with -I ignores the environment;
@@ -77,6 +83,9 @@ PORTABLE = 'portable.txt'                      # the marker beside the program (
 PROGRAM_FILES = ('sf3pc64.exe', 'SDL3.dll')    # what a portable install holds of the program
 PLAYER_FILES = ('sf3pc.ini', 'input.ini', 'input.default.ini', PORTABLE) + PROGRAM_FILES    # (the player's or the program's, not the record's)
 PLAYER_DIRS = ('saves/', 'screenshots/', 'logs/')
+# the install's work folders: not in the record's files (the pipeline's temporary files; the English files made from the Patches
+# folder, ENGLISH_DIR, and the pipeline's views of the original discs, VIEW_DIR: made again from their inputs when away)
+WORK_DIRS = ('pipeline/tmp/', 'pipeline/english/', 'pipeline/views/')
 PORTABLE_TEXT = (
     "This file makes this folder a portable SF3PC install: the program (sf3pc64.exe) beside it keeps everything in this\n"
     "folder: the game's files, its settings (sf3pc.ini, input.ini), the saves (saves\\), crash logs (logs\\) and\n"
@@ -344,30 +353,152 @@ def classify_diff(slot, name, unit_files):
     return None
 
 
-def step_files_linked(folder, rec, slot, stop_after):
+# ---- an original's English files from the translation's Patches folder (9 Dec 2026) ---------------------------------
+ENGLISH_DIR = 'pipeline/english'       # FOLDER/pipeline/english/<S>: the made folder, <S>.json what it was made from (a work
+                                       # folder of the install: not in the record's files, as pipeline/tmp)
+NO_MAKER = ("{slot}: the translation's Patches folder is linked to the original {slot} disc, but the shared pipeline ({root}) has no "
+            "tools/disc/patch_view.py with make_folder (a pipeline from before 9 Dec 2026), so the English files cannot be made "
+            "from the folder: use a newer pipeline, or link the translated {slot} image (--linked {slot}=IMAGE)")
+
+
+def patch_view_mod():
+    """SF3Sync's tools/disc/patch_view.py (SF3 Decomp phase tpf1, branch translation-from-patches, 9 Dec 2026): an original
+    disc's English files made from the translation's Patches folder. None in a pipeline from before it"""
+    root = discid.sf3sync_root()
+    if not os.path.isfile(os.path.join(root, 'tools', 'disc', 'patch_view.py')): return None
+    (pv,) = discid.sf3sync_import('patch_view')
+    return pv if callable(getattr(pv, 'make_folder', None)) and callable(getattr(pv, 'sig_for', None)) else None
+
+
+def maker_sha():
+    """what the English files are made with: SF3Sync's patch_view.py and the disc reader it uses (their SHA-1s together)"""
+    root = discid.sf3sync_root()
+    h = hashlib.sha1()
+    for rel in ('tools/disc/patch_view.py', 'tools/disc/iso.py'):
+        p = os.path.join(root, *rel.split('/'))
+        h.update(sha1_file(p).encode() if os.path.isfile(p) else b'-')
+    return h.hexdigest()
+
+
+def plan_patch_text(folder, rec, originals, piped, absent=()):
+    """after identify: the scenarios whose text comes from the linked Patches folder, rec["patch_text"] {slot: the fingerprint
+    of the patch files that apply to its disc, patch_view.sig_for}: an original disc (no translated image given or linked for
+    it) the folder has patches for, the folder identified (state ok). Of these, S3 with no pipeline step for it (as take_linked) gets its
+    files from the folder: rec["take_folder"] (the files step); the pipeline puts the text into the banks itself (it reads
+    SF3_PATCH_FOLDER). A pipeline from before patch_view ignores the folder: no scenario's text comes from it, except that S3 with
+    no pipeline step is still planned from the folder, so its files step stops with NO_MAKER instead of installing the
+    Japanese text unasked. ORIGINALS: {slot: image}; PIPED(slot): a pipeline step runs for it; ABSENT: slots whose image is not
+    here (an upgrade with a drive away: their recorded plan stands). A made folder no longer planned is removed"""
+    old_text, old_take = dict(rec.get('patch_text') or {}), list(rec.get('take_folder') or [])
+    t = (rec.get('sources') or {}).get('translation') or {}
+    text, take = {}, []
+    if t.get('state') == 'ok' and t.get('path') and originals:
+        pv = patch_view_mod()
+        for s in SLOTS:
+            if s not in originals: continue
+            if s in absent:
+                if s in old_text: text[s] = old_text[s]
+                if s in old_take: take.append(s)
+                continue
+            if pv is None:
+                if s == 'S3' and not piped(s): take.append(s)
+                continue
+            sig = pv.sig_for(originals[s], t['path'])
+            if not sig: continue                     # (no patches for this disc, or a disc the patcher made: its own text, as x5lib)
+            text[s] = sig
+            if s == 'S3' and not piped(s): take.append(s)
+    rec['patch_text'], rec['take_folder'] = text, take
+    if text: say(f"  the translation's Patches folder gives the text of {', '.join(text)}" + (f' (the files of {", ".join(take)})' if take else ''))
+    base = os.path.join(folder, *ENGLISH_DIR.split('/'))
+    for n in os.listdir(base) if os.path.isdir(base) else []:
+        if n.split('.')[0] in take: continue
+        p = os.path.join(base, n)
+        if os.path.isdir(p): shutil.rmtree(p, ignore_errors=True)
+        else:
+            try: os.remove(p)
+            except OSError: pass
+    return text, take
+
+
+def made_whole(out):
+    """the made folder is there with every file of its directory at its size"""
+    (iso,) = discid.sf3sync_import('iso')
+    try:
+        f = iso.FolderIso(out)
+        return all(os.path.getsize(os.path.join(out, e['name'])) == e['size'] for e in f.walk() if e['lba'] < f.nsect)
+    except (OSError, ValueError):
+        return False
+
+
+def english_folder(folder, rec, slot):
+    """the folder of the original SLOT disc's English files made from the linked Patches folder by SF3Sync's
+    patch_view.make_folder (an installed disc folder: the files, _disc/system.bin, layout.txt) in FOLDER/pipeline/english/<slot>.
+    Made once: kept while what it is made from is the same (the original's content SHA-1, the patch files' fingerprint
+    patch_view.sig_for, the maker's SHA-1: <slot>.json beside it) and its files are all there"""
+    pv = patch_view_mod()
+    if pv is None: raise SystemExit(NO_MAKER.format(slot=slot, root=discid.sf3sync_root()))
+    o, t = rec['sources'][slot], rec['sources']['translation']
+    base = os.path.join(folder, *ENGLISH_DIR.split('/'))
+    out, meta = os.path.join(base, slot), os.path.join(base, slot + '.json')
+    want = dict(format=1, slot=slot, original=o.get('content_sha1'), patches=pv.sig_for(o['path'], t['path']), maker=maker_sha())
+    try:
+        with open(meta, encoding='utf-8') as f: have = json.load(f)
+    except (OSError, ValueError):
+        have = None
+    if have == want and made_whole(out):
+        say(f'  {slot}: the English files made from the Patches folder before: kept ({ENGLISH_DIR}/{slot})')
+        return out
+    say(f"  {slot}: making the English files from the original disc and the translation's Patches folder (SF3Sync patch_view)")
+    progress(f'files:{slot}', 0, 1, 'making the English files from the Patches folder')
+    if os.path.isfile(meta): os.remove(meta)
+    tmp = out + '.tmp'
+    if os.path.isdir(tmp): shutil.rmtree(tmp)
+    t0 = time.time()
+    try:
+        pv.make_folder(o['path'], t['path'], slot, tmp, log=lambda *a: say('   ', *a))
+    except pv.PatchError as ex:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise SystemExit(f'{slot}: the English files cannot be made from the Patches folder: {ex}')
+    if os.path.isdir(out): shutil.rmtree(out)
+    os.replace(tmp, out)
+    with open(meta + '.part', 'w', encoding='utf-8', newline='\n') as f:
+        json.dump(want, f, indent=1)
+    os.replace(meta + '.part', meta)
+    say(f'  {slot}: made in {round(time.time() - t0)} s ({ENGLISH_DIR}/{slot})')
+    return out
+
+
+def step_files_linked(folder, rec, slot, stop_after, made=None):
     """an original disc with the translation's image linked and no pipeline: the scenario's files are the original's with
     the translation's text (X5*.BIN) and art (*.CHR) in place of the original's: the layout (the disc's directory, the
     files' places, the volume descriptor), the text and the art come from the linked image; the boot code (IP.BIN) and every
     file that is code (those a unit of the program's C stands for) stay the original's. Any other file that differs stops
-    the install: it is neither text nor art nor code the program's C replaces."""
-    o, lk = rec['sources'][slot], rec['sources']['linked:' + slot]
+    the install: it is neither text nor art nor code the program's C replaces.
+    MADE: the folder of the original's English files made from the Patches folder (english_folder), read in place of the
+    linked image (SF3Sync's iso.FolderIso: its files, directory and volume descriptor; it holds no audio track)."""
+    o = rec['sources'][slot]
+    lk = None if made else rec['sources']['linked:' + slot]
+    other = 'the English files made from the Patches folder' if made else 'the linked image'
     (iso,) = discid.sf3sync_import('iso')
-    to, tl = cue_tracks(o['path']), cue_tracks(lk['path'])
-    for who, t in (('the original', to[0]), ('the linked image', tl[0])):
+    to = cue_tracks(o['path'])
+    tl = None if made else cue_tracks(lk['path'])
+    for who, t in (('the original', to[0]),) + ((('the linked image', tl[0]),) if tl else ()):
         if t['n'] != 1 or t['mode'] not in ('MODE1/2352', 'MODE1/2048') or t['start'] != 0:
             raise SystemExit(f'{slot}: track 1 of {who} is not a mode-1 data track from the image\'s start')
-    io, il = iso.Iso(to[0]['file']), iso.Iso(tl[0]['file'])
-    nsect_o, nsect = to[0]['end'], tl[0]['end']
+    io = iso.Iso(to[0]['file'])
+    il = iso.FolderIso(made) if made else iso.Iso(tl[0]['file'])
+    nsect_o, nsect = to[0]['end'], (il.nsect if made else tl[0]['end'])
     eo = {e['name']: e for e in io.walk() if e['lba'] + (e['size'] + 2047) // 2048 <= nsect_o}
     entries = list(il.walk())
-    data_ent = [e for e in entries if e['lba'] + (e['size'] + 2047) // 2048 <= nsect]
+    # (a made folder's audio entry, CDDA2, is an empty file at its data track's end, as in the patcher's images: not a file of it)
+    data_ent = [e for e in entries if e['lba'] + (e['size'] + 2047) // 2048 <= nsect and not (made and e['lba'] >= nsect)]
     first = min(e['lba'] for e in data_ent)
     first_o = min(e['lba'] for e in eo.values())
     names_l = {e['name'] for e in data_ent}
     if first != first_o or names_l != set(eo):
-        raise SystemExit(f'{slot}: the linked image is not this original\'s translation: its files and system sectors are not the same set '
+        raise SystemExit(f'{slot}: {other} {"are" if made else "is"} not this original\'s translation: the files and system sectors are not the same set '
                          f'(only in the original: {sorted(set(eo) - names_l)[:5]}; only in the translation: {sorted(names_l - set(eo))[:5]})')
-    check_cover(slot, il, data_ent, nsect, first, ' of the linked image')
+    if not made: check_cover(slot, il, data_ent, nsect, first, ' of the linked image')     # (a folder holds only files)
     unit_files = {u['file'] for u in UNITS['rows'] if u['disc'] == slot}
     if slot == 'S3' and not unit_files:
         raise SystemExit(f'{slot}: no unit table (units_table.json): which files are code cannot be told')
@@ -405,10 +536,10 @@ def step_files_linked(folder, rec, slot, stop_after):
     sysb = io.sector(0, ip_sectors) + il.sector(ip_sectors, first - ip_sectors)
     write_file(os.path.join(dest, '_disc', 'system.bin'), sysb)
     audio = []
-    if len(tl) != len(to): raise SystemExit(f'{slot}: the original has {len(to) - 1} audio tracks, the linked image {len(tl) - 1}: not guessed; this is for the owner')
+    if tl and len(tl) != len(to): raise SystemExit(f'{slot}: the original has {len(to) - 1} audio tracks, the linked image {len(tl) - 1}: not guessed; this is for the owner')
 
-    # the audio tracks are the original's (the translation's holds a 300-sector filler where the original's track 2 is audio),
-    # placed after the data track the linked image's layout ends
+    # the audio tracks are the original's (the translation's holds a 300-sector filler where the original's track 2 is audio;
+    # a made folder holds none), placed after the data track the linked image's (the made folder's) layout ends
     at, pos = [], nsect
     for t0 in to[1:]:
         if t0['mode'] != 'AUDIO': raise SystemExit(f'{slot}: track {t0["n"]} is {t0["mode"]} (only audio tracks after the first)')
@@ -425,30 +556,40 @@ def step_files_linked(folder, rec, slot, stop_after):
     n_text = sum(1 for v in taken.values() if v['kind'] == 'text')
     n_art = sum(1 for v in taken.values() if v['kind'] == 'art')
     say(f'  {slot}: {len(files)} files ({written} written, {kept} kept), {first} system sectors, {len(audio)} audio track(s)')
-    say(f"  {slot}: the linked translation image's text ({n_text} X5*.BIN files) and art ({n_art} *.CHR files) and its disc layout; "
-        f"the original's boot code (IP.BIN, {ip_sectors} sectors) and {len(kept_code)} code files ({', '.join(sorted(kept_code)) or 'none'}: "
+    if made: took = f"the text ({n_text} X5*.BIN files) and art ({n_art} *.CHR files) made from the Patches folder, with that folder's disc layout"
+    else: took = f"the linked translation image's text ({n_text} X5*.BIN files) and art ({n_art} *.CHR files) and its disc layout"
+    say(f"  {slot}: {took}; the original's boot code (IP.BIN, {ip_sectors} sectors) and {len(kept_code)} code files ({', '.join(sorted(kept_code)) or 'none'}: "
         f"the program's own C runs them; the translation patcher's code never runs); {len(files) - len(taken) - len(kept_code)} other files "
         f"are the same bytes in both")
     pipe = rec['pipeline']
+    tr = rec['sources'].get('translation') or {}
     fl = {}
     for n, f in files.items():
         fe = dict(f, stage='orig', layout='orig', build=n)
-        if n in taken: fe.update(source='linked', kind=taken[n]['kind'], source_image=lk['path'], source_image_sha1=lk['content_sha1'])
+        if n in taken and made: fe.update(source='patches', kind=taken[n]['kind'], patches=tr.get('path'))
+        elif n in taken: fe.update(source='linked', kind=taken[n]['kind'], source_image=lk['path'], source_image_sha1=lk['content_sha1'])
         elif n in kept_code: fe.update(source='original', kind='code', units=sorted(u['name'] for u in UNITS['rows'] if u['file'] == n))
         fl[n] = fe
+    common = dict(original=o['path'], original_sha1=o['content_sha1'],
+                  files={n: dict(kind=v['kind'], sha1=v['sha1'], size=v['size']) for n, v in sorted(taken.items())},
+                  original_code={n: dict(sha1=v['sha1'], image_sha1=v['image_sha1'], orig_lba=v['orig_lba']) for n, v in sorted(kept_code.items())},
+                  ip_sectors=ip_sectors, audio_from_original=at, unit_table=UNITS['sha1'])
     rec.setdefault('scenarios', {})[slot] = dict(
         folder=slot, disc=slot, layout=f'{slot}/layout.txt', source=o.get('known') or o['tracks'][0]['sha1'],
         state='runs' if slot == 'S3' else "input: waits for the banks' layout",
         build=dict(commit=pipe.get('commit'), export=pipe.get('export'), decomp_sha1=pipe['decomp_sha1'], scenario=slot,
                    stages={'orig': {'flags': []}}, files=fl),
-        switches=[], outside=outside,
-        linked_text=dict(image=lk['path'], image_sha1=lk['content_sha1'], original=o['path'], original_sha1=o['content_sha1'],
-                         files={n: dict(kind=v['kind'], sha1=v['sha1'], size=v['size']) for n, v in sorted(taken.items())},
-                         original_code={n: dict(sha1=v['sha1'], image_sha1=v['image_sha1'], orig_lba=v['orig_lba']) for n, v in sorted(kept_code.items())},
-                         ip_sectors=ip_sectors, audio_from_original=at, unit_table=UNITS['sha1']))
+        switches=[], outside=outside)
+    if made:        # (image_sha1 in original_code: the made folder's bytes of the file)
+        rec['scenarios'][slot]['folder_text'] = dict(common, made=os.path.relpath(made, folder).replace('\\', '/'), patches=tr.get('path'),
+                                                     patches_sig=(rec.get('patch_text') or {}).get(slot), maker=maker_sha())
+    else:
+        rec['scenarios'][slot]['linked_text'] = dict(common, image=lk['path'], image_sha1=lk['content_sha1'])
 
 
 def step_files(folder, rec, slot, stop_after):
+    if slot in rec.get('take_folder', []):             # (the original with the Patches folder: plan_patch_text)
+        return step_files_linked(folder, rec, slot, stop_after, made=english_folder(folder, rec, slot))
     if slot in rec.get('take_linked', []) and ('linked:' + slot) in rec['sources']:
         return step_files_linked(folder, rec, slot, stop_after)
     src = rec['sources'][slot]
@@ -559,16 +700,29 @@ def pipeline_env(folder):
     return pdir
 
 
-def patch_folder_env(rec):
+VIEW_DIR = 'pipeline/views'           # FOLDER/pipeline/views: the pipeline's English views of the original discs (SF3_VIEW_DIR)
+
+
+def patch_folder_env(rec, folder=None):
     """the translation's Patches folder for the shared pipeline (9 Dec 2026, SF3Sync phase tpf1, branch
-    translation-from-patches): SF3Sync's SF3_PATCH_FOLDER, which its app_paths takes before the builder's settings. Once the
-    pipeline builds an original disc's English text and art from the folder, an install of the original discs with
-    --translation is English; an export from before that ignores the variable. Set from this install's own translation
+    translation-from-patches, on SF3 Decomp main since 57a91905): SF3Sync's SF3_PATCH_FOLDER, which its app_paths takes before
+    the builder's settings: the pipeline makes an original disc's English files from the folder (x5lib maps the disc given in
+    SF3_DISCS to them), so an install of the original discs with --translation is English; an export from before that
+    ignores the variable. Set from this install's own translation
     only (identified, state ok); a variable already in the environment is dropped otherwise, as SF3_NO_DEV_DISCS drops a
-    developer's disc list. In os.environ: the ports step runs in this process, the builder's runs copy it (banks.builder_env)"""
+    developer's disc list. In os.environ: the ports step runs in this process, the builder's runs copy it (banks.builder_env).
+    With FOLDER, SF3_VIEW_DIR is FOLDER/pipeline/views: where the pipeline keeps the English files it makes of each original disc
+    (patch_view.view_for, 0.2-0.5 GB each; a work folder, not in the record's files), never the pipeline's own default.
+    SF3_NO_DEV_DISCS=1 in this process too (the builder's runs have it: banks.builder_env): with no folder linked the pipeline
+    then takes none (not the settings' or a developer's default Patches folder it would find beside a checkout)"""
     t = (rec.get('sources') or {}).get('translation') or {}
-    if t.get('state') == 'ok' and t.get('path'): os.environ['SF3_PATCH_FOLDER'] = t['path']
-    else: os.environ.pop('SF3_PATCH_FOLDER', None)
+    os.environ['SF3_NO_DEV_DISCS'] = '1'
+    if t.get('state') == 'ok' and t.get('path'):
+        os.environ['SF3_PATCH_FOLDER'] = t['path']
+        if folder: os.environ['SF3_VIEW_DIR'] = os.path.join(folder, *VIEW_DIR.split('/'))
+    else:
+        os.environ.pop('SF3_PATCH_FOLDER', None)
+        os.environ.pop('SF3_VIEW_DIR', None)
     return os.environ.get('SF3_PATCH_FOLDER')
 
 
@@ -594,7 +748,7 @@ def step_ports(folder, rec, discs):
     """the builder's own preparation from the discs (workdisc.prepare 'ALL': the S1 and S2 ports, the tables), into
     FOLDER/pipeline/from_disc/<key>"""
     pdir = pipeline_env(folder)
-    if patch_folder_env(rec): say(f'  the translation\'s Patches folder for the pipeline: {os.environ["SF3_PATCH_FOLDER"]}')
+    if patch_folder_env(rec, folder): say(f'  the translation\'s Patches folder for the pipeline: {os.environ["SF3_PATCH_FOLDER"]}')
     tmp = os.path.join(pdir, 'tmp')
     os.makedirs(tmp, exist_ok=True)
     if banks_mod().test_hook('ports') == 'stub':          # (the test hook: SF3PC_TEST_STEPS, never set in real use)
@@ -624,6 +778,7 @@ def step_ports(folder, rec, discs):
 def step_pd(folder, rec, discs):
     """the PD's port (SF3Sync tools/port/port_pd.py) into FOLDER/pipeline/pd"""
     pdir = pipeline_env(folder)
+    patch_folder_env(rec, folder)                      # (its job's run takes the folder from os.environ, as the ports step's)
     tmp = os.path.join(pdir, 'tmp')
     os.makedirs(tmp, exist_ok=True)
     (jobs,) = discid.sf3sync_import('jobs')
@@ -655,8 +810,22 @@ def trv_sources(rec):
     return out
 
 
+def trv_patch(rec):
+    """{slot: the fingerprint of its patch files}: the scenarios whose text comes from the linked Patches folder
+    (rec["patch_text"], plan_patch_text) and that have no translated image: their engine values are the pipeline's own
+    English layout values (a translated image's own values win: trv_sources)"""
+    srcs = trv_sources(rec)
+    return {s: v for s, v in (rec.get('patch_text') or {}).items() if s not in srcs}
+
+
 def trv_file(folder, slot):
     return os.path.join(folder, TRV_DIR, f'trv_{slot}.json')
+
+
+def write_trv(tv, values, p, doc):
+    """VALUES as the trv file P (the pipeline's write_json, by a .part file renamed when whole)"""
+    tv.write_json(values, p + '.part', doc)
+    os.replace(p + '.part', p)
 
 
 def trv_tools_sha():
@@ -673,10 +842,12 @@ def step_trv(folder, rec):
     """the translation's engine values (the 19 menu constants the translation patcher changes: docs/INSTALL.md "The
     translation's engine values"): per scenario with a translated image, the values read from that image's own modules by the
     pipeline's reader (SF3Sync tools/builder/transl_values.py, sites in data/translation/sites.json), into
-    FOLDER/translation/trv_<slot>.json ({"format": 1, "values": {site id: value}}, every site). A scenario with no translated
-    image gets no file: the program keeps the originals' values for it"""
+    FOLDER/translation/trv_<slot>.json ({"format": 1, "values": {site id: value}}, every site). A scenario whose text comes
+    from the linked Patches folder and has no translated image (trv_patch) takes the pipeline's own English layout values
+    (sites.json `english`: transl_values.extract patch=True, as SF3Sync's builder does for a folder-linked translation). A
+    scenario with neither gets no file: the program keeps the originals' values for it"""
     (tv,) = discid.sf3sync_import('transl_values')
-    srcs = trv_sources(rec)
+    srcs, pt = trv_sources(rec), trv_patch(rec)
     out_dir = os.path.join(folder, TRV_DIR)
     os.makedirs(out_dir, exist_ok=True)
     doc = tv.sites()
@@ -684,8 +855,23 @@ def step_trv(folder, rec):
     info = {}
     for s in SLOTS:
         p = trv_file(folder, s)
-        if s not in srcs:
+        if s not in srcs and s not in pt:
             if os.path.isfile(p): os.remove(p)
+            continue
+        if s not in srcs:                              # (the text from the Patches folder: the pipeline's English layout values)
+            if 'patch' not in inspect.signature(tv.extract).parameters:
+                raise StepFailed(f"{s}: the pipeline's values reader (transl_values.extract) has no English layout values (patch=True)")
+            try:
+                values, got = tv.extract({}, {}, doc, patch=True)
+            except (KeyError, ValueError) as ex:
+                raise StepFailed(f"{s}: the site list has no English layout values ({type(ex).__name__}: {ex})")
+            write_trv(tv, values, p, doc)
+            diff = {k: v for k, v in values.items() if v != dflt[k]}
+            info[s] = dict(file=f'{TRV_DIR}/trv_{s}.json', source='patch folder', patches=((rec['sources'].get('translation') or {}).get('path')),
+                           patches_sig=pt[s], sites=len(values), from_patch_folder=len(got), differ=len(diff), values={k: diff[k] for k in sorted(diff)})
+            say(f"  {s}: its text comes from the Patches folder: {len(got)} of {len(values)} sites take the pipeline's own English layout "
+                f"values (sites.json english), {len(diff)} differ from the originals"
+                + (': ' + ', '.join(f'{k}={v}' for k, v in sorted(diff.items())) if diff else ''))
             continue
         path, sha = srcs[s]
         try:
@@ -694,15 +880,15 @@ def step_trv(folder, rec):
             raise StepFailed(f'{s}: {ex}')
         except (OSError, KeyError, ValueError) as ex:
             raise StepFailed(f'{s}: the translated image cannot be read for its engine values ({type(ex).__name__}: {ex})')
-        tv.write_json(values, p + '.part', doc)
-        os.replace(p + '.part', p)
+        write_trv(tv, values, p, doc)
         diff = {k: v for k, v in values.items() if v != dflt[k]}
         info[s] = dict(file=f'{TRV_DIR}/trv_{s}.json', source=path, source_sha1=sha, sites=len(values), from_image=len(got),
                        differ=len(diff), values={k: diff[k] for k in sorted(diff)})
         say(f'  {s}: {len(got)} of {len(values)} sites read from the translated image, {len(diff)} differ from the originals'
             + (': ' + ', '.join(f'{k}={v}' for k, v in sorted(diff.items())) if diff else ''))
     for n in os.listdir(out_dir):                      # (a file of a scenario no longer linked)
-        if n.startswith('trv_') and n.endswith('.json') and n[4:-5] in SLOTS and n[4:-5] not in srcs: os.remove(os.path.join(out_dir, n))
+        if n.startswith('trv_') and n.endswith('.json') and n[4:-5] in SLOTS and n[4:-5] not in srcs and n[4:-5] not in pt:
+            os.remove(os.path.join(out_dir, n))
     rec['translation_values'] = dict(reader='tools/builder/transl_values.py', reader_sha1=trv_tools_sha(), scenarios=info)
 
 
@@ -794,7 +980,7 @@ def step_banks(folder, rec, discs):
         say('  banks: test stub (SF3PC_TEST_STEPS)')
         return
     root = discid.sf3sync_root()
-    patch_folder_env(rec)                              # (the builder's runs copy os.environ: banks.builder_env)
+    patch_folder_env(rec, folder)                      # (the builder's runs copy os.environ: banks.builder_env)
     with open(os.path.join(folder, 'logs', 'banks.log'), 'a', encoding='utf-8') as log:
         try:
             cue, recp, how = banks.run_builder(folder, discs, root, say, log, step_sig(rec, 'banks'), progress,
@@ -840,7 +1026,7 @@ def hash_tree(folder):
         for n in sorted(names):
             p = os.path.join(root, n)
             rel = os.path.relpath(p, folder).replace('\\', '/')
-            if rel in (RECORD, shared.LOCK) or rel.endswith('.part') or rel.startswith(PLAYER_DIRS + ('pipeline/tmp/',)) or rel in PLAYER_FILES: continue
+            if rel in (RECORD, shared.LOCK) or rel.endswith('.part') or rel.startswith(PLAYER_DIRS + WORK_DIRS) or rel in PLAYER_FILES: continue
             if rel.startswith('pipeline/from_disc/') and '.tmp' in rel.split('/')[2]: continue    # (a running prepare's)
             files[rel] = dict(size=os.path.getsize(p), sha1=sha1_file(p))
     return files
@@ -885,6 +1071,10 @@ def step_sig(rec, name):
     tools = dict(tools_sha1=pipe.get('tools_sha1'), decomp_sha1=pipe.get('decomp_sha1'))
     if name == 'identify': return dict(disc(*[s for s in SLOTS if s in src]), **{'linked:' + s: (src['linked:' + s] or {}).get('content_sha1') for s in SLOTS if 'linked:' + s in src}, translation=(src.get('translation') or {}).get('items'))
     if name.startswith('files:'):
+        if name[6:] in rec.get('take_folder', []):       # (the original's boot code and code; the text, art and layout made from the Patches folder)
+            s = name[6:]
+            return {s: (src.get(s) or {}).get('content_sha1'), 'patches ' + s: (rec.get('patch_text') or {}).get(s),
+                    'english maker': maker_sha(), 'units_table': unit_table_sha()}
         if name[6:] in rec.get('take_linked', []):       # (the original's boot code and code; the linked image's text, art and layout)
             return {name[6:]: (src.get(name[6:]) or {}).get('content_sha1'), 'linked ' + name[6:]: (src.get('linked:' + name[6:]) or {}).get('content_sha1'),
                     'units_table': unit_table_sha()}
@@ -898,8 +1088,9 @@ def step_sig(rec, name):
     if name == 'banks': return dict(disc('S3', 'S1', 'S2', 'PD'), **tools)
     if name == 'wcdata':
         return dict({s: sha for s, _, sha in wc_images(rec)}, wc_tools=wc_tools_sha())
-    if name == 'trv':
-        return dict({'translation image ' + s: sha for s, (_, sha) in trv_sources(rec).items()}, translation_reader=trv_tools_sha())
+    if name == 'trv':           # (a scenario whose text comes from the Patches folder: its key only with one, so nothing else redoes it)
+        return dict({'translation image ' + s: sha for s, (_, sha) in trv_sources(rec).items()},
+                    **{'patch folder ' + s: sig for s, sig in trv_patch(rec).items()}, translation_reader=trv_tools_sha())
     return None
 
 
@@ -1285,6 +1476,10 @@ def install_run(a):
                 if k in old: rec['sources'][k] = old[k]
         for s in absent_linked:
             if 'linked:' + s in old: rec['sources']['linked:' + s] = old['linked:' + s]
+        # the scenarios whose text comes from the Patches folder (the original discs with no translated image) and S3's files
+        # from it when no pipeline step runs for S3 (rec["patch_text"], rec["take_folder"])
+        plan_patch_text(folder, rec, {s_: p_ for s_, p_ in discs_all.items() if s_ not in all_translated and s_ not in linked_all},
+                        piped, set(absent))
 
     def ports_step():
         need_images(pdiscs_all, ('S3', 'S1', 'S2'))
@@ -1314,8 +1509,8 @@ def install_run(a):
             return 2
         for s in SLOTS:
             if s in discs: run(f'files:{s}', lambda s=s: step_files(folder, rec, s, a.stop_after_files), f'{s}/')
-        if trv_sources(rec):                  # (the translation's engine values: a small file per scenario with a translated image)
-            run('trv', lambda: step_trv(folder, rec), TRV_DIR + '/')
+        if trv_sources(rec) or trv_patch(rec):    # (the translation's engine values: a small file per scenario with a translated image
+            run('trv', lambda: step_trv(folder, rec), TRV_DIR + '/')       #  or its text from the Patches folder)
         else:
             gone = [k for k in rec.get('files', {}) if k.startswith(TRV_DIR + '/trv_') and k.endswith('.json')]
             if steps.pop('trv', None) or gone:       # (only the files the record lists: the folder may hold the player's own)
@@ -1326,7 +1521,7 @@ def install_run(a):
                 try: os.rmdir(os.path.join(folder, TRV_DIR))
                 except OSError: pass
             rec.pop('translation_values', None)
-            say("trv: no translated image linked: the originals' engine values")
+            say("trv: no translated image linked and no text from the Patches folder: the originals' engine values")
         if 'S3' in discs_all or 'S3' in linked_all:      # (weapon colours' tables: one small file made from the S3 image, optional)
             run('wcdata', lambda: step_wcdata(folder, rec), WC_DIR + '/')
         if a.pipeline:
@@ -1394,7 +1589,7 @@ def preflight(folder, rec, steps, pdiscs, a):
         return True
     import banks
     root = discid.sf3sync_root()
-    patch_folder_env(rec)                              # (the builder's runs copy os.environ: banks.builder_env)
+    patch_folder_env(rec, folder)                      # (the builder's runs copy os.environ: banks.builder_env)
     if banks.test_hook('preflight') != 'fail' and not banks.preflight_available(root):
         say("preflight: this pipeline has no check-only run (build.py --check): skipped")
         return True
@@ -1696,6 +1891,10 @@ def verify(a):
         for slot, sc in rec.get('scenarios', {}).items():
             src = rec['sources'].get(slot, {})
             img = src.get('path')
+            if sc.get('folder_text'):                  # (text and art made from the Patches folder: no image holds those sectors)
+                say(f'  {slot}: its text and art were made from the original disc and the Patches folder: no image to read it back '
+                    f'against (each file is checked by hash above)')
+                continue
             lt = sc.get('linked_text')                 # (text and art from the linked image: the image to read back against is that one, with the original's boot code and code)
             if lt: img = lt['image']
             if not img or not all(os.path.isfile(f) for _, _, f in discid.tracks_of(img)):
