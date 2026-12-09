@@ -2,7 +2,7 @@
 
     python -I tools/installer/release.py EXPORT OUT [--layout RECORD | --disc S3=IMG --disc S1=IMG --disc S2=IMG]
                                          [--jobs 4] [--embed DIR] [--trace LOGDIR] [--expat COPYING] [--no-gate]
-                                         [--setup BUNDLE] [--smoke --discs owner-us|owner-linked [--carry-on FOLDER] [--runs FILE] [--runs-jobs 2]]
+                                         [--setup BUNDLE] [--smoke --discs owner-us|owner-linked|owner-originals [--carry-on FOLDER] [--runs FILE] [--runs-jobs 2]]
 
 EXPORT is SF3Sync's tree (a checkout or a read-only export; only read). OUT gets:
     build/ units/        m3/build.py --out OUT/build --units-dir OUT/units --jobs N (SF3SYNC_ROOT = EXPORT)
@@ -51,6 +51,12 @@ DISC_SETS = {
                  'S3': (os.path.join(D, 'Translated + Debug', 'GS-9203_V1.001.cue'),) * 2},
 }
 DISC_SETS['owner-linked'] = dict(DISC_SETS['owner-us'], S1=(DISC_SETS['owner-us']['S1'][0], os.path.join(D, 'Translated + Debug', 'MK-81383_V1.001.cue')))
+# the owner's original discs (US S1, JP S2 Rev A, JP S3), no translated image: S2's and S3's English comes from the Patches
+# folder (--translation PATCHES, as the setup window links it; docs/INSTALL.md "An original with the Patches folder")
+DISC_SETS['owner-originals'] = {
+    'S1': DISC_SETS['owner-us']['S1'],
+    'S2': (os.path.join(D, 'Shining Force III - Scenario 2 - Nerawareta Miko (Japan) (Rev A).cue'), None),
+    'S3': (os.path.join(D, 'Shining Force III - Scenario 3 - Hyouheki no Jashinguu (Japan).cue'), None)}
 
 
 def say(*a): print(time.strftime('%H:%M:%S'), *a, flush=True)
