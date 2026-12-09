@@ -941,7 +941,7 @@ def step_wcdata(folder, rec):
     with tempfile.TemporaryDirectory(prefix='sf3pc_wc_') as td:
         out = os.path.join(td, 'weapon_colours_gen.h')
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1')
-        r = subprocess.run([sys.executable, '-I', tool, '--out', out, '--disc', *[i for _, i, _ in images]], capture_output=True,
+        r = subprocess.run([sys.executable, '-I', '-B', tool, '--out', out, '--disc', *[i for _, i, _ in images]], capture_output=True,
                            text=True, errors='replace', env=env, cwd=td)
         if r.returncode != 0 or not os.path.isfile(out):
             why = ((r.stderr or r.stdout).strip().splitlines() or ['no output'])[-1][:300]

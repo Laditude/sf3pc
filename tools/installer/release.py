@@ -154,7 +154,7 @@ def smoke(a, out, setup):
     rf = os.path.join(sm, 'runs.json')
     json.dump(rew(runs), open(rf, 'w', encoding='utf-8'), indent=1)
     gate(2, a)
-    r = run([sys.executable, '-I', os.path.join(REPO, 'tools', 'm2_runs.py'), os.path.join(sm, 'runs_out'), '--exe', os.path.join(setup, 'sf3pc64.exe'),
+    r = run([sys.executable, '-I', '-B', os.path.join(REPO, 'tools', 'm2_runs.py'), os.path.join(sm, 'runs_out'), '--exe', os.path.join(setup, 'sf3pc64.exe'),
              '--runs', rf, '--set', 'all', '--jobs', str(a.runs_jobs)], os.path.join(sm, 'runs.log'), None, REPO)
     sx = os.path.join(sm, 'runs_out', 'summary.txt')
     if os.path.isfile(sx): print(open(sx, encoding='utf-8', errors='replace').read()[:3000])
