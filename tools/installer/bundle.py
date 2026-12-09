@@ -149,7 +149,8 @@ def make_layout(a, export):
     if os.path.isfile(rec): os.remove(rec)
     env = banks.builder_env(data, tmp)          # (the install's: only the --disc images, no developer's disc list)
     cmd = [sys.executable, '-I', '-B', os.path.join(export, 'tools', 'builder', 'build.py'), banks.TEMPLATE, '--out', img,
-           '--replace', '--force'] + [f'--disc={s}={os.path.abspath(p)}' for s, p in sorted(discs.items())] + ['--record-layout', rec]
+           '--replace', '--force'] + [f'--disc={s}={os.path.abspath(p)}' for s, p in sorted(discs.items())] + banks.setting_args(export) \
+        + ['--record-layout', rec]
     log_path = os.path.join(work, 'build.log')
     print(f'layout record: a normal {banks.TEMPLATE} build with the compiler at {tc} (log: {log_path})', flush=True)
     t = time.time()

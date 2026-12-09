@@ -115,11 +115,40 @@ LAYOUTS = 'layouts'                # the bundle's folder of layout records: sf3s
 LAYOUT_TMP = 'layout_record.json.gz'
 # switches SF3Sync's data-only build can't make yet (its OPEN_ISSUES O160): a template with one of them needs the normal build
 DATA_ONLY_NOT = {'BATTLE_PREP': "the battle preparation screen (BATTLE_PREP) has no stand-in in SF3Sync's data-only build yet"}
-# the builder's plan as build.py makes it (template, its defaults, the --disc images over the settings' discs): its switches,
-# which name the layout record. Run by the export's own Python modules, read only (-B: no bytecode written)
+
+
+def pc_settings(root):
+    """the item settings every builder run on the PC passes (`--setting ITEM.SETTING=VALUE`; the plan below takes the same):
+    each film item with a `form` setting (the export's catalog/core/films/) at `original`. The builder compacts the largest
+    films when the all-in-one is over an 80-minute CD (the owner's rule, SF3Sync round 35: "compact versions used only if no
+    disc space"); the PC has no disc to fit, and the compactor (tools/video/cinepak.py) needs numpy and its own folder on the
+    import path, which the setup's Python has neither of (9 Dec 2026: the install stopped at the banks step on decomp
+    6697646e, FILM_END_S3=2). An export with no such items gets none (as before)."""
+    d = os.path.join(root, 'tools', 'builder', 'catalog', 'core', 'films')
+    out = []
+    for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        if not n.endswith('.json') or n == 'folder.json': continue
+        try:
+            with open(os.path.join(d, n), encoding='utf-8') as f: it = json.load(f)
+        except (OSError, ValueError):
+            continue
+        st = next((x for x in it.get('settings') or [] if isinstance(x, dict) and x.get('id') == 'form'), None)
+        if it.get('id') and st and 'original' in [c.get('value') for c in st.get('choices') or []]:
+            out.append(f"{it['id']}.form=original")
+    return out
+
+
+def setting_args(root):
+    return [x for st in pc_settings(root) for x in ('--setting', st)]
+
+
+# the builder's plan as build.py makes it (template, its defaults, the --disc images over the settings' discs, the --setting
+# values as build.py puts them in): its switches, which name the layout record. Run by the export's own Python modules, read
+# only (-B: no bytecode written)
 PLAN_PY = r'''
 import os, sys, json
 root, template, discs, saturn_only = sys.argv[1], sys.argv[2], json.loads(sys.argv[3]), set(json.loads(sys.argv[4]))
+settings = json.loads(sys.argv[5]) if len(sys.argv) > 5 else []
 sys.path.insert(0, os.path.join(root, 'tools', 'builder'))
 import app_paths, server
 s = app_paths.load_settings()
@@ -130,6 +159,10 @@ tm = cat.items.get(template) or {}
 # items that turn on a Saturn-only switch (SATURN_ONLY, e.g. RAMCART_CACHE) are never on PC; other "4MB only" items stay
 sel = {'template': template, 'enabled': [i for i in dict.fromkeys(tm.get('defaults') or [])
                                          if not saturn_only & set((cat.items.get(i) or {}).get('switches') or [])], 'disabled': []}
+for st in settings:
+    k, _, v = st.partition('=')
+    item, _, sid = k.partition('.')
+    sel.setdefault('settings', {}).setdefault(item, {})[sid] = v
 plan = server.make_plan(sel, s)
 print('PLAN ' + json.dumps({'template': plan.get('template'), 'recipe': plan.get('recipe'), 'switches': list(plan.get('switches') or [])}))
 '''
@@ -211,7 +244,8 @@ def toolchain(root):
 def plan_switches(root, env, discs, template=TEMPLATE):
     """the builder's switch list for TEMPLATE with DISCS (PLAN_PY in the builder's environment ENV) -> (list, None) or (None, why)"""
     try:
-        r = subprocess.run([sys.executable, '-I', '-B', '-c', PLAN_PY, root, template, json.dumps(discs), json.dumps(sorted(SATURN_ONLY))], cwd=root, env=env,
+        r = subprocess.run([sys.executable, '-I', '-B', '-c', PLAN_PY, root, template, json.dumps(discs), json.dumps(sorted(SATURN_ONLY)),
+                            json.dumps(pc_settings(root))], cwd=root, env=env,
                            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=300)
     except (OSError, subprocess.SubprocessError) as ex:
         return None, f'{type(ex).__name__}: {ex}'
@@ -303,7 +337,7 @@ def run_preflight(folder, discs, root, say, log, tick=None):
     os.makedirs(tmp, exist_ok=True)
     env = builder_env(os.path.join(folder, 'pipeline'), tmp)
     cmd = [sys.executable, '-I', '-B', '-X', 'utf8', os.path.join(root, 'tools', 'builder', 'build.py'), TEMPLATE, '--check', '--force',
-           '--out', out] + [f'--disc={s}={discs[s]}' for s in ('S3', 'S1', 'S2', 'PD') if s in discs]
+           '--out', out] + [f'--disc={s}={discs[s]}' for s in ('S3', 'S1', 'S2', 'PD') if s in discs] + setting_args(root)
     if test_hook('preflight') == 'fail':
         cmd = [sys.executable, '-I', '-B', '-c', PREFLIGHT_FAKE]
     problems, t0 = [], time.time()
@@ -364,7 +398,7 @@ def run_builder(folder, discs, root, say, log, stamp=None, progress=None, decomp
     for n in os.listdir(out):                 # (an earlier run's manifest or layout record: not this run's)
         if n.endswith('.dataonly.json') or n.startswith('layout-') or n == LAYOUT_TMP: os.remove(os.path.join(out, n))
     cmd = [sys.executable, '-I', '-B', '-X', 'utf8', os.path.join(root, 'tools', 'builder', 'build.py'), TEMPLATE, '--out', out,
-           '--replace', '--force'] + [f'--disc={s}={discs[s]}' for s in ('S3', 'S1', 'S2', 'PD') if s in discs]
+           '--replace', '--force'] + [f'--disc={s}={discs[s]}' for s in ('S3', 'S1', 'S2', 'PD') if s in discs] + setting_args(root)
     cmd += ['--data-only', '--layout', how['layout']] if how['mode'] == 'data-only' else \
         ['--record-layout', os.path.join(out, LAYOUT_TMP)]
     say('  the builder: ' + ' '.join(os.path.basename(c) if k < 5 else c for k, c in enumerate(cmd)))
