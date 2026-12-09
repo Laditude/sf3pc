@@ -248,6 +248,10 @@ def names_part(install, bdir, files, names, root, say):
     for x in rep: say(f'  {own_name(rt["src"])}: {x}')
     if new == rt['data']: return {}, None
     lba, old, n = rt['lba'], rt['size'], len(new)
+    own = {rt['src']: (own_name(rt['src']), new)}
+    if n == old:                                 # (the same size: the directories and the bank tables stay the install's)
+        say(f'  {ROOM}: {n} bytes, as before: the directory records and the bank tables are the install\'s')
+        return own, None
     sysb, recs = bytearray(rt['sysb']), 0
     for path, d in rt['dirs'].items():
         for r in d['recs'][2:]:
@@ -256,7 +260,6 @@ def names_part(install, bdir, files, names, root, say):
                 struct.pack_into('<I', sysb, at + 10, n)
                 struct.pack_into('>I', sysb, at + 14, n)
                 recs += 1
-    own = {rt['src']: (own_name(rt['src']), new)}
     tabs = []
     for flba, (size, src) in sorted(files.items()):
         if not BANK_NAME.match(os.path.basename(src)): continue

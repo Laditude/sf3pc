@@ -1119,9 +1119,15 @@ the builder's `rename_names.apply` (`tools/text/rename_names.py` with `x5lib.py`
 rows in the same folder when both are set. The bank is encoded again, so its size changes (three names on the release smoke
 install: 42,568 to 42,552 bytes); the directory records at its place (the root's, S1's and S2's: both byte orders) and every
 bank file's baked table entry for it (`_BANK0.BIN` to `_BANK2.BIN`: the program's `bank_guard` compares them with the
-directories) get the new size, so the system sectors (`_disc/system.bin`) and those bank files are the profile's own too. The
-stamp holds the names and the SHA-1 of the export's `rename_names.py` and `x5lib.py`: a changed name makes it again. On the
+directories) get the new size, so the system sectors (`_disc/system.bin`) and those bank files are the profile's own too
+(names that keep the bank's size: the room text alone). The stamp holds the names and the SHA-1 of the export's `rename_names.py` and `x5lib.py`: a changed name makes it again. On the
 smoke install: 5 files, 529 KB, 0.1 s.
+
+**In play:** the release smoke runs on a profile's own data with names of other lengths (0 Nick, 2 Irene, 20 Med) pass, at
+other frames (S1 36,785, S2 3,300, S3 32,985): the names' lengths change the timing (most likely the dialogue, which prints a
+name letter by letter), so the AI battles start on other frames. With the same names' letters reordered (Sinbyos, Musqarin, Midoen) they end on the
+install's frames (36,985 and 37,107): names change no game logic. In that run's work RAM the force's records hold the new
+names (0x06033BE0, records of 0xB0 bytes) and no old one is left.
 
 **Its room:** the file must fit its place in the install (to the next file: 21 sectors, 43,008 bytes, on the release); the 64 KB
 X5 area holds whatever fits there. All 60 names at their longest, at random, went to 43,160 bytes at worst in 40 tries, so only

@@ -2081,9 +2081,17 @@ def t48_renames(inst):
     before = {}
     for dp, dn, fn in os.walk(bdir):
         for f in fn: before[os.path.relpath(os.path.join(dp, f), bdir)] = open(os.path.join(dp, f), 'rb').read()
-    names = {'1': 'Nick', '7': 'Jules', '20': 'Med'}
+    # names that change the bank's size (so its directory records and bank tables change too; a size kept: below)
+    size_of = lambda nm: len(rn.apply(bank, {int(k): v for k, v in nm.items()}, None)[0])
+    names = next((c for c in ({'1': 'Nick', '7': 'Jules', '20': 'Med'}, {'1': 'Nicholas', '7': 'Julesmith', '20': 'Medionne'},
+                              {'1': 'Nicholasxyz', '7': 'Julesmithson', '20': 'Medionnexyz'}) if size_of(c) != len(bank)), None)
+    if names is None:
+        check(48, '(set-up) names that change the made-up bank\'s size', False)
+        return
+    mixed = {int(k): v for k, v in reversed(list(names.items()))}
+    mixed['3'] = '  '
     check(48, "what a plan needs: the names of Rename characters (ids as text, in order, empty ones left out), with or without the growth rows",
-          P.need([], {20: 'Med', '7': 'Jules', 1: 'Nick', 3: '  '}) == {'names': names} and P.need([], {}) is None and P.need(['FIX_MAP_ANIMS'], None) is None
+          P.need([], mixed) == {'names': names} and P.need([], {}) is None and P.need(['FIX_MAP_ANIMS'], None) is None
           and P.need(['GROWTH_RANDOMIZER=5'], names) == {'growth': dict(seed=5, method=1, level_cap=7, promo_cap=15, scope=1), 'names': names},
           str(P.need([], names)))
     nd = P.need([], names)
@@ -2144,6 +2152,17 @@ def t48_renames(inst):
     check(48, 'a name the same as now changes nothing: the room text stays the install\'s',
           not os.path.exists(os.path.join(F, 'banks-same', 'files', 'root', 'X5DREAM.BIN'))
           and f'FILE {place["X5DREAM.BIN"]} {len(bank)} ../banks/files/root/X5DREAM.BIN' in open(os.path.join(F, 'banks-same', 'layout.txt')).read().split('\n'))
+    # a new name that keeps the bank's size (its letters reordered): only the room text is the profile's
+    keep = next(({str(c): ROOM_NAMES[c][::-1]} for c in range(1, 60) if size_of({str(c): ROOM_NAMES[c][::-1]}) == len(bank)), None)
+    if keep:
+        rk = P.make(F, 'keep', P.need([], keep), R, 'x', say=lambda *a: None)
+        lk = open(os.path.join(F, 'banks-keep', 'layout.txt')).read().split('\n')
+        check(48, "a name that keeps the room text's size: only the room text is the profile's (the directories and the bank tables "
+              "stay the install's)", rk['files'] == 1 and 'SYSTEM 20 ../banks/_disc/system.bin' in lk
+              and f'FILE {place["X5DREAM.BIN"]} {len(bank)} files/root/X5DREAM.BIN' in lk
+              and f'FILE {place["_BANK0.BIN"]} 4096 ../banks/files/root/_BANK0.BIN' in lk, '\n'.join(lk))
+    else:
+        check(48, '(set-up) a reordered name that keeps the made-up bank\'s size', False)
     # past its place: refused with the sizes, nothing left
     try:
         P.make(F, 'big', P.need([], longer), R, 'x', say=lambda *a: None)
