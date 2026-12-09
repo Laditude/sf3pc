@@ -991,7 +991,7 @@ own code. What the PC overrides, and nothing else:
 - the name of the plan's target on the page (`launcher.pc.target_name`, "This PC");
 - rules of `gui/launcher/launcher.css` on the builder's view: the bars row is hidden when it is empty, the strip with
   "Built for" and "Saves to" (the Saturn's target and save device) is hidden, and the Link step's disc fields have no Browse.
-Rename characters (`/api/rename`) says it comes in a later version of the launcher, per profile.
+Rename characters (`/api/rename`) is the builder's own window, its names the profile's (phase 4, below).
 The launcher's own shell is `gui/launcher/` (`index.html`, `launcher.js`: the app bar, the Play and Profiles pages).
 
 **The server** (`gui/launcher.py`) answers the builder page's calls with the builder's own Python from SF3SYNC_ROOT, in its
@@ -1040,7 +1040,8 @@ which has no ini.
 the switches file. Finding 41 (41 to 45): the ini writer's rules, the PC's words in the builder's Python, the specials row, the
 confirmation override, the direct-start keys and the usual folder, a program with and without `--list-switches`, setup's way
 in. Finding 46: the replacements applied to SF3SYNC_ROOT's own files (each once), four steps, the bars, the read-only Link
-step and "Change in setup", a stale replacement refused, Rename characters' later message. The program's side: `p0/tests/runopts_check.py EXE INSTALL` (headless, its own `--config` and `--saves`): the list's
+step and "Change in setup", a stale replacement refused, Rename characters' call answered from the install's files (no room
+text on that install: the PC's words). The program's side: `p0/tests/runopts_check.py EXE INSTALL` (headless, its own `--config` and `--saves`): the list's
 format, `[run] opts` taken (absolute and relative), a missing file, `--opts` winning, no key.
 
 **The bundle** needs nothing more for the launcher: `release.py` lists every file of `tools/installer` in its trace (so
@@ -1097,3 +1098,45 @@ films' disc space item is unavailable on the PC, with the reason (Q-J (b)); "Cha
 and CRCs, the install's files unchanged, the stamp, removal, a refused module), and the launcher over HTTP (Q-F, the leftover
 folder, Q-J, EFFECTS_FROM_C, Q-I, Q-K, `[run] banks`). `p0/tests/runopts_check.py ... --banks banks-<id>` adds `--update-ini`
 and `[run] banks` (missing, empty, a profile's folder) to the program's side.
+
+### Rename characters per profile (10 Dec 2026, branch `launcher4`; DECISIONS.md round 18, L5 (a))
+
+**The names are the profile's.** The builder keeps them in the selection's settings (`settings['rename-characters']['names']`,
+`{character id: name}`), which its Export Selection and the launcher's Share carry and a profile file already holds: no key of
+the launcher's own. The builder's `renames.plan_names` gives them only while the item is on.
+
+**The window** is the builder's own (`js/build/names.js` and the item's Options, served as they are: no replacement). The
+launcher replaces the two readers of the builder's `renames.py` in its process (`launcher.py` `pc_renames`): `info` (the font,
+the names and the limits: `rename_names.Info` of the install's room text, `banks/files/root/X5DREAM.BIN` as its layout names
+it, else `S3/X5DREAM.BIN`) and `casts` (the cast of each installed scenario: the export's `cast.Tables` on a stand-in for the
+builder's `s3_swap.Disc` over the install's folder, `folderdisc.FolderDisc`). `/api/rename` is then the builder's
+`renames.table`: the rows, the font's widths, the room left live in the window (characters and pixels), and the builder's own
+checks of a name in the plan. Its words untrue on the PC are overrides (`launcher.over.ui.rename.*`, the item's summary,
+description and changes, `msg.rename.no_disc` and `no_bank`).
+
+**The profile's own data** (`profdata.py`): with names, the room text is the profile's own (`files/root/X5DREAM.BIN`), made by
+the builder's `rename_names.apply` (`tools/text/rename_names.py` with `x5lib.py`, read from SF3SYNC_ROOT), with the growth
+rows in the same folder when both are set. The bank is encoded again, so its size changes (three names on the release smoke
+install: 42,568 to 42,552 bytes); the directory records at its place (the root's, S1's and S2's: both byte orders) and every
+bank file's baked table entry for it (`_BANK0.BIN` to `_BANK2.BIN`: the program's `bank_guard` compares them with the
+directories) get the new size, so the system sectors (`_disc/system.bin`) and those bank files are the profile's own too
+(names that keep the bank's size: the room text alone). The stamp holds the names and the SHA-1 of the export's `rename_names.py` and `x5lib.py`: a changed name makes it again. On the
+smoke install: 5 files, 529 KB, 0.1 s.
+
+**In play:** the release smoke runs on a profile's own data with names of other lengths (0 Nick, 2 Irene, 20 Med) pass, at
+other frames (S1 36,785, S2 3,300, S3 32,985): the names' lengths change the timing (most likely the dialogue, which prints a
+name letter by letter), so the AI battles start on other frames. With the same names' letters reordered (Sinbyos, Musqarin, Midoen) they end on the
+install's frames (36,985 and 37,107): names change no game logic. In that run's work RAM the force's records hold the new
+names (0x06033BE0, records of 0xB0 bytes) and no old one is left.
+
+**Its room:** the file must fit its place in the install (to the next file: 21 sectors, 43,008 bytes, on the release); the 64 KB
+X5 area holds whatever fits there. All 60 names at their longest, at random, went to 43,160 bytes at worst in 40 tries, so only
+such extremes don't fit: the plan then says so with both sizes, and the profile can't be launched. A Premium Disc install's
+room text would be a second file (PD's own X5DREAM) the same way; there is no PD install yet.
+
+**Checks:** `test_installer.py` finding 48: `profdata` on a synthetic install (a made-up bank encoded by the export's `x5lib`,
+system sectors with the root's and S1's directories, two bank files): the names as the builder's reader shows them, the sizes in
+the records and tables, the layout, the install unchanged, the stamp, the room it takes, growth and names in one folder, a name
+that changes nothing, names past the room refused; the launcher over HTTP: the window's files, `/api/rename`, the PC's words,
+the plan's warning, the item off, the builder's font check, the room reason, the profile's settings, Use, Launch, the folder
+taken away.

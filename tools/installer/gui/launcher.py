@@ -33,8 +33,14 @@ A profile's own data (phase 3; tools/installer/profdata.py): a profile whose bui
 (today the Growth Randomizer's class rows) gets INSTALL/banks-<profile>/, made when it is used or launched (about a second),
 and the program opens that folder in place of banks/ (Launch passes it; the direct start: sf3pc.ini's [run] banks). The
 folder goes when the profile is deleted or no longer needs it.
+
+Rename characters (phase 4, the owner's L5 (a): per profile): the builder's own window (js/build/names.js, served as it is)
+opened from the item's Options; /api/rename answers it with the builder's renames.table, whose readers read the install's own
+files in this process (pc_renames: the room text the program loads, each scenario's force from its installed folder), so the
+limits and the live count and width are the builder's. The names are the item's setting in the profile's selection (the
+builder's Export Selection keeps them the same way); the profile's own data holds the room text with them (profdata.py).
 """
-import os, re, sys, json, time, secrets, threading, subprocess, importlib.util
+import os, re, sys, json, time, hashlib, secrets, threading, subprocess, importlib.util
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, 'launcher')
@@ -140,9 +146,77 @@ def load_builder(root, data):
     spec = importlib.util.spec_from_file_location('sf3sync_builder_server', os.path.join(bdir, 'server.py'))
     srv = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(srv)
-    import catalog, recipes, discs, wording, app_paths, jobs
-    B.update(server=srv, catalog=catalog, recipes=recipes, discs=discs, wording=wording, app_paths=app_paths, jobs=jobs)
+    import catalog, recipes, discs, wording, app_paths, jobs, renames
+    pc_renames(renames)
+    B.update(server=srv, catalog=catalog, recipes=recipes, discs=discs, wording=wording, app_paths=app_paths, jobs=jobs, renames=renames)
     return B
+
+
+def pc_renames(rmod):
+    """the builder's Rename characters (renames.py) reading the install's own files in this process, never a disc image (phase 4,
+    L5 (a)): its two readers are replaced, info (the font, the 60 names and the limits: rename_names.Info of the room text the
+    install's program loads, profdata.room_text) and casts (each scenario's force: the builder's cast.Tables on the install's
+    scenario folder). The builder's window table (renames.table), the plan's check of the names (renames.problems, which
+    catalog.plan calls) and the scenarios a plan holds then run as they are. The builder's files are never written"""
+    memo = {}
+
+    def info(discs=None):
+        import profdata
+        try:
+            rt = profdata.room_text(L['install'])
+            data = rt['data'] if rt else open(os.path.join(L['install'], 'S3', profdata.ROOM), 'rb').read()
+        except FileNotFoundError:
+            return None, 'msg.rename.no_disc'
+        except (OSError, RuntimeError, ValueError):
+            return None, 'msg.rename.no_bank'
+        k = ('info', hashlib.sha1(data).hexdigest())
+        with LOCK:
+            if k not in memo:
+                try: memo[k] = (profdata.rename_module(L['root']).Info(data), None)
+                except Exception: memo[k] = (None, 'msg.rename.no_bank')
+            return memo[k]
+
+    def casts(discs, scenarios):
+        rmod._tools()
+        import s3_swap, cast
+        out, have = {}, set(installed())
+        for tag in scenarios:
+            f = os.path.join(L['install'], tag)
+            lay = os.path.join(f, 'layout.txt')
+            if tag not in have or not os.path.isfile(lay): continue
+            k = ('cast', tag, os.path.getmtime(lay), os.path.getsize(lay))
+            with LOCK:
+                if k not in memo:
+                    try:
+                        tb = cast.Tables(install_disc(f, s3_swap))
+                        memo[k] = sorted({tb.canon(c) for c in tb.cast()})
+                    except (Exception, SystemExit) as e:          # (cast.py stops on a disc it doesn't know)
+                        log(f'{tag}: the force could not be read from the install\'s files: {e}')
+                        memo[k] = []
+                ids = memo[k]
+            for c in ids: out.setdefault(c, []).append(tag)
+        return out
+    rmod.info, rmod.casts = info, casts
+
+
+def install_disc(folder, s3_swap):
+    """an installed scenario folder (folderdisc.py: its files under their own names, the directory in _disc/system.bin; layout
+    SF3PC-DISC 1 or 2) as the builder's s3_swap.Disc reads a disc image: its files by name and GFS id, each file's bytes from
+    the folder (the export's own folder reader takes only SF3PC-DISC 1)"""
+    import folderdisc
+    fd = folderdisc.FolderDisc(folder)
+    d = s3_swap.Disc.__new__(s3_swap.Disc)
+    d.iso = None
+    d.files = {name: dict(name=name, lba=lba, size=size, dirindex=i) for i, name, lba, size, fl in fd.entries
+               if i >= 2 and not fl & 2 and os.path.isfile(os.path.join(folder, name))}
+    d.by_index = {e['dirindex']: e['name'] for e in d.files.values()}
+    d._cache = {}
+
+    def read(name):
+        if name not in d._cache: d._cache[name] = open(os.path.join(folder, name), 'rb').read()
+        return d._cache[name]
+    d.read = read
+    return d
 
 
 def pc_wording(wmod):
@@ -557,25 +631,66 @@ def size_text(n):
     return f'{n / 1048576:.1f} MB' if n >= 1048576 else f'{max(1, round(n / 1024))} KB'
 
 
-def profile_data(p, cat, prof=None):
-    """the profile's own data its plan P needs (profdata.need), and whether it is made: {need, made, folder, seconds, bytes},
-    or None. Not made yet: a warning with its time and room (Launch pauses on it and makes it first). An install without
-    banks (Scenario 3 alone) can't hold it: a reason"""
+def plan_need(p):
+    """what of plan P needs the profile's own data (profdata.need): its growth switches and the names of Rename characters (the
+    builder's renames.plan_names: none when the item is off)"""
     import profdata
-    nd = profdata.need(p.get('switches'))
+    return profdata.need(p.get('switches'), B['renames'].plan_names(p))
+
+
+def names_room(names):
+    """None when NAMES fit the room text's place in the install, else (bytes with them, bytes of the place); the builder's own
+    refusals (a name the font or the windows can't take) are its plan's issues, not this. Kept per names and install layout"""
+    import profdata
+    try: sig = os.path.getmtime(os.path.join(L['install'], 'banks', 'layout.txt'))
+    except OSError: return None
+    k = (json.dumps(names, sort_keys=True), sig)
+    with LOCK:
+        if L.get('room_key') != k:
+            try:
+                profdata.with_names(L['install'], names, L['root'])
+                got = None
+            except profdata.NoRoom as e:
+                got = (e.size, e.room)
+            except (OSError, RuntimeError, ValueError):
+                got = None
+            L['room_key'], L['room'] = k, got
+        return L['room']
+
+
+def profile_data(p, cat, prof=None):
+    """the profile's own data its plan P needs (plan_need), and whether it is made: {need, made, folder, seconds, bytes}, or
+    None. Not made yet: a warning for each mod that needs it (the Growth Randomizer, Rename characters), with its time and
+    room (Launch pauses on it and makes it first). An install without banks (Scenario 3 alone) can't hold it, nor a room text
+    whose names don't fit its place in the install: a reason"""
+    import profdata
+    nd = plan_need(p)
     if not nd: return None
     prof = prof or current()
-    who = item_of('GROWTH_RANDOMIZER', p, cat)
-    name = (cat.items.get(who) or {}).get('name') or 'GROWTH_RANDOMIZER'
+    parts = []                                   # (part of the need, its mod, the mod's name)
+    if nd.get('growth'):
+        who = item_of('GROWTH_RANDOMIZER', p, cat)
+        parts.append(('growth', who, (cat.items.get(who) or {}).get('name') or 'GROWTH_RANDOMIZER'))
+    if nd.get('names'):
+        who = B['renames'].ITEM
+        parts.append(('names', who, (cat.items.get(who) or {}).get('name') or who))
     if not os.path.isfile(os.path.join(L['install'], 'banks', 'layout.txt')):
-        p.setdefault('reasons', []).append(t('launcher.msg.profile_data_no_banks', name=name))
+        for _part, _who, name in parts: p.setdefault('reasons', []).append(t('launcher.msg.profile_data_no_banks', name=name))
         return {'need': nd, 'made': False, 'folder': None}
-    sec, size = profdata.estimate(L['install'])
+    if nd.get('names') and not any(x.get('level') == 'bad' and x.get('item') == B['renames'].ITEM for x in p.get('issues') or []):
+        room = names_room(nd['names'])
+        if room:
+            text = t('launcher.msg.rename_no_room', name=parts[-1][2], size=f'{room[0]:,}', room=f'{room[1]:,}')
+            p['issues'].append({'level': 'bad', 'item': B['renames'].ITEM, 'tech': f'pc: room text {room[0]} > {room[1]}', 'text': text})
+            p.setdefault('reasons', []).append(text)
+    sec, size = profdata.estimate(L['install'], nd)
     ok = profdata.current(L['install'], prof['id'], nd, L['root'], L['data'])
     folder = profdata.FOLDER + prof['id']
     if not ok:
-        p['issues'].append({'level': 'warn', 'item': who, 'tech': f'pc: profile data {folder}',
-                            'text': t('launcher.msg.profile_data', name=name, seconds=sec, size=size_text(size), folder=folder)})
+        for part, who, name in parts:
+            psec, psize = profdata.estimate(L['install'], {part: nd[part]})
+            p['issues'].append({'level': 'warn', 'item': who, 'tech': f'pc: profile data {folder} ({part})',
+                                'text': t('launcher.msg.profile_data', name=name, seconds=psec, size=size_text(psize), folder=folder)})
     return {'need': nd, 'made': ok, 'folder': folder, 'seconds': sec, 'bytes': size}
 
 
@@ -825,13 +940,13 @@ def own_data(prof, p, say=None):
     opens in place of the install's banks/ (its name in the install), or None (the install's)"""
     import profdata
     say = say or (lambda line: log(line))
-    nd = profdata.need(p.get('switches'))
+    nd = plan_need(p)
     if not nd:
         if profdata.remove(L['install'], prof['id']): say(t('launcher.log.data_removed', folder=profdata.FOLDER + prof['id']))
         return None
     folder = profdata.FOLDER + prof['id']
     if not profdata.current(L['install'], prof['id'], nd, L['root'], L['data']):
-        sec, size = profdata.estimate(L['install'])
+        sec, size = profdata.estimate(L['install'], nd)
         say(t('launcher.log.data_making', folder=folder, seconds=sec, size=size_text(size)))
         r = profdata.make(L['install'], prof['id'], nd, L['root'], L['data'], say=lambda *a: say(' '.join(str(x) for x in a).strip()))
         say(t('launcher.log.data_made', folder=folder, files=r['files'], size=size_text(r['bytes']), seconds=r['seconds']))
@@ -900,7 +1015,7 @@ def launch(body):
     if not path: return {'ok': False, 'reasons': p['reasons']}
     on, off = parts[0], parts[1]
     import profdata
-    nd = profdata.need(p.get('switches'))
+    nd = plan_need(p)
     banks = profdata.FOLDER + prof['id'] if nd else None
     # (the install folder is named even to a portable install's own program, which would take its own folder without it:
     # an SF3PC_INSTALL_POINTER in the environment would win over that; main.cpp install_from_pointer. A profile with its own
@@ -966,8 +1081,14 @@ GET_API = ('/api/state', '/api/wording', '/api/discs', '/api/job', '/api/ping', 
 NO_AUTH = ('/api/wording',)
 
 
+def rename_table(selection):
+    """the builder's Rename characters window's data for the page's SELECTION (renames.table: the limits, the characters of the
+    scenarios the plan holds with their names now), read from the install's own files (pc_renames); the plan is the PC's"""
+    return B['renames'].table(plan(selection or {}), None)
+
+
 def api(path, body, query):
-    if path == '/api/rename': raise RuntimeError(t('launcher.msg.rename_later'))     # (L5 (a): a later phase, per profile)
+    if path == '/api/rename': return rename_table(body.get('selection'))     # (L5 (a), phase 4: the names are the profile's)
     if path == '/api/pc/setup': return open_setup()
     if path in SATURN_ONLY_CALLS:
         raise RuntimeError(t('launcher.msg.saturn_only_call', what=t('launcher.call.' + SATURN_ONLY_CALLS[path])))
