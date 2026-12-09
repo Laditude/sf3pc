@@ -413,3 +413,7 @@ layer stays C++. Its language can be looked at again when the runtime becomes a 
 6697646e"), and after its candidate check and a test install of its setup moved the pin to it: "Yes, move the pin to
 6697646e". The newer 3c8dc913 (1ST's cartridge boot call fixed in the game C) would have needed its own check first.
 Checks and the reference: `PC_NATIVE.md` §28, "The second pin".
+
+*Round 16 (the sheet; archive sf3pc_questions_answers_16_archive.xlsx).* Its one row, S10 (move the pin to 59179042),
+had the answer "B),wait until some more items have been safely implemented by decomp" (5 Dec). The pin stayed until
+the chat answer above, which replaces it.
