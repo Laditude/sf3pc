@@ -9,6 +9,12 @@ decomp tree (macro names DEMO_*) is written to a temporary folder and put throug
    gated section names.
 2. A dropped `#error` check (a value range, a conflict) comes out as a C condition and a message
    (m3/build.py's start_checks -> opts.cpp sf3_opt_conflict): evaluated here for the switch values that hold and that don't.
+3. (optimp, 8 Dec 2026) options.h's implications (`#if OPT_C && !OPT_A` / `#undef OPT_A` / `#define OPT_A 1`): read by
+   rt_model.implications, dropped from the copy, applied in options.h's order by the start-up (opts.cpp sf3_opt_imply, from
+   rt_model.imply_c; evaluated here); every other redefinition of a switch stops the transform (SystemExit).
+4. (optimp) Macro-only switch blocks: a string per arm (`"L"` / `"Lv"`) is one runtime expression when every use is a value
+   (concatenation and sizeof keep it compile-time, with the reason); a helper an arm defines and #undefs inside itself does
+   not stop the merge of the group's other macros. With --clang, the transformed file compiles (-fsyntax-only).
 Exit 0 when every case behaves, 1 otherwise.
 """
 import os, sys, re, json, shutil, tempfile, subprocess, argparse
@@ -33,6 +39,20 @@ OPTIONS_H = """#ifndef DEMO_OPTIONS_H
 #endif
 #ifndef OPT_DEMO_V
 #define OPT_DEMO_V 0
+#endif
+#ifndef OPT_DEMO_C
+#define OPT_DEMO_C 0
+#endif
+#if OPT_DEMO_C && !OPT_DEMO_A
+#undef OPT_DEMO_A
+#define OPT_DEMO_A 1
+#endif
+#ifndef OPT_DEMO_D
+#define OPT_DEMO_D 0
+#endif
+#if OPT_DEMO_D && !OPT_DEMO_B
+#undef OPT_DEMO_D
+#define OPT_DEMO_D 0
 #endif
 #if OPT_DEMO_A && OPT_DEMO_B
 #error "DEMO_A and DEMO_B conflict"
@@ -75,6 +95,50 @@ BAD = {
 }
 
 
+NL = chr(10)
+
+
+def opts_with(extra, last=False):
+    """options.h with extra text before its first #error check (last: before its closing #endif, after the checks)"""
+    if last: return OPTIONS_H[:OPTIONS_H.rindex('#endif')] + extra + '#endif' + NL
+    at = '#if OPT_DEMO_A && OPT_DEMO_B'
+    return OPTIONS_H.replace(at, extra + at, 1)
+
+
+# (optimp) switch redefinitions the PC cannot follow: each stops the transform, with this in its message
+IMP = '#undef OPT_DEMO_B' + NL + '#define OPT_DEMO_B 1' + NL
+IMPLY_BAD = {
+    'an implication outside options.h': ({'s3/e.c': '#include "sf3.h"' + NL + '#include "options.h"' + NL + '#if OPT_DEMO_C' + NL + IMP
+                                          + '#endif' + NL}, 'outside its #ifndef default'),
+    'code inside an implication': ({'include/options.h': opts_with('#if OPT_DEMO_C' + NL + IMP + 'extern int demo_x;' + NL + '#endif' + NL)},
+                                   'more than the implication form'),
+    'a #define without its #undef': ({'include/options.h': opts_with('#if OPT_DEMO_C' + NL + '#define OPT_DEMO_B 1' + NL + '#endif' + NL)},
+                                     'must be `#undef OPT_X` then'),
+    'a condition on a name that is no switch': ({'include/options.h': opts_with('#if OPT_DEMO_C && DEMO_OTHER' + NL + IMP + '#endif' + NL)},
+                                                'not a switch'),
+    'an unconditional redefinition': ({'include/options.h': opts_with(IMP)}, 'outside its #ifndef default'),
+    'an implication inside another conditional': ({'include/options.h': opts_with('#ifdef PLATFORM_PC' + NL + '#if OPT_DEMO_C' + NL + IMP
+                                                                                  + '#endif' + NL + '#endif' + NL)}, 'implication form'),
+    'a check above an implication of what it reads': ({'include/options.h': opts_with('#if OPT_DEMO_C && !OPT_DEMO_B' + NL + IMP + '#endif' + NL,
+                                                                                      last=True)}, 'move the check below'),
+}
+# (optimp) macro-only switch blocks: strings per arm (LBL, LBL_UP: values; CAT: concatenated; SZ: under sizeof), a helper
+# local to an arm (PUT) beside macros to merge (FILL, TABLE)
+M_C = NL.join([
+    '#include "sf3.h"', '#include "options.h"',
+    '#if OPT_DEMO_A', '#define LBL "L"', '#define LBL_UP "L"', '#else', '#define LBL "Lv"', '#define LBL_UP "LV"', '#endif',
+    '#if OPT_DEMO_B', '#define CAT "L"', '#else', '#define CAT "Lv"', '#endif',
+    '#if OPT_DEMO_B', '#define SZ "L"', '#else', '#define SZ "Lv"', '#endif',
+    '#if OPT_DEMO_A',
+    'static inline void fill(void)', '{', '#define PUT(n) (*(volatile unsigned short *)(0x25F00000 + 2 * (n)) = 1)', '    PUT(1);',
+    '    PUT(2);', '#undef PUT', '}',
+    '#define FILL() fill()', '#define TABLE(p) do { int j_; for (j_ = 0; j_ < 4; j_++) (p)[j_] = 1; } while (0)',
+    '#else', '#define FILL() ((void)0)', '#define TABLE(p) ((void)0)', '#endif',
+    'void put(const char *s);',
+    'void show(unsigned char *p)', '{', '    put(LBL);', '    put(1 ? LBL_UP : "x");', '    put(CAT "x");',
+    '    put((const char *)(unsigned long)sizeof(SZ));', '    FILL();', '    TABLE(p);', '}', ''])
+
+
 def write(root, files):
     for rel, t in files.items():
         p = os.path.join(root, 'decomp', rel)
@@ -82,10 +146,26 @@ def write(root, files):
         open(p, 'w', encoding='utf-8', newline='\n').write(t)
 
 
+def cval(e, v):
+    """a C expression over the runtime flags (sf3_opt_<NAME>) evaluated on {name: value}"""
+    e = re.sub(r'sf3_opt_(\w+)', lambda m: str(v[m.group(1)]), e).replace('&&', ' and ').replace('||', ' or ')
+    return int(eval(re.sub(r'!(?!=)', ' not ', e)))
+
+
 def cexpr(e, v):
     """a start-up check's C condition evaluated on {name: value}"""
-    e = re.sub(r'sf3_opt_(\w+)', lambda m: str(v[m.group(1)]), e).replace('&&', ' and ').replace('||', ' or ')
-    return bool(eval(re.sub(r'!(?!=)', ' not ', e)))
+    return bool(cval(e, v))
+
+
+def imply(imps, v):
+    """the start-up's implications (opts.cpp sf3_opt_imply, written from rt_model.imply_c) on {name: value}"""
+    v = dict(v)
+    for b in imps:
+        for kw, cond, sets in b['arms']:
+            if kw == 'else' or cexpr(rts.imply_c(cond), v):
+                for t, val in sets: v[t] = cval(rts.imply_c(val), v)
+                break
+    return v
 
 
 def main():
@@ -158,10 +238,59 @@ def main():
             check('value range: 0, 2..4 pass; 1, 5, -3 are refused',
                   all(not cexpr(vr['expr'], dict(z, DEMO_V=v)) for v in (0, 2, 3, 4)) and all(cexpr(vr['expr'], dict(z, DEMO_V=v)) for v in (1, 5, -3)))
             check('the names are listed', cf['switches'] == ['DEMO_A', 'DEMO_B'], str(cf['switches']))
+        # (optimp) options.h's implications: read in order, dropped from the copy, applied by the start-up
+        imps = rts.implications(root)
+        check('implications: the two blocks read, in options.h\'s order', [(b['arms'][0][1], b['arms'][0][2]) for b in imps] ==
+              [('OPT_DEMO_C && !OPT_DEMO_A', [('DEMO_A', '1')]), ('OPT_DEMO_D && !OPT_DEMO_B', [('DEMO_D', '0')])], str(imps))
+        ot = open(os.path.join(out, 'decomp', 'include', 'options.h'), encoding='utf-8').read()
+        isites = [s for s in sites if s.get('kind') == 'implication']
+        check('implications: the blocks are dropped from the copy, two runtime sites',
+              '#undef OPT_DEMO_A' not in ot and '#undef OPT_DEMO_D' not in ot and '#define OPT_DEMO_A ((int)sf3_opt_DEMO_A)' in ot
+              and len(isites) == 2 and all(s['disposition'] == 'runtime' and s.get('implies') for s in isites), str(isites))
+        z = dict(DEMO_A=0, DEMO_B=0, DEMO_C=0, DEMO_D=0, DEMO_V=0)
+        check('implications: all off stays all off', imply(imps, z) == z)
+        check('implications: DEMO_C alone brings DEMO_A', imply(imps, dict(z, DEMO_C=1))['DEMO_A'] == 1)
+        check('implications: DEMO_D is forced off without DEMO_B, kept with it',
+              imply(imps, dict(z, DEMO_D=1))['DEMO_D'] == 0 and imply(imps, dict(z, DEMO_D=1, DEMO_B=1))['DEMO_D'] == 1)
+        if cf:
+            check('implications before the checks: DEMO_C + DEMO_B is the DEMO_A/DEMO_B conflict (as the Saturn\'s preprocessor)',
+                  cexpr(cf['expr'], imply(imps, dict(z, DEMO_C=1, DEMO_B=1))) and not cexpr(cf['expr'], dict(z, DEMO_C=1, DEMO_B=1)))
+        for name, (fs, phrase) in IMPLY_BAD.items():
+            r2 = os.path.join(tmp, 'imp_' + re.sub(r'\W+', '_', name))
+            write(r2, {k: v for k, v in FILES.items() if k.startswith('include/')})
+            write(r2, fs)
+            try:
+                rts.transform_build(r2, [], os.path.join(r2, 'out'), log=lambda *x: None)
+                check(f'refused: {name}', False, 'the transform went through')
+            except SystemExit as e:
+                check(f'refused: {name}', phrase in str(e), str(e))
+        # (optimp) macro-only switch blocks
+        mr = os.path.join(tmp, 'mac')
+        write(mr, {k: v for k, v in FILES.items() if k.startswith('include/')})
+        write(mr, {'s3/m.c': M_C})
+        mp, _g, ms = rts.transform_build(mr, [], os.path.join(mr, 'out'), log=lambda *x: None)
+        mt = open(mp[os.path.normpath(os.path.join(mr, 'decomp', 's3', 'm.c'))], encoding='utf-8').read()
+        by_line = {s['line']: s for s in ms if s['file'] == 's3/m.c'}
+        check('a string per arm used as values: one runtime expression',
+              '#define LBL ((OPT_DEMO_A) ? ("L") : ("Lv"))' in mt and '#define LBL_UP ((OPT_DEMO_A) ? ("L") : ("LV"))' in mt
+              and by_line.get(3, {}).get('disposition') == 'runtime', mt[:600])
+        check('a string per arm concatenated: compile-time, with the reason',
+              by_line.get(10, {}).get('disposition') == 'compile-time' and 'next to another string' in by_line[10]['reason'], str(by_line.get(10)))
+        check('a string per arm under sizeof: compile-time, with the reason',
+              by_line.get(15, {}).get('disposition') == 'compile-time' and 'array read' in by_line[15]['reason'], str(by_line.get(15)))
+        check('a helper local to an arm (#define ... #undef inside it) does not stop the merge',
+              by_line.get(20, {}).get('disposition') == 'runtime' and '#define PUT(n)' in mt and '#undef PUT' in mt
+              and '#define FILL() ((OPT_DEMO_A) ? (fill()) : (((void)0)))' in mt and 'static inline void fill(void)' in mt
+              and re.search(r'#define TABLE\(p\) \{ if \(OPT_DEMO_A\) \{ do \{', mt) is not None, str(by_line.get(20)) + mt[-900:])
+        if clang and os.path.exists(clang):
+            hdr2 = os.path.join(tmp, 'sf3_opts2.h')
+            open(hdr2, 'w').write(''.join(f'extern int sf3_opt_{n};\n' for n in ('DEMO_A', 'DEMO_B', 'DEMO_C', 'DEMO_D', 'DEMO_V')))
+            r = subprocess.run([clang, '-fsyntax-only', '-include', hdr2, '-DPLATFORM_PC=1', '-I', os.path.join(mr, 'out', 'decomp', 'include'),
+                                mp[os.path.normpath(os.path.join(mr, 'decomp', 's3', 'm.c'))]], capture_output=True, text=True)
+            check('clang -fsyntax-only: the merged string and helper macros compile', r.returncode == 0, r.stderr[:600])
         # (wcpc, 4 Dec 2026) `defined(__has_include)` / `__has_include("x_gen.h")`: the compiler's names are not "names no file defines"
         hr = os.path.join(tmp, 'hasinc')
         write(hr, {k: v for k, v in FILES.items() if k.startswith('include/')})
-        NL = chr(10)
         G_H = NL.join(['#if OPT_DEMO_A && defined(__has_include)', '#if __has_include("demo_gen.h")', '#include "demo_gen.h"',
                        '#define DEMO_ON 1', '#endif', '#endif', ''])
         H_C = NL.join(['#include "sf3.h"', '#include "options.h"', '#include "g.h"', 'void hh(void)', '{', '#ifdef DEMO_ON', '    demo_call();',

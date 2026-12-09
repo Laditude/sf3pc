@@ -4,6 +4,9 @@ which conditionals are switch conditionals.
 
 A switch is an OPT_<NAME> that options.h (or a registry header) defines with `#ifndef OPT_X / #define OPT_X value`, or
 one of the builder's own defines the PC takes as a switch (BUILDER_SWITCHES: BANK_SYNC, read as OPT_BANK_SYNC).
+options.h's implications (a block that sets a switch from others: `#if OPT_A && !OPT_B / #undef OPT_B / #define OPT_B 1`)
+are read by implications(): the PC applies them to the runtime flags at start-up, and any other redefinition of a switch
+stops the build.
 A derived macro is one whose definition names a switch or another derived macro, or that is defined inside a switch
 conditional. A file sees its own definitions, those of what it includes (transitively) and those of the .c files of
 its compile (a main file and the .c parts it includes). A macro's body is read where it is used (the preprocessor's
@@ -60,6 +63,142 @@ def switch_defaults(root):
     return out
 
 
+REDEF = re.compile(r'^\s*#\s*(define|undef)\s+OPT_(\w+)(.*)$', re.S)
+
+
+def _guard(g):
+    """an include guard: `#ifndef X` / `#define X` ... `#endif`, one arm, X not a switch"""
+    n = g.arms[0][1].split()[0] if g.arms[0][1].split() else ''
+    return (g.arms[0][0] == 'ifndef' and len(g.arms) == 1 and not n.startswith('OPT_')
+            and any(kw == 'define' and rest.split()[:1] == [n] for _, kw, rest in g.directives))
+
+
+def implications(root, names=None):
+    """(optimp, 8 Dec 2026) options.h's implications, in its order: the blocks that set a switch from others, which the
+    Saturn's preprocessor reads after the defaults (`#if OPT_A && !OPT_B` / `#undef OPT_B` / `#define OPT_B 1` / `#endif`:
+    A brings B; `#define OPT_B 0`: B off without A). On the PC the switches are runtime flags, so the program applies them
+    once its switches are set (m3/build.py writes them into opts.cpp as sf3_opt_imply; p0/src/main.cpp calls it before
+    the start-up checks) and the transform drops the blocks (rt_transform.FileT.implication_groups).
+    [dict(line, arms=[(keyword, condition, [(target, value)])])], 1-based lines; conditions and values as written (comments
+    blanked). Any other form stops the build (SystemExit), never left at the switches' defaults: a #define/#undef of a switch
+    outside its own `#ifndef` default and these blocks, a block with anything else in it (code, nested conditionals, other
+    directives, a define without its #undef), a block that names a switch options.h defines only further down, or an
+    `#error` check above a block that reads a switch the block sets (the PC checks after the implications).
+    NAMES: every switch (default: switch_defaults)."""
+    p = os.path.join(root, 'decomp', 'include', 'options.h')
+    if not os.path.exists(p): return []
+    names = set(names if names is not None else switch_defaults(root))
+    s = cs.FileScan(open(p, encoding='utf-8', errors='replace').read())
+    B = s.blanked.split('\n')
+    where = lambda i: f'decomp/include/options.h:{i + 1}'
+    # where each switch gets its default (`#ifndef OPT_X` / `#define OPT_X v`)
+    deflt = {}
+    for g in s.groups:
+        n = g.arms[0][1].split()[0] if g.arms[0][1].split() else ''
+        if g.arms[0][0] == 'ifndef' and len(g.arms) == 1 and n.startswith('OPT_'): deflt.setdefault(n[4:], g.line)
+
+    def check_names(text, i, what):
+        for t in cs.idents(cs.blank(text)):
+            if t == 'defined': continue
+            if not t.startswith('OPT_') or t[4:] not in names:
+                raise SystemExit(f'rt_model: {where(i)}: an implication whose {what} names `{t}`, not a switch: the PC '
+                                 f'cannot apply it at run time (m3/tools/rt_model.py implications)')
+            if deflt.get(t[4:], 1 << 30) > i:
+                raise SystemExit(f'rt_model: {where(i)}: an implication names {t} before options.h gives its default: the '
+                                 f'Saturn reads an undefined name there (0), the PC would read the flag')
+
+    out = []
+    for g in s.groups:
+        if _guard(g): continue                                                     # (the include guard)
+        red = [(ln, kw, rest) for ln, kw, rest in g.directives if kw in ('define', 'undef') and REDEF.match(B[ln])
+               and REDEF.match(B[ln]).group(2) in names]
+        if not red: continue
+        n0 = g.arms[0][1].split()[0] if g.arms[0][1].split() else ''
+        if g.arms[0][0] == 'ifndef' and len(g.arms) == 1 and all(kw == 'define' and rest.split()[:1] == [n0]
+                                                                 for _, kw, rest in red): continue   # (its default)
+        p_ = g.parent
+        while p_ is not None:
+            if not _guard(p_):
+                raise SystemExit(f'rt_model: {where(g.line)}: an implication inside `#{p_.arms[0][0]} {p_.arms[0][1]}` '
+                                 f'(line {p_.line + 1}): only top-level blocks are applied at run time')
+            p_ = p_.parent
+        bad = (g.children or any(''.join(t).strip() for t in g.arm_text) or len(red) != len(g.directives)
+               or any(a[0] not in ('if', 'elif', 'else') for a in g.arms))
+        if bad:
+            raise SystemExit(f'rt_model: {where(g.line)}: a switch set inside `#{g.arms[0][0]} {g.arms[0][1].strip()}` with '
+                             f'more than the implication form (`#if COND` / `#undef OPT_X` / `#define OPT_X value` ... '
+                             f'/ `#endif`: no code, no nested conditional, no other directive)')
+        arms = []
+        for k, a in enumerate(g.arms):
+            first, last = s.dir_end.get(a[2], a[2]) + 1, a[3]
+            mine = [(ln, kw, REDEF.match(B[ln])) for ln, kw, rest in red if first <= ln <= last]
+            sets = []
+            for j in range(0, len(mine), 2):
+                u, d = mine[j], mine[j + 1] if j + 1 < len(mine) else None
+                if u[1] != 'undef' or d is None or d[1] != 'define' or d[2].group(2) != u[2].group(2) or \
+                        re.match(r'\(', d[2].group(3)):
+                    raise SystemExit(f'rt_model: {where(u[0])}: an implication arm must be `#undef OPT_X` then '
+                                     f'`#define OPT_X value` for each switch it sets')
+                val = ' '.join(' '.join(x.rstrip().rstrip('\\') for x in B[d[0]:s.dir_end.get(d[0], d[0]) + 1]).split())
+                val = REDEF.match(val).group(3).strip()
+                if not val: raise SystemExit(f'rt_model: {where(d[0])}: OPT_{d[2].group(2)} set to nothing')
+                check_names(val, g.line, 'value')
+                check_names('OPT_' + d[2].group(2), g.line, 'target')
+                sets.append((d[2].group(2), val))
+            if a[0] != 'else': check_names(a[1], g.line, 'condition')
+            arms.append((a[0], ' '.join(cs.blank(a[1]).split()), sets))
+        out.append(dict(line=g.line + 1, end=(g.end or g.line) + 1, arms=arms))
+    # every #define/#undef of a switch in options.h: its default or one of these blocks
+    inside = [(b['line'] - 1, b['end'] - 1) for b in out]
+    for i, ln in enumerate(B):
+        m = REDEF.match(ln)
+        if not m or m.group(2) not in names or any(a <= i <= b for a, b in inside): continue
+        if m.group(1) == 'define' and any(g.line < i <= (g.end or g.line) and g.arms[0][0] == 'ifndef' and len(g.arms) == 1
+                                          and g.arms[0][1].split()[:1] == ['OPT_' + m.group(2)] for g in s.groups): continue
+        raise SystemExit(f'rt_model: {where(i)}: `#{m.group(1)} OPT_{m.group(2)}` outside its #ifndef default and options.h\'s '
+                         f'implication blocks: the PC cannot follow it at run time (m3/tools/rt_model.py implications)')
+    # an #error check above a block, on a switch the block sets: the Saturn checks the value before it, the PC after
+    for g in s.groups:
+        if not any(kw == 'error' for _, kw, _ in g.directives): continue
+        conds = ' '.join(a[1] for a in g.arms)
+        p_ = g.parent
+        while p_ is not None:
+            if not _guard(p_): conds += ' ' + ' '.join(a[1] for a in p_.arms)
+            p_ = p_.parent
+        read = {t[4:] for t in cs.idents(cs.blank(conds)) if t.startswith('OPT_')}
+        for b in out:
+            hit = read & {t for _, _, sets in b['arms'] for t, _ in sets}
+            if b['line'] - 1 > g.line and hit:
+                raise SystemExit(f'rt_model: {where(g.line)}: the #error check reads {", ".join(sorted(hit))}, which the '
+                                 f'implication at line {b["line"]} sets after it; the PC applies the implications before its '
+                                 f'checks (sf3_opt_imply, then sf3_opt_conflict): move the check below the block')
+    return out
+
+
+def imply_c(text):
+    """an implication's condition or value as C over the runtime flags (defined(OPT_X) is 1: every switch has a default)"""
+    t = re.sub(r'\bdefined\s*\(\s*OPT_\w+\s*\)|\bdefined\s+OPT_\w+', '1', ' '.join(cs.blank(text).split()))
+    return '(' + re.sub(r'\bOPT_(\w+)', r'sf3_opt_\1', t) + ')'
+
+
+def imply_values(values, imps):
+    """{NAME: value} with the implications applied in order (options.h's preprocessor reading, the switches at values)"""
+    v = dict(values)
+
+    def ev(e):
+        e = re.sub(r'\bdefined\s*\(\s*OPT_\w+\s*\)|\bdefined\s+OPT_\w+', '1', e)
+        e = re.sub(r'\bOPT_(\w+)', lambda m: str(v.get(m.group(1), 0)), e)
+        e = re.sub(r'(?<=[0-9a-fA-F])[uUlL]+\b', '', e).replace('&&', ' and ').replace('||', ' or ')
+        e = re.sub(r'!(?!=)', ' not ', e).replace('/', '//')
+        return int(eval(e, {'__builtins__': {}}, {}))
+    for b in imps:
+        for kw, cond, sets in b['arms']:
+            if kw == 'else' or ev(cond):
+                for t, val in sets: v[t] = ev(val)
+                break
+    return v
+
+
 def c_files(root, skip=SKIP_DIRS):
     dec = os.path.join(root, 'decomp')
     out = []
@@ -110,7 +249,13 @@ class Model:
         self.inc_dirs = {os.path.normpath(k): [os.path.normpath(x) for x in v] for k, v in (inc_dirs or {}).items()}
         # the switches the PC build keeps compile-time (fixed: their options.h value, everywhere; m3/tools/rt_hand.json)
         self.fixed = set(fixed)
-        self.defaults = {k: v for k, v in switch_defaults(root).items() if k not in self.fixed}
+        raw = switch_defaults(root)
+        # (optimp, 8 Dec 2026) options.h's implications (implications(): a form the PC cannot follow stops the build here):
+        # the transform drops their blocks (the start-up applies them, opts.cpp sf3_opt_imply), and today's values are the
+        # Saturn default build's, the implications applied
+        self.implications = implications(root, names=raw)
+        self.imply_file = os.path.normpath(os.path.join(self.dec, 'include', 'options.h'))
+        self.defaults = {k: v for k, v in imply_values(raw, self.implications).items() if k not in self.fixed}
         self.optnames = {'OPT_' + n for n in self.defaults}
         self.files = files or c_files(root)
         # (the builder's defines taken as switches read as OPT_<NAME>: BUILDER_SWITCHES; the transform writes this text)

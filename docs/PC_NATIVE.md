@@ -1327,6 +1327,27 @@ together: <message> [options: A, B]` (a box in the play start) and exits 1. The 
 so a new value check in the decomp becomes a refusal by itself; a check under `#ifndef PLATFORM_PC` (the WIDE_* PC-only
 one) holds on no PC build; one under another conditional stops the build.
 
+**Implications** (optimp, 8 Dec 2026). options.h sets some switches from others after the defaults (`#if OPT_A && !OPT_B` /
+`#undef OPT_B` / `#define OPT_B 1` / `#endif`): FIX_STATUS_CASTERS_ALL brings FIX_STATUS_CASTERS; CART_CODE_TEST,
+EXTENDED_SPELLS and SKILL_TREE bring CART_CODE; TURN_STRIP_ANIM is off without TURN_ORDER_STRIP. The rewrite used to leave
+these blocks compile-time at the defaults (never taken), so on the PC an implying switch alone left the implied one off.
+Now `rt_model.implications` reads them from options.h, the transform drops the blocks (sites of kind `implication`), the
+build writes them into opts.cpp as `sf3_opt_imply()` in options.h's order, and `p0/src/main.cpp` applies them once every
+switch is set, before the start-up checks (`switches_imply` in switches.cpp names each switch they change on stderr:
+`sf3pc: switch CART_CODE 0 -> 1 (options.h's implications)`). Every build has it (OPT(X) reads the flags in --preset and
+--image builds too). Any other `#define`/`#undef` of a switch (outside its own `#ifndef` default and these top-level blocks:
+in another file, under another conditional, with code or other directives in the block, a define without its #undef, a
+name that is not a switch, a switch options.h defines only further down, an `#error` check above the block reading what
+it sets) stops the build with the place named, so a form the flags cannot follow is never left at the defaults.
+
+**Macro-only blocks** (optimp). A string per arm (FIX_LEVEL_LABEL's LV_LOW / LV_UP in bestiary.c and bprep.c: "L" or
+"Lv") is merged as `(C ? "L" : "Lv")` when every use is a value inside a function (an argument, an assignment, a return);
+next to another string, under sizeof or &, in an initialiser, a directive or at file scope it stays compile-time with
+that reason. A helper an arm defines and #undefs inside itself (hp_display.h's HPD_C in the SHOW_HIGH_HP block) no longer
+stops the merge of the group's other macros (HPD_CRAM and HPD_X011_TABLE followed the default arm before). A switch block
+of macro definitions that still falls back to compile-time without a hand entry is named in the build log (`rt_switch:
+compile-time macro block ...`; rt_sites.json lists each site's `macros`).
+
 **Hand entries** (`compile_time` in the same file) name their `#if` block by its condition (`if`), with `next` (the start of the line after it) or `n` (which match) where the condition repeats in the file; `line` is only a hint, so lines added above a block do not break it. An entry matching no block, or several, stops the build with the entry named.
 
 **Compile-time switches** (`m3/tools/rt_hand.json` "fixed", with the reasons): SCENARIO_BANKS (the layer's callers
