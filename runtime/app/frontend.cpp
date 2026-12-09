@@ -1539,6 +1539,21 @@ std::string frontend_saves_ini(int *cartridge)
     return ini.get("saves.folder", "");
 }
 
+// (launcher, 9 Dec 2026) sf3pc.ini's [run] opts: the switches file of the launcher's last profile (docs/INSTALL.md "The
+// launcher"), which main applies as a --opts FILE when the command line names none; "" when the key is missing or empty. A
+// relative path is the ini's folder's. Its folder key is read the same way (frontend_saves_ini), so a direct start runs
+// the last profile with its saves
+std::string frontend_run_opts_ini(void)
+{
+    std::string cfg = g_cl.config.empty() ? exe_dir() + "sf3pc.ini" : g_cl.config;
+    Ini ini;
+    ini.load(cfg);
+    std::string f = ini.get("run.opts", "");
+    if (f.empty() || f[0] == '/' || f[0] == '\\' || (f.size() > 1 && f[1] == ':')) return f;
+    size_t sl = cfg.find_last_of("/\\");
+    return sl == std::string::npos ? f : cfg.substr(0, sl + 1) + f;
+}
+
 // (2 Dec 2026, bankguard) a play start refused before the game runs (p0/src/main.cpp: the install could not be opened,
 // e.g. its scenario files are of another version than the program): the reason in a box, as the console closes with
 // the program; no window is open yet (main thread, before frontend_run)

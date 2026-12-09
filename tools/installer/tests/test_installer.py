@@ -478,7 +478,8 @@ def t8_api(inst):
     import re
     root = os.environ.get('SF3SYNC_ROOT')
     srv_py = os.path.join(os.path.abspath(inst), 'gui', 'server.py')
-    p = subprocess.Popen([sys.executable, '-I', '-B', srv_py, '--no-open', '--export', root], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    # (--setup: the wizard even if this machine's install pointer names a complete install, which would open its launcher)
+    p = subprocess.Popen([sys.executable, '-I', '-B', srv_py, '--no-open', '--setup', '--export', root], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                          env={k: v for k, v in os.environ.items() if not k.startswith('PYTHON')})
     try:
         line = p.stdout.readline()
@@ -1470,12 +1471,365 @@ def t36_trv_english(inst):
 
 
 
+def lhttp(url, path, method='GET', cookie=None, body=None, headers=None, timeout=120):
+    """(status, headers, bytes) of one request to the launcher's server (its page's cookie, extra headers); refused: (0, {}, b'')"""
+    import urllib.request, urllib.error
+    req = urllib.request.Request(url.rstrip('/') + path, method=method, data=(json.dumps(body or {}).encode() if method == 'POST' else None))
+    if cookie: req.add_header('Cookie', cookie)
+    if method == 'POST': req.add_header('Content-Type', 'application/json')
+    for k, v in (headers or {}).items(): req.add_header(k, v)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r: return r.status, dict(r.headers), r.read()
+    except urllib.error.HTTPError as ex:
+        return ex.code, dict(ex.headers), ex.read()
+    except Exception:
+        return 0, {}, b''
+
+
+def synth_launcher_install(d, switches):
+    """an install folder the launcher can open, without a disc: its record (S1, S2, S3, a translation folder, the banks of the
+    Definitive template), banks/layout.txt naming its switches file, the switches, and a stand-in program (a .cmd that says
+    its arguments)"""
+    os.makedirs(os.path.join(d, 'banks'), exist_ok=True)
+    hd = lambda slot, prod, title: dict(state='ok', slot=slot, product=prod, version='V1.000', title=title, region='JAPAN', translated=False,
+                                        game=title, message='')
+    rec = dict(format=1, kind='portable',
+               sources=dict(S1=dict(path='X:/s1.cue', header=hd('S1', 'GS-9188', 'Scenario 1')), S2=dict(path='X:/s2.cue', header=hd('S2', '6106979', 'Scenario 2')),
+                            S3=dict(path='X:/s3.cue', header=hd('S3', 'GS-9203', 'Scenario 3')),
+                            translation=dict(path='X:/Patches', state='ok', items={'English Translation Sc1': 'f' * 40})),
+               scenarios=dict(S1=dict(state='runs: its bank'), S2=dict(state='runs: its bank'), S3=dict(state='runs')),
+               banks=dict(template='definitive', layout='banks/layout.txt', switches=list(switches)))
+    json.dump(rec, open(os.path.join(d, 'sf3pc_install.json'), 'w', encoding='utf-8'))
+    open(os.path.join(d, 'banks', 'layout.txt'), 'w', newline='\n').write('SF3PC-DISC 2\nOPTS switches.txt\n')
+    open(os.path.join(d, 'banks', 'switches.txt'), 'w', newline='\n').write('# test\n' + '\n'.join(switches) + '\n')
+    stub = os.path.join(d, 'stub.cmd')
+    open(stub, 'w', newline='\r\n').write('@echo stub program: %*\n@exit /b 0\n')
+    return stub
+
+
+def t37_launcher(inst):
+    """the launcher (gui/launcher.py): the builder's page served unmodified but for its overrides, the page's cookie, the PC plan, profiles, Launch"""
+    import re
+    root = os.environ.get('SF3SYNC_ROOT') or ''
+    bstatic = os.path.join(root, 'tools', 'builder', 'static')
+    if not os.path.isfile(os.path.join(bstatic, 'js', 'build', 'view.js')):
+        check(37, 'SF3SYNC_ROOT names an SF3Sync tree with the builder (the launcher serves its page)', False, root)
+        return
+    gui = os.path.join(os.path.abspath(inst), 'gui')
+    if not os.path.isfile(os.path.join(gui, 'launcher.py')):
+        check(37, 'the launcher is there (gui/launcher.py)', False)
+        return
+    env = {k: v for k, v in os.environ.items() if not k.startswith('PYTHON')}
+    r = subprocess.run([sys.executable, '-I', '-B', os.path.join(gui, 'server.py'), 'check', '--export', root], capture_output=True, text=True, env=env)
+    check(37, 'the wording check passes (the launcher\'s keys; its overrides name builder keys)', r.returncode == 0, (r.stdout + r.stderr).strip()[-200:])
+    F = fresh('launcher37')
+    stub = synth_launcher_install(F, ['SCENARIO_BANKS'])
+    p = subprocess.Popen([sys.executable, '-I', '-B', os.path.join(gui, 'server.py'), 'launcher', '--install', F, '--no-open', '--export', root,
+                          '--program', stub], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+    try:
+        line = p.stdout.readline()
+        m = re.search(r'(http://127\.0\.0\.1:\d+/)', line)
+        if not m:
+            check(37, 'the launcher\'s server starts', False, line.strip()[:200])
+            return
+        url = m.group(1)
+        port = url.rstrip('/').rsplit(':', 1)[1]
+        st, hd, page = lhttp(url, '/')
+        ck = (hd.get('Set-Cookie') or '').split(';')[0]
+        check(37, 'the page (/) sets its token as an HttpOnly, SameSite=Strict cookie named after the port',
+              st == 200 and ck.startswith(f'sf3pc_launcher_{port}=') and 'HttpOnly' in hd.get('Set-Cookie', '') and 'SameSite=Strict' in hd.get('Set-Cookie', ''),
+              f'{st} {hd.get("Set-Cookie")}')
+        J = lambda r: json.loads(r[2] or b'null')
+        check(37, '/api/state: refused without the cookie (403) and with a wrong one, answered with it',
+              lhttp(url, '/api/state')[0] == 403 and lhttp(url, '/api/state', cookie=f'sf3pc_launcher_{port}=00')[0] == 403 and lhttp(url, '/api/state', cookie=ck)[0] == 200)
+        check(37, 'a POST from another site\'s page (its Origin) is refused, even with the cookie',
+              lhttp(url, '/api/plan', 'POST', ck, {}, {'Origin': 'http://example.com'})[0] == 403)
+        same = lambda rel: lhttp(url, '/static/' + rel)[2] == open(os.path.join(bstatic, *rel.split('/')), 'rb').read()
+        check(37, 'the builder\'s files are served as they are (its store, Mods and Build steps, Review, stylesheet)',
+              all(same(x) for x in ('js/store.js', 'js/build/mods.js', 'js/build/buildstep.js', 'js/build/review.js', 'css/builder.css')))
+        over = lhttp(url, '/static/js/build/confirm.js')[2]
+        check(37, 'the one whole module the launcher overrides is its own (js/build/confirm.js)',
+              over == open(os.path.join(gui, 'launcher', 'overrides', 'js', 'build', 'confirm.js'), 'rb').read()
+              and over != open(os.path.join(bstatic, 'js', 'build', 'confirm.js'), 'rb').read())
+        check(37, 'nothing else of SF3SYNC_ROOT or this folder is served (.., the builder\'s Python and catalog, the overrides\' folder)',
+              all(lhttp(url, x)[0] == 404 for x in ('/static/../server.py', '/static/js/../../server.py', '/static/catalog/x.json',
+                                                    '/launcher/overrides/js/build/confirm.js', '/launcher/../launcher.py')))
+        w = J(lhttp(url, '/api/wording'))
+        mirror = lambda f: dict(ln.rstrip('\n').split('\t', 1) for ln in open(f, encoding='utf-8') if '\t' in ln)
+        own, bw = mirror(os.path.join(gui, 'text', 'wording.txt')), mirror(os.path.join(root, 'tools', 'builder', 'text', 'wording.txt'))
+        check(37, 'the page\'s wording: the builder\'s, its Build reading the launcher\'s word, and the launcher\'s own keys',
+              w.get('ui.common.build') == own.get('launcher.over.ui.common.build') and w.get('ui.mods.deselect_all') == bw.get('ui.mods.deselect_all')
+              and w.get('launcher.nav.play') == own.get('launcher.nav.play'), f'{w.get("ui.common.build")}')
+        # the plan, as the PC sees it
+        s = J(lhttp(url, '/api/state', cookie=ck))
+        cat = s['catalog']['items']
+        defaults = list(cat['definitive'].get('defaults') or [])
+        sel = dict(template='definitive', enabled=defaults, disabled=[], settings={}, target='none', save_target='internal')
+        pl = J(lhttp(url, '/api/plan', 'POST', ck, dict(selection=sel)))
+        ids = {x['id'] for x in pl.get('limits') or []}
+        check(38, 'the Definitive plan on its banks install can be launched; the Saturn\'s budgets are kept aside',
+              pl.get('can_build') is True and not ids & {'ram', 'cart', 'save', 'disc', 'files'} and pl.get('hardware') is None
+              and pl.get('code_space') is None and 'saturn' in pl and pl.get('target') == 'emulator', f'{pl.get("reasons")} {sorted(ids)}')
+        check(38, 'the scenario the install hasn\'t (the PD) is not linked, and is no reason', any(d['slot'] == 'PD' and not d['ok'] for d in pl.get('discs') or [])
+              and not pl.get('reasons'), str(pl.get('reasons')))
+        check(38, 'a mod with a Saturn-only switch (RAMCART_CACHE) is unavailable, with the reason',
+              any('RAMCART_CACHE' in str(v) for v in (pl.get('unavailable') or {}).values()))
+        other = next((i for i, m in cat.items() if m.get('kind') == 'template' and i != 'definitive' and not m.get('standalone_of')), None)
+        if other:
+            po = J(lhttp(url, '/api/plan', 'POST', ck, dict(selection=dict(sel, template=other, enabled=[]))))
+            check(38, f'another template ({other}) can\'t be launched on a Definitive install: the reason names it',
+                  po.get('can_build') is False and any(cat['definitive']['name'] in r for r in po.get('reasons') or []), str(po.get('reasons'))[:200])
+        # profiles: the page's selection and its output folder are the profile's
+        prof = os.path.join(F, 'launcher', 'profiles')
+        mysel = dict(template='definitive', enabled_by_template={'definitive': defaults[:3]}, settings={})
+        st = lhttp(url, '/api/settings', 'POST', ck, dict(selection=mysel))[0]
+        saved = json.load(open(os.path.join(prof, 'default.json'), encoding='utf-8'))
+        check(39, 'the page\'s selection is saved in the profile\'s file (profiles/default.json)', st == 200 and saved.get('selection') == mysel
+              and saved.get('format') == 'sf3pc-profile')
+        check(39, 'the first profile keeps the install\'s usual saves folder (a portable install: its saves/)',
+              os.path.normcase(saved.get('saves') or '') == os.path.normcase(os.path.join(F, 'saves')), saved.get('saves'))
+        check(39, 'the discs and the translation folder are the install\'s: the page can\'t change them (409)',
+              lhttp(url, '/api/settings', 'POST', ck, dict(discs={'S3': 'X:/other.cue'}))[0] == 409 and lhttp(url, '/api/disc', 'POST', ck, dict(path='X:/a.cue'))[0] == 409)
+        check(39, 'the Saturn builder\'s image calls answer 409 with a reason (test-play, images, emulator)',
+              all(lhttp(url, x, 'POST', ck, {})[0] == 409 and J(lhttp(url, x, 'POST', ck, {})).get('error') for x in ('/api/play', '/api/builds', '/api/emulator')))
+        nw = J(lhttp(url, '/api/pc/profile', 'POST', ck, dict(action='new', name='Test Two')))
+        cur = json.load(open(os.path.join(F, 'launcher', 'launcher.json'), encoding='utf-8')).get('profile')
+        check(39, 'a new profile: a copy of the one in use, its own saves folder beside the usual one, and the one in use now',
+              nw.get('id') == 'test-two' and nw.get('selection') == mysel and os.path.normcase(nw.get('saves') or '') == os.path.normcase(os.path.join(F, 'saves-test-two'))
+              and cur == 'test-two', str(nw)[:200])
+        sh = J(lhttp(url, '/api/pc/profile', 'POST', ck, dict(action='share', id='test-two')))
+        check(39, 'a profile as a file: the builder\'s selection format with the profile\'s name, never its saves folder',
+              sh.get('format') == 'sf3sync-selection' and sh.get('enabled') == defaults[:3] and (sh.get('profile') or {}).get('name') == 'Test Two'
+              and 'saves' not in json.dumps(sh), str(sh)[:200])
+        im = J(lhttp(url, '/api/pc/profile', 'POST', ck, dict(action='import', file=sh, name='From a file')))
+        check(39, 'a profile file loads as a new profile with the same mods', im.get('id') == 'from-a-file'
+              and (im.get('selection') or {}).get('enabled_by_template') == {'definitive': defaults[:3]}, str(im)[:200])
+        d1 = lhttp(url, '/api/pc/profile', 'POST', ck, dict(action='delete', id='from-a-file'))[0]
+        check(39, 'a profile is deleted (its file only)', d1 == 200 and not os.path.exists(os.path.join(prof, 'from-a-file.json')))
+        check(39, 'a file that is not a selection is refused (409)', lhttp(url, '/api/pc/profile', 'POST', ck, dict(action='import', file={'format': 'other'}))[0] == 409)
+        # Launch: the install's switches are the template's plan and its layout's; the profile turns one of the template's off
+        base = list(pl.get('switches') or [])
+        synth_launcher_install(F, base + ['SCENARIO_BANKS'])
+        names = {x.split('=')[0] for x in base}
+        off = next((i for i in defaults if (cat.get(i) or {}).get('kind') == 'mod' and i not in (pl.get('locked') or []) and not cat[i].get('extension')
+                    and len(cat[i].get('switches') or []) == 1 and cat[i]['switches'][0] in names and i not in (pl.get('optional_core') or [])), None)
+        lsel = dict(sel, enabled=[i for i in defaults if i != off])
+        lp = J(lhttp(url, '/api/plan', 'POST', ck, dict(selection=lsel)))
+        sw_off = cat[off]['switches'][0] if off else '?'
+        r = J(lhttp(url, '/api/build', 'POST', ck, dict(selection=lsel, replace=False)))
+        job = {}
+        for _ in range(60):
+            job = J(lhttp(url, '/api/job?since=0', cookie=ck)) or {}
+            if job.get('status') != 'running': break
+            time.sleep(0.5)
+        log = '\n'.join(x[2] for x in job.get('lines') or [])
+        txt = open(r['switches'], encoding='utf-8').read() if r.get('switches') and os.path.isfile(r['switches']) else ''
+        lines = [x for x in txt.splitlines() if x and not x.startswith('#')]
+        check(40, 'Launch (the builder\'s Build call) starts the install\'s program with the profile\'s switches file and saves folder',
+              r.get('ok') and job.get('status') == 'done' and f'--opts {r["switches"]}' in log and f'--saves {os.path.join(F, "saves-test-two")}' in log
+              and 'stub program:' in log, f'{str(r)[:200]} {log[-300:]}')
+        check(40, 'the file: the plan\'s switches, not the fixed one (CONFIG_PAGE) nor the install\'s layout switch (SCENARIO_BANKS)',
+              bool(lines) and all(x.split('=')[0] not in ('CONFIG_PAGE', 'SCENARIO_BANKS') for x in lines)
+              and {x.split('=')[0] for x in lp.get('switches') or []} - {'CONFIG_PAGE'} <= {x.split('=')[0] for x in lines}, str(lines[:5]))
+        check(40, f'a switch of the install the profile turns off ({sw_off}) goes back to its options.h value (NAME=N)',
+              bool(off) and any(re.fullmatch(re.escape(sw_off) + r'=-?\d+', x) for x in lines) and sw_off not in lines,
+              str([x for x in lines if x.startswith(sw_off)]))
+        check(40, 'the job\'s result is the profile\'s saves folder (the log\'s Show button opens it)',
+              (job.get('result') or {}).get('folder') == os.path.join(F, 'saves-test-two'))
+        check(40, 'the launcher doesn\'t make the saves folder (the program makes it when it saves)', not os.path.exists(os.path.join(F, 'saves-test-two')))
+    finally:
+        p.kill()
+        p.wait()
+
+
+def t41_launcher_direct(inst):
+    """the launcher, phase 2: sf3pc.ini's direct-start keys (the program's own writer's rules, the other keys kept), the program's
+    own switch list (--list-switches) and the older program's fallback, the PC's words, the confirmation override, setup's way in"""
+    import re, importlib.util
+    root = os.environ.get('SF3SYNC_ROOT') or ''
+    gui = os.path.join(os.path.abspath(inst), 'gui')
+    if not os.path.isfile(os.path.join(root, 'tools', 'builder', 'static', 'js', 'build', 'view.js')) or not os.path.isfile(os.path.join(gui, 'launcher.py')):
+        check(41, 'SF3SYNC_ROOT names an SF3Sync tree with the builder, and the launcher is there', False, root)
+        return
+    # the ini writer on its own: the program's rules (runtime/app/ini.cpp ini_update)
+    spec = importlib.util.spec_from_file_location('launcher_t41', os.path.join(gui, 'launcher.py'))
+    lm = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lm)
+    F = fresh('launcher41ini')
+    os.makedirs(F, exist_ok=True)
+    ini = os.path.join(F, 'sf3pc.ini')
+    open(ini, 'w', newline='\n').write('# the player\'s settings\n[video]\nscale = 3              # the window\'s scale\n\n[run]\npacing = 1\n'
+                                       'cpu_budget =            # empty: the default\n[saves]\nfolder =                # the save folder\ncartridge = 1\n')
+    lm.ini_update(ini, {'run.opts': 'X:/x/launch/a.txt', 'saves.folder': 'X:/x/saves-a'})
+    txt = open(ini, encoding='utf-8').read()
+    got = lm.ini_read(ini)
+    check(41, "sf3pc.ini: the launcher's keys are written, every other line (keys, comments, blank lines) kept",
+          got.get('run.opts') == 'X:/x/launch/a.txt' and got.get('saves.folder') == 'X:/x/saves-a' and got.get('video.scale') == '3'
+          and got.get('run.pacing') == '1' and got.get('saves.cartridge') == '1' and "# the player's settings" in txt and "# the window's scale" in txt, txt)
+    check(41, "a key's comment stays on its line; a new key goes at the end of its own section",
+          re.search(r'^folder = X:/x/saves-a\s+# the save folder$', txt, re.M) is not None
+          and txt.index('opts = ') > txt.index('pacing = 1') and txt.index('opts = ') < txt.index('[saves]'), txt)
+    lm.ini_update(ini, {'video.scale': '4'})              # (what the program's in-game settings do: its own keys only)
+    got2 = lm.ini_read(ini)
+    check(41, "the program's own keys written after the launcher's leave the launcher's keys as they were",
+          got2.get('run.opts') == 'X:/x/launch/a.txt' and got2.get('video.scale') == '4')
+    lm.ini_update(os.path.join(F, 'new.ini'), {'run.opts': 'a.txt', 'saves.folder': ''})
+    check(41, 'a missing file: made with the sections it needs', lm.ini_read(os.path.join(F, 'new.ini')) == {'run.opts': 'a.txt', 'saves.folder': ''})
+    # the launcher against a synthetic portable install whose program can list its switches
+    env = {k: v for k, v in os.environ.items() if not k.startswith('PYTHON')}
+    F = fresh('launcher41')
+    stub = synth_launcher_install(F, ['SCENARIO_BANKS'])
+    open(os.path.join(F, 'portable.txt'), 'w').write('portable\n')
+    rec = json.load(open(os.path.join(F, 'sf3pc_install.json'), encoding='utf-8'))
+    rec['banks']['ids'] = {'SPEC_BLOCK_FILE': 1200}
+    json.dump(rec, open(os.path.join(F, 'sf3pc_install.json'), 'w', encoding='utf-8'))
+    open(ini := os.path.join(F, 'sf3pc.ini'), 'w', newline='\n').write('[video]\nscale = 2   # mine\n[saves]\ncartridge = 0\n')
+    p = subprocess.Popen([sys.executable, '-I', '-B', os.path.join(gui, 'server.py'), 'launcher', '--install', F, '--no-open', '--export', root,
+                          '--program', stub], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+    out = []
+    try:
+        line = p.stdout.readline()
+        m = re.search(r'(http://127\.0\.0\.1:\d+/)', line)
+        if not m:
+            check(41, "the launcher's server starts", False, line.strip()[:200])
+            return
+        url = m.group(1)
+        st, hd, _ = lhttp(url, '/')
+        ck = (hd.get('Set-Cookie') or '').split(';')[0]
+        J = lambda r: json.loads(r[2] or b'null')
+        s = J(lhttp(url, '/api/state', cookie=ck))
+        cat = s['catalog']['items']
+        own = dict(ln.rstrip('\n').split('\t', 1) for ln in open(os.path.join(gui, 'text', 'wording.txt'), encoding='utf-8') if '\t' in ln)
+        un = lambda x: x.replace('\\n', '\n')
+        check(42, "the builder's words untrue on the PC are the PC's in its Python too (the template's summary, a film's Form help)",
+              cat['definitive'].get('summary') == un(own.get('launcher.over.item.definitive.summary', '?'))
+              and any(x.get('help') == un(own.get('launcher.over.item.film-opening-s1.setting.form.help', '?')) for x in cat.get('film-opening-s1', {}).get('settings') or []),
+              str(cat['definitive'].get('summary')))
+        defaults = list(cat['definitive'].get('defaults') or [])
+        sel = dict(template='definitive', enabled=defaults, disabled=[], settings={})
+        pl = J(lhttp(url, '/api/plan', 'POST', ck, dict(selection=sel)))
+        spec_row = next((x for x in pl.get('limits') or [] if x.get('id') == 'specials'), {})
+        check(42, "Specials past 255 on an install with the specials block: said so, not 'not known yet ... once the data tables have been made'",
+              spec_row.get('text') == own.get('launcher.plan.specials_in_install') and 'value' not in spec_row, str(spec_row))
+        planned = [x for x in pl.get('issues') or [] if (x.get('tech') or '').startswith('include_planned:')]
+        head = own.get('launcher.over.msg.plan.developer_includes_planned', '?').split('{')[0]
+        check(42, "the planned changes' line is the PC's (the game includes them), as information",
+              not planned or all(x['text'].startswith(head) and x['level'] == 'info' for x in planned), str(planned)[:200])
+        conf = lhttp(url, '/static/js/build/confirm.js')[2]
+        check(42, "the confirmation before Launch is the launcher's own module (the PC's rows, no 4 MB cartridge row)",
+              conf == open(os.path.join(gui, 'launcher', 'overrides', 'js', 'build', 'confirm.js'), 'rb').read()
+              and b'ram_cartridge' not in conf and b'launcher.confirm.profile' in conf and lhttp(url, '/launcher/pcstate.js')[0] == 200)
+        # an older program (the stub: no --list-switches): the switch names are options.h's, said in the file and the console
+        nw = J(lhttp(url, '/api/pc/profile', 'POST', ck, dict(action='new', name='Direct')))
+        got = lm.ini_read(ini)
+        sw = os.path.join(F, 'launcher', 'launch', 'direct.txt')
+        check(43, "a profile in use is the direct start's: sf3pc.ini's [run] opts names its switches file, [saves] folder its saves",
+              os.path.normcase(got.get('run.opts') or '') == os.path.normcase(sw) and os.path.isfile(sw)
+              and os.path.normcase(got.get('saves.folder') or '') == os.path.normcase(os.path.join(F, 'saves-direct')), str(got))
+        check(43, "the folder the launcher wrote is marked ([run] launcher_saves), so it is never taken for the player's usual one",
+              got.get('run.launcher_saves') == got.get('saves.folder'), str(got))
+        check(43, "the player's own keys in sf3pc.ini are kept", got.get('video.scale') == '2' and got.get('saves.cartridge') == '0'
+              and '# mine' in open(ini, encoding='utf-8').read())
+        check(43, 'an older program (no --list-switches): the names come from options.h, said in the switches file',
+              '# the switch names checked against: ' + own.get('launcher.file.names_options_h', '?') in open(sw, encoding='utf-8').read())
+        lhttp(url, '/api/pc/profile', 'POST', ck, dict(action='use', id='default'))
+        got = lm.ini_read(ini)
+        check(43, "the usual saves folder (a portable install's saves/) stays the program's default: [saves] folder is left empty",
+              got.get('saves.folder') == '' and os.path.normcase(got.get('run.opts') or '') == os.path.normcase(os.path.join(F, 'launcher', 'launch', 'default.txt')), str(got))
+        lst = json.load(open(os.path.join(F, 'launcher', 'launcher.json'), encoding='utf-8'))
+        check(43, 'the usual saves folder is recorded once, before the first write (launcher.json)',
+              os.path.normcase(lst.get('usual_saves') or '') == os.path.normcase(os.path.join(F, 'saves')), str(lst))
+        # a program that lists its switches: its names and its fixed ones decide
+        base = [x for x in (pl.get('switches') or []) if x.split('=')[0] != 'CONFIG_PAGE']
+        drop = base[0].split('=')[0] if base else 'NONE'
+        fixed = base[1].split('=')[0] if len(base) > 1 else 'NONE'
+        listed = [dict(name=x.split('=')[0], default=0, fixed=x.split('=')[0] == fixed, **{'class': 'Live'}) for x in base if x.split('=')[0] != drop]
+        listed += [dict(name=n, default=0, fixed=False, **{'class': 'On load'}) for n in ('SCENARIO_BANKS', 'CONFIG_PAGE')]
+        json.dump(dict(format='sf3pc-switches', version=1, program='stub', count=len(listed), switches=listed),
+                  open(os.path.join(F, 'list.json'), 'w', encoding='utf-8'))
+        open(stub, 'w', newline='\r\n').write('@if "%1"=="--list-switches" (type "%~dp0list.json" & exit /b 0)\n@echo stub program: %*\n@exit /b 0\n')
+        r = J(lhttp(url, '/api/build', 'POST', ck, dict(selection=sel)))
+        job = {}
+        for _ in range(60):
+            job = J(lhttp(url, '/api/job?since=0', cookie=ck)) or {}
+            if job.get('status') != 'running': break
+            time.sleep(0.5)
+        txt = open(r['switches'], encoding='utf-8').read() if r.get('switches') and os.path.isfile(r['switches']) else ''
+        on = [x.split('=')[0] for x in txt.splitlines() if x and not x.startswith('#')]
+        check(44, "with a program that lists its switches, Launch checks the names against that list (--list-switches)",
+              r.get('ok') and '# the switch names checked against: ' + own.get('launcher.file.names_program', '?') in txt
+              and own.get('launcher.log.names_program', '?') in '\n'.join(x[2] for x in job.get('lines') or []), txt[:300])
+        check(44, "a switch the program doesn't list is left out (its start would stop), and one it keeps fixed at another value",
+              drop not in on and fixed not in on and re.search(r'^# left out \(the program does not know them.*\b' + re.escape(drop) + r'\b', txt, re.M) is not None
+              and re.search(r'^# left out \(the program keeps them fixed\).*\b' + re.escape(fixed) + r'\b', txt, re.M) is not None, txt[:600])
+        check(44, "Launch makes the launched profile the direct start's too", os.path.normcase(lm.ini_read(ini).get('run.opts') or '') == os.path.normcase(r.get('switches') or ''))
+        # the owner's answers of 9 Dec 2026 (L1, L3, L4, L5): three builder modules served with exact replacements
+        bstatic = os.path.join(root, 'tools', 'builder', 'static')
+        served = lambda rel: (lhttp(url, '/static/' + rel)[2] or b'').decode('utf-8')
+        orig = lambda rel: open(os.path.join(bstatic, *rel.split('/')), encoding='utf-8').read()
+        ok_all = all(served(rel) == lm.patched(orig(rel), rel) and served(rel) != orig(rel) for rel in lm.PATCHES)
+        check(46, "the builder's view.js, bars.js and link.js are served with the launcher's replacements, each matching once (PATCHES)",
+              ok_all and sorted(lm.PATCHES) == ['js/build/bars.js', 'js/build/link.js', 'js/build/view.js'], str(sorted(lm.PATCHES)))
+        v = served('js/build/view.js')
+        check(46, 'L4: four steps (Link, Mods, Review, Launch): no Test-play step, nothing imports playstep.js',
+              "id: 'play'" not in v and 'playstep.js' not in v and all(f"id: '{x}'" in v for x in ('link', 'mods', 'review', 'build'))
+              and 'js/build/playstep.js' not in lm.OVERRIDES)
+        b = served('js/build/bars.js')
+        lim = {x.get('id') for x in pl.get('limits') or []}
+        check(46, "L1: the bar row draws the plan's PC limits (characters, items, specials) with the builder's own cell and bar",
+              'for (const l of plan.limits || [])' in b and 'cells.push(cell(l.label' in b and {'specials'} <= lim
+              and not lim & {'ram', 'cart', 'save', 'disc'} and pl.get('code_space') is None, str(lim))
+        k = served('js/build/link.js')
+        check(46, "L3: the discs and the translation folder are read only, no Browse, no 'Look for discs in a folder', one 'Change in setup'",
+              k.count("readonly: true, button: h('span', { class: 'lf-nobrowse' })") == 2 and "href: '#discs'" not in k
+              and k.count("t('launcher.link.change_in_setup')") == 1 and "fetch('/api/pc/setup'" in k)
+        try:
+            lm.patched('nothing of the builder', 'js/build/view.js')
+            stale = False
+        except Exception:
+            stale = True
+        check(46, "a builder file that no longer has a replacement's text is refused, not served half changed", stale)
+        st, _, body = lhttp(url, '/api/rename', 'POST', ck, dict(selection=sel))
+        check(46, "L5: Rename characters' call says it comes later (per profile), not that it is the Saturn's",
+              st == 409 and json.loads(body).get('error') == own.get('launcher.msg.rename_later'), f'{st} {body[:200]}')
+        st, _, body = lhttp(url, '/api/pc/setup', 'POST', ck, {})
+        su = json.loads(body or b'{}')
+        args = su.get('started') or []
+        check(46, "L3: 'Change in setup' opens setup's own window for this install (server.py --setup --install, its own process)",
+              st == 200 and '--setup' in args and os.path.normcase(args[args.index('--install') + 1]) == os.path.normcase(F)
+              and '--no-open' in args, f'{st} {body[:300]}')
+        if su.get('pid'):
+            subprocess.run(['taskkill', '/PID', str(su['pid']), '/T', '/F'], capture_output=True)
+    finally:
+        p.kill()
+        out = p.stdout.read() if p.stdout else ''
+        p.wait()
+    check(43, "an older program: the launcher's console says the names come from options.h",
+          'can\'t list its switches' in out, out[-300:])
+    # setup's way in: a complete install opens its launcher; --setup the wizard; setup refuses to open an unfinished install's launcher
+    G = fresh('launcher41setup')
+    synth_launcher_install(G, ['SCENARIO_BANKS'])
+    first = lambda *extra: subprocess.run([sys.executable, '-I', '-B', '-c',
+                                           'import subprocess,sys; p=subprocess.Popen(sys.argv[1:],stdout=subprocess.PIPE,text=True); print(p.stdout.readline().strip()); p.kill()',
+                                           sys.executable, '-I', '-B', os.path.join(gui, 'server.py'), '--no-open', '--install', G, '--export', root,
+                                           '--pointer', os.path.join(G, 'no_pointer.json')] + list(extra), capture_output=True, text=True, env=env, timeout=120).stdout
+    check(45, 'setup started on an install whose record is not complete: the wizard', first().startswith('SF3PC setup:'))
+    rec = json.load(open(os.path.join(G, 'sf3pc_install.json'), encoding='utf-8'))
+    rec['steps'] = {'record': {'state': 'done'}}
+    json.dump(rec, open(os.path.join(G, 'sf3pc_install.json'), 'w', encoding='utf-8'))
+    check(45, 'setup started on a complete install: its launcher (Play, Profiles, Mods)', first().startswith('SF3PC launcher:'))
+    check(45, '--setup: the wizard even for a complete install', first('--setup').startswith('SF3PC setup:'))
+    app = open(os.path.join(gui, 'static', 'app.js'), encoding='utf-8').read()
+    check(45, "setup's last page offers the launcher (/api/launcher) beside Play", "call('/api/launcher'" in app and "t('ui.play.open_launcher')" in app
+          and "call('/api/play'" in app)
+
+
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
          23: t23_cleanups, 24: t24_pointer, 26: t26_shortcut, 27: t27_preflight, 28: t28_directory_room, 29: t29_dir_tables,
          30: t30_relink_back, 31: t31_patch_folder, 32: t32_patch_plan, 33: t33_files_from_folder, 34: t34_trv_patch, 35: t35_patch_env, 36: t36_trv_english,
-         99: t25_leftovers}
+         37: t37_launcher, 41: t41_launcher_direct, 99: t25_leftovers}
 
 
 def main():

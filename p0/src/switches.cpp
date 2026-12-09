@@ -8,8 +8,9 @@
 //                                  or a builder record (an image's .sf3sync.json: its "switches" list)
 //
 // A name the build doesn't know stops the start (a typo would otherwise run without the switch). No mod manager or
-// profile here: the PC's mod manager (later) sets the same flags. Once every switch is set, switches_imply applies
-// options.h's implications (a switch that brings another, or one forced off without the one it needs), as the Saturn's
+// profile here: the launcher (tools/installer/gui/launcher.py) writes a profile's preset and names it in sf3pc.ini's [run]
+// opts, which main takes as a --opts FILE when the command line has none; --list-switches lists the switches for it.
+// Once every switch is set, switches_imply applies options.h's implications (a switch that brings another, or one forced off without the one it needs), as the Saturn's
 // preprocessor does after the defaults.
 #include <cstdio>
 #include <cstdlib>
@@ -38,6 +39,8 @@ void switches_imply(void)
                     *sf3_opt_table[i].v);
 }
 
+static int g_set_count;            // (launcher) the switches set so far: switches_set_count below
+
 static bool set_one(std::string s, char *why, size_t n)
 {
     while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r')) s.pop_back();
@@ -60,6 +63,7 @@ static bool set_one(std::string s, char *why, size_t n)
                  "runtime-switch transform): it needs a program built with it", s.c_str());
         return false;
     }
+    g_set_count++;
     return true;
 }
 
@@ -106,4 +110,29 @@ bool switches_file(const char *path, char *why, size_t n)
         p = e + 1;
     }
     return true;
+}
+
+// (launcher, 9 Dec 2026) the switches set so far by --opt, --opts, the install's file and sf3pc.ini's [run] opts: main
+// says how many a file set
+int switches_set_count(void) { return g_set_count; }
+
+// (launcher, 9 Dec 2026) --list-switches: every switch of this build as JSON on stdout, for the launcher's check of a
+// profile's names against the program it starts (tools/installer/gui/launcher.py): its name, its value when nothing sets
+// it (options.h's, or the build's preset), whether it is fixed (compile-time in this build: only that value is taken) or
+// runtime, and its class (m3/tools/rt_classes.json: Live, On load, New game; one not listed there is New game)
+extern "C" const char *const sf3_opt_class[];
+extern "C" int sf3_opt_is_fixed(const char *name);
+int switches_list(const char *version)
+{
+    std::string v;
+    for (const char *p = version; *p; p++) {
+        if (*p == '"' || *p == '\\') v += '\\';
+        v += *p;
+    }
+    printf("{\"format\": \"sf3pc-switches\", \"version\": 1, \"program\": \"%s\", \"count\": %d, \"switches\": [\n", v.c_str(), sf3_opt_count);
+    for (int i = 0; i < sf3_opt_count; i++)
+        printf(" {\"name\": \"%s\", \"default\": %d, \"fixed\": %s, \"class\": \"%s\"}%s\n", sf3_opt_table[i].name, sf3_opt_table[i].def,
+               sf3_opt_is_fixed(sf3_opt_table[i].name) ? "true" : "false", sf3_opt_class[i], i + 1 < sf3_opt_count ? "," : "");
+    printf("]}\n");
+    return 0;
 }

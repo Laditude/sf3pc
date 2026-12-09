@@ -120,6 +120,7 @@ def main():
             'int pc_gate_holds(int g) { return 1; }',            # (P8: no gates; the transform is M3's)
             'int sf3_opt_set(const char *, int) { return 0; }', 'const char *sf3_opt_conflict(void) { return 0; }',
             'void sf3_opt_imply(void) {}',                       # (optimp: options.h's implications are M3's opts.cpp)
+            'extern const char *const sf3_opt_class[] = {0}; int sf3_opt_is_fixed(const char *) { return 0; }',   # (launcher: --list-switches)
             'int sf3_trv[1] = {0}; extern const int sf3_trv_default[1] = {0}; extern const char *const sf3_trv_names[] = {0};',
             'extern const int sf3_trv_n = 0; extern const unsigned sf3_trv_campaign = 0;',     # (no translation values in P0)
             'int sf3_pc_id_set(const char *, int) { return 0; }',

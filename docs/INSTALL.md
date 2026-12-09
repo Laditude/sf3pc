@@ -949,3 +949,101 @@ O179: the three ORIGINAL discs (US S1, JP S2 Rev A, JP S3) stop at the specials 
 - *Cleanups.* One `KNOWN_STEPS` and one program search (`shared.program_candidates`); the job's step follows `trv`; `scene_link` takes only what it
   uses; `step_files` and `step_files_linked` share `check_cover`, `write_unless_same` and `track_bytes`; the window's folder refusals are
   in `gui/text/wording.xlsx` (`msg.folder_*`).
+
+## The launcher (9 Dec 2026, branch `launcher`; DECISIONS.md round 18, M1)
+
+The owner: the setup window becomes the launcher (Play, Profiles, Mods) and its Mods page is the Saturn builder's mod page
+exactly, with Launch in place of Build. Starting the game directly uses the last profile.
+
+    python -I tools/installer/gui/server.py launcher --install DIR [--data DIR] [--no-open] [--port N] [--program EXE] [--export SF3SYNC_ROOT]
+    sf3pc-setup.cmd [--install DIR]      (the bundle: the launcher when the install is complete, else setup; --setup: setup always)
+
+**Setup opens it.** `server.py` with no command opens the launcher of a complete install (its record: nothing unfinished, no run
+going on): `--install DIR`, else the default portable folder beside the setup, else the install pointer's folder; `--setup` opens
+setup's wizard anyway. Setup's last page offers "Open the launcher" (`/api/launcher`: the launcher in its own process and
+window, then setup closes) beside Play.
+
+`--data` is the launcher's own folder (default `INSTALL/launcher`): `profiles/<id>.json`, `launcher.json` (the last profile),
+the builder's `settings.json`, and `launch/<id>.txt` (what Launch gives the program).
+
+**Reuse, not copies.** The page is the builder's Build tab itself: `tools/builder/static/` from SF3SYNC_ROOT (`js/`, `css/`,
+`img/`) is served at `/static/...` as it is, so its wizard, store, Mods step, bars, Review, Build step and log are the builder's
+own code. What the PC overrides, and nothing else:
+- one module, served at its own path from `gui/launcher/overrides/`: `js/build/confirm.js` (the confirmation before Launch:
+  where it runs, the profile and its saves folder, and the builder's mods list; not the Saturn's cartridge, save size, RAM, disc
+  and code space rows). `gui/launcher/pcstate.js` shares the server's `pc` block between `launcher.js` and the override;
+- three of the builder's modules served with a few exact replacements (`launcher.py` `PATCHES`, the owner's answers of round
+  19): `js/build/view.js` (four steps, Link, Mods, Review, Launch: no Test-play step; the Launch step's log shows how the game
+  ended), `js/build/bars.js` (the Mods step's bar row shows the PC's own limits, characters in the force of 126, items and
+  specials, as the Review's "Limits: This PC", in the builder's cells) and `js/build/link.js` (the discs and the translation
+  folder read only, no Browse and no "Look for discs in a folder", and one "Change in setup" button: `/api/pc/setup` starts
+  `server.py --setup --install INSTALL`, setup's own window, while no game runs). Each replacement's text must be in the
+  builder's file exactly once; when it no longer is, that file is refused (500 and a console line), never served half changed.
+  The builder's files are read as they are on every request; nothing is copied;
+- some of the builder's words: `launcher.over.<builder key>` rows of `gui/text/wording.xlsx` replace that key's text in the
+  launcher's process (`pc_wording`: the builder's `wording.load` wrapped, never its files), so the page's `/api/wording` and the
+  builder's Python (the catalog's item summaries, the plan's messages) say the same. Only words untrue on the PC get one: Build
+  reads Launch, the output folder is the profile's saves folder, Definitive's summary ("for a real Saturn too"), the planned
+  changes' line (the game includes them), the change report's "beside the image", the films' Form help (the PC always plays the
+  originals; No FMV still works) and Film disc space. `server.py check` refuses an override of a key the builder doesn't have;
+- the Review's "Specials past 255": on an install whose banks hold the specials block (`ID SPEC_BLOCK_FILE`) it says the install
+  has them, not "not known yet ... once the data tables have been made" (the builder counts them from its own work folder);
+- the name of the plan's target on the page (`launcher.pc.target_name`, "This PC");
+- rules of `gui/launcher/launcher.css` on the builder's view: the bars row is hidden when it is empty, the strip with
+  "Built for" and "Saves to" (the Saturn's target and save device) is hidden, and the Link step's disc fields have no Browse.
+Rename characters (`/api/rename`) says it comes in a later version of the launcher, per profile.
+The launcher's own shell is `gui/launcher/` (`index.html`, `launcher.js`: the app bar, the Play and Profiles pages).
+
+**The server** (`gui/launcher.py`) answers the builder page's calls with the builder's own Python from SF3SYNC_ROOT, in its
+process and read only: the catalog, `catalog.plan`, the wording, the job runner. The plan's input is the install: its record's
+disc headers and translation folder (not the images read again), the films' forms setup uses (`banks.pc_settings`), the target
+that is the PC (the 4 MB cartridge's memory and both save places). Its answer gets a PC layer: the Saturn's budgets (RAM,
+cartridge, save, disc, code space, the hardware verdict, the target's notes) are kept aside under `saturn`; a mod with a Saturn-only
+switch (`banks.SATURN_ONLY`) is unavailable; `can_build` says whether the profile can be launched on this install (its banks'
+template; Scenario 3's alone without banks), and a switch setup's banks step makes files for (`catalog.BUILD_STEP_SWITCHES`) that
+differs from the install's is a warning. The builder's calls that change the discs answer 409 ("setup changes them"), the ones
+that make or test images 409 with what they are. `/api/build` is Launch. The page's token is a cookie the page gets with `/`
+(HttpOnly, SameSite=Strict, named after the port), because the builder's `api.js` sends no header; a POST also needs a JSON body
+and no other site's Origin.
+
+**Launch** writes the profile's switches in the program's `--opts` preset format: the plan's switches, less the ones the program
+keeps fixed (`PC_FIXED`, `SATURN_ONLY`, and the ones its own list says are fixed at another value) and the ones it doesn't know;
+the install's switches the profile doesn't have, back to their default; the install's layout switches (its recipe's, e.g.
+`SCENARIO_BANKS`) are left to the install's own file. It starts the install's program with the install folder, `--opts` that
+file and `--saves` the profile's folder (when it isn't the install's usual one), as the builder's job, so the Build step's log
+shows the game's output.
+
+**The switch names are the program's own:** `sf3pc64.exe --list-switches` prints every switch of its build as JSON
+(`{"format": "sf3pc-switches", "version": 1, "program", "count", "switches": [{"name", "default", "fixed", "class"}]}`; the
+class is `m3/tools/rt_classes.json`'s, New game when it isn't listed; no disc needed). The launcher reads it once per program
+file. A program older than the flag: the names and defaults come from SF3SYNC_ROOT's `options.h`, said in the launcher's
+console, the game log and the switches file.
+
+**The direct start uses the last profile.** When a profile is used (Use, New, Delete of the one in use, its saves folder
+changed) or launched, the launcher writes its switches file and two keys of `sf3pc.ini` beside the program: `[run] opts` (that
+file) and `[saves] folder` (the profile's folder; empty when it is the program's own default, so the usual folder stays the
+default). `[run] launcher_saves` marks the folder it wrote. A profile that can't be launched on the install leaves the ini as
+it was. The file is written by the program's own rules (`runtime/app/ini.cpp` `ini_update`, mirrored by `launcher.py`
+`ini_update`): every other line, key and comment is kept, a missing key goes at the end of its section. The program's in-game
+settings write only their own keys the same way, re-reading the file first, so neither loses the other's keys. The usual saves
+folder (the ini's own, else the program's default) is recorded in `launcher.json` before the first write.
+
+The program (`p0/src/main.cpp`): with no `--opts FILE` on the command line, the 64-bit program takes `[run] opts` as one,
+after the install's own switches and before any `--opt` (a relative path is the ini's folder's). It says so on stdout
+(`switches from sf3pc.ini's [run] opts (the last profile): FILE: N set`). A file it can't read: "cannot be read: the install's
+own switches are used", and the start goes on; a file it can read with a name it doesn't know stops the start, as `--opts`
+does. Headless runs read it too (`--config FILE` names another ini); `tools/m2_runs.py` runs a program from its build folder,
+which has no ini.
+
+**Checks:** `test_installer.py` finding 37 (37 to 40 in its lines): a synthetic install (a record, banks with a switches file, a
+`.cmd` standing in for the program), the server over HTTP: the cookie, the served files, the wording, the plan, the profiles and
+the switches file. Finding 41 (41 to 45): the ini writer's rules, the PC's words in the builder's Python, the specials row, the
+confirmation override, the direct-start keys and the usual folder, a program with and without `--list-switches`, setup's way
+in. Finding 46: the replacements applied to SF3SYNC_ROOT's own files (each once), four steps, the bars, the read-only Link
+step and "Change in setup", a stale replacement refused, Rename characters' later message. The program's side: `p0/tests/runopts_check.py EXE INSTALL` (headless, its own `--config` and `--saves`): the list's
+format, `[run] opts` taken (absolute and relative), a missing file, `--opts` winning, no key.
+
+**The bundle** needs nothing more for the launcher: `release.py` lists every file of `tools/installer` in its trace (so
+`gui/launcher.py` and `gui/launcher/` go in), the bundle carries the whole export (`--whole-export`: the builder's static files
+and Python), and a traced launcher run (state, wording, plan, profiles, Launch, quit) imported no extension module the
+recorded trace hasn't.

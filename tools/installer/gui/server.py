@@ -3,6 +3,12 @@
     python -I tools/installer/gui/server.py [--no-open] [--port N] [--program EXE] [--discs DIR] [--install DIR]
                                             [--saves DIR] [--pointer FILE|none] [--export SF3SYNC_ROOT]
     python -I tools/installer/gui/server.py check        wording keys used but missing from text/wording.xlsx, and unused ones
+    python -I tools/installer/gui/server.py launcher --install DIR [--data DIR] [--no-open] [--port N] [--program EXE] [--export SF3SYNC_ROOT]
+                                                         the launcher for an install: Play, Profiles and Mods (gui/launcher.py)
+
+With no command the window is setup's, unless an install is already complete (installed_folder: --install, else the default
+portable folder beside the setup, else the install pointer's folder): then it is that install's launcher. --setup always
+opens setup (to change the discs or install again). Setup's last page opens the launcher too (/api/launcher).
 
 A small local server (Python's http.server, 127.0.0.1 only) and a page of HTML, CSS and JS, opened in an app-mode
 browser window (Edge's --app) or the default browser. The page asks the server for everything; the server does no
@@ -14,7 +20,7 @@ pipeline's tree (SF3SYNC_ROOT/tools/builder/static, read only; /static/...), so 
 own script and the few styles it adds are in gui/static (/app/...). All text is in gui/text/wording.xlsx (the builder's
 file format: sheet "Wording", Key | Where | Text | Notes; wording.txt is its readable mirror).
 """
-import os, sys, re, json, time, base64, socket, shutil, secrets, threading, subprocess, webbrowser, urllib.parse
+import os, sys, re, json, time, base64, socket, shutil, secrets, threading, subprocess, webbrowser, urllib.parse, importlib.util
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 sys.dont_write_bytecode = True
@@ -24,6 +30,18 @@ sys.path.insert(0, INSTALLER)
 import shared                       # (what the window and sf3install.py must agree on: the folder check, the default kind)
 SF3INSTALL = os.path.join(INSTALLER, 'sf3install.py')
 STATIC = os.path.join(HERE, 'static')
+
+
+def launcher_module():
+    """gui/launcher.py (the launcher's half of this server), loaded once by its path: python -I leaves this folder off sys.path"""
+    m = sys.modules.get('launcher')
+    if m is None:
+        spec = importlib.util.spec_from_file_location('launcher', os.path.join(HERE, 'launcher.py'))
+        m = importlib.util.module_from_spec(spec)
+        sys.modules['launcher'] = m
+        spec.loader.exec_module(m)
+    return m
+
 TEXT = os.path.join(HERE, 'text')
 # the builder's files the page reuses (nothing else of its tree is served)
 SHARED = ('css/builder.css', 'img/icon.svg', 'js/dom.js', 'js/wording.js')
@@ -44,7 +62,7 @@ PICK_LOCK = threading.Lock()       # (a folder dialog is open for as long as the
 GET_API = ('/api/state', '/api/wording', '/api/job', '/api/ping')
 NO_TOKEN = ('/api/wording',)
 POST_API = ('/api/pick', '/api/scan', '/api/patch', '/api/existing', '/api/space', '/api/install', '/api/saves', '/api/job',
-            '/api/reveal', '/api/play', '/api/quit') + GET_API
+            '/api/reveal', '/api/play', '/api/quit', '/api/launcher') + GET_API
 
 
 # ------------------------------------------------------------------ wording (the builder's file format)
@@ -444,7 +462,39 @@ def api(path, body, query):
             if JOB[0] and JOB[0].status == 'running': raise RuntimeError(t('msg.quit_busy'))
         threading.Timer(0.3, CFG['server'].shutdown).start()      # (a normal exit: the bundle's trace records the modules at exit)
         return {}
+    if path == '/api/launcher':
+        # (launcher, 9 Dec 2026) setup's last page: the launcher of the install just made, in its own window and process (this
+        # server's Python and environment, so SF3SYNC_ROOT is the same tree); setup's window then closes (its page quits)
+        folder = absdir(body.get('folder'))
+        e = existing(folder)
+        if not e.get('found') or e.get('unfinished') or e.get('running'): raise RuntimeError(t('msg.launcher_not_ready'))
+        with LOCK:
+            if JOB[0] and JOB[0].status == 'running': raise RuntimeError(t('msg.quit_busy'))
+        args = [sys.executable, '-I', '-B', os.path.abspath(__file__), 'launcher', '--install', folder]
+        if CFG.get('program'): args += ['--program', CFG['program']]
+        subprocess.Popen(args, cwd=INSTALLER)
+        return dict(started=args)
     raise KeyError(path)
+
+
+def installed_folder(install=None, pointer=None):
+    """the install the window opens the launcher for when it is started with no command: INSTALL (--install), else the
+    default portable folder beside the setup, else the install pointer's folder (a per-user install); only one whose record
+    says it is complete (existing: found, readable, nothing unfinished, no run going on). None: setup's wizard"""
+    cands = [install] if install else [default_portable()]
+    if not install:
+        try:
+            sys.path.insert(0, INSTALLER)
+            import sf3install
+            with open(sf3install.pointer_path(None if pointer in (None, 'none') else pointer), encoding='utf-8') as f:
+                cands.append(json.load(f).get('install'))
+        except (OSError, ValueError, AttributeError, ImportError, SystemExit):
+            pass
+    for c in cands:
+        if not c: continue
+        e = existing(c)
+        if e.get('found') and e.get('readable') and not e.get('unfinished') and not e.get('running'): return absdir(c)
+    return None
 
 
 def safe_join(root, rel):
@@ -480,9 +530,66 @@ class Handler(BaseHTTPRequestHandler):
     def _token_ok(self):
         return secrets.compare_digest((self.headers.get('X-SF3-Token') or '').encode('utf-8'), TOKEN.encode('utf-8'))
 
+    # ---- the launcher (CFG mode 'launcher', gui/launcher.py): the builder's own page calls the API with its own api.js, which
+    # sends no token header, so the page's token is a cookie set with the page (HttpOnly, SameSite=Strict: no other site's page
+    # can send it), named after the port (cookies are per host, not per port). A POST also needs a JSON body and no other
+    # site's Origin, as the builder's own server asks
+    def _cookie_name(self):
+        return f'sf3pc_launcher_{self.server.server_address[1]}'
+
+    def _launcher_auth(self, post):
+        launcher = launcher_module()
+        tok = launcher.L['token'].encode('utf-8')
+        given = (self.headers.get('X-SF3-Token') or '').encode('utf-8')
+        if not given:
+            for part in (self.headers.get('Cookie') or '').split(';'):
+                k, _, v = part.strip().partition('=')
+                if k == self._cookie_name(): given = v.encode('utf-8')
+        if not secrets.compare_digest(given, tok): return False
+        if not post: return True
+        o = self.headers.get('Origin')
+        port = self.server.server_address[1]
+        if o is not None and o not in (f'http://127.0.0.1:{port}', f'http://localhost:{port}'): return False
+        return (self.headers.get('Content-Type') or '').split(';')[0].strip().lower() == 'application/json'
+
+    def _launcher(self, post):
+        launcher = launcher_module()
+        u = urllib.parse.urlparse(self.path)
+        p = u.path
+        try:
+            if not post and p in ('/', '/index.html'):
+                html = open(os.path.join(launcher.STATIC, 'index.html'), encoding='utf-8').read().replace('{{TITLE}}', t('launcher.nav.title'))
+                b = html.encode('utf-8')
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html; charset=utf-8')
+                self.send_header('Content-Length', str(len(b)))
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('Set-Cookie', f'{self._cookie_name()}={launcher.L["token"]}; Path=/; HttpOnly; SameSite=Strict')
+                self.end_headers()
+                return self.wfile.write(b)
+            if p.startswith('/api/'):
+                if p not in launcher.NO_AUTH and not self._launcher_auth(post): return self._send(403, {'error': 'token'})
+                if not post and p not in launcher.GET_API: return self._send(405, {'error': 'not a GET'})
+                body = {}
+                if post:
+                    n = int(self.headers.get('Content-Length') or 0)
+                    body = json.loads(self.rfile.read(n) or b'{}')
+                return self._send(200, launcher.api(p, body, urllib.parse.parse_qs(u.query)))
+            if post: return self._send(404, {'error': 'not found'})
+            f = launcher.static_file(p)
+            if not f: return self._send(404, {'error': 'not found'})
+            return self._send(200, launcher.static_body(f), f[1])
+        except RuntimeError as ex:
+            return self._send(409, {'error': str(ex)})
+        except KeyError:
+            return self._send(404, {'error': 'not found'})
+        except Exception as ex:
+            return self._send(500, {'error': f'{type(ex).__name__}: {ex}'})
+
     def do_GET(self):
         if not self._host_ok(): return self._send(403, {'error': 'host'})
         self._seen()
+        if CFG.get('mode') == 'launcher': return self._launcher(False)
         u = urllib.parse.urlparse(self.path)
         p = u.path
         try:
@@ -506,6 +613,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(500, {'error': str(ex)})
 
     def do_POST(self):
+        if CFG.get('mode') == 'launcher':
+            if not self._host_ok(): return self._send(403, {'error': 'host'})
+            self._seen()
+            return self._launcher(True)
         if not self._host_ok() or not self._token_ok(): return self._send(403, {'error': 'token'})
         self._seen()
         n = int(self.headers.get('Content-Length') or 0)
@@ -562,15 +673,40 @@ def check():
     used |= {'msg.folder_is_drive', 'msg.folder_not_empty', 'msg.folder_too_long', 'msg.running_here'}     # (t(parts[0], ...) from shared.problem_parts)
     used |= {'ui.saves.keep', 'ui.saves.replace', 'ui.saves.dev_internal', 'ui.saves.dev_cartridge'}
     used -= {'ui.saves.', 'ui.slot.', 'ui.steps.', 'ui.steps.title_', 'ui.saves.dev_'}
+    # the launcher (gui/launcher.py, gui/launcher/): its page is the builder's, so a key it uses is either the launcher's own
+    # (launcher.*, in this file) or the builder's (its wording.txt); a launcher.over.<key> must name a key the builder has
+    launcher = launcher_module()
+    bkeys = builder_keys()
+    lfiles = [os.path.join(HERE, 'launcher.py'), os.path.join(launcher.STATIC, 'launcher.js'), os.path.join(launcher.STATIC, 'index.html')]
+    lfiles += [os.path.join(launcher.OVER_DIR, *r.split('/')) for r in launcher.OVERRIDES]
+    lused = set()
+    for f in lfiles:
+        src = open(f, encoding='utf-8').read()
+        lused |= set(re.findall(r"""\bt\(\s*['"]([a-z0-9_.]+)['"]""", src)) | set(re.findall(r'data-t(?:-[a-z-]+)?="([a-z0-9_.]+)"', src))
+    lused |= {'launcher.call.' + x for x in set(launcher.SATURN_ONLY_CALLS.values())} | {'launcher.nav.title'}
+    lused -= {'launcher.call.'}
+    over = {k for k in have if k.startswith(launcher.OVER_PREFIX)}
+    bad_over = sorted(k for k in over if k[len(launcher.OVER_PREFIX):] not in bkeys)
+    lmissing = sorted(k for k in lused if k not in have and k not in bkeys)
     print('missing from the file:', sorted(used - have) or 'none')
-    print('in the file, not used:', sorted(have - used) or 'none')
-    return 1 if used - have else 0
+    print('launcher: missing from this file and the builder\'s:', lmissing or 'none')
+    print('launcher: overrides of keys the builder doesn\'t have:', bad_over if bkeys else 'not checked (no builder wording.txt)')
+    print('in the file, not used:', sorted(have - used - lused - over) or 'none')
+    return 1 if used - have or lmissing or (bkeys and bad_over) else 0
+
+
+def builder_keys():
+    """the builder's wording keys (its readable mirror, SF3SYNC_ROOT/tools/builder/text/wording.txt); empty when there is none"""
+    p = os.path.join(os.environ.get('SF3SYNC_ROOT', ''), 'tools', 'builder', 'text', 'wording.txt')
+    try: return {ln.split('\t', 1)[0] for ln in open(p, encoding='utf-8') if '\t' in ln}
+    except OSError: return set()
 
 
 def main():
     import argparse
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('cmd', nargs='?', choices=['check'])
+    ap.add_argument('cmd', nargs='?', choices=['check', 'launcher'])
+    ap.add_argument('--data', help="launcher: its folder (profiles, the builder's settings, what Launch passes); default INSTALL/launcher")
     ap.add_argument('--no-open', action='store_true', help='start the server only (the address is printed)')
     ap.add_argument('--port', type=int, default=0)
     ap.add_argument('--program', help='sf3pc64.exe (else SF3PC_PROGRAM, else beside the installer)')
@@ -579,16 +715,29 @@ def main():
     ap.add_argument('--saves', help="the PC's save folder the import goes to (default: the program's own)")
     ap.add_argument('--pointer', help="where the install pointer goes: a file (else SF3PC_INSTALL_POINTER, else the user's APPDATA)")
     ap.add_argument('--export', help='SF3SYNC_ROOT: the shared pipeline tree (the builder\'s stylesheet and the installer\'s identification)')
+    ap.add_argument('--setup', action='store_true', help="setup's wizard even when the install is complete (else that install's launcher opens)")
     a = ap.parse_args()
     if a.export: os.environ['SF3SYNC_ROOT'] = os.path.abspath(a.export)
     if not os.path.isfile(os.path.join(os.environ.get('SF3SYNC_ROOT', ''), 'tools', 'builder', 'static', 'css', 'builder.css')):
         raise SystemExit('SF3SYNC_ROOT must name the SF3Sync tree (tools/builder/static/css/builder.css): a checkout or an export')
     if a.cmd == 'check': sys.exit(check())
-    CFG.update(program=a.program, discs=a.discs, install=a.install, saves=a.saves, pointer=a.pointer or os.environ.get('SF3PC_INSTALL_POINTER'))
+    CFG.update(program=a.program, discs=a.discs, install=a.install, saves=a.saves, pointer=a.pointer or os.environ.get('SF3PC_INSTALL_POINTER'),
+               no_open=a.no_open)
+    if a.cmd is None and not a.setup:
+        done = installed_folder(a.install, CFG['pointer'])
+        if done: a.cmd, a.install = 'launcher', done          # (a complete install: its launcher; --setup for the wizard)
+    if a.cmd == 'launcher':
+        if not a.install: raise SystemExit('launcher: --install DIR (an install folder: its sf3pc_install.json)')
+        launcher = launcher_module()
+        launcher.init(sys.modules[__name__], a.install, a.data)
+        CFG['mode'] = 'launcher'
     srv = ThreadingHTTPServer(('127.0.0.1', a.port), Handler)
     CFG['server'] = srv
+    if CFG.get('mode') == 'launcher':
+        launcher = launcher_module()
+        launcher.L['server'] = srv
     url = f'http://127.0.0.1:{srv.server_address[1]}/'
-    print('SF3PC setup:', url, flush=True)
+    print('SF3PC launcher:' if CFG.get('mode') == 'launcher' else 'SF3PC setup:', url, flush=True)
     if not a.no_open or os.environ.get('SF3PC_IDLE_S'):
         if not a.no_open: open_window(url)
         # the window closed (no request from the page for a long while) and nothing running: the server goes too. After a failed or
@@ -597,7 +746,10 @@ def main():
             while True:
                 time.sleep(5)
                 j = JOB[0]
-                limit = KEEP_AFTER_FAILURE_S if j and j.status == 'failed' else IDLE_S
+                if CFG.get('mode') == 'launcher':            # (the launcher's job is the game's run: the builder's runner)
+                    launcher = launcher_module()
+                    j = launcher.B['server'].RUNNER.job
+                limit = KEEP_AFTER_FAILURE_S if j and j.status == 'failed' and CFG.get('mode') != 'launcher' else IDLE_S
                 if CFG.get('seen') and time.time() - CFG['seen'] > limit and not (j and j.status == 'running'):
                     print(f'SF3PC setup: no page has asked for {limit} s and nothing is running: the helper ends', flush=True)
                     CFG['server'].shutdown(); return

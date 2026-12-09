@@ -46,7 +46,10 @@
 // headless runs only from the command line, else 0.
 //
 // Switches (P8, switches.cpp, PC_NATIVE.md 19): --opt NAME[=N][,...] and --opts FILE (a preset or an image's
-// .sf3sync.json) set the game C's switches' runtime flags before the game starts.
+// .sf3sync.json) set the game C's switches' runtime flags before the game starts. Without a --opts FILE the 64-bit
+// program takes sf3pc.ini's [run] opts as one (the launcher's last profile, docs/INSTALL.md "The launcher"): a file that
+// can't be read is said on stdout and the start goes on with the install's own switches. --list-switches: every switch
+// of this build as JSON (name, default, fixed or runtime, class), no disc needed (switches.cpp).
 // The translation's engine values (transl_values.cpp): --trv-dir DIR (trv_<S3|S1|S2|PD>.json; default: translation/ beside the install's
 // disc folder), --no-trv (the originals' values).
 #include "sat.h"
@@ -71,6 +74,7 @@ int frontend_arg(int argc, char **argv, int i);                   // runtime/app
 int frontend_run(const char *disc, void *(*start_game)(void));    // the window on this thread; the game on its own
 std::string frontend_saves_ini(int *cartridge);                   // sf3pc.ini's [saves] folder ("": none) and cartridge
 std::string frontend_saves_default(void);                         // SDL's preference path + "saves"
+std::string frontend_run_opts_ini(void);                          // sf3pc.ini's [run] opts ("": none): the launcher's last profile
 int frontend_cpu_budget_ini(void);                                // sf3pc.ini's [run] cpu_budget (-1: none, empty)
 int frontend_quick_turns_ini(void);                               // sf3pc.ini's [run] quick_enemy_turns (-1: none, empty)
 void frontend_start_refused(const char *why);                     // a play start refused before the game: the message in a box
@@ -253,6 +257,7 @@ int main(int argc, char **argv)
     const char *check_install = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--saves") && i + 1 < argc) saves_dir = argv[++i];
+        else if (!strcmp(argv[i], "--list-switches")) { int switches_list(const char *); return switches_list(SF3PC_VERSION); }   // (launcher) switches.cpp
         else if (!strcmp(argv[i], "--check-install") && i + 1 < argc) check_install = argv[++i];   // (bankguard) the installer's check
         else if (!strcmp(argv[i], "--install-pointer") && i + 1 < argc) pointer_arg = argv[++i];
         else if (!strcmp(argv[i], "--cpu-budget") && i + 1 < argc) {
@@ -439,6 +444,26 @@ int main(int argc, char **argv)
         if (!g_install_opts.empty() && !switches_file(g_install_opts.c_str(), w, sizeof w)) {
             fprintf(stderr, "sf3pc: the install's switches: %s\n", w); return 1;
         }
+#ifdef SF3PC_FRONTEND
+        // (launcher, 9 Dec 2026) no --opts FILE: sf3pc.ini's [run] opts, the launcher's last profile, as --opts would take
+        // it (before any --opt). A file that can't be read is no reason to refuse the start: the install's switches then
+        bool opts_file_given = false;
+        for (auto &o : opt_args) opts_file_given |= o.first;
+        if (!opts_file_given) {
+            std::string f = frontend_run_opts_ini();
+            if (!f.empty()) {
+                FILE *t = fopen(f.c_str(), "rb");
+                if (!t) printf("sf3pc: sf3pc.ini's [run] opts: %s cannot be read: the install's own switches are used\n", f.c_str());
+                else {
+                    fclose(t);
+                    int switches_set_count(void);
+                    int n0 = switches_set_count();
+                    if (!switches_file(f.c_str(), w, sizeof w)) { fprintf(stderr, "sf3pc: sf3pc.ini's [run] opts: %s\n", w); return 1; }
+                    printf("sf3pc: switches from sf3pc.ini's [run] opts (the last profile): %s: %d set\n", f.c_str(), switches_set_count() - n0);
+                }
+            }
+        }
+#endif
         for (auto &o : opt_args)
             if (!(o.first ? switches_file(o.second, w, sizeof w) : switches_arg(o.second, w, sizeof w))) {
                 fprintf(stderr, "sf3pc: %s\n", w); return 1;
