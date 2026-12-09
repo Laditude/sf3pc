@@ -11,6 +11,7 @@ import { mountBuild } from '/static/js/build/view.js';
 import { build } from '/static/js/build/summary.js';
 import { watchJob } from '/static/js/build/log.js';
 import { t, applyStatic } from '/static/js/wording.js';
+import { pcState } from '/launcher/pcstate.js';
 
 const $ = id => document.getElementById(id);
 const PAGES = ['play', 'profiles'];                                   // the launcher's own pages; #build... is the builder's
@@ -53,6 +54,9 @@ function profileChip() {
   c.hidden = !p;
   if (p) c.textContent = t('launcher.nav.profile_name', { name: p.name });
 }
+
+// a folder path that wraps only after its separators (a long path never breaks inside a folder's name)
+const pathBreaks = path => String(path || '').split(/(?<=[\\/])/).flatMap((part, i) => [i ? h('wbr') : null, h('span', { class: 'lp-seg' }, part)]);
 
 const templateName = id => ((store.catalog && store.catalog.items[id]) || {}).name || id || '';
 
@@ -105,7 +109,7 @@ function mountProfiles(view) {
     await new Promise(r => setTimeout(r, 450));
     return post('/api/pc/profile', body);
   }
-  async function refresh() { list = (await api.state()).pc.profiles; render(); }
+  async function refresh() { const st = await api.state(); pc = pcState.pc = st.pc; list = pc.profiles; render(); }
   async function act(body, reload) {
     try { const r = await call(body); if (reload) { location.reload(); return r; } await refresh(); return r; }
     catch (e) { toast(e.message); return null; }
@@ -166,11 +170,11 @@ function mountProfiles(view) {
           const sel = p.selection || {}, tpl = sel.template;
           const on = ((sel.enabled_by_template || {})[tpl] || []).length;
           return h('tr', { class: p.id === cur ? 'lp-current' : '' },
-            h('td', null, h('b', null, p.name), p.id === cur ? h('span', { class: 'badge ok', style: { marginLeft: '8px' } }, t('launcher.profiles.in_use')) : null),
-            h('td', null, templateName(tpl) || t('launcher.profiles.default_template')),
-            h('td', null, tpl ? String(on) : t('launcher.profiles.defaults')),
-            h('td', null, h('code', { class: 'small' }, p.saves || pc.usual_saves)),
-            h('td', { class: 'lp-row-actions' },
+            h('td', { class: 'lp-nowrap' }, h('b', null, p.name), p.id === cur ? h('span', { class: 'badge ok', style: { marginLeft: '8px' } }, t('launcher.profiles.in_use')) : null),
+            h('td', { class: 'lp-nowrap' }, templateName(tpl) || t('launcher.profiles.default_template')),
+            h('td', { class: 'lp-nowrap' }, tpl ? String(on) : t('launcher.profiles.defaults')),
+            h('td', { class: 'lp-saves' }, h('code', { class: 'small' }, pathBreaks(p.saves || pc.usual_saves))),
+            h('td', { class: 'lp-actions-cell' }, h('div', { class: 'lp-row-actions' },
               p.id !== cur ? h('button', { class: 'btn btn-sm btn-primary', type: 'button', onclick: () => act({ action: 'use', id: p.id }, true) }, t('launcher.profiles.use')) : null,
               h('button', { class: 'btn btn-sm', type: 'button', onclick: async () => {
                 const name = await ask(t('launcher.profiles.rename_title'), '', p.name);
@@ -181,7 +185,7 @@ function mountProfiles(view) {
               list.length > 1 ? h('button', { class: 'btn btn-sm', type: 'button', onclick: async () => {
                 if (await confirmBox(t('launcher.profiles.delete_title', { name: p.name }), t('launcher.profiles.delete_text', { saves: p.saves || pc.usual_saves }), t('launcher.profiles.delete')))
                   await act({ action: 'delete', id: p.id }, p.id === cur);
-              } }, t('launcher.profiles.delete')) : null));
+              } }, t('launcher.profiles.delete')) : null)));
         })))),
       h('p', { class: 'small muted' }, icon('info'), ' ', t('launcher.profiles.file_note')));
   }
@@ -199,7 +203,7 @@ async function boot() {
     clear($('views'), h('div', { class: 'page' }, h('div', { class: 'callout bad' }, icon('alert'), h('div', null, t('ui.app.the_builder_s_server_isn_t')))));
     return;
   }
-  pc = state.pc;
+  pc = pcState.pc = state.pc;
   if (!location.hash) history.replaceState(null, '', '#play');      // the launcher opens on Play
   store.load(state);
   mountBuild($('view-build'));

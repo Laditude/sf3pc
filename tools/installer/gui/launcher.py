@@ -5,8 +5,9 @@ installed game, Play, Profiles and Mods. The Mods page is the SF3Sync builder's 
 
 Reuse, not copies. The page's files are the builder's own (SF3SYNC_ROOT/tools/builder/static, read only, served as they are
 at /static/...): its stylesheet, its store, its api.js, its wizard (js/build/view.js) and every step module. Where the PC must
-differ, one module is served at that module's own path from gui/launcher/overrides/ (OVERRIDES: the Test-play step shows
-the last launch), and some of the builder's words are replaced through the wording (the installer's wording keys
+differ, one module is served at that module's own path from gui/launcher/overrides/ (OVERRIDES: the confirmation before
+Launch), three are served with a few exact replacements (PATCHES: four steps, the PC's bars, the install's discs read only
+with "Change in setup"), and some of the builder's words are replaced through the wording (the installer's wording keys
 launcher.over.<builder key>: "Build" reads "Launch"). The Build button itself is the builder's: its call, /api/build, is
 Launch here. The launcher's own shell (the app bar's Play, Profiles and Mods, the Play and Profiles pages) is gui/launcher/
 (/launcher/...).
@@ -23,15 +24,69 @@ A profile is a file in DATA/profiles (DATA: INSTALL/launcher unless --data names
 and the builder's own selection (the page's settings.selection: the template, the mods on per template, their settings) as
 the builder keeps it. The last profile used is DATA/launcher.json's. Launch writes the profile's switches to
 DATA/launch/<profile>.txt (the program's --opts preset format, switches.cpp) and starts the install's program with
---opts that file and --saves the profile's folder (when it is not the install's usual one).
+--opts that file and --saves the profile's folder (when it is not the install's usual one). A profile used or launched is
+also the direct start's: sf3pc.ini beside the program gets [run] opts (its switches file) and [saves] folder (remember),
+every other line of the file kept. The switch names are checked against the program's own list (sf3pc64.exe
+--list-switches), or options.h's for an older program.
 """
-import os, re, sys, json, time, secrets, threading, importlib.util
+import os, re, sys, json, time, secrets, threading, subprocess, importlib.util
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, 'launcher')
 OVER_DIR = os.path.join(STATIC, 'overrides')
-# the builder modules the launcher serves its own version of (path under the builder's static/): the only code overrides
-OVERRIDES = ('js/build/playstep.js',)
+# the builder modules the launcher serves its own version of (path under the builder's static/): the only whole-module
+# override (confirm.js: the confirmation before Launch with the PC's rows)
+OVERRIDES = ('js/build/confirm.js',)
+# the builder modules served with a few exact replacements (the owner's answers L1, L3, L4 of 9 Dec 2026), each the smallest
+# piece of the builder's file that has to differ; the builder's files are never changed or copied. A replacement whose
+# text the builder's file no longer has stops the file being served (a 500 and a line in the console), so a changed
+# builder is seen at once (test_installer.py finding 46 applies all of them to SF3SYNC_ROOT's files)
+PATCHES = {
+    # L4 (b): four steps, Link, Mods, Review, Launch: the builder's step 5 (Test-play in an emulator) is not on PC; the
+    # Launch step's game log shows the game's messages and how it ended
+    'js/build/view.js': [
+        ("import { mountPlay } from './playstep.js';\n", ''),
+        ("  { id: 'play', label: t('ui.common.test_play'), title: t('ui.common.test_play'), icon: 'route', mount: mountPlay },\n", ''),
+    ],
+    # L1 (a): the Mods step's bar row shows the PC's own limits (the plan's limits that are not the Saturn's: characters in
+    # the force, items, specials, as the Review's "Limits: This PC"), as cells in the builder's own style (its cell and bar);
+    # the builder's renderer draws only the Saturn's four (main memory, cartridge, save, disc), so it gets one loop more
+    'js/build/bars.js': [
+        ("    clear(root, cells);\n  }\n  ['plan', 'catalog'].forEach(ev => store.on(ev, render));\n",
+         "    // (the SF3PC launcher, served with this loop: the PC's own limits, the ones the Saturn's cells above don't draw)\n"
+         "    for (const l of plan.limits || []) {\n"
+         "      if (['ram', 'cart', 'save', 'save_where', 'disc', 'files'].includes(l.id)) continue;\n"
+         "      const num = typeof l.value === 'number' && typeof l.max === 'number' && l.max > 0;\n"
+         "      cells.push(cell(l.label, [num ? { cap: t('ui.bars.used'), val: `${est(l)}${fmtNum(l.value)} / ${fmtNum(l.max)}`, bar: bar(l.value, l.max, l.label) }\n"
+         "        : { cap: l.text !== undefined ? l.text : t('ui.summary.not_known_yet'), val: '' }],\n"
+         "        [l.note || '', `limits.${l.id}: ${num ? `${l.value} of ${l.max}` : (l.text || '')}`], num ? worst(l.value / l.max) : 'fine'));\n"
+         "    }\n"
+         "    clear(root, cells);\n  }\n  ['plan', 'catalog'].forEach(ev => store.on(ev, render));\n"),
+    ],
+    # L3 (a): the discs and the translation folder are the install's: read only, no Browse, no "Look for discs in a folder",
+    # and one "Change in setup" button (/api/pc/setup: setup's own window for this install)
+    'js/build/link.js': [
+        ("      h('p', { class: 'small muted lead-s' }, (t('ui.link.the_builder_reads_the_game_from') + ' '),\n"
+         "        h('a', { href: '#discs' }, t('ui.link.look_for_discs_in_a_folder'))),\n",
+         "      h('p', { class: 'small muted lead-s' }, t('launcher.link.discs_are_setup')),\n"),
+        ("      browse: { kind: 'disc', title: t('ui.link.choose_your_slot_disc_image', { slot: store.catalog.slots[slot] }) },\n    });",
+         "      browse: { kind: 'disc', title: t('ui.link.choose_your_slot_disc_image', { slot: store.catalog.slots[slot] }) },\n"
+         "      readonly: true, button: h('span', { class: 'lf-nobrowse' }),\n    });"),
+        ("      browse: { kind: 'folder', title: t('ui.common.choose_the_translation_s_patches_folder') },\n    });",
+         "      browse: { kind: 'folder', title: t('ui.common.choose_the_translation_s_patches_folder') },\n"
+         "      readonly: true, button: h('span', { class: 'lf-nobrowse' }),\n    });"),
+        ("      patchField(),\n      h('hr', { class: 'wiz-rule' }),\n",
+         "      patchField(),\n"
+         "      h('div', { class: 'lf lf-setup' }, h('div', { class: 'lf-row' }, h('button', { class: 'btn', type: 'button', dataset: { k: 'setup' }, onclick: async () => {\n"
+         "        try {\n"
+         "          const r = await fetch('/api/pc/setup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });\n"
+         "          const j = await r.json();\n"
+         "          toast(r.ok ? t('launcher.link.setup_opened') : j.error);\n"
+         "        } catch (e) { toast(e.message); }\n"
+         "      } }, icon('disc'), ' ', t('launcher.link.change_in_setup'))), h('div', { class: 'lf-detail' }, t('launcher.link.change_in_setup_help'))),\n"
+         "      h('hr', { class: 'wiz-rule' }),\n"),
+    ],
+}
 # what of the builder's static tree is served (its stylesheet, icon and modules; nothing else of SF3SYNC_ROOT)
 BUILDER_DIRS = ('js/', 'css/', 'img/')
 OVER_PREFIX = 'launcher.over.'     # a wording key launcher.over.<builder key>: the PC's text for that builder key
@@ -64,12 +119,35 @@ def load_builder(root, data):
     sys.dont_write_bytecode = True
     bdir = os.path.join(root, 'tools', 'builder')
     if bdir not in sys.path: sys.path.insert(0, bdir)
+    import wording
+    pc_wording(wording)                                    # (before anything of the builder reads a text: its catalog's too)
     spec = importlib.util.spec_from_file_location('sf3sync_builder_server', os.path.join(bdir, 'server.py'))
     srv = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(srv)
     import catalog, recipes, discs, wording, app_paths, jobs
     B.update(server=srv, catalog=catalog, recipes=recipes, discs=discs, wording=wording, app_paths=app_paths, jobs=jobs)
     return B
+
+
+def pc_wording(wmod):
+    """the builder's words with the PC's in place of the ones untrue on the PC (the installer's launcher.over.<builder key>
+    rows) and the launcher's own keys (launcher.*), in this process only: its Python's texts (the catalog's item summaries,
+    the plan's messages) and the page's (/api/wording) are then the same. The builder's files are never written; its own
+    load() still reads them (and is read again when they change)"""
+    orig = wmod.load
+    cache = {}
+
+    def load():
+        bm, hm = orig(), L['host'].wording()
+        if cache.get('key') != (id(bm), id(hm)):
+            m = dict(bm)
+            for k, v in hm.items():
+                if k.startswith(OVER_PREFIX): m[k[len(OVER_PREFIX):]] = v
+                elif k.startswith('launcher.'): m[k] = v
+            cache.update(key=(id(bm), id(hm)), map=m)
+        return cache['map']
+    load.builder_load = orig
+    wmod.load = load
 
 
 def t(key, **kw):
@@ -137,7 +215,16 @@ def program():
 
 
 def usual_saves():
-    """where the program keeps saves when it is given none: a portable install's saves/, else the per-user folder"""
+    """the usual saves folder: where the program kept saves before any profile set one (sf3pc.ini's [saves] folder, else its
+    own default: a portable install's saves/, else the per-user folder). Recorded in DATA/launcher.json the first time the
+    launcher writes sf3pc.ini (remember), which from then on names the profile's folder"""
+    u = launcher_state().get('usual_saves')
+    if u: return u
+    ini = ini_path()
+    got = ini_read(ini) if ini else {}
+    f = got.get('saves.folder')
+    if f and f == got.get('run.launcher_saves'): f = None        # (a launcher wrote it: a profile's, not the player's own)
+    if f: return os.path.abspath(os.path.join(os.path.dirname(ini), f))
     return os.path.join(L['install'], 'saves') if portable() else L['host'].default_saves()
 
 
@@ -232,8 +319,7 @@ def current():
     """the last profile used; the first time, one made from the builder's saved selection (none: the default template),
     with the install's usual saves folder, so the saves the player has keep working"""
     with LOCK:
-        try: last = json.load(open(os.path.join(L['data'], 'launcher.json'), encoding='utf-8')).get('profile')
-        except (OSError, ValueError, AttributeError): last = None
+        last = launcher_state().get('profile')
         p = get_profile(last) if last else None
         if p: return p
         ps = profiles()
@@ -246,8 +332,20 @@ def current():
         return p
 
 
+def launcher_state():
+    """DATA/launcher.json: {format, profile: the last profile used, usual_saves: the usual saves folder, once the launcher
+    has written sf3pc.ini}"""
+    try: st = json.load(open(os.path.join(L['data'], 'launcher.json'), encoding='utf-8'))
+    except (OSError, ValueError): st = {}
+    return st if isinstance(st, dict) else {}
+
+
+def write_state(**kw):
+    write_json(os.path.join(L['data'], 'launcher.json'), dict(launcher_state(), format=1, **kw))
+
+
 def use(pid):
-    write_json(os.path.join(L['data'], 'launcher.json'), {'format': 1, 'profile': pid})
+    write_state(profile=pid)
 
 
 def share(p):
@@ -282,7 +380,7 @@ def profile_api(body):
         q = save_profile(dict(id=new_id(name), name=name, saves=None, selection=dict((p or current()).get('selection') or {})))
         q['saves'] = new_saves(q['id'])
         q = save_profile(q)
-        use(q['id'])
+        use_profile(q['id'])
         return q
     if a == 'import':
         name = (body.get('name') or (body.get('file') or {}).get('profile', {}).get('name') or t('launcher.profile.new_name')).strip()
@@ -291,20 +389,23 @@ def profile_api(body):
         return save_profile(q)
     if not p: raise RuntimeError(t('launcher.msg.no_such_profile'))
     if a == 'use':
-        use(p['id']); return p
+        return use_profile(p['id'])
     if a == 'rename':
         name = (body.get('name') or '').strip()
         if not name: raise RuntimeError(t('launcher.msg.name_empty'))
         return save_profile(dict(p, name=name))
     if a == 'saves':
         folder = L['host'].absdir(body.get('saves'))
-        return save_profile(dict(p, saves=folder))
+        q = save_profile(dict(p, saves=folder))
+        if launcher_state().get('profile') == q['id']: use_profile(q['id'])     # (the direct start's saves too)
+        return q
     if a == 'share':
         return share(p)
     if a == 'delete':
         if len(profiles()) < 2: raise RuntimeError(t('launcher.msg.last_profile'))
+        was = launcher_state().get('profile') == p['id']
         os.remove(os.path.join(pdir(), p['id'] + '.json'))
-        if current()['id'] == p['id']: use(profiles()[0]['id'])
+        if was: use_profile(profiles()[0]['id'])
         return {'deleted': p['id']}
     raise RuntimeError(t('launcher.msg.unknown_action'))
 
@@ -329,7 +430,9 @@ def save_settings(changes):
     if 'discs' in changes or 'patch_folder' in changes: raise RuntimeError(t('launcher.msg.discs_are_setup'))
     p = current()
     if 'selection' in changes and isinstance(changes['selection'], dict): p = save_profile(dict(p, selection=changes['selection']))
-    if 'output_dir' in changes: p = save_profile(dict(p, saves=L['host'].absdir(changes['output_dir'])))
+    if 'output_dir' in changes:
+        p = save_profile(dict(p, saves=L['host'].absdir(changes['output_dir'])))
+        use_profile(p['id'])                   # (the direct start's saves folder too)
     rest = {k: v for k, v in changes.items() if k in B['app_paths'].DEFAULTS and k not in ('selection', 'output_dir')}
     if rest: B['app_paths'].save_settings(rest)
     return settings()
@@ -427,6 +530,15 @@ def pc_layer(p, cat, away):
     drop.add(B['wording'].t('msg.plan.choose_a_folder_for_the_finished'))
     p['issues'] = [x for x in p.get('issues') or [] if not saturn_issue(x, texts)]
     p['limits'] = [x for x in p.get('limits') or [] if x.get('id') not in SATURN_LIMITS]
+    # the specials past 255: the builder counts them from its data tables (its work folder's), which the launcher hasn't; an
+    # install whose banks have the specials block (setup made it from the discs: banks ID SPEC_BLOCK_FILE) has them, so the
+    # row says that in place of "not known yet ... once the data tables have been made"
+    if 'SPEC_BLOCK_FILE' in ((record().get('banks') or {}).get('ids') or {}):
+        for x in p['limits']:
+            if x.get('id') == 'specials' and x.get('value') is None:
+                x.pop('value', None)
+                x.pop('max', None)
+                x.update(text=t('launcher.plan.specials_in_install'), note=t('launcher.plan.specials_in_install_note'))
     p['hardware'] = None
     p['code_space'] = None
     p['info'] = []
@@ -458,8 +570,39 @@ def pc_layer(p, cat, away):
 
 # ------------------------------------------------------------------ Launch
 
+def log(line):
+    """a line in the launcher's console (the server's output): what it did that the page doesn't show"""
+    print('SF3PC launcher: ' + line, flush=True)
+
+
+def program_switches(exe=None):
+    """{name: {name, default, fixed, class}}: the switches the program itself lists (sf3pc64.exe --list-switches, JSON), read
+    once per program file; None when it can't list them (a program older than the flag: the launcher then goes by
+    SF3SYNC_ROOT's options.h, and says so in its console)"""
+    exe = exe or program()
+    try: sig = (os.path.abspath(exe), os.path.getmtime(exe), os.path.getsize(exe))
+    except (OSError, TypeError): return None
+    if L.get('lsig') == sig: return L['lsw']
+    out = None
+    try:
+        r = subprocess.run([exe, '--list-switches'], capture_output=True, timeout=60, cwd=os.path.dirname(exe),
+                           creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        if r.returncode == 0:
+            d = json.loads(r.stdout.decode('utf-8', 'replace'))
+            if isinstance(d, dict) and d.get('format') == 'sf3pc-switches':
+                out = {x['name']: x for x in d['switches'] if isinstance(x, dict) and isinstance(x.get('name'), str)}
+    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+        out = None
+    if out is None: log(t('launcher.log.no_switch_list', program=exe))
+    L['lsig'], L['lsw'] = sig, out
+    return out
+
+
 def option_defaults():
-    """options.h's default of each switch (#ifndef OPT_X / #define OPT_X V), the value a switch the profile turns off goes back to"""
+    """each switch's value when nothing sets it, the value a switch the profile turns off goes back to: the program's own
+    (--list-switches), else options.h's (#ifndef OPT_X / #define OPT_X V)"""
+    ps = program_switches()
+    if ps: return {n: int(x.get('default') or 0) for n, x in ps.items()}
     out = {}
     try: txt = open(os.path.join(L['root'], 'decomp', 'include', 'options.h'), encoding='utf-8', errors='replace').read()
     except OSError: return out
@@ -470,12 +613,20 @@ def option_defaults():
 
 
 def known_switches():
-    """the switch names the program knows (options.h's, and the builder defines it has as switches: banks.PC_BUILDER_SWITCHES);
-    None when options.h isn't there to say. A name it doesn't know stops its start (switches.cpp); the program can't list
-    its own yet (a --list-switches would: a next phase)"""
+    """the switch names the program knows: its own list (--list-switches); for an older program options.h's and the builder
+    defines it has as switches (banks.PC_BUILDER_SWITCHES). None when neither can say. A name it doesn't know stops its
+    start (switches.cpp)"""
     import banks
+    ps = program_switches()
+    if ps: return set(ps)
     d = option_defaults()
     return (set(d) | set(banks.PC_BUILDER_SWITCHES)) if d else None
+
+
+def program_fixed():
+    """the switches the program keeps at one value (compile-time in its build: --list-switches' fixed), with that value"""
+    ps = program_switches() or {}
+    return {n: int(x.get('default') or 0) for n, x in ps.items() if x.get('fixed')}
 
 
 def base_switches():
@@ -491,16 +642,19 @@ def base_switches():
 
 def launch_switches(p):
     """(on, off, layout, fixed, unknown): the profile's switches the program takes; the install's switches this profile
-    doesn't have (back to options.h's value); the install's layout switches (kept as the install has them); the plan's
-    switches left out because the program keeps them fixed (banks.PC_FIXED, banks.SATURN_ONLY, banks.PC_LEFT_OUT), and
-    those it doesn't know (a build step's: catalog.BUILD_STEP_SWITCHES, which no C reads)"""
+    doesn't have (back to their default: the program's, else options.h's); the install's layout switches (kept as the
+    install has them); the plan's switches left out because the program keeps them fixed (banks.PC_FIXED, banks.SATURN_ONLY,
+    banks.PC_LEFT_OUT, and the ones its own list says are fixed at another value), and those it doesn't know (a build step's:
+    catalog.BUILD_STEP_SWITCHES, which no C reads; the names are the program's own list, --list-switches)"""
     import banks
     fixed_names = banks.PC_FIXED | banks.SATURN_ONLY | banks.PC_LEFT_OUT
     known = known_switches()
+    pfix = program_fixed()
     name = lambda x: x.split('=')[0]
+    value = lambda x: int(x.split('=', 1)[1], 0) if '=' in x else 1
     want = list(p.get('switches') or [])
-    fixed = [x for x in want if name(x) in fixed_names]
-    unknown = [x for x in want if known is not None and name(x) not in known and name(x) not in fixed_names]
+    fixed = [x for x in want if name(x) in fixed_names or (name(x) in pfix and value(x) != pfix[name(x)])]
+    unknown = [x for x in want if known is not None and name(x) not in known and x not in fixed]
     on = [x for x in want if x not in fixed and x not in unknown]
     inst = install_switches()
     base = base_switches()
@@ -508,40 +662,158 @@ def launch_switches(p):
     names_on = {name(x) for x in on}
     dflt = option_defaults()
     off = [f'{n}={dflt.get(n, 0)}' for n in dict.fromkeys(name(x) for x in inst)
-           if n not in names_on and n in base and n not in fixed_names and (known is None or n in known)]
+           if n not in names_on and n in base and n not in fixed_names and n not in pfix and (known is None or n in known)]
     return on, off, layout, fixed, unknown
 
 
 def write_switches(prof, p, on, off, layout, fixed, unknown):
     path = os.path.join(L['data'], 'launch', prof['id'] + '.txt')
+    src = t('launcher.file.names_program') if program_switches() else t('launcher.file.names_options_h')
     lines = [f'# SF3PC launcher: profile "{prof.get("name")}", template {p.get("template")}, {time.strftime("%Y-%m-%d %H:%M:%S")}',
-             "# the program sets the install's own switches first (its layout.txt OPTS file), then this file (--opts)",
+             "# the program sets the install's own switches first (its layout.txt OPTS file), then this file (--opts, or",
+             "# sf3pc.ini's [run] opts when the program is started directly)",
+             f'# the switch names checked against: {src}',
              f'# kept as the install has them (its layout): {", ".join(layout) or "none"}',
              f'# left out (the program keeps them fixed): {", ".join(fixed) or "none"}',
-             f'# left out (no C reads them: a build step\'s, setup\'s to make): {", ".join(unknown) or "none"}',
-             '# on: the plan\'s switches'] + on + ["# off: the install's switches this profile doesn't have (options.h's value)"] + off
+             f'# left out (the program does not know them: a build step\'s, setup\'s to make): {", ".join(unknown) or "none"}',
+             '# on: the plan\'s switches'] + on + ["# off: the install's switches this profile doesn't have (their default)"] + off
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, 'w', encoding='utf-8', newline='\n') as f: f.write('\n'.join(lines) + '\n')
     return path
 
 
-def launch(body):
-    """plans the profile's selection, writes its switches file and starts the program as the builder's job (its output in
-    the log pane). {ok, job, command} or {ok: false, reasons}"""
-    prof = current()
-    sel = body.get('selection') if isinstance(body.get('selection'), dict) else None
-    if sel is None:                 # (a call without the page's selection: the profile's, as the page would make it)
+# ------------------------------------------------------------------ sf3pc.ini: the direct start uses the last profile
+
+def ini_path():
+    """the program's settings file: sf3pc.ini beside the program (runtime/app/frontend.cpp; a portable install's own)"""
+    exe = program()
+    return os.path.join(os.path.dirname(exe), 'sf3pc.ini') if exe else None
+
+
+def ini_read(path):
+    """{section.key: value} as the program reads the file (runtime/app/ini.cpp Ini::load: # starts a comment)"""
+    out, sec = {}, ''
+    try: lines = open(path, encoding='utf-8', errors='replace').read().splitlines()
+    except OSError: return out
+    for ln in lines:
+        x = ln.split('#', 1)[0].strip()
+        if not x: continue
+        if x.startswith('['): sec = x[1:].split(']', 1)[0].strip(); continue
+        if '=' in x:
+            k, v = x.split('=', 1)
+            out[sec + '.' + k.strip()] = v.strip()
+    return out
+
+
+def ini_update(path, values):
+    """VALUES ({section.key: value}) into the file, every other line kept as it is: the same rules as the program's own
+    writer (runtime/app/ini.cpp ini_update), so the in-game settings the program writes and the launcher's keys never lose
+    each other: a key's line keeps its comment, a missing key goes at the end of its section, a missing section at the end"""
+    try: lines = open(path, encoding='utf-8', errors='replace').read().splitlines()
+    except OSError: lines = []
+    done, sec_end, sec = set(), {}, ''
+    for i, ln in enumerate(lines):
+        body = ln.split('#', 1)[0]
+        x = body.strip()
+        if not x: continue
+        if x.startswith('['):
+            sec = x[1:].split(']', 1)[0].strip(); sec_end[sec] = i; continue
+        sec_end[sec] = i
+        if '=' not in body: continue
+        k = sec + '.' + body.split('=', 1)[0].strip()
+        if k not in values: continue
+        head = body[:body.index('=') + 1] + ' ' + values[k]
+        if '#' in ln:
+            comment = ln[ln.index('#'):]
+            head = head.ljust(len(body)) if len(head) + 1 < len(body) else head + '  '
+            head += comment
+        lines[i] = head
+        done.add(k)
+    for k, v in values.items():
+        if k in done: continue
+        s, key = k.split('.', 1)
+        if s not in sec_end:
+            lines.append(f'[{s}]')
+            sec_end[s] = len(lines) - 1
+        at = sec_end[s] + 1
+        lines.insert(at, f'{key} = {v}')
+        for o in sec_end:
+            if o != s and sec_end[o] >= at: sec_end[o] += 1
+        sec_end[s] = at
+    tmp = path + '.tmp'
+    with open(tmp, 'w', encoding='utf-8', newline='\n') as f: f.write('\n'.join(lines) + '\n')
+    os.replace(tmp, path)
+
+
+def program_default_saves():
+    """the program's own save folder when nothing names one (p0/src/main.cpp saves_default): a portable program's saves/,
+    else the per-user folder"""
+    exe = program()
+    d = os.path.dirname(exe) if exe else L['install']
+    return os.path.join(d, 'saves') if os.path.isfile(os.path.join(d, 'portable.txt')) else L['host'].default_saves()
+
+
+def remember(prof, path):
+    """the direct start (sf3pc64.exe with no --opts) runs this profile: sf3pc.ini's [run] opts names its switches file and
+    [saves] folder its saves (empty when that is the program's own default, so the usual folder stays the default). Every
+    other line of the file stays. A path the ini can't hold (a # starts a comment there) is left out, said in the console"""
+    ini = ini_path()
+    if not ini: return None
+    st = launcher_state()
+    if 'usual_saves' not in st:          # (the first write: the ini's own folder until now is the usual one from here on)
+        write_state(usual_saves=usual_saves())
+    saves = prof.get('saves') or usual_saves()
+    same = lambda x, y: os.path.normcase(os.path.abspath(x)) == os.path.normcase(os.path.abspath(y))
+    folder = '' if same(saves, program_default_saves()) else saves
+    # ([run] launcher_saves: the folder the launcher wrote, so a launcher that has lost its own record (DATA/launcher.json)
+    # never takes a profile's folder for the player's usual one; the program doesn't read it)
+    vals = {'run.opts': path, 'saves.folder': folder, 'run.launcher_saves': folder}
+    bad = [k for k, v in vals.items() if '#' in v]
+    for k in bad:
+        log(t('launcher.log.ini_hash', key=k, path=vals.pop(k)))
+    ini_update(ini, vals)
+    return ini
+
+
+def prepare(prof, sel=None):
+    """the profile planned and its switches file written: (plan, switches file or None, (on, off, layout, fixed, unknown)).
+    SEL: the page's selection; none: the profile's, as the page would make it"""
+    if sel is None:
         s, cat = prof.get('selection') or {}, B['server'].get_catalog()
         tpl = s.get('template') if (cat.items.get(s.get('template')) or {}).get('kind') == 'template' else (cat.default_template() or {}).get('id')
         ebt = s.get('enabled_by_template') or {}
         sel = {'template': tpl, 'enabled': list(ebt[tpl] if tpl in ebt else (cat.items.get(tpl) or {}).get('defaults') or []),
                'disabled': list((s.get('disabled_by_template') or {}).get(tpl) or []), 'settings': s.get('settings') or {}}
     p = plan(sel)
-    if not p['can_build']: return {'ok': False, 'reasons': p['reasons']}
+    if not p['can_build']: return p, None, None
+    parts = launch_switches(p)
+    return p, write_switches(prof, p, *parts), parts
+
+
+def use_profile(pid):
+    """PID is the profile in use, and the direct start's (remember): its switches file is written when it can be launched;
+    one that can't leaves sf3pc.ini as it was"""
+    use(pid)
+    prof = get_profile(pid)
+    try:
+        p, path, _ = prepare(prof)
+        if path: remember(prof, path)
+    except Exception as e:                # (the profile is in use either way; the console says why the ini wasn't written)
+        log(t('launcher.log.ini_not_written', error=str(e)))
+    return prof
+
+
+def launch(body):
+    """plans the profile's selection, writes its switches file and sf3pc.ini's direct-start keys, and starts the program as
+    the builder's job (its output in the log pane). {ok, job, command} or {ok: false, reasons}"""
+    prof = current()
+    sel = body.get('selection') if isinstance(body.get('selection'), dict) else None
     exe = program()
     if not exe or not os.path.isfile(exe): return {'ok': False, 'reasons': [t('msg.no_program')]}
-    on, off, layout, fixed, unknown = launch_switches(p)
-    path = write_switches(prof, p, on, off, layout, fixed, unknown)
+    p, path, parts = prepare(prof, sel)
+    if not path: return {'ok': False, 'reasons': p['reasons']}
+    on, off = parts[0], parts[1]
+    remember(prof, path)
     # (the install folder is named even to a portable install's own program, which would take its own folder without it:
     # an SF3PC_INSTALL_POINTER in the environment would win over that; main.cpp install_from_pointer)
     args = [exe, L['install'], '--opts', path]
@@ -549,9 +821,11 @@ def launch(body):
     if os.path.normcase(os.path.abspath(saves)) != os.path.normcase(os.path.abspath(usual_saves())): args += ['--saves', saves]
     args += [x for x in os.environ.get(TEST_ARGS, '').split() if x]
     cwd = os.path.dirname(exe)                     # (as setup's shortcut starts it: the program's folder)
+    names = t('launcher.log.names_program') if program_switches() else t('launcher.log.names_options_h')
 
     def run(job):
         job.say(t('launcher.log.starting', name=prof.get('name'), on=len(on), off=len(off)))
+        job.say(names)
         job.say(' '.join(f'"{a}"' if ' ' in a else a for a in args), 'out')
         job.result = {'profile': prof['id'], 'switches': path, 'folder': saves}     # (folder: the log's Show button opens it)
         rc = job.run(args, cwd=cwd)
@@ -567,11 +841,7 @@ def launch(body):
 def wording():
     """the builder's words, with the PC's for the builder keys the installer's file overrides (launcher.over.<key>), and the
     launcher's own (launcher.*)"""
-    w = dict(B['wording'].load())
-    for k, v in L['host'].wording().items():
-        if k.startswith(OVER_PREFIX): w[k[len(OVER_PREFIX):]] = v
-        elif k.startswith('launcher.'): w[k] = v
-    return w
+    return dict(B['wording'].load())        # (pc_wording: the builder's, with the PC's overrides and the launcher's keys)
 
 
 def overridden_keys():
@@ -597,7 +867,7 @@ def state():
 # the builder's calls that make or test Saturn images (the Build, Test-play, Discs, Patch, Settings tabs): not the launcher's
 SATURN_ONLY_CALLS = {'/api/play': 'play', '/api/bootcheck': 'bootcheck', '/api/builds': 'builds',
                      '/api/emulator': 'emulator', '/api/emulator/detect': 'emulator', '/api/scenes': 'scenes',
-                     '/api/tools': 'tools', '/api/launch': 'tools', '/api/rename': 'rename'}
+                     '/api/tools': 'tools', '/api/launch': 'tools'}
 # the builder's calls that change the discs or the translation folder: on PC they are the install's (setup changes them)
 SETUP_CALLS = ('/api/disc', '/api/scan', '/api/patchfolder')
 GET_API = ('/api/state', '/api/wording', '/api/discs', '/api/job', '/api/ping', '/api/pc/profiles',
@@ -606,6 +876,8 @@ NO_AUTH = ('/api/wording',)
 
 
 def api(path, body, query):
+    if path == '/api/rename': raise RuntimeError(t('launcher.msg.rename_later'))     # (L5 (a): a later phase, per profile)
+    if path == '/api/pc/setup': return open_setup()
     if path in SATURN_ONLY_CALLS:
         raise RuntimeError(t('launcher.msg.saturn_only_call', what=t('launcher.call.' + SATURN_ONLY_CALLS[path])))
     if path in SETUP_CALLS: raise RuntimeError(t('launcher.msg.discs_are_setup'))
@@ -652,6 +924,8 @@ def static_file(p):
         if rel in OVERRIDES: f = host.safe_join(OVER_DIR, rel)
         elif rel.startswith(BUILDER_DIRS): f = host.safe_join(os.path.join(L['root'], 'tools', 'builder', 'static'), rel)
         else: f = None
+        if f and rel in PATCHES and rel not in OVERRIDES and os.path.isfile(f):
+            return f, 'text/javascript', rel
     elif p.startswith('/art/'):
         n = p[len('/art/'):]
         f = os.path.join(B['app_paths'].DATA_DIR, 'art', n) if n in B['server'].art_names() else None
@@ -661,6 +935,40 @@ def static_file(p):
     ct = {'.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.html': 'text/html', '.webp': 'image/webp',
           '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg'}.get(os.path.splitext(f)[1].lower(), 'application/octet-stream')
     return f, ct
+
+
+def patched(text, rel):
+    """the builder's file REL's TEXT with the launcher's replacements (PATCHES); ValueError naming the first that no longer
+    matches (each must match once)"""
+    for old, new in PATCHES.get(rel, ()):
+        if text.count(old) != 1:
+            raise ValueError(t('launcher.msg.patch_stale', file=rel, text=old.strip().splitlines()[0][:60]))
+        text = text.replace(old, new)
+    return text
+
+
+def static_body(f):
+    """the bytes static_file's answer F serves: the file, or the builder's file with its replacements (F's third part)"""
+    data = open(f[0], 'rb').read()
+    if len(f) < 3: return data
+    try:
+        return patched(data.decode('utf-8'), f[2]).encode('utf-8')
+    except ValueError as ex:
+        log(str(ex))
+        raise
+
+
+def open_setup():
+    """L3: setup's own window for this install (server.py --setup --install INSTALL, this server's Python and SF3SYNC_ROOT), in
+    its own process; the launcher stays open. Not while the game runs (setup may change what it reads)"""
+    if B['server'].RUNNER.busy(): raise RuntimeError(t('launcher.msg.running'))
+    cfg = getattr(L['host'], 'CFG', {}) or {}
+    args = [sys.executable, '-I', '-B', os.path.join(HERE, 'server.py'), '--setup', '--install', L['install'], '--export', L['root']]
+    if cfg.get('program'): args += ['--program', cfg['program']]
+    if cfg.get('pointer'): args += ['--pointer', cfg['pointer']]
+    if cfg.get('no_open'): args.append('--no-open')        # (a launcher with no window: tests; setup's server then has none either)
+    p = subprocess.Popen(args, cwd=os.path.dirname(HERE))
+    return {'started': args, 'pid': p.pid}
 
 
 def init(host, install, data=None, root=None):

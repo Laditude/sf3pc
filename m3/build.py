@@ -197,6 +197,13 @@ def gen_opts(out, preset, gates=None, fixed=None, ids=None, checks=None):
           '                if (!__builtin_strcmp(sf3_opt_fixed[k], name) && v != sf3_opt_table[i].def) return -1;',
           '            *sf3_opt_table[i].v = v; return 1;', '        }',
           '    return 0;', '}']
+    # (launcher, 9 Dec 2026; p0/src/switches.cpp --list-switches) each switch's class (m3/tools/rt_classes.json; one not
+    # listed is New game, as rt_switch.py classes says) and whether this build keeps it fixed
+    cls = json.load(open(os.path.join(HERE, 'tools', 'rt_classes.json'), encoding='utf-8'))['classes']
+    c += ['extern const char *const sf3_opt_class[] = {' + ''.join(f'"{(cls.get(n) or ["New game"])[0]}", ' for n in names) + '0};',
+          'int sf3_opt_is_fixed(const char *name) {',
+          '    for (int k = 0; sf3_opt_fixed[k]; k++) if (!__builtin_strcmp(sf3_opt_fixed[k], name)) return 1;',
+          '    return 0;', '}']
     # (P8) the gates: whether gate g's condition on the switches holds now (1-based; 0 always holds)
     # (rtgate, 4 Dec 2026) the game C's dropped `#error` checks (value ranges, conflicts): the message of the first that
     # holds, else 0; p0/src/main.cpp refuses to start on it, once the switches are set

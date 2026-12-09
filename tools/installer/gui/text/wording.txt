@@ -2,18 +2,24 @@ launcher.call.bootcheck	check that disc images boot
 launcher.call.builds	list disc images
 launcher.call.emulator	set up an emulator
 launcher.call.play	test-play disc images
-launcher.call.rename	rename characters from a disc image
 launcher.call.scenes	jump to a scene in an emulator
 launcher.call.tools	start the builder's tools
-launcher.lastrun.ended	The game ended.
-launcher.lastrun.failed	The game stopped with an error: the log on the Launch step shows it.
-launcher.lastrun.none	Nothing launched in this session yet.
-launcher.lastrun.running	The game is running.
-launcher.lastrun.show	Show
-launcher.lastrun.switches	The switches the game was given
-launcher.lastrun.title	The last launch
+launcher.confirm.profile	Profile
+launcher.confirm.requirements	This launch
+launcher.confirm.saves	Saves folder
+launcher.file.names_options_h	options.h (the program can't list its switches)
+launcher.file.names_program	the program's own list (--list-switches)
+launcher.link.change_in_setup	Change in setup
+launcher.link.change_in_setup_help	Opens setup's window for this install, where the discs and the translation are changed. Open the launcher again when setup has finished.
+launcher.link.discs_are_setup	Setup linked these when it installed the game; the launcher reads them as they are.
+launcher.link.setup_opened	Setup is opening in its own window.
 launcher.log.ended	The game ended.
 launcher.log.ended_with	The game ended with code {rc}.
+launcher.log.ini_hash	sf3pc.ini can't hold {key} = {path} (a # starts a comment there): left out, so a direct start doesn't use it.
+launcher.log.ini_not_written	sf3pc.ini was not written for the direct start: {error}
+launcher.log.names_options_h	The program can't list its switches (an older program): the names were checked against options.h.
+launcher.log.names_program	Switch names checked against the program's own list.
+launcher.log.no_switch_list	{program} can't list its switches (a program older than --list-switches): the switch names are checked against options.h instead.
 launcher.log.starting	Starting the game with the profile "{name}": {on} switches on, {off} back to their default.
 launcher.log.title	SF3PC: {name}
 launcher.msg.discs_are_setup	The discs and the translation are the install's: setup changes them.
@@ -31,7 +37,9 @@ launcher.msg.not_installed	Not installed.
 launcher.msg.off	off
 launcher.msg.on	on
 launcher.msg.patch_from_install	The install's translation ({count} items).
+launcher.msg.patch_stale	The builder's {file} has changed: the launcher's change to it no longer fits ({text}). The launcher needs updating for this builder.
 launcher.msg.recognised_not_installed	Recognised by setup, not installed.
+launcher.msg.rename_later	Renaming characters comes in a later version of the launcher, for each profile.
 launcher.msg.running	The game is running.
 launcher.msg.saturn_only_call	The launcher doesn't {what}: that is the Saturn builder's.
 launcher.msg.saturn_only_item	Saturn only ({switches}).
@@ -44,6 +52,14 @@ launcher.nav.play	Play
 launcher.nav.profile_name	Profile: {name}
 launcher.nav.profiles	Profiles
 launcher.nav.title	SF3PC
+launcher.over.item.definitive.summary	Scenarios 1, 2 and 3 and the Premium Disc in one game.
+launcher.over.item.film-ending-s1.setting.form.help	On the PC the game always plays the film as it is on your disc, whatever the Form says: setup installs the originals. To leave a film out, untick it, or tick No FMV.
+launcher.over.item.film-ending-s3.setting.form.help	On the PC the game always plays the film as it is on your disc, whatever the Form says: setup installs the originals. To leave a film out, untick it, or tick No FMV.
+launcher.over.item.film-opening-s1.setting.form.help	On the PC the game always plays the film as it is on your disc, whatever the Form says: setup installs the originals. To leave a film out, untick it, or tick No FMV.
+launcher.over.item.film-opening-s2.setting.form.help	On the PC the game always plays the film as it is on your disc, whatever the Form says: setup installs the originals. To leave a film out, untick it, or tick No FMV.
+launcher.over.item.film-opening-s3.setting.form.help	On the PC the game always plays the film as it is on your disc, whatever the Form says: setup installs the originals. To leave a film out, untick it, or tick No FMV.
+launcher.over.item.film-space.summary	The disc a Saturn image has to fit. On the PC there is no disc to fit: the game always plays the original films, and this setting changes nothing.
+launcher.over.msg.plan.developer_includes_planned	The game includes {count} changes still planned, not finished: {list}.
 launcher.over.ui.app.the_builder_s_server_isn_t	The launcher isn't answering. Start it again and reload this page.
 launcher.over.ui.build.build_the_image	Launch the game
 launcher.over.ui.build.building	Running...
@@ -55,7 +71,6 @@ launcher.over.ui.build.count_changes_on_built_for_target	{count} changes on.
 launcher.over.ui.build.writes_a_cue_and_its_bin	Starts the game with this profile's mods; it saves to the folder above.
 launcher.over.ui.common.build	Launch
 launcher.over.ui.common.build_log	Game log
-launcher.over.ui.common.test_play	Last Launch
 launcher.over.ui.common.where_should_the_builder_save_the	Where should this profile keep its saves?
 launcher.over.ui.common.working_out_your_build	Working out your game...
 launcher.over.ui.link.link_your_discs	Your discs
@@ -77,6 +92,7 @@ launcher.over.ui.pause.the_build_goes_ahead_for_this	The launch goes ahead for t
 launcher.over.ui.pause.the_build_is_paused	The launch is paused
 launcher.over.ui.pause.the_plan_has_a_warning_the	The plan has a warning. The game starts when it is dealt with.
 launcher.over.ui.pause.the_plan_has_count_warnings_the	The plan has {count} warnings. The game starts when they are dealt with.
+launcher.over.ui.review.a_report_of_every_change_against	A report of every change against the original game, with the details folded away, is planned: on the PC the launcher will show it here. It isn't built yet.
 launcher.over.ui.review.built_for_target_saves_to_save	Text in {language}.
 launcher.over.ui.review.why_it_can_t_be_built	Why it can't be launched yet
 launcher.over.ui.review.your_build	Your game
@@ -87,6 +103,8 @@ launcher.over.ui.summary.folder_for_the_finished_image	This profile's saves fold
 launcher.over.ui.summary.save_the_image_to	Saves folder
 launcher.pc.target_name	This PC
 launcher.pc.target_text	The PC program: the 4 MB cartridge's memory and both save places, always.
+launcher.plan.specials_in_install	In this install
+launcher.plan.specials_in_install_note	Setup made the specials block from your discs when it installed the game.
 launcher.play.change_mods	Change the mods
 launcher.play.change_profile	Change the profile
 launcher.play.install	Install
@@ -133,6 +151,7 @@ msg.folder_is_drive	{folder} is a whole drive: choose a folder of its own for th
 msg.folder_not_empty	{folder} already holds other files ({others}) and no SF3PC install: choose an empty folder or a new one, so nothing of yours is mixed with the install or removed by it
 msg.folder_too_long	{folder} is too long a path ({n} characters; at most {max}): the install makes folders and files many levels below it, and the installer is tested to this length. Choose a shorter folder, for example {example}
 msg.gb	{n} GB
+msg.launcher_not_ready	This install isn't complete yet, so the launcher can't open it.
 msg.mb	{n} MB
 msg.no_cue_files	No disc images (.cue files) found there.
 msg.no_program	The game program (sf3pc64.exe) was not found next to setup.
@@ -229,6 +248,9 @@ ui.play.closed	Setup has closed. You can close this window.
 ui.play.default_not_set	This is not your default install. Start it from the button below.
 ui.play.default_set	This is now the install the game starts from.
 ui.play.installed	{slots} installed: {files} files, {size}.
+ui.play.launcher_help	The launcher starts the game, keeps your profiles (each with its own mods and saves folder) and changes the mods. Starting sf3pc64.exe directly uses the last profile.
+ui.play.launcher_opened	The launcher is opening in its own window; setup closes.
+ui.play.open_launcher	Open the launcher
 ui.play.play	Play Shining Force III
 ui.play.portable	This install is portable: everything is in the install folder, and nothing was written to your user data. Start the game from sf3pc64.exe in that folder.
 ui.play.program_missing	The game program (sf3pc64.exe) was not found next to setup, so it was not copied into the install folder. Copy it there with SDL3.dll, and the install runs by itself.

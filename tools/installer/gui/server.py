@@ -6,6 +6,10 @@
     python -I tools/installer/gui/server.py launcher --install DIR [--data DIR] [--no-open] [--port N] [--program EXE] [--export SF3SYNC_ROOT]
                                                          the launcher for an install: Play, Profiles and Mods (gui/launcher.py)
 
+With no command the window is setup's, unless an install is already complete (installed_folder: --install, else the default
+portable folder beside the setup, else the install pointer's folder): then it is that install's launcher. --setup always
+opens setup (to change the discs or install again). Setup's last page opens the launcher too (/api/launcher).
+
 A small local server (Python's http.server, 127.0.0.1 only) and a page of HTML, CSS and JS, opened in an app-mode
 browser window (Edge's --app) or the default browser. The page asks the server for everything; the server does no
 installing: every step is a run of tools/installer/sf3install.py (identify, install, saves import) whose output it
@@ -58,7 +62,7 @@ PICK_LOCK = threading.Lock()       # (a folder dialog is open for as long as the
 GET_API = ('/api/state', '/api/wording', '/api/job', '/api/ping')
 NO_TOKEN = ('/api/wording',)
 POST_API = ('/api/pick', '/api/scan', '/api/patch', '/api/existing', '/api/space', '/api/install', '/api/saves', '/api/job',
-            '/api/reveal', '/api/play', '/api/quit') + GET_API
+            '/api/reveal', '/api/play', '/api/quit', '/api/launcher') + GET_API
 
 
 # ------------------------------------------------------------------ wording (the builder's file format)
@@ -458,7 +462,39 @@ def api(path, body, query):
             if JOB[0] and JOB[0].status == 'running': raise RuntimeError(t('msg.quit_busy'))
         threading.Timer(0.3, CFG['server'].shutdown).start()      # (a normal exit: the bundle's trace records the modules at exit)
         return {}
+    if path == '/api/launcher':
+        # (launcher, 9 Dec 2026) setup's last page: the launcher of the install just made, in its own window and process (this
+        # server's Python and environment, so SF3SYNC_ROOT is the same tree); setup's window then closes (its page quits)
+        folder = absdir(body.get('folder'))
+        e = existing(folder)
+        if not e.get('found') or e.get('unfinished') or e.get('running'): raise RuntimeError(t('msg.launcher_not_ready'))
+        with LOCK:
+            if JOB[0] and JOB[0].status == 'running': raise RuntimeError(t('msg.quit_busy'))
+        args = [sys.executable, '-I', '-B', os.path.abspath(__file__), 'launcher', '--install', folder]
+        if CFG.get('program'): args += ['--program', CFG['program']]
+        subprocess.Popen(args, cwd=INSTALLER)
+        return dict(started=args)
     raise KeyError(path)
+
+
+def installed_folder(install=None, pointer=None):
+    """the install the window opens the launcher for when it is started with no command: INSTALL (--install), else the
+    default portable folder beside the setup, else the install pointer's folder (a per-user install); only one whose record
+    says it is complete (existing: found, readable, nothing unfinished, no run going on). None: setup's wizard"""
+    cands = [install] if install else [default_portable()]
+    if not install:
+        try:
+            sys.path.insert(0, INSTALLER)
+            import sf3install
+            with open(sf3install.pointer_path(None if pointer in (None, 'none') else pointer), encoding='utf-8') as f:
+                cands.append(json.load(f).get('install'))
+        except (OSError, ValueError, AttributeError, ImportError, SystemExit):
+            pass
+    for c in cands:
+        if not c: continue
+        e = existing(c)
+        if e.get('found') and e.get('readable') and not e.get('unfinished') and not e.get('running'): return absdir(c)
+    return None
 
 
 def safe_join(root, rel):
@@ -542,7 +578,7 @@ class Handler(BaseHTTPRequestHandler):
             if post: return self._send(404, {'error': 'not found'})
             f = launcher.static_file(p)
             if not f: return self._send(404, {'error': 'not found'})
-            return self._send(200, open(f[0], 'rb').read(), f[1])
+            return self._send(200, launcher.static_body(f), f[1])
         except RuntimeError as ex:
             return self._send(409, {'error': str(ex)})
         except KeyError:
@@ -679,12 +715,17 @@ def main():
     ap.add_argument('--saves', help="the PC's save folder the import goes to (default: the program's own)")
     ap.add_argument('--pointer', help="where the install pointer goes: a file (else SF3PC_INSTALL_POINTER, else the user's APPDATA)")
     ap.add_argument('--export', help='SF3SYNC_ROOT: the shared pipeline tree (the builder\'s stylesheet and the installer\'s identification)')
+    ap.add_argument('--setup', action='store_true', help="setup's wizard even when the install is complete (else that install's launcher opens)")
     a = ap.parse_args()
     if a.export: os.environ['SF3SYNC_ROOT'] = os.path.abspath(a.export)
     if not os.path.isfile(os.path.join(os.environ.get('SF3SYNC_ROOT', ''), 'tools', 'builder', 'static', 'css', 'builder.css')):
         raise SystemExit('SF3SYNC_ROOT must name the SF3Sync tree (tools/builder/static/css/builder.css): a checkout or an export')
     if a.cmd == 'check': sys.exit(check())
-    CFG.update(program=a.program, discs=a.discs, install=a.install, saves=a.saves, pointer=a.pointer or os.environ.get('SF3PC_INSTALL_POINTER'))
+    CFG.update(program=a.program, discs=a.discs, install=a.install, saves=a.saves, pointer=a.pointer or os.environ.get('SF3PC_INSTALL_POINTER'),
+               no_open=a.no_open)
+    if a.cmd is None and not a.setup:
+        done = installed_folder(a.install, CFG['pointer'])
+        if done: a.cmd, a.install = 'launcher', done          # (a complete install: its launcher; --setup for the wizard)
     if a.cmd == 'launcher':
         if not a.install: raise SystemExit('launcher: --install DIR (an install folder: its sf3pc_install.json)')
         launcher = launcher_module()

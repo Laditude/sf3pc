@@ -653,7 +653,17 @@ function pageDone(page) {
         h('div', { class: 'disc-row' }, icon('info'), h('div', null, t('ui.play.default_not_set'))),
       r.noProgram ? h('div', { class: 'callout warn' }, icon('alert'), h('div', null, t('ui.play.program_missing'))) : null,
       r.saves !== null && r.saves !== undefined ? h('div', { class: 'disc-row ok' }, icon('checkCircle'), h('div', null, t('ui.play.saves_imported', { n: r.saves }), h('div', { class: 'what mono' }, S.saveFolder))) : null),
+    // (launcher, 9 Dec 2026) the launcher of this install (Play, Profiles, Mods) in its own window; setup's closes
     h('button', { class: 'btn btn-primary btn-big play-big', type: 'button', autofocus: true, onclick: async () => {
+      try {
+        await call('/api/launcher', { folder: r.folder });
+        played.hidden = false; played.textContent = t('ui.play.launcher_opened');
+        try { await call('/api/quit', {}); } catch (e) { /* gone already */ }
+        window.close();
+      } catch (e) { toast(e.message, 6000); }
+    } }, icon('layers'), t('ui.play.open_launcher')),
+    h('p', { class: 'small muted' }, t('ui.play.launcher_help')),
+    h('button', { class: 'btn', type: 'button', onclick: async () => {
       try {
         await call('/api/play', { folder: r.folder, kind: r.kind, pointer: r.pointer, saves: S.saveFolder });
         played.hidden = false; played.textContent = t('ui.play.started');

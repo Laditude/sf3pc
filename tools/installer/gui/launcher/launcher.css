@@ -1,9 +1,13 @@
 /* SF3PC launcher: the launcher's own pages (Play, Profiles). The Mods page is the builder's Build tab with the builder's own
    stylesheet (/static/css/builder.css); the rules here that touch it are listed in docs/INSTALL.md "The launcher":
-   the bars row is hidden when the PC plan leaves it no bars, and the strip of Saturn choices ("Built for", "Saves to"). */
+   the bars row is hidden when the PC plan leaves it no bars, the strip of Saturn choices ("Built for", "Saves to"), and the
+   Link step's hidden Browse places. */
 
-/* the bars row of the Mods step: RAM, RAM cartridge, save size and disc image are the Saturn's (none on PC) */
+/* the bars row of the Mods step: the PC's own limits (launcher.py PATCHES, bars.js); hidden if a plan leaves it none */
 .view-build .tbars:empty { display: none; }
+/* the Link step: the discs' and the translation's fields have no Browse (launcher.py PATCHES, link.js) */
+.view-build .lf-nobrowse { display: none; }
+.view-build .lf-setup .lf-row { display: flex; justify-content: flex-start; }
 /* the strip under the bars: the build's target and the save device, both the Saturn's (the PC has one of each) */
 .view-build .tstrip { display: none; }
 
@@ -15,9 +19,14 @@
 .lp-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; align-items: center; }
 .lp-actions .btn-big { width: auto; min-width: 220px; }
 
-/* Profiles */
+/* Profiles: the short columns and the buttons never wrap; the saves folder takes the room left and wraps only after a
+   path separator (launcher.js pathBreaks) */
 .lp-profiles td { vertical-align: middle; }
-.lp-profiles code { overflow-wrap: anywhere; }
-.lp-row-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.lp-profiles .lp-nowrap { white-space: nowrap; }
+.lp-profiles .lp-saves { width: 100%; }
+.lp-profiles .lp-saves code { overflow-wrap: normal; word-break: normal; }
+.lp-profiles .lp-seg { white-space: nowrap; }
+.lp-profiles .lp-actions-cell { width: 1%; white-space: nowrap; }
+.lp-row-actions { display: flex; flex-wrap: nowrap; gap: 6px; justify-content: flex-end; }
 .lp-current td { background: var(--accent-soft); }
 #profile-chip { margin-right: 6px; }
