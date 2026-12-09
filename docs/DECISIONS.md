@@ -443,3 +443,18 @@ English layout); a Japanese-text scenario keeps the originals' values. The Satur
 choice by the active scenario keeps a mixed install right for both languages. Recorded as a fix, not asked: it changes no
 gameplay, only where English text is placed in four menus (status pages, the unit info window, names, the save slot's
 level). `INSTALL.md` "The translation's engine values".
+
+## 9 Dec 2026, round 18 (the sheet; archive sf3pc_questions_answers_18_archive.xlsx; answered in chat)
+
+The owner: "Agreed, with both, we can sort out what's in the menu later. Copy the builder mod page format exactly, just
+instead of the option to Build we'd presumably have Launch."
+
+**Where mods and profiles are chosen (M1).** "(a)": the setup window becomes the launcher. After the install it opens on
+Play, with Profiles and Mods pages; starting the game directly uses the last profile, so the launcher is only needed to
+change mods or profiles; a profile can be saved as a file to share. A profile is a named set (the template, the mods on,
+their settings) with its own saves folder (round 1, Q18). The Mods page is the Saturn builder's mod page exactly, with
+Launch in place of Build (one catalog, two front ends: 26 Nov, round 2).
+
+**What the in-game options menu holds (M2).** "(a)" for now: only the items of 26 Nov (display, sound, controls,
+Difficulty, Battle > Rules); every other mod is set per profile in the launcher. The menu's contents are to be settled
+later.
