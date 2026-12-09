@@ -17,8 +17,23 @@ What the launcher's phase 3 research found (9 Dec 2026; docs/INSTALL.md "A profi
   builder's own pass (tools/builder/growth_randomizer.py apply_to_module, read only from the export) on every file of the
   install's layout whose unit is one of those modules (S3's, and S1's and S2's own builds of X033, which run S3's rows).
   Pure Python, about a second, a few hundred KB: no SH-2 compiler, no layout record, no pipeline/from_disc.
+
+Phase 4 (the owner's L5 (a), "a later phase, renames per profile"): the names of the builder's Rename characters (the item
+rename-characters, its setting "names": {character id: name}, kept in the profile's selection as the builder's Export Selection
+keeps them). The builder's build writes them into one file, the root's room text X5DREAM.BIN (SF3Sync banks_build.rename_root:
+string 0x13A + c, which X033's new game copies into each record), with tools/text/rename_names.py `apply` (read only from the
+export). Setup's data-only build runs that step with no names, so the install's banks/files/root/X5DREAM.BIN is the bank the
+names go into; this module writes it again with them. The file's size changes with the names (the bank's text is encoded
+again), and every place that holds the size has it: the directory records at its place (the root's, and S1's and S2's, whose
+directories list the same file) in the system sectors, and the entries of the bank files' baked tables (_BANK0/1/2.BIN,
+p0/src/cdfile.cpp bank_guard). Those are the profile's own too (_disc/system.bin, files/root/_BANKn.BIN). The file keeps its
+place: the install's data track has no free sectors, so the names must fit the sectors the install gave it (21 sectors,
+43,008 bytes, for the 42,568-byte bank of the release smoke install); a bank past them is refused with its size. The X5 area's
+64 KB (rename_names.apply's own check, limit None as the builder's cartridge builds) still holds: the PC loads the bank at the
+same place in the game's memory. The Premium Disc's room text (the PD Standalone's, banks_build rename_root 'pd') would be a
+second file here, the PD install's own X5DREAM, made the same way; there is no PD install yet.
 """
-import os, re, sys, json, time, zlib, shutil, hashlib, importlib.util
+import os, re, sys, json, time, zlib, struct, shutil, hashlib, importlib.util
 
 FOLDER = 'banks-'                  # INSTALL/banks-<profile id>
 STAMP = 'sf3pc_profile_data.json'  # what a profile's folder was made from (make): its inputs, so a changed one is made again
@@ -28,6 +43,11 @@ NO_PC_DATA = {'EFFECTS_FROM_C'}
 # the units whose module holds the class rows the Growth Randomizer rewrites, by the module's name in growth_randomizer.MODULES
 GROWTH_UNITS = {'s3_x033': 'X033.BIN', 's3_x031': 'X031.BIN', 's3_x046': 'X046.BIN'}
 SECONDS = 2                        # about how long make takes (measured: under a second on the release smoke install)
+RENAME_ITEM = 'rename-characters'  # the builder's item (renames.ITEM) and its setting (renames.SETTING)
+ROOM = 'X5DREAM.BIN'               # the root's room text (rename_names.BANK): the bank a new game takes the names from
+BANK_NAME = re.compile(r'^_BANK\w*\.BIN$')     # the scenario bank files, whose baked tables name the files' places and sizes
+# the export's files each part of the data is made with (the stamp's tool: a changed one makes the data again)
+TOOLS = {'growth': ('tools/builder/growth_randomizer.py',), 'names': ('tools/text/rename_names.py', 'tools/text/x5lib.py')}
 
 
 def growth(switches):
@@ -44,10 +64,24 @@ def growth(switches):
                 promo_cap=v.get('GROWTH_PROMO_CAP') or 15, scope=v.get('GROWTH_SCOPE') or 1)
 
 
-def need(switches):
-    """what of a plan's SWITCHES needs a profile's own data: {growth: ...} or None (the install's banks as they are)"""
-    g = growth(switches)
-    return {'growth': g} if g else None
+def names_of(names):
+    """a plan's names ({id: text}: the builder's renames.plan_names, {} when the item is off) as the stamp keeps them: ids as
+    text in their order, empty names left out"""
+    out = {}
+    for k, v in (names or {}).items():
+        try: i = int(k)
+        except (TypeError, ValueError): continue
+        if isinstance(v, str) and v.strip(' '): out[str(i)] = v.strip(' ')
+    return dict(sorted(out.items(), key=lambda kv: int(kv[0])))
+
+
+def need(switches, names=None):
+    """what of a plan's SWITCHES and NAMES (Rename characters') needs a profile's own data: {growth: ..., names: ...} (each
+    only when set) or None (the install's banks as they are)"""
+    g, n = growth(switches), names_of(names)
+    out = dict(growth=g) if g else {}
+    if n: out['names'] = n
+    return out or None
 
 
 def safe_id(pid):
@@ -74,17 +108,25 @@ def read_layout(path):
     return lines, files, units
 
 
-def tool_sha(root):
-    """the export's growth_randomizer.py (what the data is made with): its SHA-1, or None"""
-    try: return hashlib.sha1(open(os.path.join(root, 'tools', 'builder', 'growth_randomizer.py'), 'rb').read()).hexdigest()
-    except OSError: return None
+def tool_sha(root, nd=None):
+    """the export's files the data ND needs is made with (TOOLS: growth_randomizer.py for the growth rows, rename_names.py and
+    x5lib.py for the names; none: the growth's): the SHA-1 of their bytes in that order (the growth's alone: that file's own
+    SHA-1, as phase 3 stamped it), or None"""
+    parts = [k for k in TOOLS if k in (nd or {'growth': 1})]
+    h = hashlib.sha1()
+    try:
+        for k in parts:
+            for f in TOOLS[k]: h.update(open(os.path.join(root, *f.split('/')), 'rb').read())
+    except OSError:
+        return None
+    return h.hexdigest()
 
 
 def stamp_for(install, nd, root, data_dir):
     """the inputs of a profile's data: what it needs, the install's layout (setup may have made banks/ again) and the tool"""
     try: lay = hashlib.sha1(open(os.path.join(install, 'banks', 'layout.txt'), 'rb').read()).hexdigest()
     except OSError: lay = None
-    return {'format': 1, 'need': nd, 'install_layout': lay, 'tool': tool_sha(root), 'data': os.path.abspath(data_dir)}
+    return {'format': 1, 'need': nd, 'install_layout': lay, 'tool': tool_sha(root, nd), 'data': os.path.abspath(data_dir)}
 
 
 def made(install, pid):
@@ -102,13 +144,134 @@ def current(install, pid, nd, root, data_dir):
     return bool(st) and all(st.get(k) == want[k] for k in ('format', 'need', 'install_layout', 'tool'))
 
 
-def estimate(install):
-    """(seconds, bytes) a profile's folder takes: the class rows' module files it holds of its own and its layout"""
+def estimate(install, nd=None):
+    """(seconds, bytes) a profile's folder takes for ND (none: the growth rows): the files it holds of its own (the class rows'
+    modules; for names the room text, the system sectors and the bank files) and its layout"""
     p = os.path.join(install, 'banks', 'layout.txt')
     try: lines, files, units = read_layout(p)
     except (OSError, RuntimeError): return SECONDS, 0
-    srcs = {files[lba][1]: files[lba][0] for _, u, lba in units if u in GROWTH_UNITS and lba in files}
+    srcs = {}
+    if nd is None or nd.get('growth'):
+        srcs.update({files[lba][1]: files[lba][0] for _, u, lba in units if u in GROWTH_UNITS and lba in files})
+    if nd and nd.get('names'):
+        srcs.update({src: size for size, src in files.values() if os.path.basename(src) == ROOM or BANK_NAME.match(os.path.basename(src))})
+        sysl = next((ln.split() for ln in lines if ln.startswith('SYSTEM ')), None)
+        if sysl and len(sysl) >= 3: srcs[sysl[2]] = int(sysl[1]) * 2048
     return SECONDS, sum(srcs.values()) + os.path.getsize(p) + 4096
+
+
+def rename_module(root):
+    """the export's tools/text/rename_names.py (the builder's names into a bank; it brings x5lib), read only: its folders are on
+    sys.path only while it loads (it puts them there itself), and it is sys.modules' rename_names, so the builder's own
+    `import rename_names` (renames.problems) finds this one"""
+    p = os.path.abspath(os.path.join(root, 'tools', 'text', 'rename_names.py'))
+    m = sys.modules.get('rename_names')
+    if m is not None and os.path.normcase(os.path.abspath(getattr(m, '__file__', '') or '')) == os.path.normcase(p): return m
+    saved = list(sys.path)
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location('rename_names', p)
+    m = importlib.util.module_from_spec(spec)
+    sys.modules['rename_names'] = m
+    try:
+        spec.loader.exec_module(m)
+    except BaseException:
+        sys.modules.pop('rename_names', None)
+        raise
+    finally:
+        sys.path[:] = saved
+    return m
+
+
+class _System:
+    """the install's system sectors read as an image's (banks.directories): every directory of the banks is in them"""
+    def __init__(self, data): self.data = data
+
+    def read(self, lba, size):
+        if lba * 2048 + size > len(self.data): raise RuntimeError('a directory lies past the system sectors')
+        return self.data[lba * 2048:lba * 2048 + size]
+
+
+def room_text(install):
+    """the room text the install's program loads at a new game: the root directory's X5DREAM.BIN in the install's banks
+    (banks/_disc/system.bin, its FILE line in banks/layout.txt) -> dict(src: its path in the layout, lba, size, data, room: the
+    bytes up to the next file's place or the data track's end, system: (SYSTEM line's sectors, its path), sysb: the system
+    sectors, dirs: banks.directories of them). None: the install has no banks (Scenario 3 alone)"""
+    import banks
+    bdir = os.path.join(install, 'banks')
+    if not os.path.isfile(os.path.join(bdir, 'layout.txt')): return None
+    lines, files, units = read_layout(os.path.join(bdir, 'layout.txt'))
+    sysl = next((ln.split() for ln in lines if ln.startswith('SYSTEM ')), None)
+    datl = next((ln.split() for ln in lines if ln.startswith('DATA ')), None)
+    if not sysl or len(sysl) < 3: raise RuntimeError('the install\'s banks/layout.txt has no SYSTEM line')
+    sysb = open(os.path.join(bdir, *sysl[2].split('/')), 'rb').read()
+    dirs, _pvd = banks.directories(_System(sysb))
+    rec = next((r for r in dirs['']['recs'][2:] if r['name'] == ROOM and not r['flags'] & 2), None)
+    if rec is None or rec['lba'] not in files: raise RuntimeError(f'the install\'s banks have no {ROOM} in their root directory')
+    size, src = files[rec['lba']]
+    data = open(os.path.join(bdir, *src.split('/')), 'rb').read()
+    if len(data) != size or size != rec['size']:
+        raise RuntimeError(f'{src}: {len(data)} bytes, the layout says {size} and the directory {rec["size"]} (the install is damaged)')
+    end = int(datl[4]) if datl and len(datl) >= 5 else rec['lba'] + (size + 2047) // 2048
+    nxt = min([lba for lba in files if lba > rec['lba']] + [end])
+    return dict(src=src, lba=rec['lba'], size=size, data=data, room=(nxt - rec['lba']) * 2048, system=(int(sysl[1]), sysl[2]),
+                sysb=sysb, dirs=dirs)
+
+
+class NoRoom(RuntimeError):
+    """the names make the room text larger than its place in the install: .size, .room (bytes)"""
+    def __init__(self, size, room):
+        super().__init__(f'{ROOM} with the names is {size} bytes; its place in the install holds {room}')
+        self.size, self.room = size, room
+
+
+def with_names(install, names, root, rt=None):
+    """the room text with NAMES ({id: text}) written by the builder's rename_names.apply -> (new bytes, the report lines, RT:
+    room_text's). A name the bank's font or the windows can't take: RuntimeError (the builder's words for it); a bank past its
+    place in the install: NoRoom; past the X5 area's 64 KB: RuntimeError"""
+    rt = rt or room_text(install)
+    if rt is None: raise RuntimeError('the install has no banks to hold the names (Scenario 3 alone)')
+    rn = rename_module(root)
+    try:
+        new, rep = rn.apply(rt['data'], {int(k): v for k, v in (names or {}).items()}, None)
+    except SystemExit as e:                       # (apply stops the way a build does: its own words)
+        raise RuntimeError(str(e.code if e.code is not None else e))
+    if len(new) > rt['room']: raise NoRoom(len(new), rt['room'])
+    return bytes(new), rep, rt
+
+
+def names_part(install, bdir, files, names, root, say):
+    """the files a profile's names change -> ({install src: (the profile's path, bytes)}, the system sectors or None). The room
+    text's directory records (every directory listing its place: the root's, S1's, S2's) and the bank files' table entries for it
+    get its new size; nothing when the names leave the bank as it is"""
+    import banks
+    new, rep, rt = with_names(install, names, root)
+    for x in rep: say(f'  {own_name(rt["src"])}: {x}')
+    if new == rt['data']: return {}, None
+    lba, old, n = rt['lba'], rt['size'], len(new)
+    sysb, recs = bytearray(rt['sysb']), 0
+    for path, d in rt['dirs'].items():
+        for r in d['recs'][2:]:
+            if r['lba'] == lba and not r['flags'] & 2:
+                at = d['lba'] * 2048 + r['off']
+                struct.pack_into('<I', sysb, at + 10, n)
+                struct.pack_into('>I', sysb, at + 14, n)
+                recs += 1
+    own = {rt['src']: (own_name(rt['src']), new)}
+    tabs = []
+    for flba, (size, src) in sorted(files.items()):
+        if not BANK_NAME.match(os.path.basename(src)): continue
+        data = bytearray(open(os.path.join(bdir, *src.split('/')), 'rb').read())
+        t = banks.dir_table(data)
+        if not t: continue
+        at, cnt = t
+        hit = [i for i in range(cnt) if struct.unpack_from('>II', data, at + 12 * i) == (lba + 150, old)]
+        for i in hit: struct.pack_into('>I', data, at + 12 * i + 4, n)
+        if hit:
+            own[src] = (own_name(src), bytes(data))
+            tabs.append(os.path.basename(src))
+    say(f'  {ROOM}: {old} -> {n} bytes at its place ({rt["room"]} bytes); its size in {recs} directory records and the tables of '
+        f'{", ".join(tabs) or "no bank file"}')
+    return own, bytes(sysb)
 
 
 def growth_module(root):
@@ -136,52 +299,69 @@ def make(install, pid, nd, root, data_dir, say=print):
     part = d + '.part'
     if os.path.isdir(part): shutil.rmtree(part)
     os.makedirs(part)
-    own, crc, nbytes = {}, {}, 0                     # (install src -> the profile's path; lba -> new CRC)
-    g = nd.get('growth')
-    if g:
-        gr = growth_module(root)
-        for _, unit, lba in units:
-            name = GROWTH_UNITS.get(unit)
-            if not name or lba not in files: continue
-            size, src = files[lba]
-            if src not in own:
+    own, sysb = {}, None                             # (install src -> (the profile's path, its bytes); the own system sectors)
+    try:
+        g = nd.get('growth')
+        if g:
+            gr = growth_module(root)
+            for _, unit, lba in units:
+                name = GROWTH_UNITS.get(unit)
+                if not name or lba not in files: continue
+                size, src = files[lba]
+                if src in own: continue
                 data = bytearray(open(os.path.join(bdir, *src.split('/')), 'rb').read())
                 rep = gr.apply_to_module(name, data, g['seed'], g['method'], g['level_cap'], g['promo_cap'], scope=g['scope'])
                 if rep is None:
-                    shutil.rmtree(part, ignore_errors=True)
                     raise RuntimeError(f'{src}: no class rows at {name}\'s place: the Growth Randomizer can\'t be applied to this install')
-                rel = own_name(src)
-                p = os.path.join(part, *rel.split('/'))
-                os.makedirs(os.path.dirname(p), exist_ok=True)
-                with open(p, 'wb') as f: f.write(data)
-                own[src] = (rel, zlib.crc32(bytes(data)))
-                nbytes += len(data)
-                say(f'  {rel}: Growth Randomizer, seed {g["seed"]}: {rep.get("curves")} curves, {rep.get("promos")} promotion rows')
-            crc[lba] = own[src][1]
+                own[src] = (own_name(src), bytes(data))
+                say(f'  {own_name(src)}: Growth Randomizer, seed {g["seed"]}: {rep.get("curves")} curves, {rep.get("promos")} promotion rows')
+        if nd.get('names'):
+            nown, sysb = names_part(install, bdir, files, nd['names'], root, say)
+            own.update(nown)
+    except BaseException:
+        shutil.rmtree(part, ignore_errors=True)
+        raise
+    nbytes = 0
+    for rel, data in own.values():
+        p = os.path.join(part, *rel.split('/'))
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, 'wb') as f: f.write(data)
+        nbytes += len(data)
+    if sysb is not None:
+        os.makedirs(os.path.join(part, '_disc'), exist_ok=True)
+        with open(os.path.join(part, '_disc', 'system.bin'), 'wb') as f: f.write(sysb)
+        nbytes += len(sysb)
+    by_lba = {lba: own[src] for lba, (size, src) in files.items() if src in own}
     out = []
     for ln in lines:
         w = ln.split()
         if w and w[0] == 'FILE' and len(w) >= 4:
             src = ' '.join(w[3:])
+            # (the size by what the profile's file changes: the room text's with the names; a module's stays the layout's)
+            size = int(w[2]) + (len(own[src][1]) - os.path.getsize(os.path.join(bdir, *src.split('/'))) if src in own else 0)
             src = own[src][0] if src in own else src if src.startswith('../') else '../banks/' + src
-            ln = f'FILE {w[1]} {w[2]} {src}'
+            ln = f'FILE {w[1]} {size} {src}'
+        elif w and w[0] in ('SYSTEM',) and len(w) >= 3 and sysb is not None:
+            ln = f'SYSTEM {w[1]} _disc/system.bin'          # (the profile's own: the room text's size in its directory records)
         elif w and w[0] in ('SYSTEM',) and len(w) >= 3 and not w[2].startswith('../'):
             ln = f'{w[0]} {w[1]} ../banks/{" ".join(w[2:])}'
         elif w and w[0] == 'OPTS' and len(w) >= 2 and not w[1].startswith('../'):
             ln = f'OPTS ../banks/{" ".join(w[1:])}'          # (the install's own switches: the launcher's file is applied over them)
-        elif w and w[0] == 'UNIT' and len(w) == 6 and int(w[2]) in crc:
-            ln = f'UNIT {w[1]} {w[2]} {w[3]} {w[4]} {crc[int(w[2])]:08X}'
+        elif w and w[0] == 'UNIT' and len(w) == 6 and int(w[2]) in by_lba:
+            o, n = int(w[3]), int(w[4])
+            ln = f'UNIT {w[1]} {w[2]} {w[3]} {w[4]} {zlib.crc32(by_lba[int(w[2])][1][o:o + n]):08X}'
         elif ln.startswith('# An install\'s banks'):
             ln = (f'# A launcher profile\'s own data ({FOLDER}{pid}): written by tools/installer/profdata.py from the install\'s '
                   'banks/layout.txt; the program reads it (p0/src/cdfile.cpp)')
         out.append(ln)
     with open(os.path.join(part, 'layout.txt'), 'w', encoding='ascii', newline='\n') as f: f.write('\n'.join(out) + '\n')
-    st = dict(stamp_for(install, nd, root, data_dir), profile=pid, files=sorted(r for r, _ in own.values()), bytes=nbytes,
+    st = dict(stamp_for(install, nd, root, data_dir), profile=pid,
+              files=sorted([r for r, _ in own.values()] + (['_disc/system.bin'] if sysb is not None else [])), bytes=nbytes,
               made=time.strftime('%Y-%m-%dT%H:%M:%S'))
     with open(os.path.join(part, STAMP), 'w', encoding='utf-8', newline='\n') as f: json.dump(st, f, indent=1)
     remove(install, pid, part=False)
     os.replace(part, d)
-    return {'folder': d, 'files': len(own), 'bytes': nbytes + os.path.getsize(os.path.join(d, 'layout.txt')),
+    return {'folder': d, 'files': len(own) + (sysb is not None), 'bytes': nbytes + os.path.getsize(os.path.join(d, 'layout.txt')),
             'seconds': round(time.time() - t0, 1)}
 
 

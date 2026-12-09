@@ -45,7 +45,7 @@ launcher.msg.patch_stale	The builder's {file} has changed: the launcher's change
 launcher.msg.profile_data	{name} needs this profile's own data, which setup didn't make: Launch makes it first, in about {seconds} s, and it takes {size} on the disk (the install's {folder} folder).
 launcher.msg.profile_data_no_banks	{name} needs this profile's own data, which an install of Scenario 3 alone can't hold yet.
 launcher.msg.recognised_not_installed	Recognised by setup, not installed.
-launcher.msg.rename_later	Renaming characters comes in a later version of the launcher, for each profile.
+launcher.msg.rename_no_room	{name}: with these names the room text (X5DREAM) is {size} bytes, more than the {room} bytes its place in this install holds. Shorter names, or fewer of them, fit.
 launcher.msg.running	The game is running.
 launcher.msg.saturn_only_call	The launcher doesn't {what}: that is the Saturn builder's.
 launcher.msg.saturn_only_item	Saturn only ({switches}).
@@ -65,7 +65,12 @@ launcher.over.item.film-opening-s1.setting.form.help	On the PC the game always p
 launcher.over.item.film-opening-s2.setting.form.help	On the PC the game always plays the film as it is on your disc, whatever the Form says: setup installs the originals. To leave a film out, untick it, or tick No FMV.
 launcher.over.item.film-opening-s3.setting.form.help	On the PC the game always plays the film as it is on your disc, whatever the Form says: setup installs the originals. To leave a film out, untick it, or tick No FMV.
 launcher.over.item.film-space.summary	The disc a Saturn image has to fit. On the PC there is no disc to fit: the game always plays the original films, and this setting changes nothing.
+launcher.over.item.rename-characters.changes	Scenario 3's room text bank (X5DREAM) holds each character's name, which a new game copies into the character's record: the launcher writes your names there, in this profile's own data\nNo line of dialogue is edited: the game prints names from the records\nLeaving a name as it is changes nothing
+launcher.over.item.rename-characters.description	Opens a window with a list of the characters of the scenarios in your game, each with its current name and a field for a new one. The window shows what fits before you type (the longest name each place allows, the characters the font has) and refuses a name that does not. The launcher writes the names into the game's text, in this profile's own data, when the profile is launched, and leaving every name as it is changes nothing.\n\nThe new name is the one the menus, status pages, shops and dialogue print. For the three heroes (Synbios, Medion and Julian) it is also the name a new game's name entry starts from.
+launcher.over.item.rename-characters.summary	Rename the characters in a window of the launcher.
 launcher.over.msg.plan.developer_includes_planned	The game includes {count} changes still planned, not finished: {list}.
+launcher.over.msg.rename.no_bank	The install's room text (X5DREAM) could not be read: the install may be damaged (setup checks it).
+launcher.over.msg.rename.no_disc	This install has no room text (X5DREAM) to read the names and the font from: setup installs it.
 launcher.over.ui.app.the_builder_s_server_isn_t	The launcher isn't answering. Start it again and reload this page.
 launcher.over.ui.build.build_the_image	Launch the game
 launcher.over.ui.build.building	Running...
@@ -98,6 +103,9 @@ launcher.over.ui.pause.the_build_goes_ahead_for_this	The launch goes ahead for t
 launcher.over.ui.pause.the_build_is_paused	The launch is paused
 launcher.over.ui.pause.the_plan_has_a_warning_the	The plan has a warning. The game starts when it is dealt with.
 launcher.over.ui.pause.the_plan_has_count_warnings_the	The plan has {count} warnings. The game starts when they are dealt with.
+launcher.over.ui.rename.intro	Type a new name for any character of the scenarios this game holds ({scenarios}); a field left empty keeps the character's name. The names are saved with this profile and written into the game's text, in the profile's own data, when it is launched.
+launcher.over.ui.rename.item_off	Rename characters is switched off in this profile. The names you type are kept, but the game ignores them until you switch the item on.
+launcher.over.ui.rename.loading	Reading the characters and the font from the install's files...
 launcher.over.ui.review.a_report_of_every_change_against	A report of every change against the original game, with the details folded away, is planned: on the PC the launcher will show it here. It isn't built yet.
 launcher.over.ui.review.built_for_target_saves_to_save	Text in {language}.
 launcher.over.ui.review.why_it_can_t_be_built	Why it can't be launched yet
