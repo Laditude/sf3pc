@@ -10,7 +10,7 @@ effect blocks, the 68000 sound driver) is compiled for the PC and runs against a
 the Saturn's hardware. **The game C stays in the SF3Sync repository** and is consumed at build time (`SF3SYNC_ROOT`,
 pointing at an export of the pinned commit). No game C is copied into this repository. A nightly build from SF3Sync's
 head shows breakage early; releases build from the pinned commit, named in [`decomp.lock`](../decomp.lock) (since
-9 Dec 2026: SF3 Decomp 6697646e; before it 0cdec33c, tag pc-pin-1). The pin moves only after the checks on the new
+9 Dec 2026: SF3 Decomp 6697646e, tag pc-pin-2; before it 0cdec33c, tag pc-pin-1). The pin moves only after the checks on the new
 commit pass.
 
 PC-only alternatives inside the game C (`PLATFORM_PC`, about a dozen header-level sites) are made in SF3Sync, in

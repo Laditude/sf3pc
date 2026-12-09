@@ -2412,7 +2412,7 @@ full-log hashes, saves, end frames. The other two are the runs that hung there a
 
 The US set is identical. So the fix changes nothing but the scene it fixes.
 
-**The second pin (9 Dec 2026).** The owner moved the pin to SF3 Decomp 6697646e (decomp main, 8 Dec), after its candidate
+**The second pin (9 Dec 2026).** The owner moved the pin to SF3 Decomp 6697646e, tag pc-pin-2 (decomp main, 8 Dec), after its candidate
 check and a test install of its setup ("Yes, move the pin to 6697646e"). The reference is `Work/sf3pc/v2/pin2/ref_pin2.json`
 (84 runs: 76 PASS, 8 WARN, as pin 1's) and `ref_pin2_us.json` (37,066 / 3,300 / 35,945), recorded on SF3PC 301e25a's
 candidate build (cand66) at `--jobs 1` with `--slim`. Against pin4c's (59179042) set, 82 of 84 runs are identical, and the
