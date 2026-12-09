@@ -41,6 +41,17 @@ out afresh (other sectors than the originals). The
 translation's patch folder (`--translation`, the Patches folder) is identified by SF3Sync's `discs.patch_folder` and
 recorded by item (each item's files hashed).
 
+**The Patches folder for the pipeline (9 Dec 2026, branch `patchenv`).** The owner's way to English text with original
+discs: the shared pipeline applies the translation's own items (its text and artwork: whole files and DFR byte edits, old
+bytes checked) to the original disc and uses the result where it takes a translated image today (SF3 Decomp phase tpf1,
+branch translation-from-patches; not merged yet, so an export up to it ignores the folder). The installer passes the
+install's identified folder (state ok) as SF3Sync's `SF3_PATCH_FOLDER` to the pipeline:ports step (in its own process) and
+to the builder's runs (`banks.builder_env` copies the environment), and drops a variable already set when the install has
+none (`patch_folder_env`). The ports and banks steps' inputs (`step_sig`) name the folder's items only when one is linked,
+so an install without one redoes nothing. Still to do once the pipeline has it: the S3-alone install (no pipeline; its
+files come from the disc) and the `trv` step (the English layout values, sites.json `english`, for a scenario whose text
+came from the folder).
+
 ## An original with the translation linked, no pipeline (27 Nov 2026, branch `s3text`)
 
 `--disc S3=ORIGINAL --linked S3=TRANSLATION` without `--pipeline` installs the English game: for a scenario with a linked

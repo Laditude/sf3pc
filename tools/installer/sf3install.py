@@ -559,6 +559,27 @@ def pipeline_env(folder):
     return pdir
 
 
+def patch_folder_env(rec):
+    """the translation's Patches folder for the shared pipeline (9 Dec 2026, SF3Sync phase tpf1, branch
+    translation-from-patches): SF3Sync's SF3_PATCH_FOLDER, which its app_paths takes before the builder's settings. Once the
+    pipeline builds an original disc's English text and art from the folder, an install of the original discs with
+    --translation is English; an export from before that ignores the variable. Set from this install's own translation
+    only (identified, state ok); a variable already in the environment is dropped otherwise, as SF3_NO_DEV_DISCS drops a
+    developer's disc list. In os.environ: the ports step runs in this process, the builder's runs copy it (banks.builder_env)"""
+    t = (rec.get('sources') or {}).get('translation') or {}
+    if t.get('state') == 'ok' and t.get('path'): os.environ['SF3_PATCH_FOLDER'] = t['path']
+    else: os.environ.pop('SF3_PATCH_FOLDER', None)
+    return os.environ.get('SF3_PATCH_FOLDER')
+
+
+def translation_sig(rec):
+    """the linked Patches folder's items and their hashes (step_identify), for the pipeline steps that read it; None when
+    no folder is linked (the steps' inputs are then as before: an install without one redoes nothing)"""
+    t = (rec.get('sources') or {}).get('translation') or {}
+    if t.get('state') != 'ok': return None
+    return hashlib.sha1(json.dumps(t.get('items') or {}, sort_keys=True).encode()).hexdigest()
+
+
 def pipeline_log(folder):
     os.makedirs(os.path.join(folder, 'logs'), exist_ok=True)
     return open(os.path.join(folder, 'logs', 'pipeline.log'), 'a', encoding='utf-8')
@@ -573,6 +594,7 @@ def step_ports(folder, rec, discs):
     """the builder's own preparation from the discs (workdisc.prepare 'ALL': the S1 and S2 ports, the tables), into
     FOLDER/pipeline/from_disc/<key>"""
     pdir = pipeline_env(folder)
+    if patch_folder_env(rec): say(f'  the translation\'s Patches folder for the pipeline: {os.environ["SF3_PATCH_FOLDER"]}')
     tmp = os.path.join(pdir, 'tmp')
     os.makedirs(tmp, exist_ok=True)
     if banks_mod().test_hook('ports') == 'stub':          # (the test hook: SF3PC_TEST_STEPS, never set in real use)
@@ -772,6 +794,7 @@ def step_banks(folder, rec, discs):
         say('  banks: test stub (SF3PC_TEST_STEPS)')
         return
     root = discid.sf3sync_root()
+    patch_folder_env(rec)                              # (the builder's runs copy os.environ: banks.builder_env)
     with open(os.path.join(folder, 'logs', 'banks.log'), 'a', encoding='utf-8') as log:
         try:
             cue, recp, how = banks.run_builder(folder, discs, root, say, log, step_sig(rec, 'banks'), progress,
@@ -868,6 +891,8 @@ def step_sig(rec, name):
         d = disc(name[6:])
         if (src.get(name[6:]) or {}).get('translated_release'): d['units_table'] = unit_table_sha()
         return d
+    tr = translation_sig(rec)                  # (only with a Patches folder linked: without one the inputs are as before)
+    if tr: tools = dict(tools, translation=tr)
     if name == 'pipeline:ports': return dict(disc('S3', 'S1', 'S2'), **tools)
     if name == 'pipeline:pd': return dict(disc('S3', 'PD'), **tools)
     if name == 'banks': return dict(disc('S3', 'S1', 'S2', 'PD'), **tools)
@@ -1369,6 +1394,7 @@ def preflight(folder, rec, steps, pdiscs, a):
         return True
     import banks
     root = discid.sf3sync_root()
+    patch_folder_env(rec)                              # (the builder's runs copy os.environ: banks.builder_env)
     if banks.test_hook('preflight') != 'fail' and not banks.preflight_available(root):
         say("preflight: this pipeline has no check-only run (build.py --check): skipped")
         return True
