@@ -1941,6 +1941,18 @@ def t47_profile_data(inst):
         got = open(ini, encoding='utf-8').read() if os.path.isfile(ini) else ''
         check(47, "[run] banks is written for the direct start: empty for a profile with no own data (the install's banks/)",
               re.search(r'^banks =\s*$', got, re.M) is not None, got[:400])
+        # Q-A (c): the Mods page changed, then Quit without launching: the direct start's switches file is the new selection
+        swf = os.path.join(G, 'launcher', 'launch', 'default.txt')
+        before = open(swf, encoding='utf-8').read() if os.path.isfile(swf) else ''
+        drop = next((i for i in defaults if (cat.get(i) or {}).get('kind') == 'mod' and i not in (pl.get('locked') or [])
+                     and (cat[i].get('switches') or [])), None)
+        lhttp(url, '/api/settings', 'POST', ck, dict(selection=dict(template='definitive', enabled_by_template={'definitive': [i for i in defaults if i != drop]}, settings={})))
+        q = lhttp(url, '/api/quit', 'POST', ck, {})[0]
+        try: p.wait(timeout=60)
+        except subprocess.TimeoutExpired: pass
+        after = open(swf, encoding='utf-8').read() if os.path.isfile(swf) else ''
+        check(47, 'Q-A: Quit writes the direct start for the profile as it is now (its switches file follows the Mods change)',
+              q == 200 and p.poll() is not None and bool(drop) and before != after and bool(after), f'{q} {drop} {p.poll()}')
     finally:
         p.kill()
         p.wait()
