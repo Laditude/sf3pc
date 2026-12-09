@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}}</title>
+<link rel="icon" href="/static/img/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/css/builder.css">
+<link rel="stylesheet" href="/launcher/launcher.css">
+<script>
+  /* the theme before the first paint: auto (the system's), light or dark; ?theme= wins (screenshots) */
+  (function () {
+    var t = 'auto';
+    try { t = localStorage.getItem('sf3b.theme') || 'auto'; } catch (e) {}
+    var m = /[?&]theme=(light|dark)/.exec(location.search); if (m) t = m[1];
+    if (t !== 'auto') document.documentElement.setAttribute('data-theme', t);
+  })();
+</script>
+</head>
+<body>
+<header class="appbar">
+  <a class="brand" href="#play" data-t-aria-label="launcher.nav.title">
+    <img src="/static/img/icon.svg" alt="" width="26" height="26">
+    <span class="brand-name" data-t="launcher.nav.brand"></span><span class="brand-sub" data-t="launcher.nav.brand_sub"></span>
+  </a>
+  <nav class="tabs" role="tablist" data-t-aria-label="ui.nav.sections">
+    <a role="tab" href="#play" data-tab="play" data-t="launcher.nav.play"></a>
+    <a role="tab" href="#profiles" data-tab="profiles" data-t="launcher.nav.profiles"></a>
+    <a role="tab" href="#build" data-tab="build" data-t="launcher.nav.mods"></a>
+  </nav>
+  <div class="appbar-end">
+    <span class="badge accent" id="profile-chip" hidden></span>
+    <button class="icon-btn" id="theme-btn" type="button" data-t-title="ui.nav.theme"></button>
+  </div>
+</header>
+<main id="views">
+  <section class="view view-page" id="view-play" data-tab="play" hidden></section>
+  <section class="view view-page" id="view-profiles" data-tab="profiles" hidden></section>
+  <section class="view view-build" id="view-build" data-tab="build" hidden></section>
+</main>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+<script type="module" src="/launcher/launcher.js"></script>
+</body>
+</html>

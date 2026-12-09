@@ -1,3 +1,129 @@
+launcher.call.bootcheck	check that disc images boot
+launcher.call.builds	list disc images
+launcher.call.emulator	set up an emulator
+launcher.call.play	test-play disc images
+launcher.call.rename	rename characters from a disc image
+launcher.call.scenes	jump to a scene in an emulator
+launcher.call.tools	start the builder's tools
+launcher.lastrun.ended	The game ended.
+launcher.lastrun.failed	The game stopped with an error: the log on the Launch step shows it.
+launcher.lastrun.none	Nothing launched in this session yet.
+launcher.lastrun.running	The game is running.
+launcher.lastrun.show	Show
+launcher.lastrun.switches	The switches the game was given
+launcher.lastrun.title	The last launch
+launcher.log.ended	The game ended.
+launcher.log.ended_with	The game ended with code {rc}.
+launcher.log.starting	Starting the game with the profile "{name}": {on} switches on, {off} back to their default.
+launcher.log.title	SF3PC: {name}
+launcher.msg.discs_are_setup	The discs and the translation are the install's: setup changes them.
+launcher.msg.folder_not_there	That folder isn't there yet: the game makes it when it first saves.
+launcher.msg.last_profile	The last profile can't be deleted.
+launcher.msg.name_empty	A profile needs a name.
+launcher.msg.needs_scenarios	{name} needs {slots}, which this install hasn't.
+launcher.msg.needs_setup_step	{name} changes files setup made (it is {state} in this install): until setup makes them again, the game runs with the install's.
+launcher.msg.no_patch_folder	This install has no translation folder.
+launcher.msg.no_such_profile	There is no such profile.
+launcher.msg.not_a_profile_file	That is not a profile file (a selection the builder or the launcher saved).
+launcher.msg.not_an_install	No SF3PC install in {folder} (its sf3pc_install.json).
+launcher.msg.not_in_launcher	That page is the Saturn builder's; the launcher hasn't it.
+launcher.msg.not_installed	Not installed.
+launcher.msg.off	off
+launcher.msg.on	on
+launcher.msg.patch_from_install	The install's translation ({count} items).
+launcher.msg.recognised_not_installed	Recognised by setup, not installed.
+launcher.msg.running	The game is running.
+launcher.msg.saturn_only_call	The launcher doesn't {what}: that is the Saturn builder's.
+launcher.msg.saturn_only_item	Saturn only ({switches}).
+launcher.msg.template_not_installed	This install is {banks}: {name} needs setup to install it.
+launcher.msg.unknown_action	The launcher doesn't know that.
+launcher.nav.brand	SF3PC
+launcher.nav.brand_sub	Launcher
+launcher.nav.mods	Mods
+launcher.nav.play	Play
+launcher.nav.profile_name	Profile: {name}
+launcher.nav.profiles	Profiles
+launcher.nav.title	SF3PC
+launcher.over.ui.app.the_builder_s_server_isn_t	The launcher isn't answering. Start it again and reload this page.
+launcher.over.ui.build.build_the_image	Launch the game
+launcher.over.ui.build.building	Running...
+launcher.over.ui.build.confirm.build	Launch
+launcher.over.ui.build.confirm.intro	Check the mods {template} uses before the game starts.
+launcher.over.ui.build.confirm.no_mods	No mods are switched on: the game runs as the template has it.
+launcher.over.ui.build.confirm.title	Launch the game?
+launcher.over.ui.build.count_changes_on_built_for_target	{count} changes on.
+launcher.over.ui.build.writes_a_cue_and_its_bin	Starts the game with this profile's mods; it saves to the folder above.
+launcher.over.ui.common.build	Launch
+launcher.over.ui.common.build_log	Game log
+launcher.over.ui.common.test_play	Last Launch
+launcher.over.ui.common.where_should_the_builder_save_the	Where should this profile keep its saves?
+launcher.over.ui.common.working_out_your_build	Working out your game...
+launcher.over.ui.link.link_your_discs	Your discs
+launcher.over.ui.link.output_folder	Saves folder
+launcher.over.ui.link.show_the_work_folder	Show the launcher folder
+launcher.over.ui.link.the_builder_reads_the_game_from	The game was installed from these discs; setup changes them.
+launcher.over.ui.link.the_builder_s_own_files_your	The launcher's own files: the profiles, its settings, and the switches each launch gives the game.
+launcher.over.ui.link.the_finished_cue_and_bin_tracks	This profile's saves: the game reads and writes them here.
+launcher.over.ui.link.where_the_finished_disc_image_goes	Where this profile keeps its saves
+launcher.over.ui.link.work_folder	Launcher folder
+launcher.over.ui.log.nothing_built_yet_in_this_session	Nothing launched yet in this session. The game's messages show here.
+launcher.over.ui.log.show_the_image	Show the saves folder
+launcher.over.ui.log.the_build_tools_own_messages_for	The game's own messages, for reporting a problem
+launcher.over.ui.pause.build_without_a_mod_switches_it	Launch without a mod switches it off in this profile, the same as unticking it in the Mods step. Tick it there to bring it back.
+launcher.over.ui.pause.build_without_name	Launch without {name}
+launcher.over.ui.pause.name_is_part_of_the_chosen	{name} is part of the chosen template or switched on by the plan: it can't be switched off.
+launcher.over.ui.pause.none_of_these_can_be_switched	None of these can be switched off from here, so the game starts.
+launcher.over.ui.pause.the_build_goes_ahead_for_this	The launch goes ahead for this one.
+launcher.over.ui.pause.the_build_is_paused	The launch is paused
+launcher.over.ui.pause.the_plan_has_a_warning_the	The plan has a warning. The game starts when it is dealt with.
+launcher.over.ui.pause.the_plan_has_count_warnings_the	The plan has {count} warnings. The game starts when they are dealt with.
+launcher.over.ui.review.built_for_target_saves_to_save	Text in {language}.
+launcher.over.ui.review.why_it_can_t_be_built	Why it can't be launched yet
+launcher.over.ui.review.your_build	Your game
+launcher.over.ui.steps.build_the_image	Launch the Game
+launcher.over.ui.steps.review_your_build	Review Your Game
+launcher.over.ui.steps.the_language_the_build_s_text	The language the game's text is in
+launcher.over.ui.summary.folder_for_the_finished_image	This profile's saves folder
+launcher.over.ui.summary.save_the_image_to	Saves folder
+launcher.pc.target_name	This PC
+launcher.pc.target_text	The PC program: the 4 MB cartridge's memory and both save places, always.
+launcher.play.change_mods	Change the mods
+launcher.play.change_profile	Change the profile
+launcher.play.install	Install
+launcher.play.last_ended	The game ended.
+launcher.play.last_failed	The game stopped: {error}
+launcher.play.launch	Launch
+launcher.play.lead	Start the game with the profile in use. Starting sf3pc64.exe directly uses the last profile too.
+launcher.play.not_ready	Not ready
+launcher.play.running	The game is running...
+launcher.play.saves	Saves folder
+launcher.play.template_count	{template}, {count} changes on.
+launcher.play.title	Play
+launcher.profile.default_name	Default
+launcher.profile.new_name	New profile
+launcher.profiles.default_template	Default
+launcher.profiles.defaults	The template's
+launcher.profiles.delete	Delete
+launcher.profiles.delete_text	The profile goes; its saves stay in {saves}.
+launcher.profiles.delete_title	Delete {name}?
+launcher.profiles.file_note	A profile file holds the template, the mods and their settings, in the builder's selection format: the builder's Import Selection reads it too. It never holds the saves folder.
+launcher.profiles.in_use	In use
+launcher.profiles.lead	A profile is a set of mods with their settings and its own saves folder. The Mods page changes the profile in use.
+launcher.profiles.load_file	Load a profile file
+launcher.profiles.loaded	Loaded "{name}".
+launcher.profiles.mods_on	Mods on
+launcher.profiles.name	Profile
+launcher.profiles.new	New profile
+launcher.profiles.new_text	A copy of {name} with its own saves folder. Name it:
+launcher.profiles.new_title	New profile
+launcher.profiles.rename	Rename
+launcher.profiles.rename_title	Rename the profile
+launcher.profiles.save_file	Save as a file
+launcher.profiles.saves_folder	Saves folder
+launcher.profiles.saves_title	Where should {name} keep its saves?
+launcher.profiles.template	Template
+launcher.profiles.title	Profiles
+launcher.profiles.use	Use
 msg.banks_need_all	Scenarios 1 and 2 are installed together with Scenario 3: setup needs all three discs ticked.
 msg.busy	Setup is busy with something else.
 msg.dialog.all_files	All files

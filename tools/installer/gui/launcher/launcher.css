@@ -1,0 +1,23 @@
+/* SF3PC launcher: the launcher's own pages (Play, Profiles). The Mods page is the builder's Build tab with the builder's own
+   stylesheet (/static/css/builder.css); the rules here that touch it are listed in docs/INSTALL.md "The launcher":
+   the bars row is hidden when the PC plan leaves it no bars, and the strip of Saturn choices ("Built for", "Saves to"). */
+
+/* the bars row of the Mods step: RAM, RAM cartridge, save size and disc image are the Saturn's (none on PC) */
+.view-build .tbars:empty { display: none; }
+/* the strip under the bars: the build's target and the save device, both the Saturn's (the PC has one of each) */
+.view-build .tstrip { display: none; }
+
+/* Play */
+.lp-card { max-width: 760px; }
+.lp-facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 14px 0; font-size: 13px; }
+.lp-facts dt { color: var(--text-2); }
+.lp-facts dd { margin: 0; overflow-wrap: anywhere; }
+.lp-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; align-items: center; }
+.lp-actions .btn-big { width: auto; min-width: 220px; }
+
+/* Profiles */
+.lp-profiles td { vertical-align: middle; }
+.lp-profiles code { overflow-wrap: anywhere; }
+.lp-row-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.lp-current td { background: var(--accent-soft); }
+#profile-chip { margin-right: 6px; }

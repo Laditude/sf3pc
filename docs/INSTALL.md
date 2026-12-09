@@ -949,3 +949,49 @@ O179: the three ORIGINAL discs (US S1, JP S2 Rev A, JP S3) stop at the specials 
 - *Cleanups.* One `KNOWN_STEPS` and one program search (`shared.program_candidates`); the job's step follows `trv`; `scene_link` takes only what it
   uses; `step_files` and `step_files_linked` share `check_cover`, `write_unless_same` and `track_bytes`; the window's folder refusals are
   in `gui/text/wording.xlsx` (`msg.folder_*`).
+
+## The launcher (prototype, 9 Dec 2026, branch `launcher`; DECISIONS.md round 18, M1)
+
+The owner: the setup window becomes the launcher (Play, Profiles, Mods) and its Mods page is the Saturn builder's mod page
+exactly, with Launch in place of Build. First phase: a server mode of the window and its page; the setup's Ready page does not
+open it yet, and Play does not start without it yet (both are the next phases).
+
+    python -I tools/installer/gui/server.py launcher --install DIR [--data DIR] [--no-open] [--port N] [--program EXE] [--export SF3SYNC_ROOT]
+
+`--data` is the launcher's own folder (default `INSTALL/launcher`): `profiles/<id>.json`, `launcher.json` (the last profile),
+the builder's `settings.json`, and `launch/<id>.txt` (what Launch gives the program).
+
+**Reuse, not copies.** The page is the builder's Build tab itself: `tools/builder/static/` from SF3SYNC_ROOT (`js/`, `css/`,
+`img/`) is served at `/static/...` as it is, so its wizard, store, Mods step, bars, Review, Build step and log are the builder's
+own code. What the PC overrides, and nothing else:
+- one module, served at that module's path from `gui/launcher/overrides/`: `js/build/playstep.js` (the builder's last step,
+  Test-play in an emulator, shows the last launch instead);
+- some of the builder's words: `launcher.over.<builder key>` rows of `gui/text/wording.xlsx` replace that key's text on the
+  launcher's `/api/wording` (Build reads Launch, the output folder is the profile's saves folder; `server.py check` refuses an
+  override of a key the builder doesn't have);
+- the name of the plan's target on the page (`launcher.pc.target_name`, "This PC");
+- two rules of `gui/launcher/launcher.css` on the builder's view: the bars row is hidden when it is empty, and the strip with
+  "Built for" and "Saves to" (the Saturn's target and save device) is hidden.
+The launcher's own shell is `gui/launcher/` (`index.html`, `launcher.js`: the app bar, the Play and Profiles pages).
+
+**The server** (`gui/launcher.py`) answers the builder page's calls with the builder's own Python from SF3SYNC_ROOT, in its
+process and read only: the catalog, `catalog.plan`, the wording, the job runner. The plan's input is the install: its record's
+disc headers and translation folder (not the images read again), the films' forms setup uses (`banks.pc_settings`), the target
+that is the PC (the 4 MB cartridge's memory and both save places). Its answer gets a PC layer: the Saturn's budgets (RAM,
+cartridge, save, disc, code space, the hardware verdict, the target's notes) are kept aside under `saturn`; a mod with a Saturn-only
+switch (`banks.SATURN_ONLY`) is unavailable; `can_build` says whether the profile can be launched on this install (its banks'
+template; Scenario 3's alone without banks), and a switch setup's banks step makes files for (`catalog.BUILD_STEP_SWITCHES`) that
+differs from the install's is a warning. The builder's calls that change the discs answer 409 ("setup changes them"), the ones
+that make or test images 409 with what they are. `/api/build` is Launch. The page's token is a cookie the page gets with `/`
+(HttpOnly, SameSite=Strict, named after the port), because the builder's `api.js` sends no header; a POST also needs a JSON body
+and no other site's Origin.
+
+**Launch** writes the profile's switches in the program's `--opts` preset format: the plan's switches, less the ones the program
+keeps fixed (`PC_FIXED`, `SATURN_ONLY`) and the ones no C reads; the install's switches the profile doesn't have, back to their
+`options.h` value; the install's layout switches (its recipe's, e.g. `SCENARIO_BANKS`) are left to the install's own file. It
+starts the install's program with the install folder, `--opts` that file and `--saves` the profile's folder (when it isn't the
+install's usual one), as the builder's job, so the Build step's log shows the game's output.
+
+**Checks:** `test_installer.py` finding 37 (37 to 40 in its lines): a synthetic install (a record, banks with a switches file, a
+`.cmd` standing in for the program), the server over HTTP: the cookie, the served files, the wording, the plan, the profiles and
+the switches file.
