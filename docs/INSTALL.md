@@ -964,7 +964,8 @@ setup's wizard anyway. Setup's last page offers "Open the launcher" (`/api/launc
 window, then setup closes) beside Play.
 
 `--data` is the launcher's own folder (default `INSTALL/launcher`): `profiles/<id>.json`, `launcher.json` (the last profile),
-the builder's `settings.json`, and `launch/<id>.txt` (what Launch gives the program).
+the builder's `settings.json`, `launch/<id>.txt` (what Launch gives the program) and `launch/<id>.last.txt` (what the profile's
+last launch ran with: below, "The last launch").
 
 **Reuse, not copies.** The page is the builder's Build tab itself: `tools/builder/static/` from SF3SYNC_ROOT (`js/`, `css/`,
 `img/`) is served at `/static/...` as it is, so its wizard, store, Mods step, bars, Review, Build step and log are the builder's
@@ -972,8 +973,8 @@ own code. What the PC overrides, and nothing else:
 - one module, served at its own path from `gui/launcher/overrides/`: `js/build/confirm.js` (the confirmation before Launch:
   where it runs, the profile and its saves folder, and the builder's mods list; not the Saturn's cartridge, save size, RAM, disc
   and code space rows). `gui/launcher/pcstate.js` shares the server's `pc` block between `launcher.js` and the override;
-- three of the builder's modules served with a few exact replacements (`launcher.py` `PATCHES`, the owner's answers of round
-  19): `js/build/view.js` (four steps, Link, Mods, Review, Launch: no Test-play step; the Launch step's log shows how the game
+- four of the builder's modules served with a few exact replacements (`launcher.py` `PATCHES`, the owner's answers of round
+  19, and `js/build/pause.js` for L7: below, "The last launch"): `js/build/view.js` (four steps, Link, Mods, Review, Launch: no Test-play step; the Launch step's log shows how the game
   ended), `js/build/bars.js` (the Mods step's bar row shows the PC's own limits, characters in the force of 126, items and
   specials, as the Review's "Limits: This PC", in the builder's cells) and `js/build/link.js` (the discs and the translation
   folder read only, no Browse and no "Look for discs in a folder", and one "Change in setup" button: `/api/pc/setup` starts
@@ -1075,8 +1076,8 @@ install: 5 files, 266 KB, half a second. It is written into `banks-<id>.part` an
 any of them changes. The program opens the folder as it opens `banks/` (the translation and `derived/` are found in its
 parent folder).
 
-**The launcher:** the plan shows a warning with the time and room while the data is not made (Launch pauses on it, as on any
-warning); Launch makes it in its job (its lines in the game log) and starts the program with that folder in place of the
+**The launcher:** the plan shows a warning with the time and room while the data is not made (shown on the Mods page; Launch
+doesn't pause on it); Launch makes it in its job (its lines in the game log) and starts the program with that folder in place of the
 install folder; Use makes it and writes `[run] banks`. A profile that no longer needs it, or is deleted, has its folder taken
 away, and at the start a folder of this DATA folder whose profile is gone is taken away too. Only folders with the stamp are
 ever removed. An install of Scenario 3 alone has no banks to hold it: the profile can't be launched, with the reason.
@@ -1154,3 +1155,36 @@ volume's size, the tables, the reader, the install unchanged), names past the X5
 blank glyphs); the launcher over HTTP: the window's files, `/api/rename`, the PC's words, the plan's warning, the item off, the
 builder's font check, names past the place launchable, the profile's settings, Use, Launch, the folder taken away, the 64 KB
 reason.
+
+### The last launch and New game switches (10 Dec 2026, branch `launcher5`; the owner's L7 (a))
+
+The owner: of the PC's 221 switches, 145 take full effect only from a new game (the rest at once or when a save is loaded), so
+"the Mods page warns when such a switch differs from the profile's last launch, naming it."
+
+**The record.** `launch/<id>.txt` is written at Use and on closing too, so it can't say what was launched. Launch writes
+`launch/<id>.last.txt` just before it starts the program: every switch the program runs with (the install's own, then the
+profile's file; the preset format, `NAME=value`). A new profile, an imported one and a deleted one have none. The program's
+direct start (sf3pc.ini) is not seen by the launcher, so it doesn't count as a launch.
+
+**The warning** (`launcher.py` `new_game_issue`, in `pc_layer`): the plan's switches as Launch would give them (`launch_switches`,
+the same install switches first) are compared with the record, switch by switch, for the switches `--list-switches` classes
+`New game` (not the fixed ones); a switch missing on one side is at the program's default. When any differs (on or off, or
+another value), the plan gets one `warn` issue: the mods that set them (`item_of`) with their switches, that they changed since
+the profile was last launched, that a save begun without the change may only partly follow it, and that a new game takes it in
+full (`launcher.msg.new_game_one`, `_many`, `_mod`). Its `item` is the first of those mods that is on, so the Mods step marks
+that mod and shows the warning in its panel; the Review lists it with the others; the technical line has each switch's value
+then and now. Nothing for a profile never launched, for Live or On load switches, or with a program older than
+`--list-switches` (no classes).
+
+**Launch doesn't pause on it.** The builder's pause before a build has no "launch anyway": a warning about a mod that is on
+can only be cleared by switching the mod off, which would stop a player who means the change from ever launching it from the
+Mods page. So the issue carries `pause: false`, and `js/build/pause.js` is served with one replacement, its warnings filter
+skipping that flag. Every other warning pauses as before. `base_switches` (the banks template's own plan, which
+`launch_switches` needs) is kept per catalog and install record, so the warning adds no second plan to each plan.
+
+**Checks:** `test_installer.py` finding 49: a synthetic install whose stand-in program lists one mod's switches New game and the
+rest Live: no warning before any launch; Launch writes the record (the install's switches and the file's, with values); the
+New game mod switched on: one warning naming the mod and its switch, `pause: false`, `pause.js` served with its filter; the Live
+mod: none; a second Launch updates the record (no warning for it, the plan without the mod warns again); a new profile: none;
+an older program: none and no error. On the release smoke install (a stand-in program giving the real program's list): Restored
+Friendships switched on gives "Restored Friendships (RESTORED_FRIENDSHIPS) changed since this profile was last launched ...".

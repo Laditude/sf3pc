@@ -32,6 +32,9 @@ launcher.msg.last_profile	The last profile can't be deleted.
 launcher.msg.name_empty	A profile needs a name.
 launcher.msg.needs_scenarios	{name} needs {slots}, which this install hasn't.
 launcher.msg.needs_setup_step	{name} changes files setup made (it is {state} in this install): until setup makes them again, the game runs with the install's.
+launcher.msg.new_game_many	{mods} changed since this profile was last launched, and they take full effect only from a new game: a save begun without these changes may only partly follow them. A new game takes them in full.
+launcher.msg.new_game_mod	{name} ({switches})
+launcher.msg.new_game_one	{mods} changed since this profile was last launched, and it takes full effect only from a new game: a save begun without the change may only partly follow it. A new game takes it in full.
 launcher.msg.no_patch_folder	This install has no translation folder.
 launcher.msg.no_such_profile	There is no such profile.
 launcher.msg.not_a_profile_file	That is not a profile file (a selection the builder or the launcher saved).

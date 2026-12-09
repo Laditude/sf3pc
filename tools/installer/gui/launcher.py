@@ -6,9 +6,9 @@ installed game, Play, Profiles and Mods. The Mods page is the SF3Sync builder's 
 Reuse, not copies. The page's files are the builder's own (SF3SYNC_ROOT/tools/builder/static, read only, served as they are
 at /static/...): its stylesheet, its store, its api.js, its wizard (js/build/view.js) and every step module. Where the PC must
 differ, one module is served at that module's own path from gui/launcher/overrides/ (OVERRIDES: the confirmation before
-Launch), three are served with a few exact replacements (PATCHES: four steps, the PC's bars, the install's discs read only
-with "Change in setup"), and some of the builder's words are replaced through the wording (the installer's wording keys
-launcher.over.<builder key>: "Build" reads "Launch"). The Build button itself is the builder's: its call, /api/build, is
+Launch), four are served with a few exact replacements (PATCHES: four steps, the PC's bars, the install's discs read only
+with "Change in setup", no pause on the New game warning), and some of the builder's words are replaced through the wording
+(the installer's wording keys launcher.over.<builder key>: "Build" reads "Launch"). The Build button itself is the builder's: its call, /api/build, is
 Launch here. The launcher's own shell (the app bar's Play, Profiles and Mods, the Play and Profiles pages) is gui/launcher/
 (/launcher/...).
 
@@ -28,6 +28,11 @@ DATA/launch/<profile>.txt (the program's --opts preset format, switches.cpp) and
 also the direct start's: sf3pc.ini beside the program gets [run] opts (its switches file) and [saves] folder (remember),
 every other line of the file kept. The switch names are checked against the program's own list (sf3pc64.exe
 --list-switches), or options.h's for an older program.
+
+The last launch (the owner's L7 (a)): Launch records the switches the program ran with in DATA/launch/<profile>.last.txt
+(launch/<profile>.txt is written at Use and on closing too, so it is not that). The plan then has one warning when a switch
+the program's list classes New game (it takes full effect only from a new game) differs from that launch, naming the mods
+that set it: a save begun without the change may only partly follow it. Launch doesn't pause on that warning.
 
 A profile's own data (phase 3; tools/installer/profdata.py): a profile whose build-step mods change the install's files
 (today the Growth Randomizer's class rows) gets INSTALL/banks-<profile>/, made when it is used or launched (about a second),
@@ -108,6 +113,13 @@ PATCHES = {
          "      } }, icon('disc'), ' ', t('launcher.link.change_in_setup'))), h('div', { class: 'lf-detail' }, t('launcher.link.change_in_setup_help'))),\n"
          "      h('hr', { class: 'wiz-rule' }),\n"),
     ],
+    # L7 (a): the warning about New game switches changed since the profile's last launch (new_game_issue, `pause: false`) is
+    # the Mods page's, never Launch's pause: the builder's pause has no "launch anyway", and Launch is how a player who means
+    # the change starts the new game that takes it in full. Every other warning pauses as before
+    'js/build/pause.js': [
+        ("const warnings = plan => plan.issues.filter(x => x.level === 'warn').map(",
+         "const warnings = plan => plan.issues.filter(x => x.level === 'warn' && x.pause !== false).map("),
+    ],
 }
 # what of the builder's static tree is served (its stylesheet, icon and modules; nothing else of SF3SYNC_ROOT)
 BUILDER_DIRS = ('js/', 'css/', 'img/')
@@ -125,6 +137,8 @@ SATURN_TEXT = ('msg.plan.films_compacted', 'msg.plan.films_still_over', 'msg.pla
 OVER_LIMIT = 'msg.plan.label_v_is_more_than_the'    # (a limit over its maximum: the Saturn's when its label is a Saturn limit's)
 PC_TARGET = 'emulator'             # what the PC is to the plan: the 4 MB RAM cartridge and the backup cartridge at once
 TEST_ARGS = 'SF3PC_LAUNCH_TEST_ARGS'   # (tests only, never set in real use) extra program arguments, e.g. "--headless --frames 300"
+NEW_GAME = 'New game'              # --list-switches' class of a switch that takes full effect only from a new game
+LAST = '.last.txt'                 # DATA/launch/<profile>.last.txt: the switches the profile's last launch ran with
 
 L = {}                              # install, data, host (the server module), builder modules, record cache, token
 B = {}                              # the builder's modules: server, catalog, recipes, discs, wording, app_paths, jobs
@@ -421,6 +435,7 @@ def current():
             sel = B['app_paths'].load_settings().get('selection') or {}
             p = save_profile(dict(id=new_id(t('launcher.profile.default_name')), name=t('launcher.profile.default_name'),
                                   saves=usual_saves(), selection=sel))
+            forget_launch(p['id'])
         use(p['id'])
         return p
 
@@ -473,12 +488,14 @@ def profile_api(body):
         q = save_profile(dict(id=new_id(name), name=name, saves=None, selection=dict((p or current()).get('selection') or {})))
         q['saves'] = new_saves(q['id'])
         q = save_profile(q)
+        forget_launch(q['id'])
         use_profile(q['id'])
         return q
     if a == 'import':
         name = (body.get('name') or (body.get('file') or {}).get('profile', {}).get('name') or t('launcher.profile.new_name')).strip()
         q = save_profile(dict(id=new_id(name), name=name, saves=None, selection=unshare(body.get('file'))))
         q['saves'] = new_saves(q['id'])
+        forget_launch(q['id'])
         return save_profile(q)
     if not p: raise RuntimeError(t('launcher.msg.no_such_profile'))
     if a == 'use':
@@ -498,6 +515,7 @@ def profile_api(body):
         if len(profiles()) < 2: raise RuntimeError(t('launcher.msg.last_profile'))
         was = launcher_state().get('profile') == p['id']
         os.remove(os.path.join(pdir(), p['id'] + '.json'))
+        forget_launch(p['id'])
         import profdata
         if profdata.remove(L['install'], p['id']): log(t('launcher.log.data_removed', folder=profdata.FOLDER + p['id']))
         if was: use_profile(profiles()[0]['id'])
@@ -571,8 +589,9 @@ def plan_env(s=None):
             'include_planned': True}
 
 
-def plan(selection, s=None):
-    """the builder's plan of SELECTION for this install (catalog.plan, the install's discs), then the PC layer"""
+def plan(selection, s=None, since_launch=True):
+    """the builder's plan of SELECTION for this install (catalog.plan, the install's discs), then the PC layer (SINCE_LAUNCH:
+    with the warning about New game switches changed since the profile's last launch; base_switches' own plan has none)"""
     cat = B['server'].get_catalog()
     sel = dict(selection or {})
     away = saturn_only_items(cat)
@@ -583,7 +602,7 @@ def plan(selection, s=None):
     tpl = cat.items.get(sel.get('template')) or {}
     if PC_TARGET in (tpl.get('targets') or []): sel['target'] = PC_TARGET
     p = B['catalog'].plan(cat, sel, plan_env(s))
-    return pc_layer(p, cat, away)
+    return pc_layer(p, cat, away, since_launch)
 
 
 def text_re(key, **fixed):
@@ -662,7 +681,7 @@ def names_room(names):
 def profile_data(p, cat, prof=None):
     """the profile's own data its plan P needs (plan_need), and whether it is made: {need, made, folder, seconds, bytes}, or
     None. Not made yet: a warning for each mod that needs it (the Growth Randomizer, Rename characters), with its time and
-    room (Launch pauses on it and makes it first). An install without banks (Scenario 3 alone) can't hold it, nor the game's
+    room (not a pause: Launch makes it first). An install without banks (Scenario 3 alone) can't hold it, nor the game's
     memory a room text past the X5 area's 64 KB: a reason"""
     import profdata
     nd = plan_need(p)
@@ -690,14 +709,17 @@ def profile_data(p, cat, prof=None):
     if not ok:
         for part, who, name in parts:
             psec, psize = profdata.estimate(L['install'], {part: nd[part]})
-            p['issues'].append({'level': 'warn', 'item': who, 'tech': f'pc: profile data {folder} ({part})',
+            # (shown on the Mods page, not a pause: the builder's pause offers only "Launch without" the mod or "Back to mods",
+            # and Launch is what makes the data)
+            p['issues'].append({'level': 'warn', 'item': who, 'pause': False, 'tech': f'pc: profile data {folder} ({part})',
                                 'text': t('launcher.msg.profile_data', name=name, seconds=psec, size=size_text(psize), folder=folder)})
     return {'need': nd, 'made': ok, 'folder': folder, 'seconds': sec, 'bytes': size}
 
 
-def pc_layer(p, cat, away):
+def pc_layer(p, cat, away, since_launch=True):
     """the builder's plan as the PC sees it: the Saturn's budgets and verdicts kept aside (p['saturn']); its reasons less the
-    image's (the discs: the install has them; the output folder), plus the install's own check"""
+    image's (the discs: the install has them; the output folder), plus the install's own check, and (SINCE_LAUNCH) the
+    warning about New game switches changed since the profile's last launch (new_game_issue)"""
     texts = saturn_texts(p)
     sat_issues = [x for x in p.get('issues') or [] if saturn_issue(x, texts)]
     p['saturn'] = {'can_build': p.get('can_build'), 'reasons': p.get('reasons'), 'hardware': p.get('hardware'),
@@ -743,6 +765,7 @@ def pc_layer(p, cat, away):
                                 'text': t('launcher.msg.needs_setup_step', name=(cat.items.get(who) or {}).get('name') or sw,
                                           state=t('launcher.msg.on') if sw in inst else t('launcher.msg.off'))})
     p['profile_data'] = profile_data(p, cat)
+    if since_launch: new_game_issue(p, cat)
     reasons = [r for r in p.get('reasons') or [] if r not in drop] + launch_reasons(p, cat)
     p['reasons'] = list(dict.fromkeys(reasons))
     p['can_build'] = not p['reasons']
@@ -813,13 +836,20 @@ def program_fixed():
 
 def base_switches():
     """the switches of the install's banks template as setup planned it (its defaults, the films' original forms): with the
-    install's own list they tell its layout's switches (the recipe's: SCENARIO_BANKS, CAMPAIGN_SELECT ...) from the template's"""
+    install's own list they tell its layout's switches (the recipe's: SCENARIO_BANKS, CAMPAIGN_SELECT ...) from the template's.
+    Kept per catalog and install record: the plan takes seconds, and the New game warning (new_game_issue) asks on every plan"""
     bt = banks_template()
     if not bt: return set()
     cat = B['server'].get_catalog()
+    key = (bt, L.get('rsig'))
+    with LOCK:
+        got = L.get('base')
+        if got and got[0] is cat and got[1] == key: return got[2]
     tm = cat.items.get(bt) or {}
-    pb = plan({'template': bt, 'enabled': list(dict.fromkeys(tm.get('defaults') or [])), 'disabled': []})
-    return {x.split('=')[0] for x in pb.get('switches') or []}
+    pb = plan({'template': bt, 'enabled': list(dict.fromkeys(tm.get('defaults') or [])), 'disabled': []}, since_launch=False)
+    out = {x.split('=')[0] for x in pb.get('switches') or []}
+    with LOCK: L['base'] = (cat, key, out)
+    return out
 
 
 def launch_switches(p):
@@ -862,6 +892,91 @@ def write_switches(prof, p, on, off, layout, fixed, unknown):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, 'w', encoding='utf-8', newline='\n') as f: f.write('\n'.join(lines) + '\n')
     return path
+
+
+# ------------------------------------------------------------------ the last launch (the owner's L7 (a))
+
+def switch_map(lines):
+    """{name: value} of switches in the preset format (NAME, NAME=V; # comments), a later line winning, as switches.cpp reads them"""
+    out = {}
+    for x in lines:
+        x = x.split('#', 1)[0].strip()
+        if not x: continue
+        n, eq, v = x.partition('=')
+        try: out[n.strip()] = int(v, 0) if eq else 1
+        except ValueError: out[n.strip()] = v.strip()
+    return out
+
+
+def ran_with(on, off):
+    """{name: value}: the switches the program runs with for a switches file of ON and OFF (launch_switches): the install's own
+    first, then the file's (the program then applies switches_imply, the same for both sides of a comparison)"""
+    return switch_map(install_switches() + list(on) + list(off))
+
+
+def last_path(pid):
+    return os.path.join(L['data'], 'launch', pid + LAST)
+
+
+def record_launch(prof, on, off):
+    """Launch: the switches the program runs with (ran_with), each with its value, as the profile's last launch
+    (DATA/launch/<id>.last.txt, the preset format). The profile's switches file (launch/<id>.txt) is also written at Use and on
+    closing, so it can't say what was launched"""
+    sw = ran_with(on, off)
+    path = last_path(prof['id'])
+    lines = [f'# SF3PC launcher: profile "{prof.get("name")}", launched {time.strftime("%Y-%m-%d %H:%M:%S")}',
+             "# the switches the program ran with (the install's own, then the profile's file), each with its value"]
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + '.tmp'
+    with open(tmp, 'w', encoding='utf-8', newline='\n') as f: f.write('\n'.join(lines + [f'{n}={v}' for n, v in sorted(sw.items())]) + '\n')
+    os.replace(tmp, path)
+    return path
+
+
+def last_launch(pid):
+    """{name: value} of the profile's last launch, or None (never launched from this launcher)"""
+    try: return switch_map(open(last_path(pid), encoding='utf-8', errors='replace').read().splitlines())
+    except OSError: return None
+
+
+def forget_launch(pid):
+    """a new or deleted profile has no last launch (a file left by an earlier profile of that id is not its)"""
+    try: os.remove(last_path(pid))
+    except OSError: pass
+
+
+def new_game_issue(p, cat, prof=None):
+    """the owner's L7 (a): one warning in plan P when a switch the program classes New game (--list-switches: it takes full
+    effect only from a new game) differs between the plan and the profile's last launch (on or off, or another value), naming
+    the mods that set those switches (item_of). Nothing for a profile never launched, for an older program (no classes), or
+    when only Live or On load switches differ. Launch doesn't pause on it (`pause: false`, PATCHES' pause.js)"""
+    prof = prof or current()
+    last = last_launch(prof['id'])
+    if last is None: return None
+    ng = {n: x for n, x in (program_switches() or {}).items() if x.get('class') == NEW_GAME and not x.get('fixed')}
+    if not ng: return None
+    on, off = launch_switches(p)[:2]
+    now = ran_with(on, off)
+
+    def dflt(n):
+        try: return int(ng[n].get('default') or 0)
+        except (TypeError, ValueError): return 0
+    diff = [(n, last.get(n, dflt(n)), now.get(n, dflt(n))) for n in sorted(ng)]
+    diff = [d for d in diff if d[1] != d[2]]
+    if not diff: return None
+    mods = {}                                    # (name, item) -> its switches that differ
+    for n, _was, _is in diff:
+        who = item_of(n, p, cat)
+        mods.setdefault(((cat.items.get(who) or {}).get('name') or n, who), []).append(n)
+    names = sorted(mods, key=lambda k: (k[0], k[1] or ''))
+    on_now = set(p.get('on') or [])
+    item = next((who for _n, who in names if who in on_now), names[0][1])
+    named = ', '.join(t('launcher.msg.new_game_mod', name=n, switches=', '.join(mods[(n, who)])) for n, who in names)
+    text = t('launcher.msg.new_game_one', mods=named) if len(names) == 1 else t('launcher.msg.new_game_many', mods=named)
+    x = {'level': 'warn', 'item': item, 'pause': False, 'text': text,
+         'tech': 'pc: new game switches since the last launch: ' + ', '.join(f'{n} {a} -> {b}' for n, a, b in diff)}
+    p['issues'].append(x)
+    return x
 
 
 # ------------------------------------------------------------------ sf3pc.ini: the direct start uses the last profile
@@ -1035,6 +1150,7 @@ def launch(body):
         job.say(names)
         job.say(' '.join(f'"{a}"' if ' ' in a else a for a in args), 'out')
         job.result = {'profile': prof['id'], 'switches': path, 'folder': saves}     # (folder: the log's Show button opens it)
+        record_launch(prof, on, off)               # (the profile's last launch: the New game warning compares with it)
         rc = job.run(args, cwd=cwd)
         if rc: raise B['jobs'].Failed(t('launcher.log.ended_with', rc=rc))
         job.say(t('launcher.log.ended'), 'ok')

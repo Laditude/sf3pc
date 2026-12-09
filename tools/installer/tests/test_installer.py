@@ -1768,8 +1768,8 @@ def t41_launcher_direct(inst):
         served = lambda rel: (lhttp(url, '/static/' + rel)[2] or b'').decode('utf-8')
         orig = lambda rel: open(os.path.join(bstatic, *rel.split('/')), encoding='utf-8').read()
         ok_all = all(served(rel) == lm.patched(orig(rel), rel) and served(rel) != orig(rel) for rel in lm.PATCHES)
-        check(46, "the builder's view.js, bars.js and link.js are served with the launcher's replacements, each matching once (PATCHES)",
-              ok_all and sorted(lm.PATCHES) == ['js/build/bars.js', 'js/build/link.js', 'js/build/view.js'], str(sorted(lm.PATCHES)))
+        check(46, "the builder's view.js, bars.js, link.js and pause.js are served with the launcher's replacements, each matching once (PATCHES)",
+              ok_all and sorted(lm.PATCHES) == ['js/build/bars.js', 'js/build/link.js', 'js/build/pause.js', 'js/build/view.js'], str(sorted(lm.PATCHES)))
         v = served('js/build/view.js')
         check(46, 'L4: four steps (Link, Mods, Review, Launch): no Test-play step, nothing imports playstep.js',
               "id: 'play'" not in v and 'playstep.js' not in v and all(f"id: '{x}'" in v for x in ('link', 'mods', 'review', 'build'))
@@ -2259,9 +2259,9 @@ def t48_renames(inst):
         with_names = dict(sel, settings={'rename-characters': {'names': names}})
         pl = J(lhttp(url, '/api/plan', 'POST', ck, dict(selection=with_names)))
         warn = [x for x in pl.get('issues') or [] if 'pc: profile data' in (x.get('tech') or '')]
-        check(48, "a plan with names needs the profile's own data: a warning on Rename characters with its time and room (Launch pauses on it)",
+        check(48, "a plan with names needs the profile's own data: a warning on Rename characters with its time and room (no pause: Launch makes it)",
               pl.get('can_build') is True and (pl.get('profile_data') or {}).get('need') == {'names': names} and len(warn) == 1
-              and warn[0].get('item') == 'rename-characters' and warn[0]['level'] == 'warn', f'{pl.get("reasons")} {warn}')
+              and warn[0].get('item') == 'rename-characters' and warn[0]['level'] == 'warn' and warn[0].get('pause') is False, f'{pl.get("reasons")} {warn}')
         off = J(lhttp(url, '/api/plan', 'POST', ck, dict(selection=dict(with_names, enabled=defaults))))
         check(48, 'the item off: its names are kept but need nothing', off.get('profile_data') is None)
         # (the made-up font draws no half-width katakana, which the discs' fonts do: the check is the install's room text's)
@@ -2312,12 +2312,108 @@ def t48_renames(inst):
         p.wait()
 
 
+def t49_new_game(inst):
+    """the launcher, phase 5 (the owner's L7 (a)): Launch records what the program ran with; the plan warns when a New game switch differs from the profile's last launch, naming the mod"""
+    import re
+    root = os.environ.get('SF3SYNC_ROOT') or ''
+    gui = os.path.join(os.path.abspath(inst), 'gui')
+    if not os.path.isfile(os.path.join(root, 'tools', 'builder', 'static', 'js', 'build', 'pause.js')) or not os.path.isfile(os.path.join(gui, 'launcher.py')):
+        check(49, 'SF3SYNC_ROOT names an SF3Sync tree with the builder, and the launcher is there', False, root)
+        return
+    env = {k: v for k, v in os.environ.items() if not k.startswith('PYTHON')}
+    F = fresh('launcher49')
+    stub = synth_launcher_install(F, ['SCENARIO_BANKS'])
+    p = subprocess.Popen([sys.executable, '-I', '-B', os.path.join(gui, 'server.py'), 'launcher', '--install', F, '--no-open', '--export', root,
+                          '--program', stub], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+    try:
+        m = re.search(r'(http://127\.0\.0\.1:\d+/)', p.stdout.readline())
+        if not m:
+            check(49, "the launcher's server starts", False)
+            return
+        url = m.group(1)
+        ck = (lhttp(url, '/')[1].get('Set-Cookie') or '').split(';')[0]
+        J = lambda r: json.loads(r[2] or b'null')
+        own = dict(ln.rstrip('\n').split('\t', 1) for ln in open(os.path.join(gui, 'text', 'wording.txt'), encoding='utf-8') if '\t' in ln)
+        cat = J(lhttp(url, '/api/state', cookie=ck))['catalog']['items']
+        defaults = list(cat['definitive'].get('defaults') or [])
+        sel = dict(template='definitive', enabled=defaults, disabled=[], settings={})
+        plan = lambda s: J(lhttp(url, '/api/plan', 'POST', ck, dict(selection=s)))
+        sw = lambda q: {x.split('=')[0] for x in q.get('switches') or []}
+        pl = plan(sel)
+        base = sw(pl)
+        synth_launcher_install(F, sorted(pl.get('switches') or []) + ['SCENARIO_BANKS'])     # (the install: the template's plan and its layout's)
+        # two mods a profile can switch on, each adding switches to the plan: A's are listed New game, B's (and all the rest) Live
+        skip = set(pl.get('locked') or []) | set(pl.get('optional_core') or []) | set(pl.get('unavailable') or {}) | set(defaults)
+        found = []
+        for i, it in sorted(cat.items()):
+            if len(found) == 2: break
+            if it.get('kind') != 'mod' or i in skip or it.get('extension') or not it.get('switches'): continue
+            q = plan(dict(sel, enabled=defaults + [i]))
+            add = sw(q) - base
+            if q.get('can_build') and add and not any(add & f[1] for f in found): found.append((i, add))
+        if len(found) < 2:
+            check(49, 'two mods a profile can switch on that add switches', False, str(found))
+            return
+        (a, a_sw), (b, b_sw) = found
+        listed = [dict(name=n, default=0, fixed=False, **{'class': 'New game' if n in a_sw else 'Live'})
+                  for n in sorted(base | a_sw | b_sw | {'SCENARIO_BANKS'})]
+        json.dump(dict(format='sf3pc-switches', version=1, program='stub', count=len(listed), switches=listed),
+                  open(os.path.join(F, 'list.json'), 'w', encoding='utf-8'))
+        open(stub, 'w', newline='\r\n').write('@if "%1"=="--list-switches" (type "%~dp0list.json" & exit /b 0)\n@echo stub program: %*\n@exit /b 0\n')
+        sel_a, sel_b = dict(sel, enabled=defaults + [a]), dict(sel, enabled=defaults + [b])
+        ngi = lambda q: [x for x in q.get('issues') or [] if (x.get('tech') or '').startswith('pc: new game')]
+        last = os.path.join(F, 'launcher', 'launch', 'default.last.txt')
+        check(49, 'a profile never launched: no warning, even with a New game mod changed', not ngi(plan(sel_a)) and not os.path.exists(last))
+
+        def launch(s):
+            r = J(lhttp(url, '/api/build', 'POST', ck, dict(selection=s)))
+            job = {}
+            for _ in range(60):
+                job = J(lhttp(url, '/api/job?since=0', cookie=ck)) or {}
+                if job.get('status') != 'running': break
+                time.sleep(0.5)
+            got = {}
+            if os.path.isfile(last):
+                for ln in open(last, encoding='utf-8'):
+                    ln = ln.split('#', 1)[0].strip()
+                    if ln: got[ln.split('=')[0]] = ln.split('=', 1)[1] if '=' in ln else '1'
+            return bool(r.get('ok')) and job.get('status') == 'done', got
+        ok, got = launch(sel)
+        check(49, "Launch records the switches the program ran with (launch/<id>.last.txt): the install's own and the file's, each with its value",
+              ok and got.get('SCENARIO_BANKS') == '1' and base - {'CONFIG_PAGE'} <= set(got) and not (a_sw | b_sw) & set(got), str(sorted(got))[:300])
+        check(49, 'the plan launched: no warning', not ngi(plan(sel)))
+        qa = plan(sel_a)
+        wa = ngi(qa)
+        name_a = cat[a].get('name') or a
+        head = own.get('launcher.msg.new_game_one', '?').split('{mods}')[1][:40]
+        check(49, f'a New game switch on since the last launch ({a}: {", ".join(sorted(a_sw))}): one warning in the plan\'s issues, not a reason',
+              len(wa) == 1 and wa[0].get('level') == 'warn' and head in wa[0].get('text', '') and qa.get('can_build') is True, str(wa)[:300])
+        check(49, 'the warning names the mod (the item that sets the switch) and its switch', bool(wa) and wa[0].get('item') == a
+              and name_a in wa[0]['text'] and all(n in wa[0]['text'] for n in a_sw), str(wa)[:300])
+        check(49, f'a Live switch changed ({b}: {", ".join(sorted(b_sw))}): no warning', not ngi(plan(sel_b)))
+        pause = (lhttp(url, '/static/js/build/pause.js')[2] or b'').decode('utf-8')
+        check(49, "Launch doesn't pause on it (pause: false; pause.js served with that one filter); the other warnings pause as before",
+              bool(wa) and wa[0].get('pause') is False and "plan.issues.filter(x => x.level === 'warn' && x.pause !== false)" in pause)
+        ok, got = launch(sel_a)
+        check(49, 'a new launch updates the record: the mod launched, no warning; the plan without it warns again',
+              ok and all(got.get(n) == '1' for n in a_sw) and not ngi(plan(sel_a)) and len(ngi(plan(sel))) == 1, str(sorted(got))[:200])
+        nw = J(lhttp(url, '/api/pc/profile', 'POST', ck, dict(action='new', name='Fresh')))
+        check(49, 'a new profile (a copy of the one in use) has no last launch: no warning', nw.get('id') == 'fresh' and not ngi(plan(sel)))
+        lhttp(url, '/api/pc/profile', 'POST', ck, dict(action='use', id='default'))
+        open(stub, 'w', newline='\r\n').write('@echo stub program: %*\n@exit /b 0\n')       # (an older program: no --list-switches)
+        qo = plan(sel)
+        check(49, 'an older program (no classes): no warning and no error', qo.get('can_build') is True and not ngi(qo), str(qo.get('reasons'))[:200])
+    finally:
+        p.kill()
+        p.wait()
+
+
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
          23: t23_cleanups, 24: t24_pointer, 26: t26_shortcut, 27: t27_preflight, 28: t28_directory_room, 29: t29_dir_tables,
          30: t30_relink_back, 31: t31_patch_folder, 32: t32_patch_plan, 33: t33_files_from_folder, 34: t34_trv_patch, 35: t35_patch_env, 36: t36_trv_english,
-         37: t37_launcher, 41: t41_launcher_direct, 47: t47_profile_data, 48: t48_renames, 99: t25_leftovers}
+         37: t37_launcher, 41: t41_launcher_direct, 47: t47_profile_data, 48: t48_renames, 49: t49_new_game, 99: t25_leftovers}
 
 
 def main():
