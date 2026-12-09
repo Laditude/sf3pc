@@ -48,9 +48,41 @@ branch translation-from-patches; not merged yet, so an export up to it ignores t
 install's identified folder (state ok) as SF3Sync's `SF3_PATCH_FOLDER` to the pipeline:ports step (in its own process) and
 to the builder's runs (`banks.builder_env` copies the environment), and drops a variable already set when the install has
 none (`patch_folder_env`). The ports and banks steps' inputs (`step_sig`) name the folder's items only when one is linked,
-so an install without one redoes nothing. Still to do once the pipeline has it: the S3-alone install (no pipeline; its
-files come from the disc) and the `trv` step (the English layout values, sites.json `english`, for a scenario whose text
-came from the folder).
+so an install without one redoes nothing.
+
+**An original with the Patches folder (9 Dec 2026, branch `tpfhook`; SF3 Decomp 57a91905, its `docs/TRANSLATION_CHANGES.md`
+section 6).** With a pipeline that has `tools/disc/patch_view.py`, the original discs and the Patches folder give an English
+install; no translated image is needed.
+- **Which scenarios.** After `identify` the installer plans (`plan_patch_text`): a scenario whose disc is an original (no
+  translated image given or `--linked` for it) and that the folder has patches for (`patch_view.sig_for`, the fingerprint of
+  the patch files that apply to that disc: '' for none, e.g. a disc of another version) takes its text from the folder
+  (`rec["patch_text"]`, {slot: fingerprint}). A translated image, given or linked, always wins for its scenario.
+- **The pipeline's steps** (ports, pd, banks, preflight) need nothing but the variables: SF3Sync's `x5lib` maps an original
+  given in `SF3_DISCS` to its English files itself when `SF3_PATCH_FOLDER` is set. `patch_folder_env` also sets
+  `SF3_VIEW_DIR` = `FOLDER/pipeline/views`, where the pipeline keeps those files (`patch_view.view_for`, 0.2-0.5 GB per disc;
+  never the pipeline's own default), and `SF3_NO_DEV_DISCS=1` in the installer's process too, so an install with no folder
+  takes none (not a settings' or developer's default folder the pipeline would find beside a checkout). The pd step sets them
+  as well (it used to rely on the ports step having run in the same process).
+- **S3 with no pipeline step** (the S3-alone install, `rec["take_folder"]`): the `files:S3` step makes the English files with
+  `patch_view.make_folder(original, patches, 'S3', out)` into `FOLDER/pipeline/english/S3` (an installed disc folder: the files,
+  `_disc/system.bin`, `layout.txt`, `patched.txt`) and reads it where `step_files_linked` reads a linked image: the text
+  (X5*.BIN) and art (*.CHR) and the disc layout from the made folder, the boot code (IP.BIN), the code files a unit stands for
+  and the audio track from the original. The made folder is made once: `pipeline/english/S3.json` records what it was made from
+  (the original's content SHA-1, the fingerprint, the maker's SHA-1: `patch_view.py` and `iso.py`); it is made again only when
+  one of those changes or a file of it is gone. A maker error (an edit whose old bytes are not the disc's: another disc version)
+  stops the install naming the file. A pipeline from before `patch_view` stops the step with the reason (`NO_MAKER`: use a
+  newer pipeline, or link the translated image) instead of installing the Japanese text unasked.
+- **Record.** `scenarios.S3.folder_text` (as `linked_text`, with `made`, `patches`, `patches_sig`, `maker` in place of the image);
+  each taken file `source: patches`. The `files:S3` step's inputs: the original's content SHA-1, `patches S3` (the fingerprint),
+  `english maker`, the unit table's. `pipeline/english/` and `pipeline/views/` are work folders: not in the record's files
+  (`WORK_DIRS`, as `pipeline/tmp/`); a made folder no longer planned is removed. `verify --deep` says there is no image to read
+  such a scenario back against (each file is still checked by hash).
+- **trv.** A scenario whose text comes from the folder takes the pipeline's own English layout values (sites.json `english`:
+  `transl_values.extract({}, {}, patch=True)`, as SF3Sync's builder does for a folder-linked translation; no image is read);
+  the step's inputs gain `patch folder <S>` only for such scenarios.
+- **Text only.** The English Artwork items (loading, title and menu pictures) are not applied by the pipeline yet (the
+  project's translated images hold the originals' artwork too; an open owner question on the decomp's side), so the folder
+  gives the same files as the translated images, the art those images hold included.
 
 ## An original with the translation linked, no pipeline (27 Nov 2026, branch `s3text`)
 
@@ -148,7 +180,9 @@ of the translation is in a repository: the values come from the player's own tra
   sites from that image's X003/X011/X017/X032 and `write_json` writes `FOLDER/translation/trv_<S>.json`:
   `{"format": 1, "values": {site id: value, ...}}`, every site, the originals' value where the image has none. A module of
   another size or another instruction at a site stops the step (recorded as failed with the reason; the install goes on). A
-  scenario with no translated image gets no file (an original disc alone: the originals' values). The record
+  scenario whose text comes from the Patches folder (no translated image) gets the pipeline's English layout values ("An
+  original with the Patches folder" above). A scenario with neither gets no file (an original disc alone: the originals'
+  values). The record
   (`translation_values`) names, per scenario, the file, the image's path and content SHA-1, how many sites differ and their
   values; the files are in `files` (hash checked by `verify`).
 - **upgrade**: `trv` is a step like the others. Its inputs are the translated images' content hashes and the reader and
@@ -243,7 +277,7 @@ python -I tools/installer/sf3install.py upgrade FOLDER [--disc SLOT=IMAGE ...] [
 python -I tools/installer/sf3install.py saves import PATH... [--saves DIR] [--program EXE] [--to internal|cartridge] [--replace]
 ```
 
-Steps: `identify`, `files:<S>` per disc, `trv` (a translated image linked or given: "The translation's engine values"), `pipeline:ports` (S3, S1, S2 linked) and `pipeline:pd` (S3, PD) with
+Steps: `identify`, `files:<S>` per disc, `trv` (a translated image linked or given, or a scenario's text from the Patches folder: "The translation's engine values"), `pipeline:ports` (S3, S1, S2 linked) and `pipeline:pd` (S3, PD) with
 `--pipeline`, `banks` (with `--pipeline`, S3, S1 and S2 given, unless `--no-banks`: "The banks" below), `record`. Each step is recorded when it ends; a step the record calls done is checked by
 hash (every file it wrote, size and SHA-1) and kept, else run again; a step that fails is recorded as failed with the
 reason, the install goes on with the rest (exit code 2) and a later run retries it. Inside `files:<S>` every file is
