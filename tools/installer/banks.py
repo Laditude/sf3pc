@@ -51,6 +51,9 @@ CODE_NAME = re.compile(r'^(?:_S[12]|_PD)?(1ST|X\d{3})\.BIN$')     # an engine mo
 ITEM_REMAP = {**{0x1D0 + k: 0x12C + k for k in range(12)}, **{0x1E0 + k: 0x138 + k for k in range(6)}}   # banks_build.py
 SCENE_BASE = 0x0605E000
 MODULE_BASE = {'X007': 0x06054500, 'X013': 0x06080000}            # (the modules the bank step puts code in)
+# the modules whose relinked maps the bank step links S1's transplanted code through (banks_build.py RELINKED_BATTLE + 1ST,
+# s1_transplant's remap): relink_back turns that code's words back with these maps only
+TRANSPLANT_MAPS = ('X001', 'X002', 'X003', 'X005', 'X006', 'X007', 'X011', 'X012', 'X013', 'X014', '1ST')
 PC_FIXED = {'CONFIG_PAGE'}         # compile-time in the generic program (m3/tools/rt_hand.json "fixed"; BANK_BATTLES runtime since bdata)
 # Saturn-only by nature (m3/tools/rt_hand.json "fixed"): an item that turns one of these on is left out of a PC install.
 # (8 Dec 2026) Until now every "4MB only" item (the catalog's cart_only) was left out, for RAMCART_CACHE's sake. But
@@ -115,11 +118,40 @@ LAYOUTS = 'layouts'                # the bundle's folder of layout records: sf3s
 LAYOUT_TMP = 'layout_record.json.gz'
 # switches SF3Sync's data-only build can't make yet (its OPEN_ISSUES O160): a template with one of them needs the normal build
 DATA_ONLY_NOT = {'BATTLE_PREP': "the battle preparation screen (BATTLE_PREP) has no stand-in in SF3Sync's data-only build yet"}
-# the builder's plan as build.py makes it (template, its defaults, the --disc images over the settings' discs): its switches,
-# which name the layout record. Run by the export's own Python modules, read only (-B: no bytecode written)
+
+
+def pc_settings(root):
+    """the item settings every builder run on the PC passes (`--setting ITEM.SETTING=VALUE`; the plan below takes the same):
+    each film item with a `form` setting (the export's catalog/core/films/) at `original`. The builder compacts the largest
+    films when the all-in-one is over an 80-minute CD (the owner's rule, SF3Sync round 35: "compact versions used only if no
+    disc space"); the PC has no disc to fit, and the compactor (tools/video/cinepak.py) needs numpy and its own folder on the
+    import path, which the setup's Python has neither of (9 Dec 2026: the install stopped at the banks step on decomp
+    6697646e, FILM_END_S3=2). An export with no such items gets none (as before)."""
+    d = os.path.join(root, 'tools', 'builder', 'catalog', 'core', 'films')
+    out = []
+    for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        if not n.endswith('.json') or n == 'folder.json': continue
+        try:
+            with open(os.path.join(d, n), encoding='utf-8') as f: it = json.load(f)
+        except (OSError, ValueError):
+            continue
+        st = next((x for x in it.get('settings') or [] if isinstance(x, dict) and x.get('id') == 'form'), None)
+        if it.get('id') and st and 'original' in [c.get('value') for c in st.get('choices') or []]:
+            out.append(f"{it['id']}.form=original")
+    return out
+
+
+def setting_args(root):
+    return [x for st in pc_settings(root) for x in ('--setting', st)]
+
+
+# the builder's plan as build.py makes it (template, its defaults, the --disc images over the settings' discs, the --setting
+# values as build.py puts them in): its switches, which name the layout record. Run by the export's own Python modules, read
+# only (-B: no bytecode written)
 PLAN_PY = r'''
 import os, sys, json
 root, template, discs, saturn_only = sys.argv[1], sys.argv[2], json.loads(sys.argv[3]), set(json.loads(sys.argv[4]))
+settings = json.loads(sys.argv[5]) if len(sys.argv) > 5 else []
 sys.path.insert(0, os.path.join(root, 'tools', 'builder'))
 import app_paths, server
 s = app_paths.load_settings()
@@ -130,9 +162,22 @@ tm = cat.items.get(template) or {}
 # items that turn on a Saturn-only switch (SATURN_ONLY, e.g. RAMCART_CACHE) are never on PC; other "4MB only" items stay
 sel = {'template': template, 'enabled': [i for i in dict.fromkeys(tm.get('defaults') or [])
                                          if not saturn_only & set((cat.items.get(i) or {}).get('switches') or [])], 'disabled': []}
+for st in settings:
+    k, _, v = st.partition('=')
+    item, _, sid = k.partition('.')
+    sel.setdefault('settings', {}).setdefault(item, {})[sid] = v
 plan = server.make_plan(sel, s)
 print('PLAN ' + json.dumps({'template': plan.get('template'), 'recipe': plan.get('recipe'), 'switches': list(plan.get('switches') or [])}))
 '''
+
+
+def builder_env(data, tmp):
+    """the builder's environment, one for all its runs: the install's banks step and check-only run, and a bundle's
+    --record-layout (bundle.make_layout), so a record made at bundle time plans the switches the install that looks for it
+    plans. SF3_NO_DEV_DISCS: the builder takes only the discs passed, never a developer's disc list it finds on the machine
+    (SF3Sync request 41, 3fbbaeb3; an older export ignores it). Without it a bundle made on a machine whose list has the PD
+    recorded PD_PORTRAITS on (132 switches) and no S1/S2/S3 install found its record (131), 9 Dec 2026"""
+    return dict(os.environ, SF3SYNC_BUILDER_DATA=data, PYTHONDONTWRITEBYTECODE='1', TMP=tmp, TEMP=tmp, TMPDIR=tmp, SF3_NO_DEV_DISCS='1')
 
 
 def switch_sig(switches):
@@ -202,7 +247,8 @@ def toolchain(root):
 def plan_switches(root, env, discs, template=TEMPLATE):
     """the builder's switch list for TEMPLATE with DISCS (PLAN_PY in the builder's environment ENV) -> (list, None) or (None, why)"""
     try:
-        r = subprocess.run([sys.executable, '-I', '-B', '-c', PLAN_PY, root, template, json.dumps(discs), json.dumps(sorted(SATURN_ONLY))], cwd=root, env=env,
+        r = subprocess.run([sys.executable, '-I', '-B', '-c', PLAN_PY, root, template, json.dumps(discs), json.dumps(sorted(SATURN_ONLY)),
+                            json.dumps(pc_settings(root))], cwd=root, env=env,
                            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=300)
     except (OSError, subprocess.SubprocessError) as ex:
         return None, f'{type(ex).__name__}: {ex}'
@@ -292,10 +338,9 @@ def run_preflight(folder, discs, root, say, log, tick=None):
     tmp = os.path.join(folder, 'pipeline', 'tmp')
     os.makedirs(out, exist_ok=True)
     os.makedirs(tmp, exist_ok=True)
-    env = dict(os.environ, SF3SYNC_BUILDER_DATA=os.path.join(folder, 'pipeline'), PYTHONDONTWRITEBYTECODE='1',
-               TMP=tmp, TEMP=tmp, TMPDIR=tmp, SF3_NO_DEV_DISCS='1')
+    env = builder_env(os.path.join(folder, 'pipeline'), tmp)
     cmd = [sys.executable, '-I', '-B', '-X', 'utf8', os.path.join(root, 'tools', 'builder', 'build.py'), TEMPLATE, '--check', '--force',
-           '--out', out] + [f'--disc={s}={discs[s]}' for s in ('S3', 'S1', 'S2', 'PD') if s in discs]
+           '--out', out] + [f'--disc={s}={discs[s]}' for s in ('S3', 'S1', 'S2', 'PD') if s in discs] + setting_args(root)
     if test_hook('preflight') == 'fail':
         cmd = [sys.executable, '-I', '-B', '-c', PREFLIGHT_FAKE]
     problems, t0 = [], time.time()
@@ -339,10 +384,7 @@ def run_builder(folder, discs, root, say, log, stamp=None, progress=None, decomp
     os.makedirs(out, exist_ok=True)
     tmp = os.path.join(folder, 'pipeline', 'tmp')
     os.makedirs(tmp, exist_ok=True)
-    # SF3_NO_DEV_DISCS: the builder takes only the discs the install passes, never a developer's disc list it finds on
-    # the machine (SF3Sync request 41, 3fbbaeb3; an older export ignores it)
-    env = dict(os.environ, SF3SYNC_BUILDER_DATA=os.path.join(folder, 'pipeline'), PYTHONDONTWRITEBYTECODE='1',
-               TMP=tmp, TEMP=tmp, TMPDIR=tmp, SF3_NO_DEV_DISCS='1')
+    env = builder_env(os.path.join(folder, 'pipeline'), tmp)
     if test_hook('banks') == 'fail':          # (the test hook: no plan or compiler needed, the failure comes at once)
         how = dict(mode='normal', layout=None, layout_sha1=None, switches=None, why='test hook')
     else:
@@ -359,7 +401,7 @@ def run_builder(folder, discs, root, say, log, stamp=None, progress=None, decomp
     for n in os.listdir(out):                 # (an earlier run's manifest or layout record: not this run's)
         if n.endswith('.dataonly.json') or n.startswith('layout-') or n == LAYOUT_TMP: os.remove(os.path.join(out, n))
     cmd = [sys.executable, '-I', '-B', '-X', 'utf8', os.path.join(root, 'tools', 'builder', 'build.py'), TEMPLATE, '--out', out,
-           '--replace', '--force'] + [f'--disc={s}={discs[s]}' for s in ('S3', 'S1', 'S2', 'PD') if s in discs]
+           '--replace', '--force'] + [f'--disc={s}={discs[s]}' for s in ('S3', 'S1', 'S2', 'PD') if s in discs] + setting_args(root)
     cmd += ['--data-only', '--layout', how['layout']] if how['mode'] == 'data-only' else \
         ['--record-layout', os.path.join(out, LAYOUT_TMP)]
     say('  the builder: ' + ' '.join(os.path.basename(c) if k < 5 else c for k, c in enumerate(cmd)))
@@ -518,16 +560,29 @@ def overlay(base, built, changed, whole=(), back=None, mbase=0):
 
 
 def relink_back(work):
-    """{relinked address: original} of every function the Saturn build moved (relink_modules.py maps: `OLD -> NEW`)"""
-    out = {}
-    for d in ('new_opt/relinked', 'new_opt/modules_high'):
-        p = os.path.join(work, *d.split('/'))
-        for f in sorted(os.listdir(p)) if os.path.isdir(p) else []:
-            if not f.endswith('.BIN.map'): continue
-            for ln in open(os.path.join(p, f), encoding='utf-8', errors='replace'):
-                m = re.match(r'^([0-9A-F]{8}) -> ([0-9A-F]{8})\s', ln)
-                if m and m.group(1) != m.group(2): out[int(m.group(2), 16)] = int(m.group(1), 16)
-    return out
+    """{relinked address: original} of the functions the Saturn build moved in the modules S1's transplanted code is linked
+    through (relink_modules.py maps: `OLD -> NEW`): TRANSPLANT_MAPS' maps in new_opt/relinked, as banks_build.py's
+    s1_transplant reads them (relinked_maps, module_of). Only those: the engine modules share addresses (X012 with X022,
+    X026, X027 and X044; X007 with X008; X003 with X009; X014 with X016 and X032), so one relinked address can be two
+    modules' functions. 9 Dec 2026 (SF3Sync 6697646e): one map of every module turned X012's x012_field_u8 (0607AE64,
+    relinked 0607ACE0) into X026's x026_ailing (0607B028, relinked 0607ACE0 too) in S1's terrain rules: the program ran
+    X012's bytes at 0607B028 as SH-2 code and S1's battle 1 stopped at its first land-effect window. Two of these modules
+    giving one relinked address two originals (a function kept at its address counts) stops the step (the transplanted
+    code's word could be either)"""
+    seen = {}                                                  # relinked -> (original, module), kept functions too
+    p = os.path.join(work, 'new_opt', 'relinked')
+    for mod in TRANSPLANT_MAPS:
+        f = os.path.join(p, mod + '.BIN.map')
+        if not os.path.isfile(f): continue
+        for ln in open(f, encoding='utf-8', errors='replace'):
+            m = re.match(r'^([0-9A-F]{8}) -> ([0-9A-F]{8})\s', ln)
+            if not m: continue
+            new, old = int(m.group(2), 16), int(m.group(1), 16)
+            if seen.get(new, (old,))[0] != old:
+                raise RuntimeError(f'the relinked address {new:08X} is {seen[new][1]}\'s {seen[new][0]:08X} and {mod}\'s '
+                                   f'{old:08X}: S1\'s transplanted code cannot be turned back to the original layout')
+            seen[new] = (old, mod)
+    return {new: old for new, (old, _) in seen.items() if new != old}
 
 
 def bank_code(work):

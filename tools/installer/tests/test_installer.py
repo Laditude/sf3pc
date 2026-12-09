@@ -1026,11 +1026,47 @@ def t27_preflight(inst):
           and "step === 'preflight'" in open(os.path.join(inst, 'gui', 'static', 'app.js'), encoding='utf-8').read())
 
 
+def t30_relink_back(inst):
+    """(s1crash, 9 Dec 2026) S1's transplanted code is turned back through the battle modules' maps only (banks.relink_back)"""
+    m = load(inst)
+    import banks
+    work = fresh('t30')
+    def maps(**mods):
+        for d in ('relinked', 'modules_high'):
+            shutil.rmtree(os.path.join(work, 'new_opt', d), ignore_errors=True)
+        for name, lines in mods.items():
+            d, mod = name.split('__') if '__' in name else ('relinked', name)
+            p = scratch('t30', 'new_opt', d, mod + '.BIN.map')
+            open(p, 'w', encoding='utf-8').write(f'{mod}: header\n' + ''.join(f'{a} -> {b}     16 bytes\n' for a, b in lines))
+    # SF3Sync 6697646e's case: X012's x012_field_u8 and X026's x026_ailing relinked to the same address; X007's
+    # x007_unit_obj and X008's x008_item_info too (X026 and X008 sort after X012 and X007)
+    maps(X007=[('0605B9F4', '06059ED4')], X008=[('0605A6E4', '06059ED4')], X012=[('0607AE64', '0607ACE0'), ('06070384', '06070384')],
+         X026=[('0607B028', '0607ACE0')], modules_high__X026=[('0607B028', '0607ACE0')])
+    back = banks.relink_back(work)
+    check(30, 'a relinked address two modules share turns back to the battle module\'s function (X012, X007), not X026\'s or X008\'s',
+          back.get(0x0607ACE0) == 0x0607AE64 and back.get(0x06059ED4) == 0x0605B9F4, str({f'{k:08X}': f'{v:08X}' for k, v in back.items()}))
+    check(30, 'a function kept at its address is no entry', 0x06070384 not in back)
+    base = bytes(64)
+    built = bytes(64)
+    changed = bytearray(64); struct.pack_into('>II', changed, 8, 0x0607ACE0, 0x06059ED4)
+    out = banks.overlay(base, built, bytes(changed), [(0x06054508, 0x06054510)], back, 0x06054500)
+    check(30, 'the transplanted code\'s words name the original functions', struct.unpack_from('>II', out, 8) == (0x0607AE64, 0x0605B9F4),
+          ' '.join(f'{v:08X}' for v in struct.unpack_from('>II', out, 8)))
+    maps(X011=[('06068100', '0606A000')], X012=[('06070200', '0606A000')])
+    try: banks.relink_back(work); said = ''
+    except RuntimeError as e: said = str(e)
+    check(30, 'two battle modules giving one relinked address two originals stop the step', '0606A000' in said and 'X011' in said and 'X012' in said, said)
+    maps(X012=[('06070200', '0607ACE0')], X013=[('0607ACE0', '0607ACE0')])
+    try: banks.relink_back(work); said = ''
+    except RuntimeError as e: said = str(e)
+    check(30, '... a function kept at that address counts', '0607ACE0' in said, said)
+
+
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
          23: t23_cleanups, 24: t24_pointer, 26: t26_shortcut, 27: t27_preflight, 28: t28_directory_room, 29: t29_dir_tables,
-         99: t25_leftovers}
+         30: t30_relink_back, 99: t25_leftovers}
 
 
 def main():
