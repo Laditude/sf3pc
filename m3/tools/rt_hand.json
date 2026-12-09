@@ -73,6 +73,14 @@
   },
   {
    "file": "s3/1st.c",
+   "if": "CART_USERS && !defined(PLATFORM_PC)",
+   "next": "#define CART_BOOT_CALL",
+   "line": 1078,
+   "optional": true,
+   "why": "(cand80, 9 Dec 2026) the same block as the entry above in SF3Sync from 3c8dc913 on, which adds `&& !defined(PLATFORM_PC)` to it: false on the PC whatever the flags. Left to the transform, the condition became a runtime `if (CART_USERS && !1)` around the call to cart_setup, which the PC does not define (the ir_m3 rewrite stops: no address for cart_setup). Compile-time, it keeps the `#else` arm, CART_BOOT_CALL ((void)0), as the entry above does for older exports"
+  },
+  {
+   "file": "s3/1st.c",
    "if": "CFG_HAS_TOWNS && !(defined(PLATFORM_PC) || CFG_HAS_BSOUNDS || CFG_HAS_MSOUNDS || CFG_HAS_MAPSOUNDS)",
    "line": 2320,
    "optional": true,
