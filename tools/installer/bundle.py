@@ -147,7 +147,7 @@ def make_layout(a, export):
     for d in (data, tmp, img): os.makedirs(d, exist_ok=True)
     rec = os.path.join(work, banks.LAYOUT_TMP)
     if os.path.isfile(rec): os.remove(rec)
-    env = dict(os.environ, SF3SYNC_BUILDER_DATA=data, PYTHONDONTWRITEBYTECODE='1', TMP=tmp, TEMP=tmp, TMPDIR=tmp)
+    env = banks.builder_env(data, tmp)          # (the install's: only the --disc images, no developer's disc list)
     cmd = [sys.executable, '-I', '-B', os.path.join(export, 'tools', 'builder', 'build.py'), banks.TEMPLATE, '--out', img,
            '--replace', '--force'] + [f'--disc={s}={os.path.abspath(p)}' for s, p in sorted(discs.items())] + ['--record-layout', rec]
     log_path = os.path.join(work, 'build.log')
@@ -161,7 +161,24 @@ def make_layout(a, export):
             if ' STE ' in ln or ' BAD ' in ln or ln.startswith(('done', 'failed', 'template', 'layout record')): print('  ' + ln.rstrip(), flush=True)
     if p.returncode or not os.path.isfile(rec): raise SystemExit(f'--record-layout: the build stopped (exit {p.returncode}; {log_path})')
     print(f'layout record: {rec} ({round(time.time() - t)} s)')
+    check_layout_plan(export, rec, discs, env)
     return rec
+
+
+def check_layout_plan(export, rec, discs, env):
+    """a record the banks step can find: its switch list is the one an install with these discs plans (banks.plan_switches,
+    the install's environment), else the bundle stops here rather than ship a record no install matches"""
+    if HERE not in sys.path: sys.path.insert(0, HERE)
+    import banks
+    info = banks.layout_info(rec)
+    if not info: raise SystemExit(f'--record-layout: the record {rec} does not read as a layout record')
+    plan, why = banks.plan_switches(export, env, {s: os.path.abspath(p) for s, p in discs.items()})
+    if plan is None: raise SystemExit(f"--record-layout: the install's plan for these discs was not read ({why})")
+    if sorted(plan) != sorted(info['switches']):
+        extra, miss = sorted(set(info['switches']) - set(plan)), sorted(set(plan) - set(info['switches']))
+        raise SystemExit(f"--record-layout: the record's switches ({banks.switch_sig(info['switches'])}) are not the ones an install "
+                         f"with these discs plans ({banks.switch_sig(plan)}): only in the record {extra}, only in the plan {miss}")
+    print(f"layout record: its {len(plan)} switches ({banks.switch_sig(plan)}) are the install's plan for these discs")
 
 
 def record_decomp_sha1(export, path, tmp):

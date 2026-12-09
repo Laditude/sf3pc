@@ -135,6 +135,15 @@ print('PLAN ' + json.dumps({'template': plan.get('template'), 'recipe': plan.get
 '''
 
 
+def builder_env(data, tmp):
+    """the builder's environment, one for all its runs: the install's banks step and check-only run, and a bundle's
+    --record-layout (bundle.make_layout), so a record made at bundle time plans the switches the install that looks for it
+    plans. SF3_NO_DEV_DISCS: the builder takes only the discs passed, never a developer's disc list it finds on the machine
+    (SF3Sync request 41, 3fbbaeb3; an older export ignores it). Without it a bundle made on a machine whose list has the PD
+    recorded PD_PORTRAITS on (132 switches) and no S1/S2/S3 install found its record (131), 9 Dec 2026"""
+    return dict(os.environ, SF3SYNC_BUILDER_DATA=data, PYTHONDONTWRITEBYTECODE='1', TMP=tmp, TEMP=tmp, TMPDIR=tmp, SF3_NO_DEV_DISCS='1')
+
+
 def switch_sig(switches):
     return hashlib.sha1(','.join(sorted(switches)).encode()).hexdigest()[:12]
 
@@ -292,8 +301,7 @@ def run_preflight(folder, discs, root, say, log, tick=None):
     tmp = os.path.join(folder, 'pipeline', 'tmp')
     os.makedirs(out, exist_ok=True)
     os.makedirs(tmp, exist_ok=True)
-    env = dict(os.environ, SF3SYNC_BUILDER_DATA=os.path.join(folder, 'pipeline'), PYTHONDONTWRITEBYTECODE='1',
-               TMP=tmp, TEMP=tmp, TMPDIR=tmp, SF3_NO_DEV_DISCS='1')
+    env = builder_env(os.path.join(folder, 'pipeline'), tmp)
     cmd = [sys.executable, '-I', '-B', '-X', 'utf8', os.path.join(root, 'tools', 'builder', 'build.py'), TEMPLATE, '--check', '--force',
            '--out', out] + [f'--disc={s}={discs[s]}' for s in ('S3', 'S1', 'S2', 'PD') if s in discs]
     if test_hook('preflight') == 'fail':
@@ -339,10 +347,7 @@ def run_builder(folder, discs, root, say, log, stamp=None, progress=None, decomp
     os.makedirs(out, exist_ok=True)
     tmp = os.path.join(folder, 'pipeline', 'tmp')
     os.makedirs(tmp, exist_ok=True)
-    # SF3_NO_DEV_DISCS: the builder takes only the discs the install passes, never a developer's disc list it finds on
-    # the machine (SF3Sync request 41, 3fbbaeb3; an older export ignores it)
-    env = dict(os.environ, SF3SYNC_BUILDER_DATA=os.path.join(folder, 'pipeline'), PYTHONDONTWRITEBYTECODE='1',
-               TMP=tmp, TEMP=tmp, TMPDIR=tmp, SF3_NO_DEV_DISCS='1')
+    env = builder_env(os.path.join(folder, 'pipeline'), tmp)
     if test_hook('banks') == 'fail':          # (the test hook: no plan or compiler needed, the failure comes at once)
         how = dict(mode='normal', layout=None, layout_sha1=None, switches=None, why='test hook')
     else:
