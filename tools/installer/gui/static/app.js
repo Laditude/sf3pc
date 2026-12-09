@@ -53,8 +53,9 @@ const S = {
 
 // ---------------------------------------------------------------- the discs
 // One card per scenario slot (the SF3Sync builder's Discs tab): the path the player linked, Browse, what setup made of it.
-// A slot takes either the original disc or the English translation's image; with an original it also takes the
-// translation's image as an optional second path (the English text). The folder search below only fills empty paths.
+// A slot takes either the original disc or the English translation's image. (9 Dec 2026, the owner: the second path for
+// a translation image beside an original, "unnecessary clutter", is gone from the page; sf3install.py --linked stays for
+// the checks.) The folder search below only fills empty paths.
 
 const SLOTS = ['S1', 'S2', 'S3', 'PD'];
 const EXPECT = { S1: 'ui.discs.expect_s1', S2: 'ui.discs.expect_s2', S3: 'ui.discs.expect_s3', PD: 'ui.discs.expect_pd' };
@@ -95,7 +96,10 @@ const hasSlot = slot => ticked().some(d => d.slot === slot);
 const banksMode = () => S.st.banks_slots.some(hasSlot);
 // the translation image linked for each installed original (its English text for the pipeline; a translated image as the
 // slot's disc needs no link: the image is the text input as well)
-const linkMap = () => Object.fromEntries(ticked().filter(d => !d.translated && link(d.slot).ok).map(d => [d.slot, clean(S.slot[d.slot].link)]));
+// (the page links none any more, see the cards above; "Carry on" keeps the links an existing install was made with, and
+// the plan says so: ui.plan.linked)
+const linkMap = () => !S.resume ? {} :
+  Object.fromEntries(ticked().filter(d => !d.translated && link(d.slot).ok).map(d => [d.slot, clean(S.slot[d.slot].link)]));
 // what the install takes: the figures measured on the owner's discs (docs/INSTALL.md "The banks")
 const EST = { s3: { final: 0.45 * GB, peak: 0.5 * GB }, all: { final: 3.3 * GB, peak: 4.5 * GB } };
 const est = () => banksMode() ? EST.all : EST.s3;
@@ -177,10 +181,15 @@ function fillFrom(R) {
   for (const slot of SLOTS) {
     const mine = good.filter(d => d.slot === slot);
     const orig = mine.find(d => !isTrans(d) && !(d.known && d.use !== 'install'));
-    const tr = mine.find(isTrans);
+    // (the newest translation when a folder holds several: an older backup sorts first by path)
+    const ver = d => (String(d.translation_version || '').match(/\d+/g) || []).map(Number);
+    const newer = (a, b) => { const x = ver(a), y = ver(b); for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
+    const tr = mine.filter(isTrans).reduce((best, d) => !best || newer(d, best) ? d : best, null);
     const e = S.slot[slot];
-    if (!e.path && (orig || tr)) { e.path = (orig || tr).path; R.where[(orig || tr).path] = t('ui.discs.put_disc', { slot: t('ui.slot.' + slot) }); }
-    if (!e.link && tr && tr.path !== e.path && main(slot).ok && !main(slot).translated) { e.link = tr.path; R.where[tr.path] = t('ui.discs.put_link', { slot: t('ui.slot.' + slot) }); }
+    // (9 Dec 2026) the translation's image first: with the link box gone it is the only way to English text until the
+    // shared pipeline builds an original disc with the Patches folder's text (SF3 Decomp BUILDER_MODS.md "comes later")
+    const pickd = tr || orig;
+    if (!e.path && pickd) { e.path = pickd.path; R.where[pickd.path] = t('ui.discs.put_disc', { slot: t('ui.slot.' + slot) }); }
   }
 }
 
@@ -227,26 +236,19 @@ function discCard(slot) {
   const needsSet = installable(slot) && m.ok && S.st.banks_slots.includes(slot) && !setComplete() && !S.skip[slot];
   const waits = !installable(slot) && m.ok;
   const head = waits ? ['planned', t('ui.discs.waits')] : needsSet ? ['planned', t('ui.discs.needs_set')] : m.badge;
-  const showLink = m.ok && !m.translated;
-  const l = link(slot);
   const slotName = t('ui.slot.' + slot);
   const canUse = installable(slot) && m.ok;
-  // every card draws the same parts in every state (details as dashes, the link part greyed until it applies, the messages
-  // in a box of their own), so a card keeps its size and place when a disc is added: the builder's fixed cards
+  // every card draws the same parts in every state (details as dashes, the messages in a box of their own), so a card
+  // keeps its size and place when a disc is added: the builder's fixed cards
   const msgs = [m.msg ? h('div', { class: 'msg ' + (m.note ? 'note' : m.ok ? 'warn' : 'bad') }, m.msg) : null,
     waits ? h('div', { class: 'msg note' }, t('ui.discs.waits_help')) : null,
-    needsSet ? h('div', { class: 'msg note' }, t('ui.discs.needs_set_help')) : null,
-    showLink && l.msg ? h('div', { class: 'msg bad' }, l.msg) : null];
+    needsSet ? h('div', { class: 'msg note' }, t('ui.discs.needs_set_help')) : null];
   return h('div', { class: 'card disc-card' },
     h('div', { class: 'card-head' }, h('div', { class: 'card-icon' }, icon('disc')),
       h('div', null, h('h3', null, slotName), h('div', { class: 'sub' }, t('ui.discs.either_the_original_disc') + t(EXPECT[slot]) + t('ui.discs.or_the_translation_s_english_image'))),
       h('span', { class: 'badge ' + head[0] }, m.busy ? [h('span', { class: 'spinner' }), ' '] : null, head[1])),
     pathRow(slot, 'path', { ...m, badge: m.badge }, t('ui.discs.disc_image') + ' ' + slotName.toLowerCase(), t('ui.discs.choose_your_slot_disc_image', { slot: slotName })),
     detailsList(m.info && (m.ok || m.badge[1] === t('ui.discs.other_version')) ? m.info : null),
-    h('div', { class: 'link-sep' + (showLink ? '' : ' off') }, t('ui.discs.link_head')),
-    pathRow(slot, 'link', showLink ? l : {}, t('ui.discs.link_label', { slot: slotName }), t('ui.discs.choose_link', { slot: slotName }), true, !showLink),
-    detailsList(showLink && l.info && l.ok ? l.info : null),
-    h('div', { class: 'small muted link-note' }, showLink ? t('ui.discs.link_help') : m.ok ? t('ui.discs.link_not_needed') : t('ui.discs.link_wait')),
     h('div', { class: 'msgs' }, msgs),
     h('label', { class: 'check use-box' + (canUse ? '' : ' off') },
       h('input', { type: 'checkbox', checked: canUse && !S.skip[slot], disabled: !canUse,

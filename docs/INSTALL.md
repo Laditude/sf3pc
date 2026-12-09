@@ -681,13 +681,16 @@ installable yet for the PD, Needs Scenarios 1, 2 and 3 together), the **full pat
 box is checked when it changes, `sf3install.py identify` on that one file: header and hash recognition) and, once identified, the
 builder's details list: what it is, product code, version, which form (original or the English translation's image), language,
 size. **Per slot either the original disc or the translation's image** is the install source (a translated image: badge
-"Translated release", its code never run, "Translated discs as install sources"). With an original, the card shows a second path
-row, **English translation (optional)**, its own box, badge and Browse: the translation's image of that scenario, sent as
-`linked` (`--linked SLOT=IMAGE`); a box holding anything but that scenario's translation image says so. A **Translation patch
-folder** card works the same way (the Patches folder or the one above it; `/api/patch` counts the items with a `metadata.json`;
-sent as `translation` = `--translation`, recorded with the install). **Find discs in a folder** is a helper below the cards: it
-looks through the folder (`/api/scan`, the `.cue` files two levels down) and fills only the slots whose path is empty (an original
-into the disc box and the translation's image into the link box; a slot with no original gets the translation's image as its disc),
+"Translated release", its code never run, "Translated discs as install sources"). *(9 Dec 2026, the owner: the card's second
+path row for a translation image beside an original, "English translation (optional)", sent as `linked`, was "unnecessary
+clutter" and is gone. `sf3install.py --linked` stays for the checks; "Carry on" still sends the links an existing install
+was made with.)* A **Translation patch folder** card works the same way (the Patches folder or the one above it; `/api/patch`
+counts the items with a `metadata.json`; sent as `translation` = `--translation`, recorded with the install). Its Browse is
+Windows' own Explorer-style dialog in folder mode, like the disc boxes' (9 Dec 2026, the owner: the old folder tree was
+"awkward"; `server.py` `PICK_CS`, the tree only if that dialog can't be made); every folder Browse of the window uses it.
+**Find discs in a folder** is a helper below the cards: it looks through the folder (`/api/scan`, the `.cue` files two levels
+down) and fills only the slots whose path is empty (the translation's image, else the original: with the link box gone the
+image is the only way to English text until the shared pipeline builds an original disc with the Patches folder's text),
 never one the player set, and lists each image with where it went. What the slots mean for the install: S3 alone is the quick
 install; S1 and S2 install only together with S3 (the banks), so they show "Needs Scenarios 1, 2 and 3 together" until all three
 are linked, and each ready card has "Install this scenario" (unticking S1 or S2 unticks both, unticking S3 leaves nothing

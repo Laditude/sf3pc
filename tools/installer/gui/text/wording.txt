@@ -20,7 +20,6 @@ ui.common.file	File
 ui.common.japanese	Japanese
 ui.discs.another_scenario	Another scenario
 ui.discs.checking	Checking...
-ui.discs.choose_link	Choose the translation's image for {slot}
 ui.discs.choose_patch	Choose the translation's Patches folder
 ui.discs.choose_your_slot_disc_image	Choose your {slot} disc image
 ui.discs.disc_image	disc image
@@ -35,11 +34,6 @@ ui.discs.folder_label	Folder with your disc images
 ui.discs.folder_placeholder	For example D:\Games\Saturn
 ui.discs.intro	Link a disc image for each scenario: the original disc or the English translation's image of it (.cue, .bin or .iso). Setup reads them and only reads them. Scenario 3 installs on its own, quickly; Scenarios 1 and 2 install together with it. The Premium Disc is recognised but cannot be installed yet. Each path can be typed or chosen with Browse; the folder search at the end fills the empty ones.
 ui.discs.language	Language
-ui.discs.link_head	English translation (optional)
-ui.discs.link_help	The translation project's image of this scenario. Setup takes the English text and art from it, and nothing else; the original disc stays the install's source.
-ui.discs.link_label	Translation image for {slot}
-ui.discs.link_not_needed	Not needed: the disc above is already the translation's English image, so its text comes from it.
-ui.discs.link_wait	Link the translation's image here once the disc above is recognised as an original disc.
 ui.discs.look	Look for discs
 ui.discs.looking	Reading your disc images… {n} looked at so far.
 ui.discs.needs_set	Needs Scenarios 1, 2 and 3 together
@@ -71,7 +65,6 @@ ui.discs.path_placeholder	Path to the .cue, .bin or .iso
 ui.discs.pick_title	Choose the folder with your disc images
 ui.discs.product_code	Product code
 ui.discs.put_disc	Put in {slot}
-ui.discs.put_link	Linked for {slot}
 ui.discs.ready	Ready
 ui.discs.size	Size
 ui.discs.the_english_translation_s_image	The English translation's image
