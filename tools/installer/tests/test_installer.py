@@ -1790,8 +1790,10 @@ def t41_launcher_direct(inst):
             stale = True
         check(46, "a builder file that no longer has a replacement's text is refused, not served half changed", stale)
         st, _, body = lhttp(url, '/api/rename', 'POST', ck, dict(selection=sel))
-        check(46, "L5: Rename characters' call says it comes later (per profile), not that it is the Saturn's",
-              st == 409 and json.loads(body).get('error') == own.get('launcher.msg.rename_later'), f'{st} {body[:200]}')
+        rn = json.loads(body or b'{}')
+        check(46, "L5 (phase 4): Rename characters' call is answered from the install's own files, not a disc (this install has no "
+              "room text: the PC's words), and it is not the Saturn's", st == 200 and rn.get('ok') is False
+              and rn.get('why') == own.get('launcher.over.msg.rename.no_bank') and rn.get('rows') == [], f'{st} {body[:200]}')
         st, _, body = lhttp(url, '/api/pc/setup', 'POST', ck, {})
         su = json.loads(body or b'{}')
         args = su.get('started') or []
@@ -1958,12 +1960,291 @@ def t47_profile_data(inst):
         p.wait()
 
 
+# ---- (launcher phase 4, 10 Dec 2026) Rename characters per profile --------------------------------------------------
+ROOM_NAMES = {c: 'W' * 14 if c == 0 else f'Ab{c}' for c in range(60)}     # the made-up bank's 60 names: 0 the widest (14 x 8 px)
+
+
+def synth_room_bank(x5, names, pad=0):
+    """a made-up room text (SYNTHETIC: no disc data): x5lib's own encoding (the export's) of 800 strings, NAMES at 0x13A + c, PAD
+    letters of filler after them; its base font draws 0x21-0x7E (W and M 8 px wide, the others 4; the space 3)"""
+    font = bytearray()
+    for k in range(224):
+        c = 0x20 + k
+        font += struct.pack('>H', 8 if chr(c) in 'WM' else 3 if c == 0x20 else 4) + (b'\x18' * 24 if 0x21 <= c <= 0x7E else bytes(24))
+    strings = [[ord(ch) for ch in f'Line {k}'] for k in range(800)]
+    for c, n in names.items(): strings[0x13A + c] = [ord(ch) for ch in n]
+    for k in range(0, pad, 60): strings[0x200 + k // 60] += [0x61 + (k // 60 + j) % 26 for j in range(min(60, pad - k))]
+    return bytes(x5.encode(strings, bytes(font), b''))
+
+
+def synth_room_install(d, bank, extra_files=()):
+    """INSTALL D's banks (SYNTHETIC): system sectors 0-19 (the volume descriptor, the root directory at 18, S1's at 19), the room
+    text X5DREAM.BIN at 20 (listed by the root and by S1, one extent), NEXT.BIN right after its sectors, _BANK0.BIN (the root's
+    baked table), _BANK1.BIN (S1's), S1's own OWN.BIN; EXTRA_FILES [(name, bytes, unit)] more root files with a UNIT row.
+    -> {name: lba}"""
+    import zlib
+    k = (len(bank) + 2047) // 2048
+    place = {'X5DREAM.BIN': 20, 'NEXT.BIN': 20 + k}
+    files = {'X5DREAM.BIN': bank, 'NEXT.BIN': b'n' * 100}
+    at = 21 + k
+    for name, data, _u in extra_files:
+        place[name], files[name] = at, data
+        at += (len(data) + 2047) // 2048
+    place['OWN.BIN'], files['OWN.BIN'] = at, b'o' * 300
+    root_names = [n for n in files if n != 'OWN.BIN']
+    recs = lambda path: ([('\0', 18 if path == '' else 19, 2048, 2), ('\1', 18, 2048, 2)] + ([('S1', 19, 2048, 2)] if path == '' else [])
+                         + ([(n, place[n], len(files[n]), 0) for n in root_names] if path == '' else
+                            [('X5DREAM.BIN', place['X5DREAM.BIN'], len(bank), 0), ('OWN.BIN', place['OWN.BIN'], len(files['OWN.BIN']), 0)]))
+    def bankfile(path):
+        rs = recs(path)
+        tab = bytearray(b''.join(struct.pack('>IIBBBB', lba + 150, size, 0, 0, 0, 0x80 if fl & 2 else 0) for _n, lba, size, fl in rs))
+        tab[-1] |= 1
+        b = bytearray(2048) + tab + bytearray((-len(tab)) % 2048)
+        b[:4] = b'BANK'
+        struct.pack_into('>II', b, 76, 2048, len(rs))
+        return bytes(b)
+    # the bank files' places first (a table of fewer than 170 entries: the head's sector and one sector of table, 4,096 bytes)
+    place['_BANK0.BIN'], files['_BANK0.BIN'] = at + 1, bytes(4096)
+    place['_BANK1.BIN'], files['_BANK1.BIN'] = at + 3, bytes(4096)
+    root_names = [n for n in files if n != 'OWN.BIN']
+    files['_BANK0.BIN'], files['_BANK1.BIN'] = bankfile(''), bankfile('S1')
+    assert len(files['_BANK0.BIN']) == len(files['_BANK1.BIN']) == 4096
+    end = place['_BANK1.BIN'] + (len(files['_BANK1.BIN']) + 2047) // 2048
+    sysb = bytearray(20 * 2048)
+    pvd = 16 * 2048
+    sysb[pvd:pvd + 8] = b'\x01CD001\x01\x00'
+    sysb[pvd + 80:pvd + 88] = struct.pack('<I', end) + struct.pack('>I', end)
+    rootd = b''.join(dirrec(n, lba, size, fl) for n, lba, size, fl in recs(''))
+    s1d = b''.join(dirrec(n, lba, size, fl) for n, lba, size, fl in recs('S1'))
+    sysb[pvd + 156:pvd + 190] = dirrec('\0', 18, 2048, 2)[:34]
+    sysb[18 * 2048:18 * 2048 + len(rootd)] = rootd
+    sysb[19 * 2048:19 * 2048 + len(s1d)] = s1d
+    bdir = os.path.join(d, 'banks')
+    for sub in ('_disc', 'files/root', 'files/S1'): os.makedirs(os.path.join(bdir, *sub.split('/')), exist_ok=True)
+    open(os.path.join(bdir, '_disc', 'system.bin'), 'wb').write(bytes(sysb))
+    lay = ['SF3PC-DISC 2', "# An install's banks (test)", f'DATA 1 MODE1/2352 0 {end}', 'SYSTEM 20 _disc/system.bin', 'OPTS switches.txt',
+           'ID BANK_FILE_S3 ' + str(next(i for i, r in enumerate(recs('')) if r[0] == '_BANK0.BIN')),
+           'ID BANK_FILE_S1 ' + str(next(i for i, r in enumerate(recs('')) if r[0] == '_BANK1.BIN'))]
+    for n, data in files.items():
+        src = ('files/S1/' if n == 'OWN.BIN' else 'files/root/') + n
+        open(os.path.join(bdir, *src.split('/')), 'wb').write(data)
+        lay.append(f'FILE {place[n]} {len(data)} {src}')
+    for name, data, unit in extra_files:
+        lay.append(f'UNIT {unit} {place[name]} 0 {len(data)} {zlib.crc32(data):08X}')
+    open(os.path.join(bdir, 'layout.txt'), 'w', newline='\n').write('\n'.join(lay) + '\n')
+    if not os.path.isfile(os.path.join(bdir, 'switches.txt')): open(os.path.join(bdir, 'switches.txt'), 'w').write('# test\n')
+    return place
+
+
+def t48_renames(inst):
+    """the launcher, phase 4: Rename characters per profile (L5 (a)): the names in the profile's selection, the builder's own window
+    answered from the install's files, the room text with the names in the profile's own data (its size in the directories and
+    the bank tables), with the growth rows in one folder, its stamp and its room"""
+    import re, zlib, importlib.util
+    root = os.environ.get('SF3SYNC_ROOT') or ''
+    gui = os.path.join(os.path.abspath(inst), 'gui')
+    if not os.path.isfile(os.path.join(root, 'tools', 'text', 'rename_names.py')) or not os.path.isfile(os.path.join(root, 'tools', 'builder', 'renames.py')):
+        check(48, 'SF3SYNC_ROOT names an SF3Sync tree with the builder\'s renames and tools/text/rename_names.py', False, root)
+        return
+    if not os.path.isfile(os.path.join(os.path.abspath(inst), 'profdata.py')):
+        check(48, 'profdata.py is there', False)
+        return
+    load(inst)                                                 # (the installer's modules: profdata's own `import banks`)
+    import banks
+    spec = importlib.util.spec_from_file_location('profdata_t48', os.path.join(os.path.abspath(inst), 'profdata.py'))
+    P = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(P)
+    # a stand-in export: the builder's rename_names.py and x5lib.py as they are, a stand-in growth pass
+    R = fresh('pd48root')
+    for sub in ('tools/text', 'tools/builder'): os.makedirs(os.path.join(R, *sub.split('/')))
+    for f in ('rename_names.py', 'x5lib.py'): shutil.copyfile(os.path.join(root, 'tools', 'text', f), os.path.join(R, 'tools', 'text', f))
+    open(os.path.join(R, 'tools', 'builder', 'growth_randomizer.py'), 'w', newline='\n').write(
+        'def apply_to_module(name, data, seed, method, lcap, pcap, scope=1):\n'
+        '    for i in range(8): data[i] ^= (seed + i) & 0xFF\n'
+        '    return {"curves": 1, "promos": 2, "name": name}\n')
+    rn = P.rename_module(R)
+    x5 = sys.modules['x5lib']
+    # the made-up bank tuned so that 30 longer names take it past its last sector (the release's bank: 42,568 bytes in 21 sectors)
+    longer = {str(c): 'Abcdefghijklmn' for c in range(1, 31)}
+    bank = None
+    for pad in range(0, 6000, 13):
+        b = synth_room_bank(x5, ROOM_NAMES, pad)
+        grown, _ = rn.apply(b, {int(k): v for k, v in longer.items()}, None)
+        if len(grown) > -(-len(b) // 2048) * 2048: bank = b; break
+    if bank is None:
+        check(48, '(set-up) a made-up bank that 30 longer names take past its sectors', False)
+        return
+    F = fresh('pd48')
+    mod = bytes(range(64)) + b'x033' * 8
+    place = synth_room_install(F, bank, [('X033.BIN', mod, 's3_x033')])
+    bdir = os.path.join(F, 'banks')
+    before = {}
+    for dp, dn, fn in os.walk(bdir):
+        for f in fn: before[os.path.relpath(os.path.join(dp, f), bdir)] = open(os.path.join(dp, f), 'rb').read()
+    names = {'1': 'Nick', '7': 'Jules', '20': 'Med'}
+    check(48, "what a plan needs: the names of Rename characters (ids as text, in order, empty ones left out), with or without the growth rows",
+          P.need([], {20: 'Med', '7': 'Jules', 1: 'Nick', 3: '  '}) == {'names': names} and P.need([], {}) is None and P.need(['FIX_MAP_ANIMS'], None) is None
+          and P.need(['GROWTH_RANDOMIZER=5'], names) == {'growth': dict(seed=5, method=1, level_cap=7, promo_cap=15, scope=1), 'names': names},
+          str(P.need([], names)))
+    nd = P.need([], names)
+    lines = []
+    r = P.make(F, 'mine', nd, R, os.path.join(F, 'launcher'), say=lines.append)
+    d = os.path.join(F, 'banks-mine')
+    got = open(os.path.join(d, 'layout.txt'), encoding='ascii').read().split('\n')
+    own = open(os.path.join(d, 'files', 'root', 'X5DREAM.BIN'), 'rb').read() if os.path.isfile(os.path.join(d, 'files', 'root', 'X5DREAM.BIN')) else b''
+    info = rn.Info(own) if own else None
+    old = rn.Info(bank)
+    check(48, "make: the room text is the profile's own, with the names written by the builder's rename_names.apply (its reader shows them; every other name as it was)",
+          info is not None and all(rn.show(info.names[int(k)]) == v for k, v in names.items())
+          and all(info.names[c] == old.names[c] for c in range(60) if str(c) not in names) and any('rename: 3 names' in x for x in lines), str(lines)[:300])
+    sysb = open(os.path.join(d, '_disc', 'system.bin'), 'rb').read() if os.path.isfile(os.path.join(d, '_disc', 'system.bin')) else b''
+
+    class Sys:
+        def __init__(self, b): self.b = b
+        def read(self, lba, n): return self.b[lba * 2048:lba * 2048 + n]
+    dirs = banks.directories(Sys(sysb))[0] if sysb else {}
+    at_place = [(p_, x['size']) for p_, dd in dirs.items() for x in dd['recs'][2:] if x['lba'] == place['X5DREAM.BIN']]
+    check(48, "its size is the new file's in every directory record at its place (the root's and S1's), in the profile's own system sectors",
+          sorted(at_place) == [('', len(own)), ('S1', len(own))] and len(sysb) == 20 * 2048
+          and sum(1 for i in range(len(sysb)) if sysb[i] != before[os.path.join('_disc', 'system.bin')][i]) <= 16, str(at_place))
+    tabs_ok = []
+    for n, path in (('_BANK0.BIN', ''), ('_BANK1.BIN', 'S1')):
+        bf = open(os.path.join(d, 'files', 'root', n), 'rb').read() if os.path.isfile(os.path.join(d, 'files', 'root', n)) else b''
+        t = banks.dir_table(bf)
+        ents = [struct.unpack_from('>II', bf, t[0] + 12 * i) for i in range(t[1])] if t else []
+        tabs_ok.append(bool(dirs) and ents == [(x['lba'] + 150, x['size']) for x in dirs[path]['recs']])
+    check(48, "the bank files' baked tables (the root's, S1's) name the new size too, record for record with the directories (the program's bank_guard rule)",
+          all(tabs_ok) and len(tabs_ok) == 2, str(tabs_ok))
+    want = [f'FILE {place["X5DREAM.BIN"]} {len(own)} files/root/X5DREAM.BIN', 'SYSTEM 20 _disc/system.bin', 'OPTS ../banks/switches.txt',
+            f'FILE {place["NEXT.BIN"]} 100 ../banks/files/root/NEXT.BIN', f'FILE {place["OWN.BIN"]} 300 ../banks/files/S1/OWN.BIN',
+            f'FILE {place["X033.BIN"]} {len(mod)} ../banks/files/root/X033.BIN', f'FILE {place["_BANK0.BIN"]} {len(before[os.path.join("files", "root", "_BANK0.BIN")])} files/root/_BANK0.BIN']
+    check(48, "its layout: the room text, the system sectors and the bank files its own; every other file named where the install has it",
+          all(w in got for w in want) and r['files'] == 4, '\n'.join(got))
+    after = {}
+    for dp, dn, fn in os.walk(bdir):
+        for f in fn: after[os.path.relpath(os.path.join(dp, f), bdir)] = open(os.path.join(dp, f), 'rb').read()
+    check(48, "the install's own files are unchanged", after == before)
+    st = json.load(open(os.path.join(d, P.STAMP), encoding='utf-8'))
+    check(48, 'the stamp holds the names: current for the same names; a changed name, or a changed rename_names.py, makes it again',
+          st.get('need') == nd and P.current(F, 'mine', nd, R, 'x') and not P.current(F, 'mine', P.need([], dict(names, **{'7': 'Jul'})), R, 'x')
+          and st.get('tool') == P.tool_sha(R, nd) and P.tool_sha(R, nd) != P.tool_sha(R, None), str(st)[:300])
+    e = P.estimate(F, nd)[1]
+    check(48, 'the room it takes is known before (the room text, the system sectors, the bank files and the layout)',
+          e >= r['bytes'] and e < r['bytes'] + 3 * 4096 + len(bank), f'{e} {r["bytes"]}')
+    # growth and names: one folder holds both
+    both = P.need(['GROWTH_RANDOMIZER=5'], names)
+    r2 = P.make(F, 'mine', both, R, 'x', say=lambda *a: None)
+    got2 = open(os.path.join(d, 'layout.txt'), encoding='ascii').read().split('\n')
+    m2 = open(os.path.join(d, 'files', 'root', 'X033.BIN'), 'rb').read() if os.path.isfile(os.path.join(d, 'files', 'root', 'X033.BIN')) else b''
+    check(48, "with the Growth Randomizer too: one folder holds both (the class rows' module and the names), the unit's CRC the new file's",
+          r2['files'] == 5 and m2 and m2 != mod and f'UNIT s3_x033 {place["X033.BIN"]} 0 {len(mod)} {zlib.crc32(m2):08X}' in got2
+          and f'FILE {place["X5DREAM.BIN"]} {len(own)} files/root/X5DREAM.BIN' in got2 and P.current(F, 'mine', both, R, 'x'), '\n'.join(got2[-12:]))
+    # the names as they are: nothing of the room text is the profile's
+    P.make(F, 'same', P.need([], {'1': 'Ab1'}), R, 'x', say=lambda *a: None)
+    check(48, 'a name the same as now changes nothing: the room text stays the install\'s',
+          not os.path.exists(os.path.join(F, 'banks-same', 'files', 'root', 'X5DREAM.BIN'))
+          and f'FILE {place["X5DREAM.BIN"]} {len(bank)} ../banks/files/root/X5DREAM.BIN' in open(os.path.join(F, 'banks-same', 'layout.txt')).read().split('\n'))
+    # past its place: refused with the sizes, nothing left
+    try:
+        P.make(F, 'big', P.need([], longer), R, 'x', say=lambda *a: None)
+        big = None
+    except P.NoRoom as ex:
+        big = ex
+    check(48, "names that take the room text past its place in the install (the next file's) are refused with both sizes, and no folder is left",
+          big is not None and big.size > big.room == -(-len(bank) // 2048) * 2048 and not os.path.exists(os.path.join(F, 'banks-big'))
+          and not os.path.exists(os.path.join(F, 'banks-big.part')), str(big))
+    # the launcher: the builder's window answered from the install's files, the plan, Use and Launch
+    env = {k: v for k, v in os.environ.items() if not k.startswith('PYTHON')}
+    G = fresh('pd48launcher')
+    stub = synth_launcher_install(G, ['SCENARIO_BANKS'])
+    open(os.path.join(G, 'portable.txt'), 'w').write('portable\n')
+    synth_room_install(G, bank)
+    p = subprocess.Popen([sys.executable, '-I', '-B', os.path.join(gui, 'server.py'), 'launcher', '--install', G, '--no-open', '--export', root,
+                          '--program', stub], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+    try:
+        line = p.stdout.readline()
+        m = re.search(r'(http://127\.0\.0\.1:\d+/)', line)
+        if not m:
+            check(48, "the launcher's server starts", False, line.strip()[:200])
+            return
+        url = m.group(1)
+        st_, hd, _ = lhttp(url, '/')
+        ck = (hd.get('Set-Cookie') or '').split(';')[0]
+        J = lambda r: json.loads(r[2] or b'null')
+        own_w = dict(ln.rstrip('\n').split('\t', 1) for ln in open(os.path.join(gui, 'text', 'wording.txt'), encoding='utf-8') if '\t' in ln)
+        s = J(lhttp(url, '/api/state', cookie=ck))
+        cat = s['catalog']['items']
+        defaults = list(cat['definitive'].get('defaults') or [])
+        sel = dict(template='definitive', enabled=defaults + ['rename-characters'], disabled=[], settings={})
+        bstatic = os.path.join(root, 'tools', 'builder', 'static')
+        check(48, "the Rename window is the builder's own (js/build/names.js and the item's Options served as they are, no replacement)",
+              lhttp(url, '/static/js/build/names.js')[2] == open(os.path.join(bstatic, 'js', 'build', 'names.js'), 'rb').read()
+              and lhttp(url, '/static/js/build/options.js')[2] == open(os.path.join(bstatic, 'js', 'build', 'options.js'), 'rb').read())
+        st_, _, body = lhttp(url, '/api/rename', 'POST', ck, dict(selection=sel))
+        tab = json.loads(body or b'{}')
+        lim = tab.get('limits') or {}
+        check(48, "/api/rename: the builder's table (renames.table) with the font and the names of the install's room text, not a disc's",
+              st_ == 200 and tab.get('ok') is True and lim.get('max_px') == 112 and (lim.get('widest') or [''])[0] == 'W' * 14
+              and lim.get('record_max') == 14 and 'W' in (lim.get('widths') or {}) and isinstance(tab.get('rows'), list), f'{st_} {body[:300]}')
+        w = J(lhttp(url, '/api/wording'))
+        check(48, "the window's words untrue on the PC are the PC's (where it reads from, the intro, the item off)",
+              w.get('ui.rename.loading') == own_w.get('launcher.over.ui.rename.loading') and w.get('ui.rename.intro') == own_w.get('launcher.over.ui.rename.intro')
+              and w.get('ui.rename.item_off') == own_w.get('launcher.over.ui.rename.item_off') and w.get('ui.rename.meter') and 'launcher.msg.rename_later' not in own_w)
+        with_names = dict(sel, settings={'rename-characters': {'names': names}})
+        pl = J(lhttp(url, '/api/plan', 'POST', ck, dict(selection=with_names)))
+        warn = [x for x in pl.get('issues') or [] if 'pc: profile data' in (x.get('tech') or '')]
+        check(48, "a plan with names needs the profile's own data: a warning on Rename characters with its time and room (Launch pauses on it)",
+              pl.get('can_build') is True and (pl.get('profile_data') or {}).get('need') == {'names': names} and len(warn) == 1
+              and warn[0].get('item') == 'rename-characters' and warn[0]['level'] == 'warn', f'{pl.get("reasons")} {warn}')
+        off = J(lhttp(url, '/api/plan', 'POST', ck, dict(selection=dict(with_names, enabled=defaults))))
+        check(48, 'the item off: its names are kept but need nothing', off.get('profile_data') is None)
+        # (the made-up font draws no half-width katakana, which the discs' fonts do: the check is the install's room text's)
+        kana = J(lhttp(url, '/api/plan', 'POST', ck, dict(selection=dict(sel, settings={'rename-characters': {'names': {'1': 'Abｱ'}}}))))
+        no_glyph = (w.get('msg.rename.no_glyph') or '?').split('{')[0]
+        check(48, "a name the install's font can't draw: the builder's own check, against the install's room text, stops the launch",
+              kana.get('can_build') is False and any(x.get('item') == 'rename-characters' and x['level'] == 'bad' and no_glyph in x['text']
+                                                       for x in kana.get('issues') or []), str(kana.get('reasons'))[:300])
+        far = J(lhttp(url, '/api/plan', 'POST', ck, dict(selection=dict(sel, settings={'rename-characters': {'names': longer}}))))
+        head = own_w.get('launcher.msg.rename_no_room', '?').split('{size}')[0].replace('{name}', cat['rename-characters']['name'])
+        check(48, "names past the room text's place in the install: a reason with both sizes, so the profile can't be launched",
+              far.get('can_build') is False and any(r_.startswith(head) for r_ in far.get('reasons') or []), str(far.get('reasons'))[:300])
+        mysel = dict(template='definitive', enabled_by_template={'definitive': defaults + ['rename-characters']}, settings={'rename-characters': {'names': names}})
+        lhttp(url, '/api/settings', 'POST', ck, dict(selection=mysel))
+        prof = json.load(open(os.path.join(G, 'launcher', 'profiles', 'default.json'), encoding='utf-8'))
+        sh = J(lhttp(url, '/api/pc/profile', 'POST', ck, dict(action='share', id='default')))
+        check(48, "the names are the profile's: its selection's settings, where the builder's Export Selection keeps them (no key of its own)",
+              (prof.get('selection') or {}).get('settings') == {'rename-characters': {'names': names}}
+              and sh.get('settings') == {'rename-characters': {'names': names}} and 'rename-characters' in sh.get('enabled'), str(sh)[:300])
+        lhttp(url, '/api/pc/profile', 'POST', ck, dict(action='use', id='default'))
+        ini = os.path.join(G, 'sf3pc.ini')
+        txt = open(ini, encoding='utf-8').read() if os.path.isfile(ini) else ''
+        made = os.path.join(G, 'banks-default', 'files', 'root', 'X5DREAM.BIN')
+        check(48, "Use makes the profile's own data with the names and writes [run] banks for the direct start",
+              os.path.isfile(made) and [rn.show(rn.Info(open(made, 'rb').read()).names[int(k)]) for k in names] == list(names.values())
+              and re.search(r'^banks = banks-default\s*$', txt, re.M) is not None, txt[:300])
+        rl = J(lhttp(url, '/api/build', 'POST', ck, dict(selection=with_names)))
+        job = {}
+        for _ in range(60):
+            job = J(lhttp(url, '/api/job?since=0', cookie=ck)) or {}
+            if job.get('status') != 'running': break
+            time.sleep(0.5)
+        log = '\n'.join(x[2] for x in job.get('lines') or [])
+        check(48, 'Launch starts the program with the profile\'s own folder in place of the install', rl.get('ok') and job.get('status') == 'done'
+              and os.path.join(G, 'banks-default') in log and 'stub program:' in log, log[-300:])
+        lhttp(url, '/api/settings', 'POST', ck, dict(selection=dict(mysel, settings={})))
+        lhttp(url, '/api/pc/profile', 'POST', ck, dict(action='use', id='default'))
+        check(48, 'the names taken away: the profile\'s folder goes', not os.path.exists(os.path.join(G, 'banks-default')))
+    finally:
+        p.kill()
+        p.wait()
+
+
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
          23: t23_cleanups, 24: t24_pointer, 26: t26_shortcut, 27: t27_preflight, 28: t28_directory_room, 29: t29_dir_tables,
          30: t30_relink_back, 31: t31_patch_folder, 32: t32_patch_plan, 33: t33_files_from_folder, 34: t34_trv_patch, 35: t35_patch_env, 36: t36_trv_english,
-         37: t37_launcher, 41: t41_launcher_direct, 47: t47_profile_data, 99: t25_leftovers}
+         37: t37_launcher, 41: t41_launcher_direct, 47: t47_profile_data, 48: t48_renames, 99: t25_leftovers}
 
 
 def main():
