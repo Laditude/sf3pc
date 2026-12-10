@@ -696,7 +696,7 @@ need `-B` on those steps (SF3Sync's `jobs`/launch code) or a cache folder: an op
 - *Expat notice.* `build --expat FILE` appends Expat's licence (MIT; pyexpat) to NOTICE.txt under its own heading. The file is
   CPython tag v3.14.2 `Modules/expat/COPYING` (1,144 bytes, SHA-256 122f2c27...9534), fetched once with the owner's approval
   to `Work/sf3pc/downloads/cpython-3.14.2-expat/COPYING`; it is not in the repository, `build` reads it.
-- *Other notices* (30 Nov 2026, [LICENSES.md](LICENSES.md)). `build --notice TITLE=FILE` (repeatable) appends a licence text the same way, under an index at the top of NOTICE.txt. `release.py` passes four from the toolchain folders: SDL3's, the MinGW-w64 runtime's (statically linked; its notice is required in a binary), LLVM's `LICENSE.TXT` (libc++, libunwind, compiler-rt) and zlib's. A missing file stops the release.
+- *Other notices* (30 Nov 2026, [LICENSES.md](LICENSES.md)). `build --notice TITLE=FILE` (repeatable) appends a licence text the same way, under an index at the top of NOTICE.txt. `release.py` passes four from the toolchain folders: SDL3's, the MinGW-w64 runtime's (statically linked; its notice is required in a binary), LLVM's `LICENSE.TXT` (libc++, libunwind, compiler-rt) and zlib's. A missing file stops the release. (Until 10 Dec 2026, branch `lexe`, release.py held the list but never passed it: the release bundles before then, up to `SF3PC-setup-7ef59ea8-353f088`, have Expat's notice only.)
 
 ## The window (27 Nov 2026, branch `installer-gui`)
 

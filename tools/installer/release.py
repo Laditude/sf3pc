@@ -109,6 +109,11 @@ def step_bundle(a, out, env):
     cmd = [sys.executable, '-I', '-B', os.path.join(HERE, 'bundle.py'), 'build', setup, '--embed', a.embed, '--export', a.export,
            '--trace', trace, '--whole-export']
     if os.path.isfile(a.expat): cmd += ['--expat', a.expat]
+    # the other licence texts (docs/LICENSES.md): each under its title in NOTICE.txt; a missing one stops the release
+    for title, rel in NOTICES:
+        p = os.path.join(PROJECT, *rel.split('/'))
+        if not os.path.isfile(p): raise SystemExit(f'the licence text for "{title}" is not here: {p}')
+        cmd += ['--notice', f'{title}={p}']
     if a.layout:
         recs = [p for g in a.layout for p in sorted(glob.glob(g))]
         if not recs: raise SystemExit(f'--layout {a.layout}: no such file')

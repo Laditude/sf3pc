@@ -17,7 +17,9 @@ is `-static` (p0/targets.py `link_flags`), so those are inside the exe.
 `sf3pc-launcher.exe` (the bundle's window start with no console, since 10 Dec 2026; INSTALL.md "The launcher exe") is the
 project's own C, built by `bundle.py` with the same llvm-mingw, `-static`: it imports only KERNEL32, USER32 and the
 `api-ms-win-crt-*` forwarders, and holds the MinGW-w64 CRT's startup code and one compiler-rt builtin (`___chkstk_ms`), no
-libc++ or libunwind. Both are covered by the MinGW-w64 and LLVM rows below, whose NOTICE titles name it.
+libc++ or libunwind. Both are covered by the MinGW-w64 and LLVM rows below, whose NOTICE titles name it. (The rows' texts
+reach NOTICE.txt only since that day: release.py had the list but did not pass it to `bundle.py --notice`, so earlier release
+bundles carry Python's file and Expat's only.)
 
 | Component | Version | Licence | Notice needed in a binary? | In NOTICE |
 |---|---|---|---|---|
