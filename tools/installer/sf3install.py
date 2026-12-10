@@ -460,7 +460,7 @@ def english_folder(folder, rec, slot):
         shutil.rmtree(tmp, ignore_errors=True)
         raise SystemExit(f'{slot}: the English files cannot be made from the Patches folder: {ex}')
     if os.path.isdir(out): shutil.rmtree(out)
-    os.replace(tmp, out)
+    replace_retry(tmp, out)
     with open(meta + '.part', 'w', encoding='utf-8', newline='\n') as f:
         json.dump(want, f, indent=1)
     os.replace(meta + '.part', meta)
@@ -701,6 +701,36 @@ def pipeline_env(folder):
 
 
 VIEW_DIR = 'pipeline/views'           # FOLDER/pipeline/views: the pipeline's English views of the original discs (SF3_VIEW_DIR)
+_VIEWS_CLEARED = set()
+
+
+def clear_stale_views(folder):
+    """(10 Dec 2026, code review rev3 P5) a stopped run's view work in FOLDER/pipeline/views: patch_view.view_for's <key>.lock
+    folders (no process id in them: a later maker waits up to 3 hours for a dead one's, printing nothing) and <key>.tmp folders.
+    Only this install's runs use the folder and one runs at a time (the install lock), so at a run's first step every lock there
+    is a dead run's. Once a process"""
+    d = os.path.join(folder, *VIEW_DIR.split('/'))
+    key = os.path.normcase(os.path.abspath(d))
+    if key in _VIEWS_CLEARED: return []
+    _VIEWS_CLEARED.add(key)
+    gone = []
+    for n in os.listdir(d) if os.path.isdir(d) else []:
+        if n.endswith(('.lock', '.tmp')) and os.path.isdir(os.path.join(d, n)):
+            shutil.rmtree(os.path.join(d, n), ignore_errors=True); gone.append(n)
+    if gone: say(f'  a stopped run\'s view work removed ({VIEW_DIR}: {", ".join(sorted(gone))})')
+    return gone
+
+
+def replace_retry(src, dst, tries=10, wait=0.5):
+    """os.replace, tried again for a few seconds when Windows refuses it (PermissionError, "Access is denied"): a folder just
+    written can be held for a moment by another program, a virus scanner or the search indexer (seen 9 Dec 2026 on a
+    from_disc folder that renamed fine by hand a minute later; code review rev3 P7)"""
+    for k in range(tries):
+        try:
+            return os.replace(src, dst)
+        except PermissionError:
+            if k == tries - 1: raise
+            time.sleep(wait)
 
 
 def patch_folder_env(rec, folder=None):
@@ -719,7 +749,9 @@ def patch_folder_env(rec, folder=None):
     os.environ['SF3_NO_DEV_DISCS'] = '1'
     if t.get('state') == 'ok' and t.get('path'):
         os.environ['SF3_PATCH_FOLDER'] = t['path']
-        if folder: os.environ['SF3_VIEW_DIR'] = os.path.join(folder, *VIEW_DIR.split('/'))
+        if folder:
+            os.environ['SF3_VIEW_DIR'] = os.path.join(folder, *VIEW_DIR.split('/'))
+            clear_stale_views(folder)
     else:
         os.environ.pop('SF3_PATCH_FOLDER', None)
         os.environ.pop('SF3_VIEW_DIR', None)

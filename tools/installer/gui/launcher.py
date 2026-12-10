@@ -640,8 +640,10 @@ def launch_reasons(p, cat):
 
 def item_of(sw, p, cat):
     """the item that sets switch SW: one the plan has on, else any (its switches or its settings' switches)"""
-    def sets(m):
-        return set(m.get('switches') or []) | {v.get('switch') for v in (m.get('setting_switches') or {}).values() if isinstance(v, dict)}
+    def sets(m):     # (the setting's 'also' switches too: SPECIALS_RAM / SPECIALS_TABLE are Extended specials' step's; rev3 P9)
+        ss = [v for v in (m.get('setting_switches') or {}).values() if isinstance(v, dict)]
+        return (set(m.get('switches') or []) | {v.get('switch') for v in ss}
+                | {x.get('switch') for v in ss for x in v.get('also') or [] if isinstance(x, dict)})
     return next((i for i in p.get('on') or [] if sw in sets(cat.items.get(i) or {})), None) \
         or next((i for i, m in cat.items.items() if sw in sets(m)), None)
 

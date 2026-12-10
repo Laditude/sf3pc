@@ -2408,12 +2408,60 @@ def t49_new_game(inst):
         p.wait()
 
 
+def t50_review_fixes(inst):
+    """the code review of the next pin's range (rev3, 10 Dec 2026): a stopped run's view locks go at the first step (P5); a refused folder rename is tried again (P7); the launcher names the item of an 'also' switch (P9)"""
+    import ast, types
+    m = load(inst)
+    F = fresh('t50')
+    v = os.path.join(F, 'pipeline', 'views')
+    for n in ('k1.lock', 'k1.tmp', 'k1', 'k2.lock'):
+        os.makedirs(os.path.join(v, n))
+    open(os.path.join(v, 'k1', '.done'), 'w').close()
+    keep = {k: os.environ.get(k) for k in ('SF3_PATCH_FOLDER', 'SF3_VIEW_DIR', 'SF3_NO_DEV_DISCS')}
+    try:
+        m.patch_folder_env(dict(sources={'translation': dict(path='X:/Patches', state='ok', items={})}), F)
+    finally:
+        for k, x in keep.items():
+            if x is None: os.environ.pop(k, None)
+            else: os.environ[k] = x
+    check(50, "P5: a linked folder's first step removes the stopped run's view locks and .tmp folders, and keeps the made view",
+          sorted(os.listdir(v)) == ['k1'] and os.path.isfile(os.path.join(v, 'k1', '.done')), str(sorted(os.listdir(v))))
+    os.makedirs(os.path.join(v, 'k3.lock'))
+    check(50, "P5: once a process (a lock made later in the same run is the run's own)", m.clear_stale_views(F) == [] and os.path.isdir(os.path.join(v, 'k3.lock')))
+    src, dst = scratch('t50', 'a.tmp'), scratch('t50', 'a.out')     # (a name with a dot: scratch() makes the folder of it, not it)
+    open(src, 'w').close()
+    real, calls = m.os.replace, []
+    def flaky(a, b):
+        calls.append(a)
+        if len(calls) < 3: raise PermissionError(13, 'Access is denied')
+        return real(a, b)
+    m.os.replace = flaky
+    try:
+        m.replace_retry(src, dst, tries=5, wait=0)
+        ok = os.path.isfile(dst) and len(calls) == 3
+        calls.clear(); open(src, 'w').close()
+        try: m.replace_retry(src, dst, tries=2, wait=0); gave_up = False
+        except PermissionError: gave_up = True
+    finally:
+        m.os.replace = real
+    check(50, 'P7: a rename Windows refuses twice is done at the third try; one that keeps failing still fails', ok and gave_up)
+    src_l = open(os.path.join(os.path.abspath(inst), 'gui', 'launcher.py'), encoding='utf-8').read()
+    fn = next(n for n in ast.parse(src_l).body if isinstance(n, ast.FunctionDef) and n.name == 'item_of')
+    ns = {}
+    exec(compile(ast.Module(body=[fn], type_ignores=[]), 'launcher.py', 'exec'), ns)
+    cat = types.SimpleNamespace(items={'extended-specials': {'switches': ['EXTENDED_SPECIALS'], 'setting_switches': {'step': {
+        'switch': 'SPECIALS_CART', 'values': {}, 'also': [{'switch': 'SPECIALS_RAM'}, {'switch': 'SPECIALS_TABLE'}]}}}})
+    check(50, "P9: an 'also' switch of a setting (SPECIALS_TABLE, SPECIALS_RAM) names its item",
+          ns['item_of']('SPECIALS_TABLE', {}, cat) == 'extended-specials' and ns['item_of']('SPECIALS_RAM', {'on': ['extended-specials']}, cat) == 'extended-specials'
+          and ns['item_of']('NOT_A_SWITCH', {}, cat) is None)
+
+
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
          23: t23_cleanups, 24: t24_pointer, 26: t26_shortcut, 27: t27_preflight, 28: t28_directory_room, 29: t29_dir_tables,
          30: t30_relink_back, 31: t31_patch_folder, 32: t32_patch_plan, 33: t33_files_from_folder, 34: t34_trv_patch, 35: t35_patch_env, 36: t36_trv_english,
-         37: t37_launcher, 41: t41_launcher_direct, 47: t47_profile_data, 48: t48_renames, 49: t49_new_game, 99: t25_leftovers}
+         37: t37_launcher, 41: t41_launcher_direct, 47: t47_profile_data, 48: t48_renames, 49: t49_new_game, 50: t50_review_fixes, 99: t25_leftovers}
 
 
 def main():
