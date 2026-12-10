@@ -10,17 +10,22 @@ the program's save import is a function that writes a save file. Finding 8 start
 Finding 51 compiles sf3pc-launcher.exe with llvm-mingw (SF3PC_LLVM, else SF3_PROJECT's or the repository's parent's Toolchain folder).
 Finding 52 (10 Dec 2026, a portable install moved): synthetic portable installs with the launcher's records, renamed, and the launcher
 started on them again (a stand-in program); setup's server with a pointer file that isn't there, for "Open an install's launcher".
+Finding 53 (10 Dec 2026, the one app): pcapp attached to a builder export's modules (SF3SYNC_ROOT's, and each folder in
+SF3PC_TEST_EXPORTS, separated by the path separator), each in a process of its own with a stand-in sf3install.py; its plan
+compared with today's launcher's; with SF3PC_TEST_ONEAPP (an export whose server attaches pcapp), that server itself.
+Finding 54 (10 Dec 2026, the owner's IA4): a newer translation noticed by its files' contents (step signatures, the work folders).
 Exit code: the number of FAILs.
 """
 import os, sys, io, json, shutil, errno, struct, tempfile, argparse, threading, subprocess, contextlib, importlib, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRATCH = tempfile.mkdtemp(prefix='sf3pc_installer_test_')
-_SF3 = r'P:\Projects\Modding - SF3 Project\SF3Sync\sf3sync'
+_SF3 = os.environ.get('SF3SYNC_ROOT') or os.path.normpath(os.path.join(HERE, '..', '..', '..', '..', 'SF3Sync', 'sf3sync'))    # (the decomp's checkout beside this repo's folder)
 if os.path.isdir(_SF3): os.environ.setdefault('SF3SYNC_ROOT', _SF3)
 RESULTS, LOADED, COUNT = [], [], {}
 CONTENT = {}                                   # slot -> the content hash the stand-in identify reports (a test changes it)
-MODULES = ('sf3install', 'discid', 'shared', 'folderdisc', 'units', 'banks', 'server')
+MODULES = ('sf3install', 'discid', 'shared', 'folderdisc', 'units', 'banks', 'server',
+           'pcapp', 'pcapp.words', 'pcapp.dialogs', 'pcapp.setup_core', 'pcapp.core', 'pcapp.app')     # (pcapp: the tree's own)
 
 
 def check(finding, what, ok, detail=''):
@@ -930,6 +935,15 @@ def t8(inst):
     t8_api(inst)
     t8_quit(inst)
 
+def setup_source(inst):
+    """the setup window's server source: gui/server.py, and pcapp/setup_core.py where its logic moved (pcapp, 10 Dec 2026)"""
+    out = ''
+    for rel in (('gui', 'server.py'), ('pcapp', 'setup_core.py')):
+        f = os.path.join(os.path.abspath(inst), *rel)
+        if os.path.isfile(f): out += open(f, encoding='utf-8').read()
+    return out
+
+
 def lnk_of(path):
     """(TargetPath, WorkingDirectory) of a .lnk, read back through the Windows shell"""
     ps = "$l=(New-Object -ComObject WScript.Shell).CreateShortcut($env:LNK); [Console]::Out.Write($l.TargetPath + '|' + $l.WorkingDirectory)"
@@ -941,7 +955,7 @@ def lnk_of(path):
 def t26_shortcut(inst):
     """the optional shortcuts (--shortcut desktop,startmenu): .lnk files to the install's program, only when asked, only in the folders given"""
     m = load(inst)
-    base = os.environ.get('SF3PC_SHORTCUT_TEST_DIR', r'P:\Projects\Modding - SF3 Project\Work\sf3pc\shortcut')    # (never the real Desktop or Start menu)
+    base = os.environ.get('SF3PC_SHORTCUT_TEST_DIR', os.path.join(SCRATCH, 'shortcut'))    # (never the real Desktop or Start menu)
     run = os.path.join(base, 'run_' + str(os.getpid()))
     shutil.rmtree(run, ignore_errors=True)
     desk, menu, F = os.path.join(run, 'desktop'), os.path.join(run, 'startmenu'), os.path.join(run, 'install')
@@ -987,7 +1001,7 @@ def t26_shortcut(inst):
     gui = os.path.join(inst, 'gui')
     js = open(os.path.join(gui, 'static', 'app.js'), encoding='utf-8').read()
     check(26, "the window's tick box starts unticked and sits on the portable install page", 'shortcut: false' in js and "id: 'shortcut-box'" in js)
-    srv = open(os.path.join(gui, 'server.py'), encoding='utf-8').read()
+    srv = setup_source(inst)
     check(26, 'the server adds --shortcut only for a portable install whose box was ticked', "portable and body.get('shortcut')" in srv)
     w = importlib.import_module('server').wording()
     keys = ('ui.where.shortcut', 'ui.where.shortcut_box', 'ui.where.shortcut_help')
@@ -1026,7 +1040,7 @@ def t27_preflight(inst):
     open(os.path.join(d, 'checkrun.py'), 'w').write('\n')
     check(27, '... and one with both is', banks.preflight_available(os.path.join(SCRATCH, 'fakeroot')))
     check(27, 'the window knows the step (server regex, page stage)',
-          'identify|preflight|files' in open(os.path.join(inst, 'gui', 'server.py'), encoding='utf-8').read()
+          'identify|preflight|files' in setup_source(inst)
           and "step === 'preflight'" in open(os.path.join(inst, 'gui', 'static', 'app.js'), encoding='utf-8').read())
 
 
@@ -1284,7 +1298,7 @@ def t33_files_from_folder(inst):
         check(33, '... and so is one whose original disc changed', made_n[0] == 3, f'{made_n[0]} makes')
         sig = m.step_sig(rec, 'files:S3')
         check(33, "the step's inputs: the original, the patch files' fingerprint, the maker, the unit table",
-              set(sig) == {'S3', 'patches S3', 'english maker', 'units_table'} and sig['patches S3'] == rec['patch_text']['S3'], str(sig))
+              set(sig) == {'S3', 'patches S3', 'patches content', 'english maker', 'units_table'} and sig['patches S3'] == rec['patch_text']['S3'], str(sig))
         rec['patch_text']['S3'] = 'other'
         check(33, '... another fingerprint is another input (the step runs again)', m.step_sig(rec, 'files:S3') != sig)
         files = m.hash_tree(F)
@@ -2449,10 +2463,12 @@ def t50_review_fixes(inst):
     finally:
         m.os.replace = real
     check(50, 'P7: a rename Windows refuses twice is done at the third try; one that keeps failing still fails', ok and gave_up)
-    src_l = open(os.path.join(os.path.abspath(inst), 'gui', 'launcher.py'), encoding='utf-8').read()
-    fn = next(n for n in ast.parse(src_l).body if isinstance(n, ast.FunctionDef) and n.name == 'item_of')
+    # (the launcher's logic: gui/launcher.py's, since pcapp (10 Dec 2026) pcapp/core.py's; item_of and the helper it uses)
+    lsrc = [os.path.join(os.path.abspath(inst), *x) for x in (('pcapp', 'core.py'), ('gui', 'launcher.py'))]
+    src_l = open(next(f for f in lsrc if os.path.isfile(f)), encoding='utf-8').read()
+    fns = [n for n in ast.parse(src_l).body if isinstance(n, ast.FunctionDef) and n.name in ('item_of', 'item_switches')]
     ns = {}
-    exec(compile(ast.Module(body=[fn], type_ignores=[]), 'launcher.py', 'exec'), ns)
+    exec(compile(ast.Module(body=fns, type_ignores=[]), 'launcher.py', 'exec'), ns)
     cat = types.SimpleNamespace(items={'extended-specials': {'switches': ['EXTENDED_SPECIALS'], 'setting_switches': {'step': {
         'switch': 'SPECIALS_CART', 'values': {}, 'also': [{'switch': 'SPECIALS_RAM'}, {'switch': 'SPECIALS_TABLE'}]}}}})
     check(50, "P9: an 'also' switch of a setting (SPECIALS_TABLE, SPECIALS_RAM) names its item",
@@ -2774,13 +2790,560 @@ def t52_moved_install(inst):
         sp.wait()
 
 
+# ---- (pcapp, 10 Dec 2026) the one app: SF3PC's pcapp attached to the builder's server (pcapp/CONTRACT.md) ------------------
+
+T53_STANDIN = '''"""a stand-in for sf3install.py (finding 53): install copies the template install SF3PC_T53_TEMPLATE into its folder; verify
+says two files are damaged (exit code 1); identify says each image's disc; saves says one save; the rest say what they were
+given. Every run's arguments go to SF3PC_T53_ARGS (one JSON line each); SF3PC_T53_RC_<COMMAND> is a run's exit code"""
+import os, sys, json, shutil
+a = sys.argv[1:]
+with open(os.environ['SF3PC_T53_ARGS'], 'a', encoding='utf-8') as f: f.write(json.dumps(a) + chr(10))
+cmd = a[0]
+if cmd == 'install':
+    print('identify:', flush=True)
+    print('@progress files:S3 1 2 copying', flush=True)
+    shutil.copytree(os.environ['SF3PC_T53_TEMPLATE'], a[1], dirs_exist_ok=True)
+    print('record:', flush=True)
+    print('@json ' + json.dumps({'log_file': os.path.join(a[1], 'logs', 'install.log')}), flush=True)
+    print('installed', flush=True)
+elif cmd == 'verify':
+    print('  missing: S3/A.BIN')
+    print('  changed: banks/layout.txt')
+    print('verify: FAILED')
+    sys.exit(1)
+elif cmd == 'identify':
+    for p in a[1:]: print('@disc ' + json.dumps({'path': p, 'slot': 'S3'}))
+elif cmd == 'saves':
+    print('@save ' + json.dumps({'name': 'SF3_01', 'from': a[2]}))
+else:
+    print(cmd + ' done')
+sys.exit(int(os.environ.get('SF3PC_T53_RC_' + cmd.upper(), '0')))
+'''
+T53_ROUTES = {'/api/pc/' + x for x in ('state', 'identify', 'patch', 'existing', 'space', 'install', 'update', 'verify', 'shortcut', 'saves',
+                                      'open-install', 'profiles', 'profile', 'launch', 'last', 'switches', 'config', 'log', 'quit')}
+T53_OUT = {'routes', 'plan', 'state', 'wording', 'names', 'save_selection', 'pick', 'static'}
+T53_PLAN_KEYS = ('template', 'target', 'on', 'switches', 'reasons', 'can_build', 'launch', 'issues', 'limits', 'unavailable', 'discs',
+                 'profile_data', 'saturn')
+
+
+def t53_install(d):
+    """the template install: the launcher's synthetic one (synth_launcher_install), its record complete (setup's "Open an
+    install" takes it), a log in its logs folder. -> its stand-in program"""
+    stub = synth_launcher_install(d, ['SCENARIO_BANKS'])
+    rec = record(d)
+    rec['steps'] = {'record': {'state': 'done'}}
+    rec['discs'] = {s: x['path'] for s, x in rec['sources'].items() if s in ('S1', 'S2', 'S3')}
+    json.dump(rec, open(os.path.join(d, 'sf3pc_install.json'), 'w', encoding='utf-8'))
+    os.makedirs(os.path.join(d, 'logs'), exist_ok=True)
+    open(os.path.join(d, 'logs', 'install.log'), 'w', newline='\n').write('one\ntwo\nthree\n')
+    open(os.path.join(d, 'portable.txt'), 'w').write('portable\n')
+    return stub
+
+
+def t53_child(inst, root, work, lplan_file):
+    """finding 53's checks in one builder's process (a process per builder export: the builder's modules are its own). Its
+    lines: T53, 1 or 0, what, detail"""
+    import types, importlib.util
+    def out(ok, what, detail=''):
+        print('T53\t%d\t%s\t%s' % (bool(ok), what, str(detail).replace('\n', ' ').replace('\t', ' ')[:300]), flush=True)
+    def wait_job(runner, secs=60):
+        for _ in range(secs * 10):
+            j = runner.job
+            if j and j.status != 'running': break
+            time.sleep(0.1)
+        return runner.snapshot() or {}
+    args_file = os.environ['SF3PC_T53_ARGS']
+    last_args = lambda: json.loads(open(args_file, encoding='utf-8').read().splitlines()[-1])
+    os.makedirs(os.path.join(work, 'prog'), exist_ok=True)
+    prog = os.path.join(work, 'prog', 'stub.cmd')
+    open(prog, 'w', newline='\r\n').write('@echo stub program: %*\n@exit /b 0\n')
+    os.environ.update(SF3SYNC_BUILDER_DATA=os.path.join(work, 'data'), SF3_NO_DEV_DISCS='1', SF3PC_PROGRAM=prog)
+    sys.dont_write_bytecode = True
+    bdir = os.path.join(root, 'tools', 'builder')
+    sys.path.insert(0, bdir)
+    spec = importlib.util.spec_from_file_location('sf3sync_builder_server', os.path.join(bdir, 'server.py'))
+    srv = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(srv)
+    import catalog, wording, renames, app_paths
+    sys.path.insert(0, inst)
+    import pcapp
+    from pcapp import app, core, setup_core, dialogs, words
+    setup_core.SF3INSTALL = os.path.join(work, 'sf3install_standin.py')
+    open(setup_core.SF3INSTALL, 'w', encoding='utf-8', newline='\n').write(T53_STANDIN)
+    fields = dict(version=1, catalog=catalog, get_catalog=srv.get_catalog, make_plan=srv.make_plan, RUNNER=srv.RUNNER, wording=wording,
+                  renames=renames, app_paths=app_paths)
+
+    # attach: refused for a version it doesn't know or a ctx without the contract's fields; the out-dict's keys exactly
+    refused = []
+    for bad in (dict(fields, version=2), dict(fields, version=None), {k: v for k, v in fields.items() if k != 'RUNNER'}):
+        try: pcapp.attach(bad); refused.append(None)
+        except pcapp.Refused as ex: refused.append(str(ex))
+    out(issubclass(pcapp.Refused, RuntimeError) and all(refused) and '2' in refused[0] and 'RUNNER' in refused[2]
+        and refused[0] == words.t('pcapp.msg.contract_version', version=2, known='1'),
+        'attach refuses an unknown ctx.version (2, none) and a ctx without RUNNER: pcapp.Refused, a sentence from the wording', refused)
+    quit_ev = threading.Event()
+    o = pcapp.attach(types.SimpleNamespace(token='tok53', shutdown=quit_ev.set, **fields))
+    out(set(o) == T53_OUT and set(o['routes']) == T53_ROUTES and all(callable(o[k]) for k in T53_OUT - {'routes', 'static'}),
+        "attach (a SimpleNamespace ctx, version 1): the out-dict's keys, every /api/pc/ route of CONTRACT.md", sorted(set(o['routes']) ^ T53_ROUTES))
+    man = json.load(open(os.path.join(o['static'], 'manifest.json'), encoding='utf-8'))
+    out(man == {'contract': 1, 'mounts': {}}, "static: a folder with manifest.json {contract: 1, mounts: {}}", man)
+
+    TOK = {'X-SF3-Token': 'tok53'}
+    def R(path, m='GET', b=None, q=None, h=TOK):
+        return o['routes'][path](m, b, q or {}, h)
+    no_inst = words.t('pcapp.msg.no_install')
+
+    # before the first install
+    st, s = R('/api/pc/state')
+    it = s.get('install_time') or {}
+    import profdata
+    sw = set(it.get('switches') or [])
+    out(st == 200 and s['available'] and s['install'] is None and s['profile'] is None and s['target']['id'] == 'emulator'
+        and sw and not sw & set(profdata.GROWTH) and it.get('items') and all(set(x['switches']) <= sw and x['name'] for x in it['items'])
+        and it.get('install') is None,
+        'state before an install: no install, no profile, the target This PC; install_time lists the build-data switches (no Growth) and the mods that set them', (st, it.get('switches'), len(it.get('items') or [])))
+    hs = o['state']({})
+    out(hs['installed'] is False and hs['install'] is None and hs['version'] == 1 and hs['target']['id'] == 'emulator' and hs['install_time']['switches'] == it['switches'],
+        "the state hook: installed false, the contract's version, the target, install_time", hs.get('installed'))
+    a1, a2, a3 = (R('/api/pc/patch', 'POST', {'path': ''}, h=x) for x in ({}, {'X-SF3-Token': 'wrong'}, {'x-sf3-token': 'tok53'}))
+    out(a1[0] == 403 and a2[0] == 403 and a3[0] == 200 and a1[1]['error'] == words.t('pcapp.msg.token'),
+        'the token (ctx.token set): a POST without it or with another is 403; the header found in any case', (a1[0], a2[0], a3[0]))
+    out(R('/api/pc/state', 'GET', h={})[0] == 200, 'a GET needs no token')
+    out(R('/api/pc/patch', 'GET')[0] == 405 and R('/api/pc/state', 'POST', {})[0] == 405, 'a method the route does not take: 405')
+    out(R('/api/pc/space', 'POST', [1])[0] == 400 and R('/api/pc/space', 'POST', {})[0] == 400 and R('/api/pc/last', 'GET', q={'profile': ['x']})[0] == 409,
+        'a body that is not an object, or without what the route needs: 400')
+    st, sp = R('/api/pc/space', 'POST', {'path': work})
+    out(st == 200 and sp.get('free', 0) > 0 and 'problem' in sp, 'space: free space of a folder', sp)
+    out(R('/api/pc/existing', 'POST', {'folder': os.path.join(work, 'nothing here')}) == (200, {'found': False}), 'existing: a folder with no install')
+    cues = os.path.join(work, 'discs')
+    os.makedirs(cues, exist_ok=True)
+    i1, i2 = R('/api/pc/identify', 'POST', {'folder': cues}), R('/api/pc/identify', 'POST', {'file': os.path.join(cues, 'none.cue')})
+    out(i1 == (200, {'started': False, 'count': 0}) and i2[1].get('missing') is True, 'identify: a folder with no .cue files, a file that is not there', (i1, i2))
+    need = [('/api/pc/profiles', 'GET', None), ('/api/pc/profile', 'GET', None), ('/api/pc/launch', 'POST', {}), ('/api/pc/last', 'GET', None),
+            ('/api/pc/config', 'POST', {'audio.vol_music': 50}), ('/api/pc/update', 'POST', {}), ('/api/pc/verify', 'POST', {}),
+            ('/api/pc/shortcut', 'POST', {'places': ['desktop']}), ('/api/pc/saves', 'POST', {'action': 'plan', 'from': ['x']})]
+    got = [(p, R(p, m, b)) for p, m, b in need]
+    out(all(r == (409, {'error': no_inst}) for _p, r in got), 'before an install the profile, Launch, config and install routes answer 409: nothing is installed yet',
+        [(p, r[0]) for p, r in got if r != (409, {'error': no_inst})])
+    out(R('/api/pc/open-install', 'POST', {'folder': cues})[0] == 409 and R('/api/pc/shortcut', 'POST', {'folder': cues})[0] == 400
+        and R('/api/pc/saves', 'POST', {'action': 'nope', 'from': ['x']})[0] == 400, 'open-install of a folder with no install: 409; no shortcut places, an unknown saves action: 400')
+    st, c = R('/api/pc/config')
+    out(st == 200 and c['exists'] is False and c['video'].get('frame_rate') == '30' and c['input']['keyboard'].get('start') == 'Return' and len(c['rows']) == len(app.CONFIG),
+        'config before an install: the rows with their defaults', (st, c.get('exists')))
+    out(R('/api/pc/log') == (200, {'folder': None, 'files': [], 'job_log_file': None}) and R('/api/pc/switches')[0] == 200, 'log and switches before an install')
+
+    # the hooks before an install: wording, its thread scope, the selection kept (D4), the plan of the page's own discs, names, pick
+    w = o['wording']()
+    over, own = w.get('over') or {}, w.get('own') or {}
+    out(w['file'].endswith('wording.xlsx') and over and not any(k.startswith('launcher.') for k in over) and 'pcapp.msg.no_install' in own
+        and any(k.startswith('launcher.') for k in own) and not any(k.startswith(('ui.', 'msg.', 'launcher.over.')) for k in own),
+        "wording: {file, over (builder keys), own (launcher.* and pcapp.*, no setup ui./msg. keys)}", (len(over), len(own)))
+    bload = wording.load.builder_load
+    k = next((x for x in sorted(over) if x in bload() and bload()[x] != over[x]), None)
+    seen = {}
+    with core.pc_scope():
+        inside = wording.load().get(k)
+        th = threading.Thread(target=lambda: seen.update(other=wording.load().get(k)))
+        th.start(); th.join()
+    out(k and wording.load()[k] == bload()[k] and inside == over[k] and seen['other'] == bload()[k],
+        "the PC's words apply inside pcapp's calls only: outside pc_scope, and in another thread meanwhile, the builder's own", k)
+    cat = srv.get_catalog()
+    sel = dict(template='definitive', enabled=list(cat.items['definitive'].get('defaults') or []), settings={})
+    r = o['save_selection'](sel)
+    out(r == {'profile': None, 'selection': sel} and app.app_state().get('selection') == sel and R('/api/pc/state')[1]['selection'] == sel,
+        "save_selection before an install: kept in the app's own file (DATA_DIR/pcapp.json, D4)", r)
+    p = o['plan'](None, cat, sel)
+    out(p.get('launch', {}).get('ok') is False and no_inst in p['reasons'] and 'saturn' in p and p.get('profile_data') is None and p.get('output_name') is None,
+        "the plan before an install: the PC's layer (saturn apart, Launch's reasons: nothing installed yet)", p.get('reasons'))
+    n = o['names'](sel)
+    out(isinstance(n, dict), 'names before an install: the Rename table', type(n).__name__)
+    real_run = dialogs.subprocess.run
+    picked = os.path.join(work, 'discs', 'S3.cue')
+    try:
+        dialogs.subprocess.run = lambda *a, **kw: subprocess.CompletedProcess(a, 0, picked.encode(), b'')
+        p1 = o['pick']('disc', work, 'Pick')
+        dialogs.subprocess.run = lambda *a, **kw: subprocess.CompletedProcess(a, 0, b'', b'')
+        p2 = o['pick']('folder')
+        dialogs.subprocess.run = lambda *a, **kw: subprocess.CompletedProcess(a, 1, b'', b'no')
+        try: o['pick']('folder'); p3 = None
+        except RuntimeError as ex: p3 = str(ex)
+    finally:
+        dialogs.subprocess.run = real_run
+    out(p1 == os.path.normpath(picked) and p2 == '' and p3, 'pick: the path chosen, empty when cancelled, a RuntimeError with no dialog', (p1, p2, p3))
+
+    # busy: one job at a time on the builder's RUNNER
+    hold = threading.Event()
+    srv.RUNNER.start('t53 hold', lambda job: hold.wait(20))
+    b1, b2, b3 = (R('/api/pc/install', 'POST', {'folder': os.path.join(work, 'x')}), R('/api/pc/quit', 'POST', {}),
+                  R('/api/pc/verify', 'POST', {'folder': cues}))
+    hold.set()
+    wait_job(srv.RUNNER)
+    out(b1[0] == b2[0] == b3[0] == 409 and 't53 hold' in b1[1]['error'] and not quit_ev.is_set(), 'while a job runs: install, verify and quit refused (409, naming the job)', (b1, b2[0], b3[0]))
+
+    # install: a job with the stand-in; when it ends well, the app's install, its first profile the selection kept (D4)
+    F = os.path.join(work, 'Install Here')
+    img = os.path.join(cues, 'S3.img')
+    open(img, 'wb').close()
+    st, r = R('/api/pc/install', 'POST', {'folder': F, 'kind': 'portable', 'discs': {'S3': img}, 'shortcuts': ['desktop']})
+    j = wait_job(srv.RUNNER)
+    res = j.get('result') or {}
+    a = last_args()
+    out(st == 200 and r['job']['status'] == 'running' and j.get('status') == 'done' and a[:4] == ['install', F, '--progress', '--portable']
+        and a[a.index('--program') + 1] == prog and a[a.index('--shortcut') + 1] == 'desktop' and f'S3={img}' in a,
+        "install: sf3install's install as a job on the builder's RUNNER, its arguments setup's (and pcapp's shortcut places)", (st, j.get('status'), a))
+    lines = [x[2] for x in j.get('lines') or []]
+    out(res.get('step') == 'record' and (res.get('progress') or {}).get('step') == 'files:S3' and res['facts'].get('log_file') == os.path.join(F, 'logs', 'install.log')
+        and 'installed' in lines and not any(x.startswith('@') for x in lines) and res.get('rc') == 0,
+        "the run's @-lines in job.result (step, progress, facts), its plain lines in the log", res)
+    st, s = R('/api/pc/state')
+    pid = (s.get('profile') or {}).get('id')
+    out(res.get('install') == F and res.get('profile') == pid and app.app_state().get('install') == F and s['install']['folder'] == F
+        and s['profile']['selection'] == sel and len(s['profiles']) == 1 and s['data']['profiles'] == os.path.join(F, 'launcher'),
+        "the finished install is the app's (pcapp.json); its first profile holds the selection kept before it (D4); profiles in INSTALL/launcher", (res.get('install'), pid, s.get('data')))
+    out(o['state']({})['installed'] is True and o['state']({})['install_time']['install'] == {x: ('SCENARIO_BANKS' if x == 'SCENARIO_BANKS' else None) for x in it['switches']},
+        "state after the install: installed, install_time with the install's own values")
+
+    # with the install: profiles, the selection, config, the log, check, update, identify, saves, plan, names, Launch, last
+    sel2 = dict(sel, enabled=sel['enabled'][:1])
+    r = o['save_selection'](sel2)
+    out(r == {'profile': pid, 'selection': sel2} and core.current()['selection'] == sel2, 'save_selection: into the profile in use', r)
+    st, n2 = R('/api/pc/profile', 'POST', {'action': 'new', 'name': 'Two'})
+    pr = R('/api/pc/profiles')[1]
+    sv = R('/api/pc/profile', 'POST', {'action': 'save', 'id': n2.get('id'), 'selection': sel})
+    g = R('/api/pc/profile', q={'id': [n2.get('id')]})
+    dl = R('/api/pc/profile', 'POST', {'action': 'delete', 'id': n2.get('id')})
+    out(st == 200 and n2['name'] == 'Two' and pr['current'] == n2['id'] and len(pr['profiles']) == 2 and sv[1]['selection'] == sel
+        and g[1]['id'] == n2['id'] and dl == (200, {'deleted': n2['id']}) and R('/api/pc/profiles')[1]['current'] == pid
+        and R('/api/pc/profile', q={'id': ['nobody']})[0] == 409,
+        'profiles: new, list, save a selection, get, delete (the first in use again); an unknown id: 409', (st, n2.get('id')))
+    dflt = {}
+    for f, secs in (('sf3pc.ini', None), ('input.ini', None)):
+        dflt.update(core.ini_read(os.path.join(os.path.dirname(os.path.dirname(inst)), 'runtime', 'app', 'defaults', f)))
+    wrong = [r_[0] for r_ in app.CONFIG if r_[0] in dflt and dflt[r_[0]] != r_[3]] + [r_[0] for r_ in app.CONFIG if r_[0] not in dflt]
+    out(not wrong, "config's rows: every key and default is the program's own (runtime/app/defaults sf3pc.ini, input.ini)", wrong)
+    st, c = R('/api/pc/config', 'POST', {'audio.vol_music': 55, 'video.vsync': False, 'keyboard.a': 'Z,J', 'options.stick_deadzone': '0.25'})
+    ini = os.path.join(os.path.dirname(prog), 'sf3pc.ini')
+    got_i, got_k = core.ini_read(ini), core.ini_read(os.path.join(os.path.dirname(prog), 'input.ini'))
+    g = R('/api/pc/config')[1]
+    out(st == 200 and c['ok'] and got_i.get('audio.vol_music') == '55' and got_i.get('video.vsync') == '0' and got_k.get('keyboard.a') == 'Z, J'
+        and got_k.get('options.stick_deadzone') == '0.25' and g['audio']['vol_music'] == '55' and g['input']['keyboard']['a'] == 'Z, J',
+        "config: written to sf3pc.ini and input.ini beside the program, and read back", (st, c))
+    bad = [R('/api/pc/config', 'POST', x)[0] for x in ({'audio.nope': 1}, {'audio.vol_music': 101}, {'window.mode': 'tiny'}, {'keyboard.a': 'A=B'},
+                                                        {'video.crt': 'x'}, {'video.vsync': 'maybe'})]
+    out(bad == [409] * 6 and core.ini_read(ini).get('audio.vol_music') == '55', 'config: a key not in the rows, a value out of range or not one of its choices: 409, nothing written', bad)
+    st, lg = R('/api/pc/log', q={'file': ['install.log'], 'lines': ['2']})
+    out(st == 200 and lg['folder'] == os.path.join(F, 'logs') and [x['name'] for x in lg['files']] == ['install.log'] and lg['file'] == {'name': 'install.log', 'lines': ['two', 'three']}
+        and lg['job_log_file'] == os.path.join(F, 'logs', 'install.log') and R('/api/pc/log', q={'file': ['..\\x.log']})[0] == 409,
+        "log: the install's logs, a file's last lines, the last job's log file; a name not in the folder: 409", lg)
+    st, r = R('/api/pc/verify', 'POST', {'deep': True})
+    j = wait_job(srv.RUNNER)
+    res = j.get('result') or {}
+    out(st == 200 and j['status'] == 'done' and res.get('ok') is False and res.get('damaged') == [{'state': 'missing', 'file': 'S3/A.BIN'}, {'state': 'changed', 'file': 'banks/layout.txt'}]
+        and last_args() == ['verify', F, '--deep'], "verify: a job; exit code 1 is a finished check with ok false and the damaged files", (j.get('status'), res))
+    os.environ['SF3PC_T53_RC_UPGRADE'] = '3'
+    R('/api/pc/update', 'POST', {})
+    j1 = wait_job(srv.RUNNER)
+    os.environ.pop('SF3PC_T53_RC_UPGRADE')
+    R('/api/pc/update', 'POST', {'translation': cues})
+    j2 = wait_job(srv.RUNNER)
+    out(j1['status'] == 'failed' and words.t('pcapp.msg.run_failed', title=words.t('pcapp.job.update'), rc=3) in [x[2] for x in j1['lines']]
+        and j2['status'] == 'done' and last_args() == ['upgrade', F, '--program', prog, '--translation', cues],
+        "update: sf3install upgrade of the app's install; a failed run fails the job, saying so", (j1['status'], j2['status']))
+    open(os.path.join(cues, 'S3.cue'), 'w').write('FILE "S3.img" BINARY\n')
+    st, r = R('/api/pc/identify', 'POST', {'folder': cues})
+    j = wait_job(srv.RUNNER)
+    out(st == 200 and r['started'] and r['count'] == 1 and j['status'] == 'done' and [x['slot'] for x in j['result']['discs']] == ['S3'],
+        "identify: a job; its @disc lines in job.result.discs", (st, r.get('count'), j.get('status')))
+    st, r = R('/api/pc/saves', 'POST', {'action': 'plan', 'from': [img]})
+    j = wait_job(srv.RUNNER)
+    a = last_args()
+    out(st == 200 and j['status'] == 'done' and len(j['result']['saves']) == 1 and a[:3] == ['saves', 'import', img] and '--plan' in a
+        and a[a.index('--saves') + 1] == core.current()['saves'] or core.usual_saves(), "saves: a plan job into the profile's saves folder", (st, a))
+    p = o['plan'](None, cat, sel2)
+    out(no_inst not in p['reasons'] and 'launch' in p and 'profile_data' in p, "the plan with the install: the install's (its reasons, the profile's data)", p.get('reasons'))
+    out(isinstance(o['names'](sel2), dict), 'names with the install')
+    # D5 (b), the Developer Template box off: the planned items the install's banks hold are present; a planned mod ticked by
+    # hand is held back (U1); one the banks don't hold keeps the builder's refusal
+    dsel = dict(sel, enabled=list(cat.items['definitive'].get('defaults') or []))
+    full = core.plan(dsel, planned=True, since_launch=False)              # (setup's plan of the banks: the planned items in)
+    planned = list(full.get('planned') or [])
+    hand = None
+    for i, m_ in sorted(cat.items.items()):
+        if m_.get('kind') != 'mod' or m_.get('status') != 'planned' or m_.get('core') or m_.get('extension') or i in full['on']: continue
+        if i in core.plan(dict(dsel, enabled=dsel['enabled'] + [i]), planned=True, since_launch=False)['on']: hand = i; break
+    bank_sw = os.path.join(F, 'banks', 'switches.txt')
+    open(bank_sw, 'w', newline='\n').write('# t53\n' + '\n'.join(sorted(set(full.get('switches') or []) | {'SCENARIO_BANKS'})) + '\n')
+    pb = o['plan'](None, cat, dict(dsel, enabled=dsel['enabled'] + [hand]))
+    ours = set(pb.get('planned_in_install') or [])
+    out(planned and pb['launch']['ok'] and ours == set(planned) - {hand} and hand in pb['planned_held'] and hand not in pb['on']
+        and any(x.get('tech', '').startswith('pc: planned items in the install') for x in pb['issues'])
+        and not any(x.get('tech', '').startswith('include_planned:') for x in pb['issues']),
+        f"D5 (b): box off, the default Definitive on an install whose banks hold its {len(planned)} planned items: Launch allowed; a planned mod ticked by hand ({hand}) held back",
+        (pb['launch'], sorted(ours), pb.get('planned_held')))
+    core.save_profile(dict(core.current(), selection=dict(dsel, enabled=dsel['enabled'] + [hand])))
+    st, r = R('/api/pc/launch', 'POST', {})
+    j = wait_job(srv.RUNNER)
+    out(st == 200 and r.get('ok') and j['status'] == 'done', "...and Launch runs, the box off", (st, r.get('reasons'), j.get('status')))
+    rf = os.path.join(F, 'sf3pc_install.json')
+    keep = open(rf, encoding='utf-8').read()
+    rj = json.loads(keep)
+    rj['banks']['template'] = None                      # (banks made without them: none of the planned items is the install's)
+    json.dump(rj, open(rf, 'w', encoding='utf-8'))
+    pn = o['plan'](None, cat, dsel)
+    open(rf, 'w', encoding='utf-8').write(keep)
+    pp = pn.get('planned') or []
+    refusal = (wording.t('msg.plan.count_of_the_chosen_changes_are', count=len(pp)) if len(pp) > 1 else
+               wording.t('msg.plan.name_is_planned_not_ready_yet', name=cat.items[pp[0]]['name']) if pp else None)
+    out(pn['launch']['ok'] is False and pp and not pn.get('planned_in_install') and refusal in pn['reasons'],
+        "...an install whose banks don't hold them: refused, with the builder's reason", pn['reasons'])
+    app_paths.save_settings({'show_developer': True})
+    pd = o['plan'](None, cat, dict(dsel, enabled=dsel['enabled'] + [hand]))
+    out(hand in pd['on'] and not pd.get('planned_held'), "the box on: the planned mod ticked by hand is in (D5)", pd.get('planned_held'))
+    core.save_profile(dict(core.current(), selection=sel2))
+    st, r = R('/api/pc/launch', 'POST', {})
+    j = wait_job(srv.RUNNER)
+    log_ = '\n'.join(x[2] for x in j.get('lines') or [])
+    out(st == 200 and r.get('ok') and j['status'] == 'done' and 'stub program:' in log_, 'Launch: the program started as a job (the stand-in)', (st, r.get('reasons'), j.get('status')))
+    st, la = R('/api/pc/last')
+    out(st == 200 and la['profile'] == pid and isinstance(la['switches'], dict) and la['when'] and (la['job'] or {}).get('status') == 'done',
+        "last: the profile's last launch", la)
+
+    # IA1, IA4: what the page's discs and translation folder would change (Update, "Update and Launch"); IA5: installed
+    recd = core.record()
+    same = {'settings': {'discs': dict(recd['discs']), 'patch_folder': recd['sources']['translation']['path']}}
+    u0, u1 = o['state'](same)['update'], o['state']({'settings': {'discs': dict(recd['discs'], S3=img), 'patch_folder': cues}})['update']
+    out(u0 == {'needed': False, 'discs': {}, 'translation': None} and u1['needed'] and u1['discs'] == {'S3': {'page': img, 'install': recd['discs']['S3']}}
+        and u1['translation'] == {'page': cues, 'install': recd['sources']['translation']['path'], 'why': 'path'},
+        "state's update: nothing when the page's discs and translation folder are the install's; another image or folder: needed, naming them", (u0, u1))
+    rf = os.path.join(F, 'sf3pc_install.json')
+    rj = json.load(open(rf, encoding='utf-8'))
+    rj['sources']['translation']['path'] = cues
+    json.dump(rj, open(rf, 'w', encoding='utf-8'))
+    os.utime(rf, (time.time() - 3600, time.time() - 3600))
+    u2 = o['state']({'settings': {'discs': dict(recd['discs']), 'patch_folder': ''}})['update']
+    out(u2['needed'] and u2['translation'] == {'page': cues, 'install': cues, 'why': 'newer'} and R('/api/pc/state')[1]['installed'] is True,
+        "...a translation folder with files newer than the install's record: needed (why: newer; Update compares the contents)", u2)
+    # IA2: the program's switch classes in the plan, per switch and per mod (the strictest of its switches)
+    real_ps = core.program_switches
+    try:
+        allsw = sorted({x for m_ in cat.items.values() for x in core.item_switches(m_)})
+        ia = next(i for i, m_ in sorted(cat.items.items()) if len(core.item_switches(m_)) >= 2)
+        ib = next(i for i, m_ in sorted(cat.items.items()) if core.item_switches(m_) and not core.item_switches(m_) & core.item_switches(cat.items[ia]))
+        ng = sorted(core.item_switches(cat.items[ia]))[0]
+        ps = {x: {'name': x, 'default': 0, 'fixed': False, 'class': 'New game' if x == ng else 'Live'} for x in allsw}
+        core.program_switches = lambda exe=None: ps
+        cl = o['plan'](None, cat, sel2)['classes']
+    finally:
+        core.program_switches = real_ps
+    out(cl['switches'][ng] == 'New game' and cl['items'][ia] == 'New game' and cl['items'][ib] == 'Live' and cl['free'] == ['On load', 'Live']
+        and o['plan'](None, cat, sel2)['classes'] is None,
+        "the plan's classes (IA2): each switch's class from the program, each mod's its strictest switch's; none when the program can't list them", (ia, ib, ng))
+
+    # the plan: today's launcher's for the same install and selection (finding 53's parent asked it)
+    if lplan_file:
+        lp = json.load(open(lplan_file, encoding='utf-8'))
+        os.environ['SF3PC_PROGRAM'] = lp['program']
+        app_paths.save_settings({'show_developer': True})              # (the launcher's plan includes planned items: D5 in pcapp)
+        st, s = R('/api/pc/open-install', 'POST', {'folder': lp['install']})
+        mine = json.loads(json.dumps(o['plan'](None, srv.get_catalog(), lp['selection'])))
+        diff = [k for k in T53_PLAN_KEYS if mine.get(k) != lp['plan'].get(k)]
+        out(st == 200 and s['install']['folder'] == lp['install'] and not diff,
+            "the PC plan is today's launcher's for the same install and selection (" + ', '.join(T53_PLAN_KEYS) + ')',
+            '; '.join(f'{k}: {str(mine.get(k))[:80]} != {str(lp["plan"].get(k))[:80]}' for k in diff) or st)
+
+    # quit: refused while a job runs (above); then the direct start written and the builder's shutdown called
+    st, r = R('/api/pc/quit', 'POST', {})
+    out(st == 200 and r == {} and quit_ev.wait(5) and core.L.get('closed'), "quit: the direct start written (closing), then ctx.shutdown", (st, r))
+
+
+def t53_oneapp_child(inst, one, data):
+    """the one app's own server (the builder's serve() of an export with attach_pc) on a free port, pcapp attached from INST"""
+    os.environ.update(SF3SYNC_BUILDER_DATA=data, SF3PC_INSTALLER=inst, SF3_NO_DEV_DISCS='1')
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, os.path.join(one, 'tools', 'builder'))
+    import server
+    srv = server.serve(0)
+    print(f'URL http://127.0.0.1:{srv.server_address[1]}/', flush=True)
+    srv.serve_forever()
+    print('ENDED', flush=True)
+
+
+def t53_oneapp(inst, one, base, env):
+    """the builder's own server of the one app (SF3PC_TEST_ONEAPP: an export with attach_pc) with this pcapp: its page's token,
+    platforms.pc, a route, the PC plan, the wording's over, the selection, quit"""
+    import re, urllib.request, urllib.error
+    p = subprocess.Popen([sys.executable, '-I', '-B', os.path.abspath(__file__), '--t53-oneapp', inst, one, os.path.join(base, 'oneapp data')],
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+    url, early = None, []
+    for _ in range(40):
+        ln = p.stdout.readline()
+        early.append(ln.rstrip('\n'))
+        m = re.match(r'URL (http://\S+)', ln)
+        if m: url = m.group(1); break
+        if not ln: break
+    if not url:
+        check(53, "one app: the builder's server starts with SF3PC_INSTALLER", False, ' | '.join(early)[-300:])
+        p.kill(); p.wait()
+        return
+    threading.Thread(target=lambda: [early.append(x.rstrip('\n')) for x in p.stdout], daemon=True).start()
+
+    def req(path, method='GET', body=None, tok=None):
+        rq = urllib.request.Request(url.rstrip('/') + path, method=method, data=json.dumps(body or {}).encode() if method == 'POST' else None)
+        if method == 'POST': rq.add_header('Content-Type', 'application/json')
+        if tok: rq.add_header('X-SF3-Token', tok)
+        try:
+            with urllib.request.urlopen(rq, timeout=120) as r: data = r.read(); st = r.status
+        except urllib.error.HTTPError as ex: data = ex.read(); st = ex.code
+        try: return st, json.loads(data)
+        except ValueError: return st, data
+    try:
+        st, page = req('/')
+        m = re.search(rb'<meta name="sf3-token" content="([^"]+)">', page if isinstance(page, bytes) else b'')
+        tok = m.group(1).decode() if m else None
+        st, s = req('/api/state')
+        pc = (s.get('platforms') or {}).get('pc') or {}
+        check(53, "one app: attach succeeds; /api/state's platforms.pc available (version 1, no install, This PC, install_time)",
+              tok and pc.get('available') is True and pc.get('version') == 1 and pc.get('installed') is False and (pc.get('target') or {}).get('id') == 'emulator'
+              and 'switches' in (pc.get('install_time') or {}), str(pc)[:300])
+        a0, a1 = req('/api/pc/patch', 'POST', {'path': ''}), req('/api/pc/patch', 'POST', {'path': ''}, tok)
+        st2, s2 = req('/api/pc/state')
+        check(53, "one app: an /api/pc/ route through the page's token (403 without it), and a GET", a0[0] == 403 and a1[0] == 200 and 'state' in a1[1] and st2 == 200 and s2.get('install') is None,
+              f'{a0[0]} {a1[0]} {st2}')
+        defaults = s['catalog']['items']['definitive'].get('defaults') or []
+        sel = dict(template='definitive', enabled=list(defaults), settings={})
+        st, pl = req('/api/plan', 'POST', {'selection': sel, 'platform': 'pc'}, tok)
+        st0, sp = req('/api/plan', 'POST', {'selection': sel}, tok)
+        check(53, "one app: /api/plan with platform 'pc' is pcapp's (the PC layer: launch, saturn); without it the builder's own",
+              st == 200 and (pl.get('launch') or {}).get('ok') is False and 'saturn' in pl and st0 == 200 and 'launch' not in sp and 'saturn' not in sp, f'{st} {str(pl)[:200]}')
+        st, w = req('/api/wording')
+        over = w.get('over') or {}
+        k = next((x for x in sorted(over) if x in w and w[x] != over[x]), None)
+        check(53, "one app: /api/wording has pcapp's own keys and its over apart (the builder's own text stays in the map)",
+              st == 200 and over and 'pcapp.msg.no_install' in w and k, f'{st} {len(over)} {k}')
+        st, ss = req('/api/settings', 'POST', {'selection': sel, 'platform': 'pc'}, tok)
+        st3, rn = req('/api/rename', 'POST', {'selection': sel, 'platform': 'pc'}, tok)
+        check(53, "one app: /api/settings with platform 'pc' keeps the selection in pcapp (its answer's pc); /api/rename is pcapp's names",
+              st == 200 and ss.get('pc') == {'profile': None, 'selection': sel} and st3 == 200 and isinstance(rn, dict), f'{st} {str(ss.get("pc"))[:200]} {st3}')
+        st, man = req('/pc/manifest.json')
+        check(53, "one app: /pc/ serves pcapp's static folder", st == 200 and man == {'contract': 1, 'mounts': {}}, f'{st} {man}')
+        st, q = req('/api/pc/quit', 'POST', {}, tok)
+        try: p.wait(timeout=30); ended = True
+        except subprocess.TimeoutExpired: ended = False
+        check(53, "one app: /api/pc/quit ends the builder's server (ctx.shutdown)", st == 200 and ended and 'ENDED' in early, f'{st} {ended} {early[-3:]}')
+    finally:
+        if p.poll() is None: p.kill(); p.wait()
+
+
+def t53_pcapp(inst):
+    """the one app (pcapp, 10 Dec 2026): pcapp attached to the builder's server by its contract (pcapp/CONTRACT.md): attach and its refusals, every /api/pc/ route's answers and refusals, the token, the hooks, the data folder before an install (D4), install and check as jobs with a stand-in sf3install, the plan as today's launcher's; the one app's own server when one is given"""
+    root = os.environ.get('SF3SYNC_ROOT') or ''
+    inst = os.path.abspath(inst)
+    gui = os.path.join(inst, 'gui')
+    if not os.path.isfile(os.path.join(inst, 'pcapp', 'app.py')):
+        check(53, 'the installer has pcapp (pcapp/app.py)', False, inst)
+        return
+    # the builder exports: SF3SYNC_ROOT (the pin's) and SF3PC_TEST_EXPORTS (more, separated by os.pathsep)
+    exports = [x for x in dict.fromkeys([root] + os.environ.get('SF3PC_TEST_EXPORTS', '').split(os.pathsep))
+               if x and os.path.isfile(os.path.join(x, 'tools', 'builder', 'server.py'))]
+    if root not in exports:
+        check(53, 'SF3SYNC_ROOT names an SF3Sync tree with the builder', False, root)
+        return
+    base = fresh('t53')
+    T = os.path.join(base, 'template')
+    t53_install(T)
+    env = {k: v for k, v in os.environ.items() if not k.startswith('PYTHON')}
+    env.update(APPDATA=os.path.join(base, 'appdata'), SF3PC_INSTALL_POINTER=os.path.join(base, 'no pointer', 'install.json'),
+               SF3PC_T53_TEMPLATE=T)
+    # today's launcher's plan of an install (a copy of the template) for the definitive template's defaults
+    LI = os.path.join(base, 'launcher install')
+    shutil.copytree(T, LI)
+    lplan = os.path.join(base, 'launcher_plan.json')
+    p, url, ck, early = launcher_up(gui, root, LI, os.path.join(LI, 'stub.cmd'), env)
+    if not url:
+        check(53, "today's launcher starts (its plan to compare with)", False, str(early)[:200])
+        p.kill(); p.wait()
+        lplan = None
+    else:
+        try:
+            cat = json.loads(lhttp(url, '/api/state', cookie=ck)[2])['catalog']['items']
+            sel = dict(template='definitive', enabled=list(cat['definitive'].get('defaults') or []), settings={})
+            pl = json.loads(lhttp(url, '/api/plan', 'POST', ck, {'selection': sel})[2])
+            json.dump({'install': LI, 'program': os.path.join(LI, 'stub.cmd'), 'selection': sel, 'plan': pl}, open(lplan, 'w', encoding='utf-8'))
+        finally:
+            launcher_down(p, url, ck)
+    for n, x in enumerate(exports):
+        tag = 'pin' if x == root else os.path.basename(x.rstrip('\\/'))
+        work = os.path.join(base, f'export{n}')
+        os.makedirs(work)
+        e = dict(env, SF3PC_T53_ARGS=os.path.join(work, 'args.txt'))
+        r = subprocess.run([sys.executable, '-I', '-B', os.path.abspath(__file__), '--t53-child', inst, x, work, lplan if x == root and lplan else ''],
+                           capture_output=True, text=True, encoding='utf-8', errors='replace', env=e, timeout=900)
+        got = [ln.split('\t', 3) for ln in r.stdout.splitlines() if ln.startswith('T53\t')]
+        for g in got: check(53, f'{tag}: {g[2]}', g[1] == '1', g[3] if len(g) > 3 else '')
+        if r.returncode or len(got) < 40:
+            check(53, f'{tag}: the checks ran to the end (exit code {r.returncode}, {len(got)} checks)', False, (r.stdout + r.stderr)[-600:])
+    one = os.environ.get('SF3PC_TEST_ONEAPP')
+    if one: t53_oneapp(inst, one, base, env)
+
+
+def t54_translation_update(inst):
+    """a newer translation (the owner's IA4, 10 Dec 2026): upgrade notices the Patches folder's files changed by their contents (the same path, names, sizes and times), runs again every step made from it and removes the work folders made from it"""
+    m = load(inst)
+    cue = synth_original(scratch('t54d'))
+    pat = synth_patches(scratch('t54p', 'Patches'))
+    F = fresh('t54')
+
+    def items():                    # (identify in a new run: sf3install hashes a file once per run, by its size and time)
+        r = {}
+        m._HASHED.clear()
+        with contextlib.redirect_stdout(io.StringIO()): m.step_identify(r, {}, pat)
+        return r['sources']['translation']
+    rec = patch_rec(m, cue, pat)
+    rec['sources']['translation'] = items()
+    steps = ('identify', 'files:S3', 'pipeline:ports', 'banks', 'trv')
+    sig0 = {n: m.step_sig(rec, n) for n in steps}
+    old = dict(rec['sources'])
+    pv = m.patch_view_mod()
+    fp0 = pv.sig_for(cue, pat) if pv else None
+    rec['sources']['translation'] = items()
+    check(54, "the same Patches folder again: no step's inputs change, and it is not a newer translation",
+          all(not m.sig_diff(sig0[n], m.step_sig(rec, n)) for n in steps) and not m.translation_changed(old, rec))
+    # a newer translation unpacked over it: a file's bytes changed, its size and time kept
+    f = os.path.join(pat, 'English Translation Sc2-PD', 'GS-9203', 'X5TEST.BIN')
+    st = os.stat(f)
+    b = bytearray(open(f, 'rb').read())
+    b[0] ^= 0xFF
+    open(f, 'wb').write(bytes(b))
+    os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns))
+    rec['sources']['translation'] = items()
+    changed = {n: m.sig_diff(sig0[n], m.step_sig(rec, n)) for n in steps}
+    check(54, "a file of the translation changed in place (same name, size and time): identify, the S3 files from the folder, the pipeline, the banks and the engine values all have new inputs (upgrade runs them again)",
+          all(changed.values()), str([n for n, v in changed.items() if not v]))
+    check(54, "... though the pipeline's own fingerprint of the patch files (their names, sizes and times) is the same: the contents tell",
+          pv is None or pv.sig_for(cue, pat) == fp0)
+    views, english = (os.path.join(F, *rel.split('/')) for rel in (m.VIEW_DIR, m.ENGLISH_DIR))
+    for d in (views, english): os.makedirs(os.path.join(d, 'k'))
+    with contextlib.redirect_stdout(io.StringIO()):
+        gone = m.drop_translation_work(F) if m.translation_changed(old, rec) else []
+    check(54, "the work folders made from it (pipeline/views, pipeline/english) are removed, to be made again from the new files",
+          sorted(gone) == sorted([m.VIEW_DIR, m.ENGLISH_DIR]) and not os.path.isdir(views) and not os.path.isdir(english), str(gone))
+    away = dict(rec, sources=dict(rec['sources'], translation=dict(path='X:/gone', state='missing', message='', items={})))
+    check(54, "a Patches folder that is away now is not taken for a newer one (nothing removed for it)", not m.translation_changed(old, away))
+    # the wiring: upgrade_run and the install's identify call it (the source, as finding 50 reads item_of)
+    import ast
+    src = ast.parse(open(os.path.join(os.path.abspath(inst), 'sf3install.py'), encoding='utf-8').read())
+    calls = {fn.name for fn in ast.walk(src) if isinstance(fn, ast.FunctionDef)
+             for c in ast.walk(fn) if isinstance(c, ast.Call) and getattr(c.func, 'id', None) == 'drop_translation_work'}
+    check(54, "upgrade and an install run again both look for a newer translation after identify", {'upgrade_run', 'identify_all'} <= calls, str(calls))
+
+
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
          23: t23_cleanups, 24: t24_pointer, 26: t26_shortcut, 27: t27_preflight, 28: t28_directory_room, 29: t29_dir_tables,
          30: t30_relink_back, 31: t31_patch_folder, 32: t32_patch_plan, 33: t33_files_from_folder, 34: t34_trv_patch, 35: t35_patch_env, 36: t36_trv_english,
          37: t37_launcher, 41: t41_launcher_direct, 47: t47_profile_data, 48: t48_renames, 49: t49_new_game, 50: t50_review_fixes,
-         51: t51_launcher_exe, 52: t52_moved_install, 99: t25_leftovers}
+         51: t51_launcher_exe, 52: t52_moved_install, 53: t53_pcapp, 54: t54_translation_update, 99: t25_leftovers}
 
 
 def main():
@@ -2804,4 +3367,12 @@ def main():
 
 
 if __name__ == '__main__':
+    if sys.argv[1:2] == ['--t53-child']:                 # (finding 53: one builder export's process)
+        try: t53_child(*sys.argv[2:5], sys.argv[5] or None)
+        finally: shutil.rmtree(SCRATCH, ignore_errors=True)
+        os._exit(0)                                       # (the builder's threads: the job runner's are daemons)
+    if sys.argv[1:2] == ['--t53-oneapp']:                # (finding 53: the one app's server)
+        try: t53_oneapp_child(*sys.argv[2:5])
+        finally: shutil.rmtree(SCRATCH, ignore_errors=True)
+        sys.exit(0)
     main()

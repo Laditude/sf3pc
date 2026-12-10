@@ -179,6 +179,25 @@ msg.quit_busy	Setup is still working. Closing it now would stop the install: wai
 msg.running_here	An install is running in {folder} (process {pid}). Wait for it to end, or close it, then try again.
 msg.server_answered	Setup's server answered {status}.
 msg.server_gone	Setup's helper stopped. Close this window and start sf3pc-launcher.exe (or sf3pc-setup.cmd) again: it carries on where it stopped.
+pcapp.job.identify	Identifying the disc images
+pcapp.job.install	Installing the game
+pcapp.job.saves_import	Importing saves
+pcapp.job.saves_plan	Looking at the saves to import
+pcapp.job.update	Updating the install
+pcapp.job.verify	Checking the install's files
+pcapp.msg.bad_request	The call wasn't understood ({error}).
+pcapp.msg.busy	Something else is running ({title}): wait until it has finished.
+pcapp.msg.config_key	{setting} is not a setting the app changes.
+pcapp.msg.config_keys	key or button names separated by commas
+pcapp.msg.config_value	{setting} can't be {value}: it takes {allowed}.
+pcapp.msg.contract_fields	The builder gave SF3PC's package too little to work with (missing: {fields}): use the SF3PC package made for this builder.
+pcapp.msg.contract_version	This SF3PC package speaks the builder's contract version {known}, and this builder asked for version {version}: use the SF3PC package made for this builder.
+pcapp.msg.method	{method} isn't taken here (only {methods}).
+pcapp.msg.no_install	Nothing is installed on this PC yet: install the game first (the Install tab).
+pcapp.msg.no_log	There is no log {file} in this install's logs folder.
+pcapp.msg.run_failed	{title} stopped with code {rc}: the log above says why.
+pcapp.msg.token	This call needs the page's own token: reload the page.
+pcapp.plan.planned_in_install	Still in development, and already in this install (setup built them): {list}. They stay on.
 ui.common.browse	Browse…
 ui.common.english	English
 ui.common.file	File
