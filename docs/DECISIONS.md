@@ -525,3 +525,28 @@ program are this project's. The owner asked for every question from the notes on
   the Saturn font, C looks good, we'll go with that." The PC's smooth font is (b) corner rules or (d) traced and
   grid-snapped (which one is on the sheet as FT1); the Saturn's is (c), traced (the decomp's). The drafts are made from
   the player's own discs, never shipped.
+
+## 10 Dec 2026, rounds 23-25 (the sheet saved 16:31; archive sf3pc_questions_answers_26_archive.xlsx)
+
+The rows D2-D18 were the decomp's (on this sheet at the owner's request) and went to the decomp whole; D1 is open.
+
+- **The music when Tab is let go (F1): "A)".** The music carries on from where it was heard; at the game's next song
+  change a 0.1 s crossfade hands back to the game's own sound (as built on branch ffaudio).
+- **Jingles while Tab is held (F2): "A)".** Jingles are silent while Tab is held, like the effects, and the background
+  music keeps going with no pause (to be built).
+- **Reset on the title and the films (SR1): "Going to BIOS screen isn't default behaviour, it should go to the 'Press
+  Start' menu."** There the reset goes to the Press Start title, as a released reset does, not a power-on restart.
+- **Holding all four buttons (SR2): "Can we just have a block that the reset input doesn't work within 5 seconds of a
+  load? Players usually tap the ABC buttons and hold down Start so this shouldn't present a problem, but a failsafe
+  would be nice."** The reset input is ignored for 5 seconds after a load (proposed to the decomp for the shared game C,
+  so both platforms have it).
+- **Where Launch sits (OS1): "A), though Characters should not be a step, it should be a tab, neither should
+  Randomizer be a step, again it should be a tab. These tabs should both be linked at the final stage as options before
+  the build."** Launch only on the last step, in place of Build; Characters and Randomizer are tabs, linked from the
+  last step.
+- **Enhanced (OS2): "A)".** Enhanced is dropped: the PC section holds the Definitive only.
+- **One Config page (OS3): "A), the only difference is where it occurs during the process - it's part of the builder
+  for Saturn, and part of the Launcher for PC, so it wouldn't appear as part of the PC installer flow (unless we still
+  have some mods that must be set at intstall time, in which case the step is required and they're to be shown)."**
+- **The PC font (FT1): "Can we have default D) then".** Style (d), traced and grid-snapped, is the PC's default text
+  font; the original stays a choice (whether (b) is offered too is FT2).
