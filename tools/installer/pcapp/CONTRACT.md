@@ -168,7 +168,10 @@ return self.send(status, answer)
 | `/api/pc/log` | GET | `?file=&lines=` | `{folder, files [{name, bytes, modified}], job_log_file, file? {name, lines}}` |
 | `/api/pc/quit` | POST | | `{}`. Refused while a job runs. It writes the direct start (sf3pc.ini), then ends the server |
 
-`/api/pc/config` will later carry a Text Font row (FT1: the PC's default is style (d)). It will be a new row, so no version change.
+`/api/pc/config` today keeps pcapp's own list of rows. In phase 2 it reads and writes by the decomp's
+`data/config_rows.json` (config-page-1): every row with a `pc_key`, mapped by `pc_values` and `pc_scale`, and `crt` on
+meaning `video.crt` = `video.crt_level`. The rows file is then the one list, and the Text Font row (FT1: the PC's default
+is style (d)) comes with it. Nothing calls the route yet, so the change will be announced, not versioned.
 
 **Before an install:**
 - `profiles`, `profile`, `launch`, `last` and `config` (POST) answer 409, saying nothing is installed yet.
