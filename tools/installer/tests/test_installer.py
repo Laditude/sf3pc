@@ -14,6 +14,8 @@ Finding 53 (10 Dec 2026, the one app): pcapp attached to a builder export's modu
 SF3PC_TEST_EXPORTS, separated by the path separator), each in a process of its own with a stand-in sf3install.py; its plan
 compared with today's launcher's; with SF3PC_TEST_ONEAPP (an export whose server attaches pcapp), that server itself.
 Finding 54 (10 Dec 2026, the owner's IA4): a newer translation noticed by its files' contents (step signatures, the work folders).
+Finding 55 (10 Dec 2026, pcapp phase 2): with SF3PC_TEST_ONEAPP, that export's own server with this pcapp and a synthetic install:
+the page modules served (main.js and every module it imports), the Config rows read and written in a scratch sf3pc.ini.
 Exit code: the number of FAILs.
 """
 import os, sys, io, json, shutil, errno, struct, tempfile, argparse, threading, subprocess, contextlib, importlib, time
@@ -2822,6 +2824,7 @@ sys.exit(int(os.environ.get('SF3PC_T53_RC_' + cmd.upper(), '0')))
 T53_ROUTES = {'/api/pc/' + x for x in ('state', 'identify', 'patch', 'existing', 'space', 'install', 'update', 'verify', 'shortcut', 'saves',
                                       'open-install', 'profiles', 'profile', 'launch', 'last', 'switches', 'config', 'log', 'quit')}
 T53_OUT = {'routes', 'plan', 'state', 'wording', 'names', 'save_selection', 'pick', 'static'}
+T55_POINTS = ('tab.install', 'tab.profiles', 'header.profile', 'link.disc-detail', 'build.launch', 'confirm.rows', 'config.pc')     # (the page's mount points)
 T53_PLAN_KEYS = ('template', 'target', 'on', 'switches', 'reasons', 'can_build', 'launch', 'issues', 'limits', 'unavailable', 'discs',
                  'profile_data', 'saturn')
 
@@ -2886,7 +2889,12 @@ def t53_child(inst, root, work, lplan_file):
     out(set(o) == T53_OUT and set(o['routes']) == T53_ROUTES and all(callable(o[k]) for k in T53_OUT - {'routes', 'static'}),
         "attach (a SimpleNamespace ctx, version 1): the out-dict's keys, every /api/pc/ route of CONTRACT.md", sorted(set(o['routes']) ^ T53_ROUTES))
     man = json.load(open(os.path.join(o['static'], 'manifest.json'), encoding='utf-8'))
-    out(man == {'contract': 1, 'mounts': {}}, "static: a folder with manifest.json {contract: 1, mounts: {}}", man)
+    out(man.get('contract') == 1 and man.get('module') == 'js/main.js' and set(man.get('mounts') or {}) == set(T55_POINTS)
+        and all(os.path.isfile(os.path.join(o['static'], *f.split('/'))) for f in [man['module']] + list(man['mounts'].values())),
+        "static: a folder with manifest.json {contract: 1, module: js/main.js, mounts}: a module for each of the page's points, every file there", man)
+    # the PC's Config rows are the builder's data/config_rows.json (pcapp has no list of its own): none in a builder without it
+    try: brows = [r for r in json.load(open(os.path.join(bdir, 'data', 'config_rows.json'), encoding='utf-8'))['rows'] if r.get('pc_only')]
+    except OSError: brows = []
 
     TOK = {'X-SF3-Token': 'tok53'}
     def R(path, m='GET', b=None, q=None, h=TOK):
@@ -2928,8 +2936,9 @@ def t53_child(inst, root, work, lplan_file):
     out(R('/api/pc/open-install', 'POST', {'folder': cues})[0] == 409 and R('/api/pc/shortcut', 'POST', {'folder': cues})[0] == 400
         and R('/api/pc/saves', 'POST', {'action': 'nope', 'from': ['x']})[0] == 400, 'open-install of a folder with no install: 409; no shortcut places, an unknown saves action: 400')
     st, c = R('/api/pc/config')
-    out(st == 200 and c['exists'] is False and c['video'].get('frame_rate') == '30' and c['input']['keyboard'].get('start') == 'Return' and len(c['rows']) == len(app.CONFIG),
-        'config before an install: the rows with their defaults', (st, c.get('exists')))
+    out(st == 200 and c['exists'] is False and c['installed'] is False and [r['key'] for r in c['rows']] == [r['key'] for r in brows]
+        and c['values'] == {r['key']: r.get('d') for r in brows if r.get('pc_key')} and not any(r['usable'] for r in c['rows']) and not hasattr(app, 'CONFIG'),
+        "config before an install: the builder's PC rows (%d here) with their defaults, none usable yet; pcapp keeps no list of its own" % len(brows), (st, c.get('exists'), len(c.get('rows') or [])))
     out(R('/api/pc/log') == (200, {'folder': None, 'files': [], 'job_log_file': None}) and R('/api/pc/switches')[0] == 200, 'log and switches before an install')
 
     # the hooks before an install: wording, its thread scope, the selection kept (D4), the plan of the page's own discs, names, pick
@@ -3016,21 +3025,27 @@ def t53_child(inst, root, work, lplan_file):
         and g[1]['id'] == n2['id'] and dl == (200, {'deleted': n2['id']}) and R('/api/pc/profiles')[1]['current'] == pid
         and R('/api/pc/profile', q={'id': ['nobody']})[0] == 409,
         'profiles: new, list, save a selection, get, delete (the first in use again); an unknown id: 409', (st, n2.get('id')))
-    dflt = {}
-    for f, secs in (('sf3pc.ini', None), ('input.ini', None)):
-        dflt.update(core.ini_read(os.path.join(os.path.dirname(os.path.dirname(inst)), 'runtime', 'app', 'defaults', f)))
-    wrong = [r_[0] for r_ in app.CONFIG if r_[0] in dflt and dflt[r_[0]] != r_[3]] + [r_[0] for r_ in app.CONFIG if r_[0] not in dflt]
-    out(not wrong, "config's rows: every key and default is the program's own (runtime/app/defaults sf3pc.ini, input.ini)", wrong)
-    st, c = R('/api/pc/config', 'POST', {'audio.vol_music': 55, 'video.vsync': False, 'keyboard.a': 'Z,J', 'options.stick_deadzone': '0.25'})
+    # the rows' defaults are the program's real ones (runtime/app/defaults/sf3pc.ini; a key SF3PC main doesn't read yet, such
+    # as audio.fast_forward, is not there)
+    dflt = core.ini_read(os.path.join(os.path.dirname(os.path.dirname(inst)), 'runtime', 'app', 'defaults', 'sf3pc.ini'))
+    wrong = [r_['key'] for r_ in brows if r_.get('pc_key') in dflt and app.row_value(r_, dflt[r_['pc_key']]) != r_.get('d')]
+    out(not wrong, "config's rows: each default is the program's own (runtime/app/defaults sf3pc.ini) (%d rows with a key here)" % sum(1 for r_ in brows if r_.get('pc_key')), wrong)
     ini = os.path.join(os.path.dirname(prog), 'sf3pc.ini')
-    got_i, got_k = core.ini_read(ini), core.ini_read(os.path.join(os.path.dirname(prog), 'input.ini'))
-    g = R('/api/pc/config')[1]
-    out(st == 200 and c['ok'] and got_i.get('audio.vol_music') == '55' and got_i.get('video.vsync') == '0' and got_k.get('keyboard.a') == 'Z, J'
-        and got_k.get('options.stick_deadzone') == '0.25' and g['audio']['vol_music'] == '55' and g['input']['keyboard']['a'] == 'Z, J',
-        "config: written to sf3pc.ini and input.ini beside the program, and read back", (st, c))
-    bad = [R('/api/pc/config', 'POST', x)[0] for x in ({'audio.nope': 1}, {'audio.vol_music': 101}, {'window.mode': 'tiny'}, {'keyboard.a': 'A=B'},
-                                                        {'video.crt': 'x'}, {'video.vsync': 'maybe'})]
-    out(bad == [409] * 6 and core.ini_read(ini).get('audio.vol_music') == '55', 'config: a key not in the rows, a value out of range or not one of its choices: 409, nothing written', bad)
+    keyed = {r_['key'] for r_ in brows if r_.get('pc_key')}
+    if {'vol_music', 'vsync'} <= keyed:
+        st, c = R('/api/pc/config', 'POST', {'vol_music': 55, 'video.vsync': False})
+        got_i = core.ini_read(ini)
+        g = R('/api/pc/config')[1]
+        out(st == 200 and c['ok'] and got_i.get('audio.vol_music') == '55' and got_i.get('video.vsync') == '0' and g['values']['vol_music'] == 55
+            and g['values']['vsync'] is False and g['ini']['audio.vol_music'] == '55',
+            "config: written to sf3pc.ini beside the program by a row's key or its pc_key, and read back", (st, c))
+        bad = [R('/api/pc/config', 'POST', x)[0] for x in ({'audio.nope': 1}, {'vol_music': 101}, {'win_mode': 3}, {'crt': 'x'}, {'vsync': 'maybe'},
+                                                            {'sound_test': 1}, {'text_font': 1}, {'vol_music': 10, 'nope': 1})]
+        out(bad == [409] * 8 and core.ini_read(ini).get('audio.vol_music') == '55',
+            'config: a key that is no PC row, a value the row does not take, a row In development (box off), a row with no key in the program: 409, nothing written', bad)
+    else:
+        st, c = R('/api/pc/config', 'POST', {'vol_music': 55})
+        out(st == 409 and not os.path.isfile(ini), 'config: a builder without PC rows: every key refused (409), nothing written', (st, c))
     st, lg = R('/api/pc/log', q={'file': ['install.log'], 'lines': ['2']})
     out(st == 200 and lg['folder'] == os.path.join(F, 'logs') and [x['name'] for x in lg['files']] == ['install.log'] and lg['file'] == {'name': 'install.log', 'lines': ['two', 'three']}
         and lg['job_log_file'] == os.path.join(F, 'logs', 'install.log') and R('/api/pc/log', q={'file': ['..\\x.log']})[0] == 409,
@@ -3225,7 +3240,7 @@ def t53_oneapp(inst, one, base, env):
         check(53, "one app: /api/settings with platform 'pc' keeps the selection in pcapp (its answer's pc); /api/rename is pcapp's names",
               st == 200 and ss.get('pc') == {'profile': None, 'selection': sel} and st3 == 200 and isinstance(rn, dict), f'{st} {str(ss.get("pc"))[:200]} {st3}')
         st, man = req('/pc/manifest.json')
-        check(53, "one app: /pc/ serves pcapp's static folder", st == 200 and man == {'contract': 1, 'mounts': {}}, f'{st} {man}')
+        check(53, "one app: /pc/ serves pcapp's static folder", st == 200 and isinstance(man, dict) and man.get('contract') == 1 and man.get('module') == 'js/main.js', f'{st} {str(man)[:200]}')
         st, q = req('/api/pc/quit', 'POST', {}, tok)
         try: p.wait(timeout=30); ended = True
         except subprocess.TimeoutExpired: ended = False
@@ -3337,13 +3352,197 @@ def t54_translation_update(inst):
     check(54, "upgrade and an install run again both look for a newer translation after identify", {'upgrade_run', 'identify_all'} <= calls, str(calls))
 
 
+def t55_ini(path):
+    """{section.key: value} as the program reads sf3pc.ini (# starts a comment), for finding 55"""
+    out, sec = {}, ''
+    try: lines = open(path, encoding='utf-8').read().splitlines()
+    except OSError: return out
+    for ln in lines:
+        x = ln.split('#', 1)[0].strip()
+        if x.startswith('['): sec = x[1:].split(']', 1)[0].strip()
+        elif '=' in x: out[sec + '.' + x.split('=', 1)[0].strip()] = x.split('=', 1)[1].strip()
+    return out
+
+
+def t55_num(x):
+    x = round(float(x), 6)
+    return str(int(x)) if x == int(x) else f'{x:g}'
+
+
+def t55_page_modules(inst):
+    """pcapp's page modules (phase 2, 10 Dec 2026): the one app's own server (SF3PC_TEST_ONEAPP) serves /pc/js/main.js and every module it imports, and its /api/pc/config reads and writes each PC row of the builder's config_rows.json by its pc_key in a scratch sf3pc.ini (pc_values, "@key", pc_scale), every other line kept; rows In development refused with Developer Template off"""
+    import re, urllib.request, urllib.error
+    inst = os.path.abspath(inst)
+    one = os.environ.get('SF3PC_TEST_ONEAPP')
+    if not one:
+        check(55, 'the one app (not checked: SF3PC_TEST_ONEAPP names no builder export)', True)
+        return
+    try: rows = [r for r in json.load(open(os.path.join(one, 'tools', 'builder', 'data', 'config_rows.json'), encoding='utf-8'))['rows'] if r.get('pc_only')]
+    except (OSError, ValueError, KeyError) as ex:
+        check(55, "the one app's export has the Config rows (tools/builder/data/config_rows.json)", False, ex)
+        return
+    base = fresh('t55')
+    F = os.path.join(base, 'install')
+    t53_install(F)
+    os.makedirs(os.path.join(base, 'prog'))
+    prog = os.path.join(base, 'prog', 'stub.cmd')
+    open(prog, 'w', newline='\r\n').write('@echo stub program: %*\n@exit /b 0\n')
+    ini = os.path.join(base, 'prog', 'sf3pc.ini')
+    open(ini, 'w', encoding='utf-8', newline='\n').write('# a scratch sf3pc.ini (finding 55)\n[window]\nwidth = 1280\n[video]\n'
+                                                          'scale = 2               # internal resolution, 1-8\nsgl_enhanced = 1\n[extra]\nkeep = me\n')
+    data = os.path.join(base, 'data')
+    os.makedirs(data)
+    json.dump({'format': 1, 'install': F}, open(os.path.join(data, 'pcapp.json'), 'w', encoding='utf-8'))
+    env = {k: v for k, v in os.environ.items() if not k.startswith('PYTHON')}
+    env.update(APPDATA=os.path.join(base, 'appdata'), SF3PC_INSTALL_POINTER=os.path.join(base, 'no pointer', 'install.json'), SF3PC_PROGRAM=prog)
+    p = subprocess.Popen([sys.executable, '-I', '-B', os.path.abspath(__file__), '--t53-oneapp', inst, one, data],
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+    url, early = None, []
+    for _ in range(40):
+        ln = p.stdout.readline()
+        early.append(ln.rstrip('\n'))
+        m = re.match(r'URL (http://\S+)', ln)
+        if m: url = m.group(1).rstrip('/'); break
+        if not ln: break
+    if not url:
+        check(55, "the one app's server starts with SF3PC_INSTALLER and an install", False, ' | '.join(early)[-300:])
+        p.kill(); p.wait()
+        return
+    threading.Thread(target=lambda: [early.append(x.rstrip('\n')) for x in p.stdout], daemon=True).start()
+
+    def req(path, method='GET', body=None, tok=None):
+        rq = urllib.request.Request(url + path, method=method, data=json.dumps(body or {}).encode() if method == 'POST' else None)
+        if method == 'POST': rq.add_header('Content-Type', 'application/json')
+        if tok: rq.add_header('X-SF3-Token', tok)
+        try:
+            with urllib.request.urlopen(rq, timeout=120) as r: data_, st, ct = r.read(), r.status, r.headers.get('Content-Type', '')
+        except urllib.error.HTTPError as ex: data_, st, ct = ex.read(), ex.code, ex.headers.get('Content-Type', '')
+        try: return st, json.loads(data_), ct
+        except ValueError: return st, data_, ct
+    try:
+        st, page, _ct = req('/')
+        m = re.search(rb'<meta name="sf3-token" content="([^"]+)">', page if isinstance(page, bytes) else b'')
+        tok = m.group(1).decode() if m else None
+        st, s, _ct = req('/api/state')
+        pc = (s.get('platforms') or {}).get('pc') or {}
+        check(55, "the one app attaches pcapp with the scratch install (platforms.pc available, installed)", tok and pc.get('available') and pc.get('installed') is True, str(pc)[:200])
+
+        # the page modules: main.js and every module it imports (pcapp's and the page's own), served as JavaScript; each name
+        # pcapp imports from a page module is one that module exports
+        st, man, _ct = req('/pc/manifest.json')
+        todo, seen, bad, names = ['/pc/js/main.js'], {}, [], []
+        while todo:
+            u = todo.pop()
+            if u in seen: continue
+            st, src, ct = req(u)
+            seen[u] = src if isinstance(src, bytes) else b''
+            if st != 200 or not ct.startswith('text/javascript'): bad.append(f'{u} {st} {ct}'); continue
+            if not u.startswith('/pc/'): continue
+            for what, frm in re.findall(r"""import\s*\{([^}]*)\}\s*from\s*'([^']+)'""", seen[u].decode('utf-8')):
+                tgt = frm if frm.startswith('/') else '/pc/js/' + frm.split('./', 1)[1]
+                todo.append(tgt)
+                names += [(tgt, x.strip().split(' as ')[0]) for x in what.split(',') if x.strip()]
+        mods = {'/pc/' + f for f in [man.get('module', '')] + list((man.get('mounts') or {}).values())} if isinstance(man, dict) else set()
+        check(55, "/pc/js/main.js and every module it imports are served as JavaScript (pcapp's own: %d; the page's: %d); every module the manifest names is one of them"
+              % (sum(1 for u in seen if u.startswith('/pc/')), sum(1 for u in seen if not u.startswith('/pc/'))), not bad and mods and mods <= set(seen), (bad, sorted(mods - set(seen))))
+        main = seen.get('/pc/js/main.js', b'').decode('utf-8')
+        check(55, "main.js exports version 1 and mount(point, element, ctx), with a module for each of the page's points",
+              'export const version = 1;' in main and 'export function mount(point, element, ctx)' in main and all(f"'{x}'" in main for x in T55_POINTS), main[:120])
+        def exported(u):
+            txt = seen.get(u, b'').decode('utf-8')
+            ex_ = set(re.findall(r'export\s+(?:async\s+)?(?:function|const|let|class)\s+(\w+)', txt))
+            for grp in re.findall(r'export\s*\{([^}]*)\}', txt): ex_ |= {x.strip().split(' as ')[-1] for x in grp.split(',') if x.strip()}
+            return ex_
+        missing = [f'{u} {n}' for u, n in names if n not in exported(u)]
+        check(55, 'every name the modules import is exported by its module (the page\'s api.js, store.js, dom.js, wording.js, log.js, router.js, platform.js; pcapp\'s own)', not missing, missing)
+
+        # /api/pc/config: the builder's PC rows, read from the scratch sf3pc.ini (defaults where it has no key)
+        keyed = [r for r in rows if r.get('pc_key')]
+        st, c, _ct = req('/api/pc/config')
+        check(55, "config: the builder's PC rows in its order (%d, %d with a key), the scratch sf3pc.ini beside the program, defaults where it has no key"
+              % (len(rows), len(keyed)), st == 200 and c['installed'] and [r['key'] for r in c['rows']] == [r['key'] for r in rows]
+              and os.path.normcase(c['files']['settings']) == os.path.normcase(ini) and c['values'].get('int_res') == 1
+              and all(c['values'][r['key']] == r.get('d') for r in keyed if r['pc_key'] != 'video.scale'), (st, str(c)[:200]))
+
+        def expect(r, v, now):
+            """the ini text a write of V to row R makes, NOW the ini before it"""
+            if r['t'] == 'slider': return t55_num(v / float(r.get('pc_scale') or 1))
+            pv = r['pc_values'][int(v)]
+            if not pv.startswith('@'): return pv
+            k = pv[1:]
+            if now.get(k): return now[k]
+            src = next(x for x in rows if x.get('pc_key') == k)
+            return t55_num(src['d'] / float(src.get('pc_scale') or 1))
+        wrong = []
+        for r in keyed:
+            if r['t'] == 'toggle': vals = [not r['d'], r['d']]
+            elif r['t'] == 'list': vals = [i for i in range(r['n']) if i != r['d']] + [r['d']]
+            else:
+                lo, hi, step = r['range'][:3]
+                vals = [lo, hi, lo + step * ((hi - lo) // step // 2), r['d']]
+            for v in vals:
+                now = t55_ini(ini)
+                st, w, _ct = req('/api/pc/config', 'POST', {r['pc_key']: v}, tok)
+                got = t55_ini(ini).get(r['pc_key'])
+                back = req('/api/pc/config')[1]['values'].get(r['key'])
+                if st != 200 or got != expect(r, v, now) or back != v: wrong.append(f"{r['key']}={v}: {st} ini {got} (want {expect(r, v, now)}) back {back}")
+        kept = t55_ini(ini)
+        txt = open(ini, encoding='utf-8').read()
+        check(55, 'config: every PC row with a key round-trips by its pc_key, each choice and a slider\'s ends and middle (the ini text by pc_values and pc_scale, the row\'s value read back)',
+              not wrong, wrong[:4])
+        check(55, 'config: every other line of the file is kept (a comment, keys pcapp has no row for, a key\'s own comment)',
+              txt.startswith('# a scratch sf3pc.ini (finding 55)') and kept.get('window.width') == '1280' and kept.get('extra.keep') == 'me'
+              and kept.get('video.sgl_enhanced') == '1' and re.search(r'^scale = \S+\s+# internal resolution, 1-8$', txt, re.M), txt[:300])
+        if any(r.get('pc_key') == 'video.crt' for r in rows) and any(r.get('pc_key') == 'video.crt_level' for r in rows):
+            steps = []
+            for body in ({'video.crt': True}, {'video.crt_level': 70}, {'crt': False}, {'crt_str': 30}, {'crt': True}, {'video.crt': False, 'video.crt_level': 80},
+                         {'video.crt': True, 'video.crt_level': 90}):
+                st, w, _ct = req('/api/pc/config', 'POST', body, tok)
+                g = t55_ini(ini)
+                steps.append((st, g.get('video.crt'), g.get('video.crt_level')))
+            want = [(200, '0.6', '0.6'), (200, '0.7', '0.7'), (200, '0', '0.7'), (200, '0', '0.3'), (200, '0.3', '0.3'), (200, '0', '0.8'), (200, '0.9', '0.9')]
+            check(55, 'config "@key": CRT on writes the CRT Strength (pc_scale: 60 % is 0.6); a new strength while CRT is on moves CRT with it (F6 / F7), not while it is off; both in one request', steps == want, steps)
+            open(ini, 'a', encoding='utf-8', newline='\n').write('')
+            with open(ini, encoding='utf-8') as f: body_ = f.read()
+            open(ini, 'w', encoding='utf-8', newline='\n').write(re.sub(r'(?m)^crt = 0\.9', 'crt = 0.0', body_))
+            g = req('/api/pc/config')[1]
+            check(55, 'config: an ini number is read by its value ("0.0" is CRT off)', g['values'].get('crt') is False and g['ini'].get('video.crt') == '0.0', g['ini'].get('video.crt'))
+            req('/api/pc/config', 'POST', {'crt': False, 'crt_str': 60}, tok)
+
+        # rows In development (status planned, or pc_later) and rows with no key in the program: refused, nothing written
+        planned = [r for r in rows if r.get('status') == 'planned' or r.get('pc_later')]
+        before = open(ini, encoding='utf-8').read()
+        g = req('/api/pc/config')[1]
+        why = {r['key']: (r['why'], r['usable']) for r in g['rows']}
+        got = [(r['key'], req('/api/pc/config', 'POST', {r['key']: r.get('d') if r.get('d') is not None else 0}, tok)[:2]) for r in planned]
+        check(55, 'config: the rows In development (%s) show so and are refused (409) with Developer Template off; the file is not touched' % ', '.join(r['key'] for r in planned),
+              planned and all(why[r['key']] == ('planned', False) for r in planned) and all(x[1][0] == 409 and 'development' in x[1][1].get('error', '') for x in got)
+              and open(ini, encoding='utf-8').read() == before, [(k, x[0]) for k, x in got])
+        st, _s, _ct = req('/api/settings', 'POST', {'show_developer': True}, tok)
+        g2 = req('/api/pc/config')[1]
+        why2 = {r['key']: r['why'] for r in g2['rows']}
+        got2 = [req('/api/pc/config', 'POST', {r['key']: r.get('d') if r.get('d') is not None else 0}, tok)[0] for r in planned if not r.get('pc_key')]
+        req('/api/settings', 'POST', {'show_developer': False}, tok)
+        nokey = [r for r in rows if not r.get('pc_key') and r not in planned]
+        got3 = [req('/api/pc/config', 'POST', {r['key']: r.get('d') or 0}, tok)[0] for r in nokey]
+        check(55, 'config: with Developer Template on they are usable unless the program has no key for them yet (refused still); a row with no key (%s) is never written'
+              % ', '.join(r['key'] for r in nokey), st == 200 and g2['developer'] is True and all(why2[r['key']] == ('no_key' if not r.get('pc_key') else None) for r in planned)
+              and got2 == [409] * len(got2) and got3 == [409] * len(nokey) and open(ini, encoding='utf-8').read() == before, (why2, got2, got3))
+        st, q, _ct = req('/api/pc/quit', 'POST', {}, tok)
+        try: p.wait(timeout=30); ended = True
+        except subprocess.TimeoutExpired: ended = False
+        check(55, "the one app's server ends (/api/pc/quit)", st == 200 and ended, f'{st} {ended}')
+    finally:
+        if p.poll() is None: p.kill(); p.wait()
+
+
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
          23: t23_cleanups, 24: t24_pointer, 26: t26_shortcut, 27: t27_preflight, 28: t28_directory_room, 29: t29_dir_tables,
          30: t30_relink_back, 31: t31_patch_folder, 32: t32_patch_plan, 33: t33_files_from_folder, 34: t34_trv_patch, 35: t35_patch_env, 36: t36_trv_english,
          37: t37_launcher, 41: t41_launcher_direct, 47: t47_profile_data, 48: t48_renames, 49: t49_new_game, 50: t50_review_fixes,
-         51: t51_launcher_exe, 52: t52_moved_install, 53: t53_pcapp, 54: t54_translation_update, 99: t25_leftovers}
+         51: t51_launcher_exe, 52: t52_moved_install, 53: t53_pcapp, 54: t54_translation_update, 55: t55_page_modules, 99: t25_leftovers}
 
 
 def main():
