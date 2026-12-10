@@ -901,7 +901,9 @@ class Story:
     def run_plan(self, plan):
         """the plan's steps (';'): actor N (walk there, talk), cell XX (walk there, C: a counter's or an altar's menu
         stays open), exit [N] (walk onto exit cell N, else the nearest, and into the next room), press BUTTONS [GAP]
-        (a menu press once the text is typed: hold 3 frames), wait N, idle, shot NAME, note TEXT"""
+        (a menu press once the text is typed: hold 3 frames), hold BUTTONS N (held together for N frames at once, no wait
+        first: the soft reset is "hold A+B+C 10; hold A+B+C+START 4", Start kept down with "... START 600"), wait N, idle,
+        shot NAME, note TEXT"""
         import math, npc_visit as V
         for n, step in enumerate(x.strip() for x in plan.split(';')):
             if not step or not self.h.alive: continue
@@ -915,6 +917,9 @@ class Story:
                 b, _, gap = arg.partition(' ')
                 self.ready(int(gap or 30))
                 for _ in range(3): self.tick(set(b.split('+')))
+            elif kind == 'hold':
+                b, _, n_ = arg.partition(' ')
+                for _ in range(int(n_ or 1)): self.tick(set(b.split('+')))
             elif kind in ('actor', 'cell'):
                 t, sp = self.target(kind, int(arg) if kind == 'actor' else int(arg, 16))
                 if sp is None: self.say(f'  {step}: no spot'); self.events.append(dict(step=step, result='no spot')); continue

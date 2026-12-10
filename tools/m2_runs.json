@@ -643,6 +643,23 @@
    "timeout_s": 1800
   },
   {
+   "name": "soft_reset_town",
+   "what": "the game's soft reset in the Destonia church (A+B+C, then Start with them, let go at once): the reset function Gabriel's room set (1ST's restart) calls 1ST's entry again, which must be the platform's (main.cpp game_restart; before, the interpreter ran the original 1ST over the C's memory, and a Definitive install crashed); the game starts again at the title, its reset function cleared there",
+   "story": [
+    "--save",
+    "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch1.bin",
+    "--record",
+    "SFORCE33_06",
+    "--plan",
+    "wait 300; hold A+B+C 10; hold A+B+C+START 4; wait 1500; peek resetfn 060214C8 4; peek after_reset 060214D0 1"
+   ],
+   "expect_log": [
+    "soft resets: 1 to 1ST's entry, 0 through the BIOS"
+   ],
+   "quick": true,
+   "timeout_s": 900
+  },
+  {
    "name": "cmp_story_ch2",
    "what": "against Beetle: chapter 2's start (Destonia HQ) to its first battle, the same story rules on both",
    "story": [

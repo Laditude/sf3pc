@@ -48,8 +48,10 @@ run repeats exactly.
 
 ## The save folder
 
-`[saves] folder` in `sf3pc.ini`, `--saves DIR`, else (a portable install: `portable.txt` beside the program, docs/INSTALL.md)
-the `saves\` folder beside the program, else SDL's per-user preference path + `saves`:
+`[saves] folder` in `sf3pc.ini` (a relative folder is the ini's folder's, as `[run] opts` is, not the working folder's: since
+10 Dec 2026, branch `sreset`, so a moved portable install keeps a folder written relative), `--saves DIR` (as given), else (a
+portable install: `portable.txt` beside the program, docs/INSTALL.md) the `saves\` folder beside the program, else SDL's
+per-user preference path + `saves`:
 `%APPDATA%\SF3Sync\SF3PC\saves\` on Windows. Inside: `internal/` and `cartridge/`, one container per file, named by
 the Saturn file name (`SFORCE33_01.sf3sav`; characters outside A-Z, 0-9, `_` and `-` as `%XX`). A deleted save moves
 to `deleted/<device>/NAME.<date-time>.sf3sav`. A write goes to a new file first, then replaces the old one. The folder

@@ -1012,7 +1012,8 @@ default is `null` in `launcher.json` (`usual_saves`) and in a profile's file (`s
 install; another folder inside a portable install is kept relative to the install, one outside it in full (a per-user
 install keeps every folder in full, as before). The page and the API always get full paths. `sf3pc.ini`'s `[run] opts` is
 relative to the ini's folder when the switches file is in it (a portable install's), `[run] banks` relative to the install;
-`[saves] folder` names a profile's own folder in full (the program reads a relative one as the working folder's). Records
+`[saves] folder` names a profile's own folder in full (a program before the soft reset merge of 10 Dec 2026 read a relative
+one as the working folder's; since then as the ini's folder's). Records
 an earlier launcher wrote in full into a moved install's old place heal at the launcher's start (`heal_records`, said in its
 console), and `[saves] folder`, when the launcher wrote it for its profile in use and that folder is no longer there, names
 that profile's folder again (`ini_saves`).
@@ -1086,7 +1087,8 @@ after the install's own switches and before any `--opt` (a relative path is the 
 (`switches from sf3pc.ini's [run] opts (the last profile): FILE: N set`). A file it can't read: "cannot be read: the install's
 own switches are used", and the start goes on; a file it can read with a name it doesn't know stops the start, as `--opts`
 does. Headless runs read it too (`--config FILE` names another ini); `tools/m2_runs.py` runs a program from its build folder,
-which has no ini.
+which has no ini. `[saves] folder` is read the same way: a relative folder is the ini's folder's (since 10 Dec 2026, branch
+`sreset`; before, the working folder's), a full one is kept, `--saves DIR` wins (`frontend.cpp` `frontend_saves_ini`).
 
 **Checks:** `test_installer.py` finding 37 (37 to 40 in its lines): a synthetic install (a record, banks with a switches file, a
 `.cmd` standing in for the program), the server over HTTP: the cookie, the served files, the wording, the plan, the profiles and
@@ -1100,7 +1102,8 @@ made again); an earlier launcher's full-path records moved and healed at the sta
 profile data folder whose stamp named the old place taken away); a per-user install's records as before; setup's "Open an
 install's launcher" and `/api/launcher` on a moved install and on a folder with none. The program's side:
 `p0/tests/runopts_check.py EXE INSTALL` (headless, its own `--config` and `--saves`): the list's format, `[run] opts` taken
-(absolute and relative), a missing file, `--opts` winning, no key.
+(absolute and relative), a missing file, `--opts` winning, no key; `[saves] folder` relative (the ini's folder's, the
+program started from another folder), full, and `--saves` winning (an empty image's `--import-saves`).
 
 **The bundle** needs nothing more for the launcher: `release.py` lists every file of `tools/installer` in its trace (so
 `gui/launcher.py` and `gui/launcher/` go in), the bundle carries the whole export (`--whole-export`: the builder's static files

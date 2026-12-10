@@ -217,9 +217,73 @@ static void load_file(const char *name, u32 to)
     residency_load(id, 0, to, size);
 }
 
-// 1ST's entry, then its main
+// the BIOS's part: the boot code (IP.BIN: the first 16 sectors) and the first file
+static void boot_files(void)
+{
+    std::vector<u8> ip(16 * 2048);
+    disc_read(0, 16, ip.data());
+    u32 ipsize = (u32)ip[0xE0] << 24 | (u32)ip[0xE1] << 16 | (u32)ip[0xE2] << 8 | ip[0xE3];
+    if (ipsize > ip.size()) ipsize = (u32)ip.size();
+    memcpy(sat_ptr(0x06002000), ip.data(), ipsize);
+    load_file("1ST.BIN", 0x06004000);
+}
+
+// ---- 1ST's entry, at the start and at the game's soft reset ----
+// 1ST's entry (0x06004000, hand-written; the BIOS jumps there once 1ST.BIN is in) sets SR 0xF0, its stack, the cache
+// control byte, the byte at 0x0600402C and GBR, then jumps to main 0x0601019C, never to come back. The game jumps there
+// again for its soft reset: A+B+C held, then Start with them (1ST's frame interrupt s1st_frame_irq, 0x06010EDC; armed
+// by a scene that sets s1st_restart, 0x06011684, at 0x060214C8, as Gabriel's room does) ends in s1st_restart, which
+// stops the sound and the DSP, clears VDP1's VRAM and calls 0x06004000 from inside the V-blank-in interrupt: the old
+// stack is left as it is and main starts over, the work RAM as the game left it (main clears what it clears; the byte
+// 0x060214D0, set by the frame interrupt, is how X002's main loop knows a reset happened: Start still held continues the
+// last saved game, released goes to the title). With no function set there (the title, the opening films; all four
+// still held when the frame interrupt reads the pad again after a reset) the frame interrupt calls the BIOS's
+// 0x0600026C instead (the Saturn's system menu; the PC has none: bios.cpp sys_reset takes the soft reset a released
+// reset takes, to the title, SR1).
+// On the PC the entry is a host function at 0x06004000 (bios.cpp) and game_restart leaves the game thread's host stack
+// as the Saturn's jump leaves its stack: a non-local jump back to game_thread (no unwinding: nothing on the frames left
+// behind holds a lock, and what they would have put back on their way out is put back here), which runs the entry
+// and main again.
+extern "C" u32 pc_ssp;                    // the PC stack's pointer (m3/src/memmap.cpp; M2: 0, its C uses the host stack)
+static void *g_entry_jb[5];               // __builtin_setjmp's buffer: game_thread's own frame, which never returns
+static bool g_entry_ready;
+static u32 g_entry_ssp;                   // the PC stack's pointer as the game began
+static unsigned g_restarts[2];            // soft resets (the game's jumps to its entry), of them through the BIOS's reset
+
+void restart_report(void)                 // sched.cpp's run report
+{
+    if (g_restarts[0] || g_restarts[1])
+        printf("sf3pc: soft resets: %u to 1ST's entry, %u through the BIOS (to the title)\n", g_restarts[0], g_restarts[1]);
+}
+
+// bios.cpp sys_reset: the BIOS's reset from the frame interrupt, about to take the game's soft reset to the title
+void restart_from_bios(void)
+{
+    g_restarts[1]++;
+    printf("sf3pc: the BIOS's reset (0x0600026C) at frame %u: the game's soft reset to the title (the PC has no system "
+           "menu)\n", g_frames);
+}
+
+[[noreturn]] void game_restart(void)
+{
+    if (!g_entry_ready) fatal("1ST's entry (0x06004000) called before the game started");
+    g_restarts[0]++;
+    printf("sf3pc: soft reset: 1ST's entry (0x06004000) again at frame %u\n", g_frames);
+    void sched_restart(void), kept_restart(void);
+    sched_restart();                      // no interrupt in service: the handlers left behind never return
+    kept_restart();                       // no kept code running: its interpreted frames are left behind too
+    pc_ssp = g_entry_ssp;                 // the C's escaping slots of the frames left behind
+    __builtin_longjmp(g_entry_jb, 1);
+}
+
+// 1ST's entry, then its main (again after a soft reset: game_restart)
 static void game_thread(void *)
 {
+    g_entry_ssp = pc_ssp;
+    if (__builtin_setjmp(g_entry_jb)) {
+        // (back from game_restart: this frame is the entry's again)
+    }
+    g_entry_ready = true;
     pc_sr_set(0xF0);
     pc_gbr_set(0x060FFC00);
     pc_io_wr8(0xFFFFFE92, 0x11);
@@ -525,13 +589,7 @@ int main(int argc, char **argv)
     slave_init();
     sched_init();
     disp_init();
-    // the BIOS's part: the boot code (IP.BIN: the first 16 sectors) and the first file
-    std::vector<u8> ip(16 * 2048);
-    disc_read(0, 16, ip.data());
-    u32 ipsize = (u32)ip[0xE0] << 24 | (u32)ip[0xE1] << 16 | (u32)ip[0xE2] << 8 | ip[0xE3];
-    if (ipsize > ip.size()) ipsize = (u32)ip.size();
-    memcpy(sat_ptr(0x06002000), ip.data(), ipsize);
-    load_file("1ST.BIN", 0x06004000);
+    boot_files();
     bios_init();
     cd_init();
     if (stop) stop_at(stop, nth, dump);

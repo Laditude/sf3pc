@@ -35,7 +35,33 @@ static void sys_chgscuim(u32 andm, u32 orm)
 }
 static s32 sys_tassem(u32 n) { u32 a = 0x06000B00 + (n & 0xFF); u8 v = rd8(a); wr8(a, 1); return v ? 0 : 1; }
 static void sys_clrsem(u32 n) { wr8(0x06000B00 + (n & 0xFF), 0); }
-static void sys_reset(void) { fatal("the game called the BIOS's reset (back to the system menu)"); }
+// The BIOS's reset (0x0600026C): the Saturn's system menu, from which the disc boots again. 1ST calls it from its frame
+// interrupt for A+B+C+Start where no scene has armed the game's own reset (0x060214C8 empty: the title, the opening
+// films, and all four still held when the frame interrupt reads the pad again after a soft reset) and for the CD's
+// disc-changed bit, and from main for GFS's error -23 at the boot (the lid open: no disc to read).
+// The PC has no system menu. (SR1, the owner, 10 Dec 2026: "Going to BIOS screen isn't default behaviour, it should go
+// to the 'Press Start' menu.") From an interrupt the PC takes the game's own soft reset as a released reset does: the
+// "after a soft reset" byte 0x060214D0 set (the frame interrupt sets it before it calls the scene's function) and 1ST's
+// s1st_restart (0x06011684, where this program's image has it), which ends in 1ST's entry (entry_again below): X002's
+// main loop then skips the logo and the opening films and the title comes up ("Press Start"; Start still held: the
+// newest save, as after any soft reset). Outside an interrupt (GFS at the boot) there is no title to go back to: a
+// fatal stop, as before the soft reset was done.
+void restart_from_bios(void);                            // main.cpp: counted and said
+static void sys_reset(void)
+{
+    bool sched_in_irq(void);
+    if (!sched_in_irq())
+        fatal("the game called the BIOS's reset (0x0600026C) outside an interrupt (GFS: the disc could not be read, "
+              "error -23)");
+    restart_from_bios();
+    wr8(0x060214D0, 1);
+    ((void (*)(void))pc_fn(img_fn(0x06011684)))();     // 1ST's s1st_restart: never returns (1ST's entry)
+    fatal("1ST's s1st_restart (0x06011684) returned");
+}
+// 1ST's entry (0x06004000, hand-written; the platform runs it at the start): the game's own soft reset jumps there
+// (1ST's s1st_restart, 0x06011684). main.cpp leaves the running game's frames and runs the entry again
+[[noreturn]] void game_restart(void);
+static void entry_again(void) { game_restart(); }
 static void sys_unknown_280(u32 a) { printf("sf3pc: BIOS routine 0x06000280 (0x%08X): not done\n", a); }
 
 struct Routine { u32 slot; hostfn f; const char *name; };
@@ -168,6 +194,7 @@ void bios_init(void)
     }
     // (P6: where the program's image has them; a built image's 1ST is laid out afresh and its old places hold other
     // code: 0x0602137C, C since SF3Sync's pc-ground-1, moved, and a hook left at the old address ran in its stead)
+    disp_hle(0x06004000, (hostfn)entry_again, "1ST's entry (hand-written): the game's soft reset");
     disp_hle(img_fn(0x0602137C), (hostfn)sys_chgscuim, "1ST: SCU mask changed (hand-written)");
     disp_hle(img_fn(0x06020C6C), (hostfn)rt_shl, "1ST runtime: shift left");
     disp_hle(img_fn(0x06020D3C), (hostfn)rt_ashr, "1ST runtime: arithmetic shift right");

@@ -27,12 +27,16 @@ namespace {
 
 u32 be32(const u8 *p) { return (u32)p[0] << 24 | (u32)p[1] << 16 | (u32)p[2] << 8 | p[3]; }
 
-// a file name as the game passes it: up to 11 characters, NUL-padded
+// a file name as the game passes it: up to 11 characters, NUL-padded. Read over the bus (bus_rd8), as the BIOS's
+// library reads it: a name pointer that is not memory (sreset, 10 Dec 2026: the decomp's X002 continue after a soft
+// reset calls X032 export 25 without its name argument, so the name is whatever the caller left) reads as the Saturn
+// would read it (the register path: unmapped is 0, said once), finds no file and returns BUP_NOT_FOUND; rd8 made a host
+// pointer of it and the process stopped (an access violation in bup_read)
 void name_of(u32 a, char out[12])
 {
     memset(out, 0, 12);
     for (int i = 0; i < 11; i++) {
-        out[i] = (char)rd8(a + (u32)i);
+        out[i] = (char)bus_rd8(a + (u32)i);
         if (!out[i]) break;
     }
 }

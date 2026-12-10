@@ -310,6 +310,11 @@ def run_story(a, spec, exe):
             res['faults'].append(dict(kind='stuck', what=f"--until not reached ({st['why']} at frame {st['frames']})"))
     elif 'faults' not in res:
         res['faults'] = [dict(kind='crash', what='no story.json: ' + (r.stdout + r.stderr)[-300:])]
+    if spec.get('expect_log') and 'faults' in res:            # lines the program must print (a run's own check: a path taken)
+        try: text = open(os.path.join(d, 'pc_stdout.txt'), errors='replace').read()
+        except OSError: text = ''
+        res['faults'] += [dict(kind='expect', what=f'the program printed no line matching {x!r}')
+                          for x in spec['expect_log'] if not re.search(x, text)]
     if (e0 or e1 or a.sgl_e2) and 'faults' in res:
         try: text = open(os.path.join(d, 'pc_stdout.txt'), errors='replace').read()
         except OSError: text = ''
@@ -621,7 +626,7 @@ def verdict(res):
     from Beetle's with the random state equal), WARN (an unmapped access), PASS"""
     if res.get('expect') == 'hang':                           # the detector's own check: the hang must be seen
         return 'PASS' if any(f['kind'] == 'hang' for f in res['faults']) else 'FAULT'
-    if any(f['kind'] in ('stop', 'crash', 'hang', 'stuck', 'e0', 'e1', 'cd_error') for f in res['faults']): return 'FAULT'
+    if any(f['kind'] in ('stop', 'crash', 'hang', 'stuck', 'e0', 'e1', 'cd_error', 'expect') for f in res['faults']): return 'FAULT'
     if res.get('parity', {}).get('class') == 'split': return 'SPLIT'
     return 'WARN' if res['faults'] else 'PASS'
 
