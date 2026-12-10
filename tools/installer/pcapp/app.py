@@ -233,8 +233,9 @@ def update_offer(st=None):
     if not isinstance(s, dict): s = B['app_paths'].load_settings()
     rec = core.record()
     have = rec.get('discs') or {}
+    # (the scenarios setup installs: READY_SLOTS. A PD disc on the page is not one yet: it joins when it is in the banks)
     discs = {slot: {'page': path, 'install': have.get(slot)} for slot, path in sorted((s.get('discs') or {}).items())
-             if isinstance(path, str) and path.strip() and norm(path) != norm(have.get(slot))}
+             if slot in setup_core.READY_SLOTS and isinstance(path, str) and path.strip() and norm(path) != norm(have.get(slot))}
     tr = ((rec.get('sources') or {}).get('translation') or {}).get('path')
     page = s.get('patch_folder') if isinstance(s.get('patch_folder'), str) else ''
     translation = None
@@ -421,7 +422,10 @@ def r_state(m, b, q):
             'usual_saves': core.usual_saves() if inst else None, 'discs': core.disc_report() if inst else {},
             'patch': core.patch_report() if inst else None, 'install_time': install_time(), 'target': this_pc(),
             'data': {'app': A['data'], 'profiles': L.get('data')}, 'selection': None if inst else app_state().get('selection'),
-            'installed': bool(inst), 'update': update_offer()}
+            'installed': bool(inst), 'update': update_offer(),
+            # (phase 2: the Install tab's suggestions and the scenarios it installs: S3 alone, or S1, S2 and S3 with the banks)
+            'defaults': {'portable': setup_core.default_portable(), 'per_user': setup_core.default_install()},
+            'slots': {'ready': list(setup_core.READY_SLOTS), 'banks': list(setup_core.BANKS_SLOTS)}}
 
 
 @route('/api/pc/identify')
@@ -579,88 +583,170 @@ def r_switches(m, b, q):
     return {'available': sw is not None, 'switches': sw or {}}
 
 
-# ---- the PC's own settings rows (PC_PARTS 1c; Work/sf3pc/mockups/config_items.md): sf3pc.ini and input.ini beside the program.
-# (key, kind, (min, max) or choices, the program's default: runtime/app/defaults; test_installer finding 53 compares them)
-PAD = ('up', 'down', 'left', 'right', 'a', 'b', 'c', 'x', 'y', 'z', 'l', 'r', 'start')
-CONFIG = ([(f'audio.{k}', 'int', (0, 100), '100') for k in ('vol_master', 'vol_music', 'vol_sfx', 'vol_voice', 'vol_films')]
-          + [('window.mode', 'choice', ('windowed', 'borderless', 'fullscreen'), 'windowed'),
-             ('window.width', 'int', (320, 16384), '1280'), ('window.height', 'int', (224, 16384), '960'),
-             ('video.vsync', 'bool', None, '1'), ('video.scaling', 'choice', ('integer', 'fit', 'stretch'), 'fit'),
-             ('video.scale', 'int', (1, 8), '2'), ('video.filter', 'choice', ('sharp', 'sharp-bilinear', 'smooth'), 'sharp-bilinear'),
-             ('video.crt', 'float', (0, 1), '0'), ('video.crt_level', 'float', (0, 1), '0.6'),
-             ('video.mesh', 'choice', ('dots', 'transparency'), 'dots'), ('video.texture_filter', 'bool', None, '0'),
-             ('video.frame_rate', 'choice', ('30', '60', '120'), '30')]
-          + [(f'keyboard.{k}', 'keys', None, d) for k, d in zip(PAD, ('Up', 'Down', 'Left', 'Right', 'Z', 'X', 'C', 'A', 'S', 'D', 'Q', 'W', 'Return'))]
-          + [(f'gamepad.{k}', 'keys', None, d) for k, d in zip(PAD, ('dpup, lefty-', 'dpdown, lefty+', 'dpleft, leftx-', 'dpright, leftx+', 'south', 'east',
-                                                                    'rightshoulder', 'west', 'north', 'leftshoulder', 'lefttrigger', 'righttrigger', 'start'))]
-          + [('options.stick_deadzone', 'float', (0, 1), '0.5'), ('options.trigger_threshold', 'float', (0, 1), '0.3')])
-INPUT_SECTIONS = ('keyboard', 'gamepad', 'options')     # input.ini's; the others are sf3pc.ini's
+# ---- the PC's own Config rows (phase 2): the decomp's tools/builder/data/config_rows.json is the one list. Every PC row
+# (kind pc, pc_only) with a pc_key is a value in sf3pc.ini beside the program ("section.key": the machine's setting, not a
+# profile's). A list or toggle row names the ini value of each choice in pc_values (a toggle: [off, on]); "@key" there means
+# "the value of that key" (crt's on value is "@video.crt_level": CRT on is the CRT Strength row's value, as F5 does). A slider's
+# ini value is the row's divided by pc_scale (crt_str: 0-1 in the ini, % in the row). The page's values are the row's own: a
+# list's choice number, a toggle's true or false, a slider's number.
+CONFIG_ROWS = ('data', 'config_rows.json')      # (in the builder's folder, ctx.catalog's: catalog.CONFIG_FILE)
 
 
-def config_files():
+def config_rows():
+    """the PC's own rows of the builder's config_rows.json, in its order ([] for a builder without the file: the rows then
+    come with the builder's next export). Read again when the file changes"""
+    cm = B.get('catalog')
+    f = getattr(cm, 'CONFIG_FILE', None) or os.path.join(os.path.dirname(os.path.abspath(cm.__file__)), *CONFIG_ROWS)
+    try: sig = (f, os.path.getmtime(f), os.path.getsize(f))
+    except OSError: return []
+    if A.get('rows_sig') != sig:
+        try: d = json.load(open(f, encoding='utf-8'))
+        except (OSError, ValueError): d = {}
+        A['rows'] = [r for r in (d.get('rows') or []) if isinstance(r, dict) and r.get('pc_only') and isinstance(r.get('key'), str)]
+        A['rows_sig'] = sig
+    return A['rows']
+
+
+def row_planned(r):
+    """a PC row still In development (status planned, or pc_later): shown, never changed unless Developer Template is on (U1)"""
+    return r.get('status') == 'planned' or bool(r.get('pc_later'))
+
+
+def developer():
+    return bool(B['app_paths'].load_settings().get('show_developer'))
+
+
+def same_value(a, b):
+    """two ini values the program reads alike: the same text, or the same number ("0" and "0.0")"""
+    if str(a).strip() == str(b).strip(): return True
+    try: return float(a) == float(b)
+    except (TypeError, ValueError): return False
+
+
+def num_text(x):
+    """a number as the ini holds it: 60 -> 60, 0.6000000000000001 -> 0.6"""
+    x = round(float(x), 6)
+    return str(int(x)) if x == int(x) else f'{x:g}'
+
+
+def row_ini(r, v, ini_now):
+    """the ini value of row R for the page's value V, or a RuntimeError naming what the row takes. INI_NOW(key): a key's
+    value now (the request's own writes first), for an "@key" entry"""
+    name = r['key']
+    bad = lambda allowed: RuntimeError(t('pcapp.msg.config_value', setting=name, value=v, allowed=allowed))
+    kind = r.get('t')
+    if kind in ('toggle', 'list'):
+        vals = r.get('pc_values') or []
+        if kind == 'toggle':
+            if v is True or v in ('1', 'true', 'on') or (type(v) is int and v == 1): i = 1
+            elif v is False or v in ('0', 'false', 'off') or (type(v) is int and v == 0): i = 0
+            else: raise bad(t('pcapp.msg.config_on_off'))
+        else:
+            if isinstance(v, bool): raise bad(f'0-{len(vals) - 1}')
+            try: i = int(str(v).strip())
+            except ValueError: raise bad(f'0-{len(vals) - 1}')
+            if not 0 <= i < len(vals): raise bad(f'0-{len(vals) - 1}')
+        out = vals[i]
+        return ini_now(out[1:]) if out.startswith('@') else out
+    if kind == 'slider':
+        lo, hi = (r.get('range') or [0, 100])[:2]
+        try: x = float(str(v).strip())
+        except ValueError: raise bad(f'{lo}-{hi}')
+        if isinstance(v, bool) or not lo <= x <= hi: raise bad(f'{lo}-{hi}')
+        return num_text(x / float(r.get('pc_scale') or 1))
+    raise bad('-')
+
+
+def row_value(r, raw):
+    """the page's value of row R from its ini value RAW (None: not in the file: the row's default d). A choice is the
+    pc_values entry RAW equals (a number by its value: "0.0" is "0"); an "@key" entry stands for every other value"""
+    d = r.get('d')
+    if raw is None or str(raw).strip() == '': return d
+    kind = r.get('t')
+    if kind in ('toggle', 'list'):
+        vals = r.get('pc_values') or []
+        i = next((n for n, x in enumerate(vals) if not x.startswith('@') and same_value(raw, x)), None)
+        if i is None: i = next((n for n, x in enumerate(vals) if x.startswith('@')), None)
+        if i is None: return d
+        return bool(i) if kind == 'toggle' else i
+    if kind == 'slider':
+        try: x = round(float(raw) * float(r.get('pc_scale') or 1), 6)
+        except ValueError: return d
+        return int(x) if x == int(x) else x
+    return d
+
+
+def config_state():
+    """GET /api/pc/config's answer (see the route)"""
     ini = core.ini_path() if installed_here() else None
-    return (ini, os.path.join(os.path.dirname(ini), 'input.ini')) if ini else (None, None)
-
-
-def config_row(key, kind, rng, default):
-    r = {'key': key, 'kind': kind, 'default': default}
-    if kind in ('int', 'float'): r.update(min=rng[0], max=rng[1])
-    if kind == 'choice': r['choices'] = list(rng)
-    return r
+    got = core.ini_read(ini) if ini else {}
+    rows = config_rows()
+    dev = developer()
+    busy = B['RUNNER'].busy()
+    out = {'files': {'settings': ini}, 'exists': bool(ini and os.path.isfile(ini)), 'installed': installed_here(), 'developer': dev,
+           'busy': busy, 'rows': [], 'values': {}, 'ini': {}}
+    for r in rows:
+        k = r.get('pc_key')
+        planned = row_planned(r)
+        why = ('planned' if planned and not dev else 'no_key' if not k else 'no_install' if not installed_here() else 'busy' if busy else None)
+        out['rows'].append({x: r.get(x) for x in ('key', 'pc_key', 'cat', 'group', 't', 'n', 'range', 'd', 'pc_values', 'pc_scale', 'status')}
+                           | {'planned': planned, 'usable': why is None, 'why': why})
+        if k:
+            out['ini'][k] = got.get(k)
+            out['values'][r['key']] = row_value(r, got.get(k))
+    return out
 
 
 @route('/api/pc/config', 'GET', 'POST')
 def r_config(m, b, q):
-    ini, inp = config_files()
-    if m == 'GET':
-        got = core.ini_read(ini) if ini else {}
-        gin = core.ini_read(inp) if inp else {}
-        out = {'files': {'settings': ini, 'input': inp}, 'exists': bool(ini and os.path.isfile(ini)),
-               'video': {}, 'window': {}, 'audio': {}, 'input': {s: {} for s in INPUT_SECTIONS},
-               'rows': [config_row(*c) for c in CONFIG]}
-        for key, kind, rng, default in CONFIG:
-            sec, k = key.split('.', 1)
-            v = (gin if sec in INPUT_SECTIONS else got).get(key, default)
-            (out['input'][sec] if sec in INPUT_SECTIONS else out[sec])[k] = v
-        return out
+    """the PC's own Config rows (config_rows): GET {files {settings}, exists, installed, developer, busy, rows [{key, pc_key,
+    cat, group, t, n, range, d, pc_values, pc_scale, status, planned, usable, why}], values {row key: the page's value},
+    ini {pc_key: the file's text or null}}; POST {row key or pc_key: the page's value, ...} -> {ok, written {pc_key: ini
+    value}, values}. Refused (409): nothing installed, a job running (the game writes the file as it closes), a key that is
+    no PC row, a row still In development with Developer Template off (U1), a row the program has no key for yet, a value
+    the row doesn't take. Nothing is written unless every key is right"""
+    if m == 'GET': return config_state()
     need_install()
     not_busy()
-    rows = {c[0]: c for c in CONFIG}
-    vals = {}
+    rows = config_rows()
+    by_key = {r['key']: r for r in rows}
+    by_pc = {r['pc_key']: r for r in rows if r.get('pc_key')}
+    dev = developer()
+    ini = core.ini_path()
+    got = core.ini_read(ini) if ini else {}
+    want = []
     for key, v in b.items():
-        if key not in rows: raise RuntimeError(t('pcapp.msg.config_key', setting=key))
-        vals[key] = config_value(rows[key], v)
-    sf = {k: v for k, v in vals.items() if k.split('.', 1)[0] not in INPUT_SECTIONS}
-    ip = {k: v for k, v in vals.items() if k.split('.', 1)[0] in INPUT_SECTIONS}
-    if sf: core.ini_update(ini, sf)
-    if ip: core.ini_update(inp, ip)
-    return {'ok': True, 'written': sorted(vals)}
+        r = by_key.get(key) or by_pc.get(key)
+        if r is None: raise RuntimeError(t('pcapp.msg.config_key', setting=key))
+        if row_planned(r) and not dev: raise RuntimeError(t('pcapp.msg.config_planned', setting=r['key']))
+        if not r.get('pc_key'): raise RuntimeError(t('pcapp.msg.config_no_key', setting=r['key']))
+        want.append((r, v))
+    # the plain rows first (a slider's value an "@key" choice of the same request reads), then the ones naming another key
+    want.sort(key=lambda x: any(str(p).startswith('@') for p in x[0].get('pc_values') or []))
+    vals = {}
+
+    def ini_now(k):
+        if k in vals: return vals[k]
+        if got.get(k) not in (None, ''): return got[k]
+        r = by_pc.get(k)
+        return row_ini(r, r.get('d'), lambda _k: '') if r else ''
+    for r, v in want:
+        vals[r['pc_key']] = row_ini(r, v, ini_now)
+    # a key another row's "@key" choice stands for: while that row is on that choice, it follows the key (F6 / F7 move crt
+    # with crt_level while CRT is on)
+    for r in rows:
+        if r.get('pc_key') in vals: continue
+        for i, p in enumerate(r.get('pc_values') or []):
+            if str(p).startswith('@') and p[1:] in vals and row_value(r, got.get(r['pc_key'])) == choice(r, i):
+                vals[r['pc_key']] = vals[p[1:]]
+    if vals and ini: core.ini_update(ini, vals)
+    now = core.ini_read(ini) if ini else {}
+    return {'ok': True, 'written': vals, 'values': {r['key']: row_value(r, now.get(r['pc_key'])) for r in rows if r.get('pc_key')}}
 
 
-def config_value(row, v):
-    """V as the ini holds it for ROW, or a RuntimeError naming the row's values"""
-    key, kind, rng, _d = row
-    bad = lambda allowed: RuntimeError(t('pcapp.msg.config_value', setting=key, value=v, allowed=allowed))
-    if kind == 'bool':
-        if v in (True, 1, '1', 'true', 'on'): return '1'
-        if v in (False, 0, '0', 'false', 'off'): return '0'
-        raise bad('0, 1')
-    if kind == 'int':
-        try: n = int(str(v).strip())
-        except ValueError: raise bad(f'{rng[0]}-{rng[1]}')
-        if not rng[0] <= n <= rng[1]: raise bad(f'{rng[0]}-{rng[1]}')
-        return str(n)
-    if kind == 'float':
-        try: f = float(str(v).strip())
-        except ValueError: raise bad(f'{rng[0]}-{rng[1]}')
-        if not rng[0] <= f <= rng[1]: raise bad(f'{rng[0]}-{rng[1]}')
-        return f'{f:g}'
-    if kind == 'choice':
-        if str(v) not in rng: raise bad(', '.join(rng))
-        return str(v)
-    s = str(v).strip()                          # keys: names separated by commas (input.ini's own format)
-    if not s or any(c in s for c in '#=[]\r\n'): raise bad(t('pcapp.msg.config_keys'))
-    return ', '.join(x.strip() for x in s.split(',') if x.strip())
+def choice(r, i):
+    """the page's value of choice I of a list or toggle row"""
+    return bool(i) if r.get('t') == 'toggle' else i
 
 
 @route('/api/pc/log', 'GET')
