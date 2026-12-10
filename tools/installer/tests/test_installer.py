@@ -13,6 +13,7 @@ started on them again (a stand-in program); setup's server with a pointer file t
 Finding 53 (10 Dec 2026, the one app): pcapp attached to a builder export's modules (SF3SYNC_ROOT's, and each folder in
 SF3PC_TEST_EXPORTS, separated by the path separator), each in a process of its own with a stand-in sf3install.py; its plan
 compared with today's launcher's; with SF3PC_TEST_ONEAPP (an export whose server attaches pcapp), that server itself.
+Finding 54 (10 Dec 2026, the owner's IA4): a newer translation noticed by its files' contents (step signatures, the work folders).
 Exit code: the number of FAILs.
 """
 import os, sys, io, json, shutil, errno, struct, tempfile, argparse, threading, subprocess, contextlib, importlib, time
@@ -1288,7 +1289,7 @@ def t33_files_from_folder(inst):
         check(33, '... and so is one whose original disc changed', made_n[0] == 3, f'{made_n[0]} makes')
         sig = m.step_sig(rec, 'files:S3')
         check(33, "the step's inputs: the original, the patch files' fingerprint, the maker, the unit table",
-              set(sig) == {'S3', 'patches S3', 'english maker', 'units_table'} and sig['patches S3'] == rec['patch_text']['S3'], str(sig))
+              set(sig) == {'S3', 'patches S3', 'patches content', 'english maker', 'units_table'} and sig['patches S3'] == rec['patch_text']['S3'], str(sig))
         rec['patch_text']['S3'] = 'other'
         check(33, '... another fingerprint is another input (the step runs again)', m.step_sig(rec, 'files:S3') != sig)
         files = m.hash_tree(F)
@@ -3243,6 +3244,56 @@ def t53_pcapp(inst):
     if one: t53_oneapp(inst, one, base, env)
 
 
+def t54_translation_update(inst):
+    """a newer translation (the owner's IA4, 10 Dec 2026): upgrade notices the Patches folder's files changed by their contents (the same path, names, sizes and times), runs again every step made from it and removes the work folders made from it"""
+    m = load(inst)
+    cue = synth_original(scratch('t54d'))
+    pat = synth_patches(scratch('t54p', 'Patches'))
+    F = fresh('t54')
+
+    def items():                    # (identify in a new run: sf3install hashes a file once per run, by its size and time)
+        r = {}
+        m._HASHED.clear()
+        with contextlib.redirect_stdout(io.StringIO()): m.step_identify(r, {}, pat)
+        return r['sources']['translation']
+    rec = patch_rec(m, cue, pat)
+    rec['sources']['translation'] = items()
+    steps = ('identify', 'files:S3', 'pipeline:ports', 'banks', 'trv')
+    sig0 = {n: m.step_sig(rec, n) for n in steps}
+    old = dict(rec['sources'])
+    pv = m.patch_view_mod()
+    fp0 = pv.sig_for(cue, pat) if pv else None
+    rec['sources']['translation'] = items()
+    check(54, "the same Patches folder again: no step's inputs change, and it is not a newer translation",
+          all(not m.sig_diff(sig0[n], m.step_sig(rec, n)) for n in steps) and not m.translation_changed(old, rec))
+    # a newer translation unpacked over it: a file's bytes changed, its size and time kept
+    f = os.path.join(pat, 'English Translation Sc2-PD', 'GS-9203', 'X5TEST.BIN')
+    st = os.stat(f)
+    b = bytearray(open(f, 'rb').read())
+    b[0] ^= 0xFF
+    open(f, 'wb').write(bytes(b))
+    os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns))
+    rec['sources']['translation'] = items()
+    changed = {n: m.sig_diff(sig0[n], m.step_sig(rec, n)) for n in steps}
+    check(54, "a file of the translation changed in place (same name, size and time): identify, the S3 files from the folder, the pipeline, the banks and the engine values all have new inputs (upgrade runs them again)",
+          all(changed.values()), str([n for n, v in changed.items() if not v]))
+    check(54, "... though the pipeline's own fingerprint of the patch files (their names, sizes and times) is the same: the contents tell",
+          pv is None or pv.sig_for(cue, pat) == fp0)
+    views, english = (os.path.join(F, *rel.split('/')) for rel in (m.VIEW_DIR, m.ENGLISH_DIR))
+    for d in (views, english): os.makedirs(os.path.join(d, 'k'))
+    with contextlib.redirect_stdout(io.StringIO()):
+        gone = m.drop_translation_work(F) if m.translation_changed(old, rec) else []
+    check(54, "the work folders made from it (pipeline/views, pipeline/english) are removed, to be made again from the new files",
+          sorted(gone) == sorted([m.VIEW_DIR, m.ENGLISH_DIR]) and not os.path.isdir(views) and not os.path.isdir(english), str(gone))
+    away = dict(rec, sources=dict(rec['sources'], translation=dict(path='X:/gone', state='missing', message='', items={})))
+    check(54, "a Patches folder that is away now is not taken for a newer one (nothing removed for it)", not m.translation_changed(old, away))
+    # the wiring: upgrade_run and the install's identify call it (the source, as finding 50 reads item_of)
+    import ast
+    src = ast.parse(open(os.path.join(os.path.abspath(inst), 'sf3install.py'), encoding='utf-8').read())
+    calls = {fn.name for fn in ast.walk(src) if isinstance(fn, ast.FunctionDef)
+             for c in ast.walk(fn) if isinstance(c, ast.Call) and getattr(c.func, 'id', None) == 'drop_translation_work'}
+    check(54, "upgrade and an install run again both look for a newer translation after identify", {'upgrade_run', 'identify_all'} <= calls, str(calls))
+
 
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
@@ -3250,7 +3301,7 @@ TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped
          23: t23_cleanups, 24: t24_pointer, 26: t26_shortcut, 27: t27_preflight, 28: t28_directory_room, 29: t29_dir_tables,
          30: t30_relink_back, 31: t31_patch_folder, 32: t32_patch_plan, 33: t33_files_from_folder, 34: t34_trv_patch, 35: t35_patch_env, 36: t36_trv_english,
          37: t37_launcher, 41: t41_launcher_direct, 47: t47_profile_data, 48: t48_renames, 49: t49_new_game, 50: t50_review_fixes,
-         51: t51_launcher_exe, 52: t52_moved_install, 53: t53_pcapp, 99: t25_leftovers}
+         51: t51_launcher_exe, 52: t52_moved_install, 53: t53_pcapp, 54: t54_translation_update, 99: t25_leftovers}
 
 
 def main():

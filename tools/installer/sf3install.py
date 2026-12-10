@@ -758,6 +758,29 @@ def patch_folder_env(rec, folder=None):
     return os.environ.get('SF3_PATCH_FOLDER')
 
 
+def translation_changed(old_sources, rec):
+    """the linked Patches folder's files changed since the record (their contents: step_identify's items), or another folder
+    took its place: a newer translation (the owner's IA4, 10 Dec 2026). A folder that is not there now is not a change here
+    (its steps go by translation_sig as before)"""
+    o = (old_sources or {}).get('translation') or {}
+    n = (rec.get('sources') or {}).get('translation') or {}
+    return bool(o.get('items')) and n.get('state') == 'ok' and o.get('items') != n.get('items')
+
+
+def drop_translation_work(folder):
+    """the work folders made from the Patches folder (the pipeline's views, VIEW_DIR, and the made English files, ENGLISH_DIR)
+    removed after a newer translation: their own keys are the patch files' names, sizes and times (SF3Sync patch_view), so a
+    translation whose files changed in place could find them current. The steps that read the folder make them again"""
+    gone = []
+    for rel in (VIEW_DIR, ENGLISH_DIR):
+        d = os.path.join(folder, *rel.split('/'))
+        if os.path.isdir(d):
+            shutil.rmtree(d, ignore_errors=True)
+            gone.append(rel)
+    say("  the translation's Patches folder changed: what was made from it is made again" + (f' ({", ".join(gone)} removed)' if gone else ''))
+    return gone
+
+
 def translation_sig(rec):
     """the linked Patches folder's items and their hashes (step_identify), for the pipeline steps that read it; None when
     no folder is linked (the steps' inputs are then as before: an install without one redoes nothing)"""
@@ -1139,8 +1162,10 @@ def step_sig(rec, name):
     if name.startswith('files:'):
         if name[6:] in rec.get('take_folder', []):       # (the original's boot code and code; the text, art and layout made from the Patches folder)
             s = name[6:]
+            # ('patches content': the owner's IA4, 10 Dec 2026: a newer translation is noticed by its files' contents too;
+            # patch_text is patch_view's fingerprint, the files' names, sizes and times)
             return {s: (src.get(s) or {}).get('content_sha1'), 'patches ' + s: (rec.get('patch_text') or {}).get(s),
-                    'english maker': maker_sha(), 'units_table': unit_table_sha()}
+                    'patches content': translation_sig(rec), 'english maker': maker_sha(), 'units_table': unit_table_sha()}
         if name[6:] in rec.get('take_linked', []):       # (the original's boot code and code; the linked image's text, art and layout)
             return {name[6:]: (src.get(name[6:]) or {}).get('content_sha1'), 'linked ' + name[6:]: (src.get('linked:' + name[6:]) or {}).get('content_sha1'),
                     'units_table': unit_table_sha()}
@@ -1157,6 +1182,7 @@ def step_sig(rec, name):
     if name == 'trv':           # (a scenario whose text comes from the Patches folder: its key only with one, so nothing else redoes it)
         return dict({'translation image ' + s: sha for s, (_, sha) in trv_sources(rec).items()},
                     **{'patch folder ' + s: sig for s, sig in trv_patch(rec).items()},
+                    **({'patch folder content': translation_sig(rec)} if trv_patch(rec) else {}),      # (IA4, as files:<S>)
                     **{'english release ' + s: sha for s, sha in trv_release(rec).items()}, translation_reader=trv_tools_sha(),
                     rule=TRV_RULE)
     return None
@@ -1544,6 +1570,7 @@ def install_run(a):
     def identify_all():
         old = dict(rec.get('sources') or {})
         step_identify(rec, discs, a.translation, linked, pre=ident)
+        if translation_changed(old, rec): drop_translation_work(folder)       # (IA4: a newer translation)
         for s in absent:                                  # (an image that is not here keeps what the record knew of it)
             for k in (s, 'linked:' + s):
                 if k in old: rec['sources'][k] = old[k]
@@ -1732,6 +1759,7 @@ def upgrade_run(a, folder):
     absent_linked = {s: p for s, p in linked.items() if not (os.path.isfile(p) and all(os.path.isfile(f) for _, _, f in discid.tracks_of(p)))}
     linked = {s: p for s, p in linked.items() if s not in absent_linked}
     step_identify(rec, here, tpath, linked)
+    if translation_changed(kept_sources, rec): drop_translation_work(folder)  # (IA4: a newer translation, by its files' contents)
     for k, v in kept_sources.items():
         if k not in rec['sources'] and k != 'translation': rec['sources'][k] = v
     rec['pipeline'] = pipeline_identity()
