@@ -367,6 +367,8 @@ void irq_call(void (*h)(void), int level)
 
 // the game's soft reset (main.cpp's game_restart): the handlers it left never return; 1ST's entry sets the level
 void sched_restart(void) { g_irq_depth = 0; }
+// an interrupt's handler is running (bios.cpp sys_reset: the frame interrupt's reset, not GFS's at the boot)
+bool sched_in_irq(void) { return g_irq_depth > 0; }
 
 extern "C" void pc_enter(u32 addr)
 {

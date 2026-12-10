@@ -368,8 +368,8 @@ From `tools/decomp/classify_check.py`'s notes, 1ST's C and the boot's own calls:
 read one, 0x06000310 set a handler through the BIOS (SETUINT: the exception screens), 0x06000320 change the system
 clock (the mode word at 0x06000324), 0x06000344 change the SCU mask (its copy at 0x06000348), 0x06000280 with
 0x060224E8 (likely the interrupt priority table: the emulator's BIOS area changes at 0x06000A80-0x06000A9B then; P0
-leaves it undone), 0x0600026C back to the system menu (GFS's error -23, A+B+C+Start; on PC the game started again as at
-power-on, section 33), 0x06000250 the slave's start
+leaves it undone), 0x0600026C back to the system menu (GFS's error -23, A+B+C+Start; on PC, from the frame interrupt,
+the game's soft reset to the title, section 33; at the boot a fatal stop), 0x06000250 the slave's start
 address (SGL writes 0x0600FFC0). Data the game reads there: 0x06000CCC-0x06000CCF (GFS's directory load; not 1 in the
 emulator, so not used) and the vector table. Later phases: the backup library (0x06000354 / 0x06000358, saves), the
 semaphores (0x06000330 / 0x06000334). `p0/src/bios.cpp` has the platform's versions.
@@ -2741,10 +2741,12 @@ and the DSP are stopped, then the function at 0x060214C8 is called with the byte
 (0x06011684), which Gabriel's room, S1/S2's sample rooms and X002's continue set. It clears VDP1's VRAM and calls 1ST's
 entry 0x06004000 from inside the V-blank-in interrupt; the old stack is left behind and main starts over. X002's main loop
 (`x002_main`) then sees 0x060214D0: with Start still held it continues the newest save (X032 exports 27, 17, 25), else the
-films are skipped and the title comes up. The arm flag 0x0602152C and PAD_HOLD lie outside the BSS main clears, so A, B
-and C must be let go before the frame interrupt reads the pad again (Beetle: about 95 frames after the reset; the PC's
-boot is faster, about 30): all four still held fire the reset once more, with nothing at 0x060214C8 by then. With nothing at 0x060214C8 (the title X1OPMOV clears it; the opening films) the
-frame interrupt calls the BIOS's 0x0600026C instead: the system menu.
+films are skipped and the title comes up. The arm flag 0x0602152C and PAD_HOLD lie outside the BSS main clears (BSS
+0x06022570-0x06029E2F), so A, B and C must be let go before the frame interrupt reads the pad again (Beetle: 95 frames
+after the reset; the PC's boot is faster, 31): all four still held fire the reset once more, with nothing at 0x060214C8
+by then. With nothing at 0x060214C8 (the title X1OPMOV clears it; the opening films) the frame interrupt calls the BIOS's
+0x0600026C instead: the system menu. Early in a battle a voice file streams (X1BTL301 900 frames in: 0x06024600 = 1), so
+the reset does nothing there; later in the same battle (3,500 frames in) it goes to the title 340 frames after it fires.
 
 **Before.** No function was registered at 0x06004000 (main.cpp ran the entry's work itself), so `pc_fn` handed out the
 interpreter (`kept_thunk`): the hand-written entry ran from the player's 1ST.BIN and jumped to the *original* main, and the
@@ -2752,18 +2754,51 @@ interpreter ran the whole game from then on, over memory the C had laid out. The
 a Definitive install crashed ("a call to 0x01010101, which has no host function"). The BIOS's 0x0600026C was a fatal stop.
 
 **Now** (`p0/src/main.cpp` `game_restart`, `p0/src/bios.cpp`):
-- 0x06004000 is a platform function: `game_restart(false)` puts back what the frames it leaves would have put back (no
+- 0x06004000 is a platform function: `game_restart()` puts back what the frames it leaves would have put back (no
   interrupt in service, `sched_restart`; no kept code running, `kept_restart`; the PC stack's pointer as at the start) and
   makes a non-local jump (`__builtin_longjmp`) to `game_thread`, which runs the entry's work and main's C again. Nothing is
   unwound: no frame on the way from the frame interrupt to the entry holds a lock, and game C frames may have no unwind
   tables.
-- 0x0600026C: `game_restart(true)`, the game started as at power-on (the sound CPU off, IP.BIN and 1ST.BIN read again,
-  the BIOS's vectors and routines, the CD block as the BIOS hands it over), since the PC has no system menu.
+- 0x0600026C (`bios.cpp` `sys_reset`): the game's own soft reset to the Press Start title, since the PC has no system
+  menu and the owner wants the title there, not a power-on (no Sega logo, no IP.BIN or 1ST.BIN read again). It sets
+  0x060214D0 and calls 1ST's `s1st_restart` (0x06011684), as the frame interrupt does when 0x060214C8 holds it; X002
+  then skips the films. On the PC the only caller is the frame interrupt's firing branch (the title, the films, a second
+  fire while all four are held). The frame interrupt's other call (the CD's disc-changed bit, `s1st_19304() & 32`) never
+  happens on the PC; a call outside an interrupt (GFS's error -23 at the boot) is a fatal stop that says so.
 - What carries over is what the Saturn keeps: the switches (host values from the profile), the install's banks and
   saves. The game's own start clears its RAM, loads its resident units again (counted as loads), restarts the sound driver
   (SNDOFF/SNDON: "driver reset") and the CD; X002's main loop puts the scenario layer back to bank 0, so a Definitive
   install returns to its own title whatever campaign ran.
-- The run report prints `sf3pc: soft resets: N to 1ST's entry, M through the BIOS (as at power-on)` when there were any.
+- The run report prints `sf3pc: soft resets: N to 1ST's entry, M through the BIOS (to the title)` when there were any.
+
+**The arm word survives.** Nothing on either path writes 0x0602152C: `sys_reset` writes only 0x060214D0;
+`game_restart` resets host state only (the interrupt depth, the kept depth, the PC stack pointer); `s1st_restart` and
+main's BSS clear do not reach it; the decomp's only writer is `s1st_frame_irq` itself. The runs show it: armed (1) through
+the reset until the frame interrupt reads the pad again and disarms it (PC 1,730 to 1,760; Beetle to 2,292). The decomp's
+switch RESET_LOAD_GUARD keeps its 300-frame guard in the same word's high half, armed in the firing branch, so a guard
+armed there carries through both restarts.
+
+**The held continue.** X002's continue (decomp `x002.c` line 1928) calls X032's export 25 without the file name; the
+original passes it. With the C the continue finds no save and the title comes up; main's program ran the original code in
+the interpreter and continued on the S3 disc by chance. A test program with only that line changed loads the church save
+(scene 54.2 at frame 1,791, play time 381,120, the reset function set again): the fix is the decomp's. The garbage name
+pointer (0x00001A9D) also showed a platform bug: `bup.cpp` `name_of` read the name with a raw host pointer (`rd8`), an
+access violation below 1 MB; it reads over the bus now (`bus_rd8`), as the BIOS's library does.
+
+**The read of address 0.** All four held through the reset fire it again before the sound driver is set up; the stop of
+the 8 channels (0x06017CA8, `sl_slot_find`) then reads byte 0 sixteen times and writes words at 0 and 2 (SL_CUR/SL_QUEUE
+are 0 after main's BSS clear). It is the game's own code (Beetle shows SL_QUEUE 0 until 149 frames after the reset); on
+the Saturn those reads hit the BIOS ROM and the writes are ignored, so the PC's warning is left as it is.
+
+**A PC-only load guard** (not built: the decomp's RESET_LOAD_GUARD covers both machines) would be a host wrapper for
+`s1st_frame_irq` 0x06010EDC registered with `disp_hle` in `bios.cpp`, as 0x06004000 is, keeping 0x0602152C clear for 300
+frames after a load (`dispatch.cpp` `residency_load`).
+
+**Measured** (S3 disc, the Destonia church save; Beetle as the Saturn): a released reset in the church comes to the title
+54 frames after it fires on the PC (Beetle 341), in battle X1BTL301 3,500 frames in also 54 (Beetle 340); a reset on the
+title or in the opening film comes to the title in 54 frames (Beetle: the system menu); all four held 600 frames: a reset
+every 30 frames while held, then the title. With the decomp's x002 fix a Start-held reset in the church or the battle
+loads the church save (54.2, the save's play time), as on Beetle.
 
 **Test.** `tools/m2_runs.json` `soft_reset_town` (quick): the Destonia church save, `hold A+B+C 10; hold A+B+C+START 4`
 (p5_story's new plan step `hold BUTTONS N`), then 1,500 frames; `expect_log` (new in m2_runs: lines the program must print,

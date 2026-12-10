@@ -217,8 +217,8 @@ static void load_file(const char *name, u32 to)
     residency_load(id, 0, to, size);
 }
 
-// the BIOS's part: the boot code (IP.BIN: the first 16 sectors) and the first file (at the start, and at the BIOS's reset)
-void boot_files(void)
+// the BIOS's part: the boot code (IP.BIN: the first 16 sectors) and the first file
+static void boot_files(void)
 {
     std::vector<u8> ip(16 * 2048);
     disc_read(0, 16, ip.data());
@@ -236,9 +236,10 @@ void boot_files(void)
 // stops the sound and the DSP, clears VDP1's VRAM and calls 0x06004000 from inside the V-blank-in interrupt: the old
 // stack is left as it is and main starts over, the work RAM as the game left it (main clears what it clears; the byte
 // 0x060214D0, set by the frame interrupt, is how X002's main loop knows a reset happened: Start still held continues the
-// last saved game, released goes to the title). With no function set there (the title, the opening films) the frame
-// interrupt calls the BIOS's 0x0600026C instead (bios.cpp: the Saturn's system menu; the PC has none, so the game is
-// started as at power-on: game_restart(true)).
+// last saved game, released goes to the title). With no function set there (the title, the opening films; all four
+// still held when the frame interrupt reads the pad again after a reset) the frame interrupt calls the BIOS's
+// 0x0600026C instead (the Saturn's system menu; the PC has none: bios.cpp sys_reset takes the soft reset a released
+// reset takes, to the title, SR1).
 // On the PC the entry is a host function at 0x06004000 (bios.cpp) and game_restart leaves the game thread's host stack
 // as the Saturn's jump leaves its stack: a non-local jump back to game_thread (no unwinding: nothing on the frames left
 // behind holds a lock, and what they would have put back on their way out is put back here), which runs the entry
@@ -247,34 +248,31 @@ extern "C" u32 pc_ssp;                    // the PC stack's pointer (m3/src/memm
 static void *g_entry_jb[5];               // __builtin_setjmp's buffer: game_thread's own frame, which never returns
 static bool g_entry_ready;
 static u32 g_entry_ssp;                   // the PC stack's pointer as the game began
-static unsigned g_restarts[2];            // soft resets (the game's jump to its entry), BIOS resets (power-on again)
+static unsigned g_restarts[2];            // soft resets (the game's jumps to its entry), of them through the BIOS's reset
 
 void restart_report(void)                 // sched.cpp's run report
 {
     if (g_restarts[0] || g_restarts[1])
-        printf("sf3pc: soft resets: %u to 1ST's entry, %u through the BIOS (as at power-on)\n", g_restarts[0], g_restarts[1]);
+        printf("sf3pc: soft resets: %u to 1ST's entry, %u through the BIOS (to the title)\n", g_restarts[0], g_restarts[1]);
 }
 
-[[noreturn]] void game_restart(bool power_on)
+// bios.cpp sys_reset: the BIOS's reset from the frame interrupt, about to take the game's soft reset to the title
+void restart_from_bios(void)
+{
+    g_restarts[1]++;
+    printf("sf3pc: the BIOS's reset (0x0600026C) at frame %u: the game's soft reset to the title (the PC has no system "
+           "menu)\n", g_frames);
+}
+
+[[noreturn]] void game_restart(void)
 {
     if (!g_entry_ready) fatal("1ST's entry (0x06004000) called before the game started");
-    g_restarts[power_on]++;
-    printf("sf3pc: %s at frame %u\n", power_on ? "the BIOS's reset (0x0600026C): the game started again as at power-on"
-                                              : "soft reset: 1ST's entry (0x06004000) again", g_frames);
+    g_restarts[0]++;
+    printf("sf3pc: soft reset: 1ST's entry (0x06004000) again at frame %u\n", g_frames);
     void sched_restart(void), kept_restart(void);
     sched_restart();                      // no interrupt in service: the handlers left behind never return
     kept_restart();                       // no kept code running: its interpreted frames are left behind too
     pc_ssp = g_entry_ssp;                 // the C's escaping slots of the frames left behind
-    if (power_on) {
-        // the state the BIOS leaves before 1ST runs, as at the program's start (main): the sound CPU off, the boot code and
-        // the first file read again, its own vectors and routines, the CD block as the BIOS hands it over. The rest is the
-        // game's own set-up, as at power-on
-        void sound_power(bool on), boot_files(void);
-        sound_power(false);
-        boot_files();
-        bios_init();
-        cd_init();
-    }
     __builtin_longjmp(g_entry_jb, 1);
 }
 
