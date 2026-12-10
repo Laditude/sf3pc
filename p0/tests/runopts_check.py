@@ -14,9 +14,12 @@ on a built sf3pc64.exe and an install folder (headless, a few frames each):
    end of their sections, every line it had kept; a second run adds nothing;
 7. [run] banks, started with no disc (the install from --install-pointer): a folder with no layout.txt refuses the start
    (exit 1, said); empty: the install's own banks; with --banks NAME (a profile's own data folder in INSTALL, made by
-   tools/installer/profdata.py) the start opens it in place of the install's banks/ and runs.
-Every run gets its own --config FILE and --saves DIR under OUT, so nothing is written beside the program or into the
-install. Exit 0 when every check passes.
+   tools/installer/profdata.py) the start opens it in place of the install's banks/ and runs;
+8. [saves] folder (no disc, no game: --import-saves of an empty cartridge image, which says the folder it imported into):
+   a relative folder is the ini's folder's, not the working folder's (the program is started from another folder); a
+   full path is kept; --saves DIR wins over the ini.
+Every run gets its own --config FILE and --saves DIR (8: its own folder) under OUT, so nothing is written beside the
+program or into the install. Exit 0 when every check passes.
 """
 import os, sys, json, argparse, subprocess
 
@@ -106,6 +109,32 @@ def main():
         rc, log = run('banks_given', f'[run]\nbanks = {a.banks}\n', ['--install-pointer', ptr], disc=False)
         check(f"[run] banks = {a.banks}: the start opens that folder and runs", rc == 0
               and "the last profile's own data from sf3pc.ini's [run] banks: " in log and a.banks in log, log[-400:])
+    # 8. [saves] folder: an empty cartridge image imported (nothing written), the folder taken said on the log
+    img = os.path.join(out, 'empty.bcr')
+    r = subprocess.run([a.exe, '--export-saves', img, '--format', 'bcr', '--saves', os.path.join(out, 'empty_saves')],
+                       capture_output=True, timeout=60)
+    check('an empty cartridge image for the [saves] checks (--export-saves)', r.returncode == 0 and os.path.isfile(img),
+          (r.stdout + r.stderr).decode('utf-8', 'replace')[-300:])
+    other = os.path.join(out, 'elsewhere')
+    os.makedirs(other, exist_ok=True)
+
+    def imported_into(name, ini_text, extra=()):
+        cfg = os.path.join(out, name + '.ini')
+        with open(cfg, 'w', encoding='utf-8', newline='\n') as f: f.write(ini_text)
+        p = subprocess.run([a.exe, '--import-saves', img, '--config', cfg] + list(extra), capture_output=True, timeout=60, cwd=other)
+        log = (p.stdout + p.stderr).decode('utf-8', 'replace')
+        got = next((x.split(' imported into ', 1)[1].strip() for x in log.splitlines() if ' imported into ' in x), None)
+        return p.returncode, got, log
+
+    same = lambda x, y: x is not None and os.path.normcase(os.path.normpath(x)) == os.path.normcase(os.path.normpath(y))
+    rc, got, log = imported_into('saves_rel', '[saves]\nfolder = rel_saves\n')
+    check("[saves] folder: a relative folder is the ini's folder's (the program started from another folder)", rc == 0
+          and same(got, os.path.join(out, 'rel_saves')), log[-400:])
+    full = os.path.join(out, 'full_saves')
+    rc, got, log = imported_into('saves_full', f'[saves]\nfolder = {full}\n')
+    check('[saves] folder: a full path is kept', rc == 0 and same(got, full), log[-400:])
+    rc, got, log = imported_into('saves_cl', '[saves]\nfolder = rel_saves\n', ['--saves', os.path.join(out, 'cl_saves')])
+    check('--saves DIR wins over [saves] folder', rc == 0 and same(got, os.path.join(out, 'cl_saves')), log[-400:])
     print('runopts_check:', 'PASS' if not bad else f'FAIL ({len(bad)})')
     sys.exit(1 if bad else 0)
 

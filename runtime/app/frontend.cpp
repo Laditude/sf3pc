@@ -1529,15 +1529,25 @@ void scene_report(void)
 
 }  // namespace
 
+// a path read from the ini CFG: kept when empty or absolute (a drive, a root or a network share), else the ini's folder's
+// (not the working folder's: a portable program's working folder is not always its own, and a moved install keeps working)
+static std::string ini_relative(const std::string &cfg, const std::string &f)
+{
+    if (f.empty() || f[0] == '/' || f[0] == '\\' || (f.size() > 1 && f[1] == ':')) return f;
+    size_t sl = cfg.find_last_of("/\\");
+    return sl == std::string::npos ? f : cfg.substr(0, sl + 1) + f;
+}
+
 // the save folder and the backup cartridge (p0/src/saves.h) from sf3pc.ini's [saves] (folder, cartridge), headless
-// runs too; an empty folder: the default below
+// runs too; an empty folder: the default below. (sreset, 10 Dec 2026) A relative folder is the ini's folder's, as [run]
+// opts is (it was the working folder's): a moved portable install keeps a profile's saves folder written relative
 std::string frontend_saves_ini(int *cartridge)
 {
     std::string cfg = g_cl.config.empty() ? exe_dir() + "sf3pc.ini" : g_cl.config;
     Ini ini;
     ini.load(cfg);
     if (cartridge) *cartridge = ini.geti("saves.cartridge", 1);
-    return ini.get("saves.folder", "");
+    return ini_relative(cfg, ini.get("saves.folder", ""));
 }
 
 // (launcher, 9 Dec 2026) sf3pc.ini's [run] opts: the switches file of the launcher's last profile (docs/INSTALL.md "The
@@ -1549,10 +1559,7 @@ std::string frontend_run_opts_ini(void)
     std::string cfg = g_cl.config.empty() ? exe_dir() + "sf3pc.ini" : g_cl.config;
     Ini ini;
     ini.load(cfg);
-    std::string f = ini.get("run.opts", "");
-    if (f.empty() || f[0] == '/' || f[0] == '\\' || (f.size() > 1 && f[1] == ':')) return f;
-    size_t sl = cfg.find_last_of("/\\");
-    return sl == std::string::npos ? f : cfg.substr(0, sl + 1) + f;
+    return ini_relative(cfg, ini.get("run.opts", ""));
 }
 
 // (launcher phase 3, 9 Dec 2026) sf3pc.ini's [run] banks: the folder of the launcher's last profile's own data (its banks,

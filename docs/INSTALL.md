@@ -1038,7 +1038,8 @@ after the install's own switches and before any `--opt` (a relative path is the 
 (`switches from sf3pc.ini's [run] opts (the last profile): FILE: N set`). A file it can't read: "cannot be read: the install's
 own switches are used", and the start goes on; a file it can read with a name it doesn't know stops the start, as `--opts`
 does. Headless runs read it too (`--config FILE` names another ini); `tools/m2_runs.py` runs a program from its build folder,
-which has no ini.
+which has no ini. `[saves] folder` is read the same way: a relative folder is the ini's folder's (since 10 Dec 2026, branch
+`sreset`; before, the working folder's), a full one is kept, `--saves DIR` wins (`frontend.cpp` `frontend_saves_ini`).
 
 **Checks:** `test_installer.py` finding 37 (37 to 40 in its lines): a synthetic install (a record, banks with a switches file, a
 `.cmd` standing in for the program), the server over HTTP: the cookie, the served files, the wording, the plan, the profiles and
@@ -1047,7 +1048,8 @@ confirmation override, the direct-start keys and the usual folder, a program wit
 in. Finding 46: the replacements applied to SF3SYNC_ROOT's own files (each once), four steps, the bars, the read-only Link
 step and "Change in setup", a stale replacement refused, Rename characters' call answered from the install's files (no room
 text on that install: the PC's words). The program's side: `p0/tests/runopts_check.py EXE INSTALL` (headless, its own `--config` and `--saves`): the list's
-format, `[run] opts` taken (absolute and relative), a missing file, `--opts` winning, no key.
+format, `[run] opts` taken (absolute and relative), a missing file, `--opts` winning, no key; `[saves] folder` relative (the
+ini's folder's, the program started from another folder), full, and `--saves` winning (an empty image's `--import-saves`).
 
 **The bundle** needs nothing more for the launcher: `release.py` lists every file of `tools/installer` in its trace (so
 `gui/launcher.py` and `gui/launcher/` go in), the bundle carries the whole export (`--whole-export`: the builder's static files
