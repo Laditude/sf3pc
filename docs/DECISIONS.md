@@ -550,3 +550,27 @@ The rows D2-D18 were the decomp's (on this sheet at the owner's request) and wen
   have some mods that must be set at intstall time, in which case the step is required and they're to be shown)."**
 - **The PC font (FT1): "Can we have default D) then".** Style (d), traced and grid-snapped, is the PC's default text
   font; the original stays a choice (whether (b) is offered too is FT2).
+
+## 10 Dec 2026, rounds 26-28 (the sheet saved 16:50; archive sf3pc_questions_answers_28_archive.xlsx)
+
+- **Battle music while Tab is held (F3): "A), as long as the transitions aren't jarring then players should be happy,
+  as they would usually expect frameskip to corrupt sound."** While Tab is held the song heard keeps playing through the
+  game's song switches; at the release, if the game has moved to another song, a smooth crossfade to it.
+- **The discs on PC (IA1): "Why would they need to be read only if PC? I'm confused. The disc selection should work the
+  same way regardless of PC or Saturn shouldn't it?"** The disc fields work the same on both; on PC, discs that differ
+  from the install's make the Install tab offer Update and Launch read "Update and Launch".
+- **Profiles (IA2): "A), we also need to be able to adjust profiles once loaded for non-required mods, ie mods that can
+  be turned on/off without any issue in saves or gameplay."** A Profiles tab (and the profile's name in the header); a
+  loaded profile's mods that are safe to switch change freely, the others keep the round 19 L7 warning.
+- **A PC profile's mod choices (IA3): "A), the profiles for Saturn and PC should be handled differently (also you
+  wouldn't be loading either of them at the same time, would you? Saturn profiles load in the build stage, PC profiles
+  load in the launch stage?"** Each PC profile keeps its own choices, picked at Launch; the Saturn keeps the builder's
+  one selection, set when building.
+- **Update and Check (IA4): "A), will this also work as a fallback for if the translation is updated? They do that
+  every few months."** The Install tab gets Update and Check files; Update also notices a newer translation and makes
+  again what depends on it.
+- **Next with a PC card (IA5): "A), and this would be with the updated, SF3 themed menu style from the mockup? Not seen
+  an updated version yet. This should also use our upscaled font."** Next goes to the Install tab while nothing is
+  installed, otherwise to Mods. The SF3-styled menu (the 25 Nov mockup) is being updated with font (d) for the owner.
+- **The font list (FT2): "A)".** Text Font: Original, Smooth (style (d), the default) and Smooth pixel (style (b)); both
+  smooth fonts are made at install from the player's discs.
