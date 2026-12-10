@@ -5,7 +5,7 @@
 // (round 19, L7 (a)).
 
 import { h, clear, icon, t, toast, store, post, go, confirmBox, isPC, keep, refreshState, pcNow, call, ask, useProfile, loadCurrent,
-         jobRunning } from './common.js';
+         jobRunning, FILL } from './common.js';
 
 // ---- the app bar: the profile in use (a click opens the Profiles tab)
 export function mountHeader(el) {
@@ -77,7 +77,7 @@ function inUseMods(cur) {
   const fixed = on.filter(id => !(cls.free || []).includes(cls.items[id])).map(name).sort();
   const warn = (plan.issues || []).find(x => (x.tech || '').startsWith('pc: new game switches'));
   return h('div', { dataset: { pc: 'profile-mods' } }, title,
-    h('div', { class: 'grid-cards' },
+    h('div', { class: 'grid-cards', style: FILL },
       h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', { class: 'card-icon' }, icon('check')),
         h('div', null, h('h3', null, t('pcapp.profiles.free_title')), h('div', { class: 'sub' }, t('pcapp.profiles.free_text')))),
         h('p', null, free.length ? free.join(', ') : t('pcapp.profiles.none'))),

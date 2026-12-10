@@ -91,6 +91,8 @@ export function updateBody(upd) {
 }
 
 // ---- small pieces in the page's own classes
+// the page's .grid-cards fills a 1080 px page with three 300 px tracks; two cards take the row (auto-fit drops the empty track)
+export const FILL = { gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))' };
 export const T = (s, cls) => h('span', { class: 't' + (cls ? ' ' + cls : '') }, s);
 export function errorText(e) { return (e && e.message) || String(e); }
 export async function call(fn) {

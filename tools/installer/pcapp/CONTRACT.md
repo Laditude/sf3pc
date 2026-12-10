@@ -248,7 +248,7 @@ POST carries the page's token and a pcapp job is the page's job (its log and job
 | Point | Module | What it draws |
 |---|---|---|
 | `tab.install` | `install.js` | Before an install: the Link step's discs and translation, the folder (portable or per user) with its room, Install. With one: what it was made from against the page's discs (`update`) with Update, Check files and Repair, saves brought in, shortcuts, another install to open. The step and progress of the job |
-| `tab.profiles` | `profiles.js` | The profiles (use, new, rename, saves folder, save as a file, load a file, delete); the mods of the one in use by class (IA2: `plan.classes`, Live and On load change freely, New game keeps the L7 warning) |
+| `tab.profiles` | `profiles.js` | The profiles (use, new, rename, copy, saves folder, save as a file, load a file, delete); the mods of the one in use by class (IA2: `plan.classes`, Live and On load change freely, New game keeps the L7 warning) |
 | `header.profile` | `profiles.js` | The profile in use (a click opens Profiles) |
 | `link.disc-detail` | `disc.js` | What the install holds for the slot; "Will be updated" when `update.discs[slot]` is there |
 | `build.launch` | `launch.js` | The profile Launch starts (IA3: picking one puts its choices in the page), Launch or "Update and Launch" (`update.needed`) through `ctx.clearToBuild()` and `ctx.confirmBuild(plan)`; before an install, Install first |

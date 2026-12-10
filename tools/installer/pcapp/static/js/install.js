@@ -5,7 +5,7 @@
 // and job chip follow it, and this tab shows its step and progress.
 
 import { h, clear, icon, t, toast, store, post, pick, api, go, keep, refreshState, pcNow, call, follow, jobOf, jobRunning, jobLastLine,
-         loadCurrent, updateBody, sizeText, errorText } from './common.js';
+         loadCurrent, updateBody, sizeText, errorText, FILL } from './common.js';
 
 const SLOTS = ['S3', 'S1', 'S2', 'PD'];
 const SLOT_NAME = { S1: () => t('pcapp.slot.s1'), S2: () => t('pcapp.slot.s2'), S3: () => t('pcapp.slot.s3'), PD: () => t('pcapp.slot.pd') };
@@ -109,7 +109,7 @@ function newView(st, el) {
   const tick = (on, label, fn) => h('label', { class: 'check', style: { marginRight: '14px' } }, h('input', { type: 'checkbox', checked: on, onchange: e => fn(e.target.checked) }), label);
   const items = (st.install_time && st.install_time.items) || [];
   return h('div', { dataset: { pc: 'install-new' } },
-    h('div', { class: 'grid-cards' },
+    h('div', { class: 'grid-cards', style: FILL },
       h('div', { class: 'card' },
         h('div', { class: 'card-head' }, h('div', { class: 'card-icon' }, icon('disc')),
           h('div', null, h('h3', null, t('pcapp.install.discs_title')), h('div', { class: 'sub' }, t('pcapp.install.discs_sub'))),
@@ -139,7 +139,7 @@ function newView(st, el) {
           : tick(I.noDefault, t('pcapp.install.no_default'), v => { I.noDefault = v; }))),
     items.length ? h('div', { class: 'callout info', style: { marginTop: '14px' } }, icon('info'),
       h('div', null, h('p', null, t('pcapp.install.install_time', { names: items.map(x => x.name || x.id).join(', ') })))) : null,
-    h('div', { class: 'build-box', style: { marginTop: '14px', maxWidth: '520px' } },
+    h('div', { style: { display: 'grid', gap: '8px', marginTop: '14px', maxWidth: '520px' } },
       h('button', { class: 'btn btn-primary btn-big', type: 'button', disabled: running || reasons.length > 0, dataset: { pc: 'install' },
         onclick: () => install(el, st, go_) }, running && jobOf('install') ? [h('span', { class: 'spinner' }), t('pcapp.install.installing')] : [icon('box'), t('pcapp.install.install')]),
       reasons.length ? h('ul', { class: 'reasons', style: { marginTop: '6px' } }, reasons.map(r => h('li', null, r))) : null),
@@ -175,7 +175,7 @@ function installedView(st, el) {
     h('td', null, pp.state === 'ok' ? pp.message : h('span', { class: 'muted' }, pp.message || '')),
     h('td', null, pagePatch && pagePatch.state === 'ok' ? pagePatch.path : h('span', { class: 'muted' }, pagePatch ? pagePatch.message || '' : '')),
     h('td', null, tr ? h('span', { class: 'badge warn' }, tr.why === 'newer' ? t('pcapp.install.newer_translation') : t('pcapp.install.will_update'))
-      : pp.state === 'ok' ? h('span', { class: 'badge ok' }, t('pcapp.install.same')) : null)));
+      : pp.state === 'ok' && pagePatch && pagePatch.state === 'ok' ? h('span', { class: 'badge ok' }, t('pcapp.install.same')) : null)));
   const vj = jobOf('verify');
   const vr = vj && vj.status !== 'running' ? vj.result || {} : null;
   const sj = jobOf('saves-plan');
@@ -186,7 +186,7 @@ function installedView(st, el) {
   const addPath = p => { p = (p || '').trim().replace(/^"|"$/g, ''); if (p && !I.savePaths.includes(p)) I.savePaths.push(p); draw(el); };
   const stateBadge = s => ({ new: ['ok', t('pcapp.saves.new')], same: ['', t('pcapp.saves.same')], differs: ['warn', t('pcapp.saves.differs')], also: ['warn', t('pcapp.saves.also')] }[s.state] || ['', s.state]);
   return h('div', { dataset: { pc: 'install-installed' } },
-    h('div', { class: 'grid-cards' },
+    h('div', { class: 'grid-cards', style: FILL },
       h('div', { class: 'card' },
         h('div', { class: 'card-head' }, h('div', { class: 'card-icon' }, icon('box')),
           h('div', null, h('h3', null, t('pcapp.install.this_install')), h('div', { class: 'sub' }, inst.portable ? t('pcapp.install.kind_portable') : t('pcapp.install.kind_per_user'))),
