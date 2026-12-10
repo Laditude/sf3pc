@@ -179,16 +179,139 @@ msg.quit_busy	Setup is still working. Closing it now would stop the install: wai
 msg.running_here	An install is running in {folder} (process {pid}). Wait for it to end, or close it, then try again.
 msg.server_answered	Setup's server answered {status}.
 msg.server_gone	Setup's helper stopped. Close this window and start sf3pc-launcher.exe (or sf3pc-setup.cmd) again: it carries on where it stopped.
+pcapp.common.browse	Browse…
+pcapp.common.cancel	Cancel
+pcapp.common.gb	{n} GB
+pcapp.common.loading	Loading…
+pcapp.common.make	Make
+pcapp.common.mb	{n} MB
+pcapp.common.ok	OK
+pcapp.common.to_install	Go to Install
+pcapp.config.badge_pc	PC
+pcapp.config.busy	The game or a job is running: these settings can be changed when it has finished.
+pcapp.config.in_development	In development
+pcapp.config.in_development_tip	Not finished yet: it can't be changed unless Developer Template is on.
+pcapp.config.no_install	These are settings of the installed game (sf3pc.ini): they can be changed once the game is installed.
+pcapp.config.not_made	This window is not made yet.
+pcapp.config.off	Off
+pcapp.config.on	On
+pcapp.config.open	Open
+pcapp.config.reset	Reset
+pcapp.config.reset_row	Put {name} back to its default
+pcapp.confirm.data	Profile data
+pcapp.confirm.data_first	Made first: about {seconds} s, {size}
+pcapp.confirm.data_ready	Ready ({folder})
+pcapp.confirm.install	Install
+pcapp.confirm.new_game	New game
+pcapp.confirm.not_installed	Not installed yet
+pcapp.confirm.target	Runs on
+pcapp.confirm.update	Update first
+pcapp.confirm.update_text	Your discs or the translation changed: the install is updated before the game starts.
+pcapp.disc.in_install	In the PC install: {summary}.
+pcapp.disc.not_in_install	Not in the PC install.
+pcapp.disc.will_update	Will be updated.
+pcapp.install.all_three	Scenarios 1, 2 and 3
+pcapp.install.change_discs	Change the discs
+pcapp.install.changed	changed:
+pcapp.install.check	Check files
+pcapp.install.check_bad	{count} files are missing or changed. Repair writes them again from your discs.
+pcapp.install.check_deep	Also read the discs again (slower)
+pcapp.install.check_ok	Every file is as the install made it.
+pcapp.install.check_sub	Every file of the install against the install's record.
+pcapp.install.check_title	Check files
+pcapp.install.col_install	In the install
+pcapp.install.col_page	On the Link step
+pcapp.install.col_scenario	Scenario
+pcapp.install.discs_sub	The discs on the Link step. Scenario 3 is needed; Scenarios 1 and 2 install together, with Scenario 3.
+pcapp.install.discs_title	Your discs
+pcapp.install.done	The game is installed.
+pcapp.install.folder	Install folder
+pcapp.install.folder_pick	Choose where to install
+pcapp.install.install	Install
+pcapp.install.install_time	Set when the game is installed: {names}. They are made from your discs by the install, so a profile that changes them needs the install made again.
+pcapp.install.installed	Installed
+pcapp.install.installing	Installing…
+pcapp.install.kind_per_user	Per user
+pcapp.install.kind_per_user_help	The game is in the install folder; its settings, saves and logs are kept in your user data (AppData), as most programs do.
+pcapp.install.kind_portable	Portable (everything in this folder)
+pcapp.install.kind_portable_help	The game, its settings, your saves and logs all stay in the install folder; nothing is written to your user data. You can move the folder to another drive.
+pcapp.install.lead_installed	The game is installed. When your discs or the translation change, Update brings the install up to date; Check files finds files that went missing or changed.
+pcapp.install.lead_new	SF3PC copies the game from your discs into a folder on this PC, so it runs without the discs. The discs and the translation folder are the ones on the Link step, for the Saturn and the PC alike.
+pcapp.install.made_from	What the install was made from
+pcapp.install.missing	missing:
+pcapp.install.need_folder	Choose an install folder.
+pcapp.install.need_s3	Link a Scenario 3 disc on the Link step.
+pcapp.install.needs_all_three	Installed only with Scenarios 1, 2 and 3 together.
+pcapp.install.newer_translation	A newer translation
+pcapp.install.no_default	Don't make this my default install
+pcapp.install.no_room	Not enough free space there: the install needs up to {need}, and {free} is free.
+pcapp.install.no_s3	No Scenario 3 disc
+pcapp.install.not_installed	Not installed
+pcapp.install.opened	That install is open.
+pcapp.install.other_open	Open
+pcapp.install.other_placeholder	The folder of another SF3PC install
+pcapp.install.other_title	Open another install
+pcapp.install.pd_later	Not installed yet: the Premium Disc joins the install later.
+pcapp.install.program	Program
+pcapp.install.repair	Repair
+pcapp.install.s3_alone	Scenario 3
+pcapp.install.same	The same
+pcapp.install.saves_add	Add
+pcapp.install.saves_done	The saves are imported.
+pcapp.install.saves_import	Import
+pcapp.install.saves_look	Look at them
+pcapp.install.saves_pick	Choose a save file
+pcapp.install.saves_placeholder	A save file or a folder of saves
+pcapp.install.saves_remove	Remove
+pcapp.install.saves_text	Saves from a Saturn backup or an emulator (Mednafen or Beetle .bkr and .bcr files, SSF or Yabause backup images) go into the saves folder of {name}: {folder}. Your own files are only read.
+pcapp.install.saves_title	Bring saves
+pcapp.install.scenarios	Scenarios
+pcapp.install.shortcut_desktop	Desktop shortcut
+pcapp.install.shortcut_failed	The shortcut could not be made: {why}
+pcapp.install.shortcut_made	The shortcut is made.
+pcapp.install.shortcut_startmenu	Start menu shortcut
+pcapp.install.show_folder	Show the folder
+pcapp.install.space	Free space
+pcapp.install.space_note	Up to {peak} while it is being made, about {final} when it is finished.
+pcapp.install.space_value	{need} of {free} free
+pcapp.install.this_install	This install
+pcapp.install.title	Install
+pcapp.install.translation	Translation
+pcapp.install.up_to_date	The install was made from the discs and the translation on the Link step.
+pcapp.install.update	Update
+pcapp.install.update_needed	Your discs or the translation differ from the ones the install was made from. Update makes again what depends on them; the rest is kept. Launch does it first too ("Update and Launch").
+pcapp.install.updated	The install is up to date.
+pcapp.install.where_sub	The install folder, and what else SF3PC writes.
+pcapp.install.where_title	Where
+pcapp.install.will_update	Will be updated
+pcapp.job.cancel	Stop
+pcapp.job.cancelled	Stopped
+pcapp.job.done	Finished
+pcapp.job.failed	Failed
 pcapp.job.identify	Identifying the disc images
 pcapp.job.install	Installing the game
+pcapp.job.running	Running
 pcapp.job.saves_import	Importing saves
 pcapp.job.saves_plan	Looking at the saves to import
+pcapp.job.show_log	Show the log
+pcapp.job.step	Step: {step}
 pcapp.job.update	Updating the install
 pcapp.job.verify	Checking the install's files
+pcapp.launch.install_first	Install first
+pcapp.launch.install_first_text	The game is not installed on this PC yet. The Install tab copies it from your discs.
+pcapp.launch.not_started	The game could not start.
+pcapp.launch.profile	Profile
+pcapp.launch.profile_help	Its saves: {saves}
+pcapp.launch.update_and_launch	Update and Launch
+pcapp.launch.update_failed	The update did not finish: the log says why.
+pcapp.launch.update_note	Your discs or the translation changed: the install is updated first.
+pcapp.launch.updating	Updating the install…
 pcapp.msg.bad_request	The call wasn't understood ({error}).
 pcapp.msg.busy	Something else is running ({title}): wait until it has finished.
 pcapp.msg.config_key	{setting} is not a setting the app changes.
-pcapp.msg.config_keys	key or button names separated by commas
+pcapp.msg.config_no_key	{setting} has no setting in the program yet.
+pcapp.msg.config_on_off	on or off
+pcapp.msg.config_planned	{setting} is still in development: it can't be changed unless Developer Template is on.
 pcapp.msg.config_value	{setting} can't be {value}: it takes {allowed}.
 pcapp.msg.contract_fields	The builder gave SF3PC's package too little to work with (missing: {fields}): use the SF3PC package made for this builder.
 pcapp.msg.contract_version	This SF3PC package speaks the builder's contract version {known}, and this builder asked for version {version}: use the SF3PC package made for this builder.
@@ -198,6 +321,33 @@ pcapp.msg.no_log	There is no log {file} in this install's logs folder.
 pcapp.msg.run_failed	{title} stopped with code {rc}: the log above says why.
 pcapp.msg.token	This call needs the page's own token: reload the page.
 pcapp.plan.planned_in_install	Still in development, and already in this install (setup built them): {list}. They stay on.
+pcapp.profiles.copy	Copy
+pcapp.profiles.copy_tip	A new profile with the same mods and its own saves folder.
+pcapp.profiles.free_text	The game takes these at once, or when a save is loaded: switch them on or off at any time.
+pcapp.profiles.free_title	Change freely
+pcapp.profiles.header_tip	The profile in use. Click to see the profiles.
+pcapp.profiles.lead	A profile is a set of mods with their settings and its own saves folder. The one in use is what Launch starts; the Mods tab shows and changes it.
+pcapp.profiles.mods_pc_only	Shown while a PC card is chosen.
+pcapp.profiles.mods_title	The mods of {name}
+pcapp.profiles.new_game_text	These take full effect only from a new game: a save begun without a change may only partly follow it.
+pcapp.profiles.new_game_title	From a new game
+pcapp.profiles.no_classes	This program can't say which mods a game in progress takes: every change is kept, and the game warns at Launch when it needs a new game.
+pcapp.profiles.no_install	Profiles come with the install: install the game first.
+pcapp.profiles.none	None.
+pcapp.profiles.not_a_file	That file isn't a profile file.
+pcapp.profiles.now_in_use	{name} is in use.
+pcapp.profiles.saves_text	The game keeps this profile's saves in this folder.
+pcapp.saves.also	Another file brings this name first
+pcapp.saves.differs	A save of this name is there
+pcapp.saves.keep	Keep the one I have
+pcapp.saves.new	New
+pcapp.saves.none_found	No saves were found in those files.
+pcapp.saves.replace	Replace it (the old one is kept)
+pcapp.saves.same	Already there, the same
+pcapp.slot.pd	Premium Disc
+pcapp.slot.s1	Scenario 1
+pcapp.slot.s2	Scenario 2
+pcapp.slot.s3	Scenario 3
 ui.common.browse	Browse…
 ui.common.english	English
 ui.common.file	File

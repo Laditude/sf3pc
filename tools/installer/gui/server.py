@@ -382,6 +382,10 @@ def check():
     # (pcapp, phase 1: the launcher's logic is pcapp's core; pcapp's own calls are app.py's. Their keys are the launcher's
     # (launcher.*, pcapp.*) or the builder's)
     lfiles += [p for p in (os.path.join(INSTALLER, 'pcapp', n) for n in ('core.py', 'app.py')) if os.path.isfile(p)]
+    # (pcapp, phase 2: the page modules pcapp serves at /pc/js/, drawn in the builder's page: their own words are pcapp.* and
+    # launcher.*; the Config rows' choices are the page's, named from the row (t(`ui.config.row.${key}.choice.${n}`)))
+    pjs = os.path.join(INSTALLER, 'pcapp', 'static', 'js')
+    lfiles += sorted(os.path.join(pjs, n) for n in (os.listdir(pjs) if os.path.isdir(pjs) else []) if n.endswith('.js'))
     lfiles += [os.path.join(launcher.OVER_DIR, *r.split('/')) for r in launcher.OVERRIDES]
     lused = set()
     for f in lfiles:
