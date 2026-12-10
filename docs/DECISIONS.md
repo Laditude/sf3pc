@@ -481,3 +481,33 @@ its own saves folder; builder text is changed only where it is untrue on the PC;
 PC (a note says so; "none" still works); the builder's other items stay as they are (Add Custom Mod, templates the
 install lacks shown with the reason, the Developer Template tick, the voice language per profile, Stop in the game log);
 starting sf3pc64.exe directly uses the last profile through sf3pc.ini (`[run] opts`, `[saves] folder`).
+
+## 10 Dec 2026, round 22: the owner's notes after play (the sheet; archive sf3pc_questions_answers_22_archive.xlsx)
+
+The owner's notes from a few minutes of play and the builder page (a list of 47 rows) were split between this project
+and the decomp: the builder page, the catalog and the game C mods are the decomp's; the launcher's PC parts and the PC
+program are this project's. The owner asked for every question from the notes on this sheet.
+
+- **One app (A1): "A) - but Build and Install could just be rolled into one screen can't they? The Builder has the
+  superior disc selection and interface, the installer just needs the discs and we can add a new preset toggle for
+  PC/Saturn that (when PC is active) greys out the standalones and just shows the Defintiive and Enhanced presets, which
+  would then serve as the Mod page + Config page presets."** The builder and the PC setup/launcher become one app, with
+  install and build as one screen and a PC/Saturn toggle on the presets. This replaces the 1 Dec line that the builder
+  and the PC installer stay apart. The shared page lives with the builder; this project keeps the PC parts. A mockup of
+  the one screen comes before it is built.
+- **Saturn images from the PC setup (A2): "B)".** The PC setup can build Saturn images too (a larger download: the
+  Saturn compiler and its tools).
+- **Items not built yet (U1): "A)".** Deprecated entries leave the catalog; items not built yet stay visible, greyed,
+  tagged "In development", and can't be ticked.
+- **The cut-off notes (N1).** Row 18 (enemy level-ups): "and they receive a sound effect 0x104/Jingle 05 - but a version
+  with slightly more spacing between notes? Can you give me some samples with different instruments on the bank?" And:
+  "Just on the Jingles - the 'Skip Combat Scene' mod shouldn't try to play the default level up sound if a level up
+  occurs, it should just play 0x101/Jingle 02 at the same time the combat window display advances to the level up
+  notification line." Row 35 (Enemy Movement Range): "Shouldn't be coloured blue/orange by default if the Colour Blind
+  setting is turned off." All three are the decomp's.
+- **Text font (T1): "B), are we able to make better use of texels for this?"** A smoother, higher-resolution SF3 font on
+  the PC, and a restyled font on the Saturn at its own pixel size (the decomp's); drafts first.
+- **Save and Load in the Esc menu (E1): "A), but can they be on the same list so players can't misplace a save (can
+  distinguish them with icons as with the default behaviour, internal and cartridge (will come up with a new icon)".**
+  The PC's whole-state saves (any moment, mid-battle too) and the game's own saves in one list, told apart by icons:
+  internal, cartridge, and a new one for the PC's saves (the owner draws it).
