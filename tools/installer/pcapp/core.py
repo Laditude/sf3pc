@@ -795,14 +795,22 @@ def saturn_issue(x, texts=()):
                 or any(r.match(x.get('text') or '') for r in texts))
 
 
+def base_of(cat, tpl):
+    """the template a preset template is made on (the catalog's "preset_of": Enhanced on the Definitive, 10 Dec 2026), else
+    TPL itself: a preset uses its base's recipe, discs, targets and limits, and so its install"""
+    return (cat.items.get(tpl) or {}).get('preset_of') or tpl
+
+
 def launch_reasons(p, cat):
     """why the profile can't be launched on this install (the PC's own check): the template's scenario files must be the
-    install's (the banks' template on a banks install; Scenario 3's own on an S3 install)"""
+    install's (the banks' template on a banks install; Scenario 3's own on an S3 install); a preset template's are its
+    base's"""
     if not L.get('install'): return [t('pcapp.msg.no_install')]          # (pcapp before the first install)
-    tpl = cat.items.get(p.get('template')) or {}
-    name, have, bt = tpl.get('name') or p.get('template'), set(installed()), banks_template()
+    name = (cat.items.get(p.get('template')) or {}).get('name') or p.get('template')
+    tpl = cat.items.get(base_of(cat, p.get('template'))) or {}
+    have, bt = set(installed()), banks_template()
     if bt:
-        if p.get('template') != bt:
+        if base_of(cat, p.get('template')) != base_of(cat, bt):
             return [t('launcher.msg.template_not_installed', name=name, banks=(cat.items.get(bt) or {}).get('name') or bt)]
         return []
     need = set(tpl.get('scenarios') or tpl.get('discs') or ['S3'])

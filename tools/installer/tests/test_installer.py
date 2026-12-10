@@ -16,6 +16,8 @@ compared with today's launcher's; with SF3PC_TEST_ONEAPP (an export whose server
 Finding 54 (10 Dec 2026, the owner's IA4): a newer translation noticed by its files' contents (step signatures, the work folders).
 Finding 55 (10 Dec 2026, pcapp phase 2): with SF3PC_TEST_ONEAPP, that export's own server with this pcapp and a synthetic install:
 the page modules served (main.js and every module it imports), the Config rows read and written in a scratch sf3pc.ini.
+Finding 56 (10 Dec 2026, Enhanced restored as a preset of the Definitive): a profile of a preset template ("preset_of")
+launches on its base's install; another template is still refused.
 Exit code: the number of FAILs.
 """
 import os, sys, io, json, shutil, errno, struct, tempfile, argparse, threading, subprocess, contextlib, importlib, time
@@ -3536,13 +3538,49 @@ def t55_page_modules(inst):
         if p.poll() is None: p.kill(); p.wait()
 
 
+def t56_preset_template(inst):
+    """Enhanced restored (10 Dec 2026) as a preset of the Definitive ("preset_of"): pcapp's launch check takes a preset's
+    install from its base (a Definitive install launches an Enhanced profile); Base Edition, a template of its own, is still
+    refused there"""
+    import types
+    load(inst)
+    core = importlib.import_module('pcapp.core')
+    cat = types.SimpleNamespace(items={
+        'definitive': {'kind': 'template', 'name': 'Definitive', 'scenarios': ['S1', 'S2', 'S3', 'PD']},
+        'enhanced': {'kind': 'template', 'name': 'Enhanced', 'preset_of': 'definitive'},
+        'base-edition': {'kind': 'template', 'name': 'Base', 'scenarios': ['S1', 'S2', 'S3', 'PD']}})
+    keep = dict(L=dict(core.L), installed=core.installed, banks_template=core.banks_template, t=core.t, B=dict(core.B))
+    try:
+        core.B['catalog'] = types.SimpleNamespace(SLOT_NAMES={'S1': 'Scenario 1', 'S2': 'Scenario 2', 'S3': 'Scenario 3', 'PD': 'Premium Disc'})
+        core.t = lambda k, **kw: k
+        core.L['install'] = scratch('t56', 'install')
+        core.installed = lambda: ['S1', 'S2', 'S3', 'PD']
+        core.banks_template = lambda: 'definitive'
+        r = {x: core.launch_reasons({'template': x}, cat) for x in ('definitive', 'enhanced', 'base-edition')}
+        check(56, 'a banks install of the Definitive launches Definitive and Enhanced (its preset) profiles',
+              r['definitive'] == [] and r['enhanced'] == [], str(r))
+        check(56, 'and refuses Base Edition (a template of its own)', r['base-edition'] == ['launcher.msg.template_not_installed'], str(r))
+        core.banks_template = lambda: None
+        core.installed = lambda: ['S3']
+        r2 = core.launch_reasons({'template': 'enhanced'}, cat)
+        core.installed = lambda: ['S1', 'S2', 'S3', 'PD']
+        r3 = core.launch_reasons({'template': 'enhanced'}, cat)
+        check(56, "without banks, a preset needs its base's scenarios (Enhanced: the Definitive's four)",
+              r2 == ['launcher.msg.needs_scenarios'] and r3 == [], f'{r2} {r3}')
+        check(56, 'base_of: a preset gives its base, a template itself, an unknown id itself',
+              (core.base_of(cat, 'enhanced'), core.base_of(cat, 'definitive'), core.base_of(cat, 'x')) == ('definitive', 'definitive', 'x'))
+    finally:
+        core.L.clear(); core.L.update(keep['L']); core.B.clear(); core.B.update(keep['B'])
+        core.installed, core.banks_template, core.t = keep['installed'], keep['banks_template'], keep['t']
+
+
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
          23: t23_cleanups, 24: t24_pointer, 26: t26_shortcut, 27: t27_preflight, 28: t28_directory_room, 29: t29_dir_tables,
          30: t30_relink_back, 31: t31_patch_folder, 32: t32_patch_plan, 33: t33_files_from_folder, 34: t34_trv_patch, 35: t35_patch_env, 36: t36_trv_english,
          37: t37_launcher, 41: t41_launcher_direct, 47: t47_profile_data, 48: t48_renames, 49: t49_new_game, 50: t50_review_fixes,
-         51: t51_launcher_exe, 52: t52_moved_install, 53: t53_pcapp, 54: t54_translation_update, 55: t55_page_modules, 99: t25_leftovers}
+         51: t51_launcher_exe, 52: t52_moved_install, 53: t53_pcapp, 54: t54_translation_update, 55: t55_page_modules, 56: t56_preset_template, 99: t25_leftovers}
 
 
 def main():
