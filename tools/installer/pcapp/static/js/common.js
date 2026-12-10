@@ -135,8 +135,14 @@ function selectionNow(platform) {
     config_custom: store.configCustom }));
 }
 
+// a page that switches the choices itself when the platform changes (page-chain-2, the decomp's answer to request (b)):
+// entering PC it loads the profile's selection, leaving it puts the Saturn's back, never writing the Saturn's into a
+// profile; another profile's selection is put in with store.setPcSelection (nothing saved). An older page: pcapp does it
+const PAGE_SWITCHES = typeof store.setPcSelection === 'function';
+
 // SEL (the saved selection's form) becomes the page's choice for PLATFORM, with the template chosen now
 export function applySelection(sel, platform) {
+  if (PAGE_SWITCHES && platform === 'pc') { store.setPcSelection(sel || {}); lastPlatform = store.platform; return; }
   const selection = Object.assign({}, sel || {}, { platform, template: store.template });
   applying = true;
   try {
@@ -149,9 +155,11 @@ export function applySelection(sel, platform) {
 }
 
 function noteSaturn() { if (!applying && store.platform !== 'pc') saturnSel = selectionNow('saturn'); }
-store.on('selection', noteSaturn);
-store.on('config', noteSaturn);
-if (store.platform !== 'pc') noteSaturn();
+if (!PAGE_SWITCHES) {
+  store.on('selection', noteSaturn);
+  store.on('config', noteSaturn);
+  if (store.platform !== 'pc') noteSaturn();
+}
 
 async function enterPc() {
   let st;
@@ -163,14 +171,16 @@ async function enterPc() {
 function leavePc() {
   if (saturnSel) applySelection(saturnSel, 'saturn');
 }
-onPlatform(p => {
-  if (applying) return;
-  const was = lastPlatform;
-  lastPlatform = p;
-  if (p === 'pc' && was !== 'pc') enterPc();
-  else if (p !== 'pc' && was === 'pc') leavePc();
-});
-if (store.platform === 'pc') enterPc();          // (the page opened on PC)
+if (!PAGE_SWITCHES) {
+  onPlatform(p => {
+    if (applying) return;
+    const was = lastPlatform;
+    lastPlatform = p;
+    if (p === 'pc' && was !== 'pc') enterPc();
+    else if (p !== 'pc' && was === 'pc') leavePc();
+  });
+  if (store.platform === 'pc') enterPc();        // (the page opened on PC)
+}
 
 // the profile ID in use, its choices in the page (the Profiles tab, the header, Launch's list)
 export async function useProfile(id) {
