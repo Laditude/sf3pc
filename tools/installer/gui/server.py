@@ -8,7 +8,8 @@
 
 With no command the window is setup's, unless an install is already complete (installed_folder: --install, else the default
 portable folder beside the setup, else the install pointer's folder): then it is that install's launcher. --setup always
-opens setup (to change the discs or install again). Setup's last page opens the launcher too (/api/launcher).
+opens setup (to change the discs or install again). Setup's last page opens the launcher too (/api/launcher), and its first
+page opens the launcher of an install folder the player chooses ("Open an install": a portable install moved elsewhere).
 
 A small local server (Python's http.server, 127.0.0.1 only) and a page of HTML, CSS and JS, opened in an app-mode
 browser window (Edge's --app) or the default browser. The page asks the server for everything; the server does no
@@ -464,16 +465,20 @@ def api(path, body, query):
         return {}
     if path == '/api/launcher':
         # (launcher, 9 Dec 2026) setup's last page: the launcher of the install just made, in its own window and process (this
-        # server's Python and environment, so SF3SYNC_ROOT is the same tree); setup's window then closes (its page quits)
+        # server's Python and environment, so SF3SYNC_ROOT is the same tree); setup's window then closes (its page quits).
+        # (pmove, 10 Dec 2026) the first page's "Open an install" too: any install folder the player chooses, e.g. a portable
+        # install moved away from beside the setup (installed_folder finds it no more)
         folder = absdir(body.get('folder'))
         e = existing(folder)
-        if not e.get('found') or e.get('unfinished') or e.get('running'): raise RuntimeError(t('msg.launcher_not_ready'))
+        if not e.get('found'): raise RuntimeError(t('msg.launcher_no_install', folder=folder))
+        if e.get('unfinished') or e.get('running'): raise RuntimeError(t('msg.launcher_not_ready'))
         with LOCK:
             if JOB[0] and JOB[0].status == 'running': raise RuntimeError(t('msg.quit_busy'))
         args = [sys.executable, '-I', '-B', os.path.abspath(__file__), 'launcher', '--install', folder]
         if CFG.get('program'): args += ['--program', CFG['program']]
-        subprocess.Popen(args, cwd=INSTALLER)
-        return dict(started=args)
+        if CFG.get('no_open'): args.append('--no-open')        # (a setup with no window: tests; the launcher's server then has none either)
+        p = subprocess.Popen(args, cwd=INSTALLER)
+        return dict(started=args, pid=p.pid)
     raise KeyError(path)
 
 

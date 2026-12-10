@@ -126,11 +126,21 @@ def tool_sha(root, nd=None):
     return h.hexdigest()
 
 
+def data_name(install, data_dir):
+    """the launcher's data folder as a stamp names it: relative to the install when inside it (the install can be moved), else
+    in full (the launcher reads either: launcher.py init)"""
+    d = os.path.abspath(data_dir)
+    try: r = os.path.relpath(d, os.path.abspath(install))
+    except ValueError: return d
+    return d if os.path.isabs(r) or r == os.pardir or r.startswith(os.pardir + os.sep) else r
+
+
 def stamp_for(install, nd, root, data_dir):
-    """the inputs of a profile's data: what it needs, the install's layout (setup may have made banks/ again) and the tool"""
+    """the inputs of a profile's data: what it needs, the install's layout (setup may have made banks/ again) and the tool;
+    the launcher's data folder it belongs to (data_name)"""
     try: lay = hashlib.sha1(open(os.path.join(install, 'banks', 'layout.txt'), 'rb').read()).hexdigest()
     except OSError: lay = None
-    return {'format': 1, 'need': nd, 'install_layout': lay, 'tool': tool_sha(root, nd), 'data': os.path.abspath(data_dir)}
+    return {'format': 1, 'need': nd, 'install_layout': lay, 'tool': tool_sha(root, nd), 'data': data_name(install, data_dir)}
 
 
 def made(install, pid):

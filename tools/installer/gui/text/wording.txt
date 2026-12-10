@@ -20,6 +20,8 @@ launcher.log.ended	The game ended.
 launcher.log.ended_with	The game ended with code {rc}.
 launcher.log.ini_hash	sf3pc.ini can't hold {key} = {path} (a # starts a comment there): left out, so a direct start doesn't use it.
 launcher.log.ini_not_written	sf3pc.ini was not written for the direct start: {error}
+launcher.log.ini_saves	sf3pc.ini's [saves] folder named {old}, which is not there: it names the profile in use's folder again, {folder}.
+launcher.log.moved	This install was moved from {old}: its records name {folder} again (written: {records}).
 launcher.log.names_options_h	The program can't list its switches (an older program): the names were checked against options.h.
 launcher.log.names_program	Switch names checked against the program's own list.
 launcher.log.no_switch_list	{program} can't list its switches (a program older than --list-switches): the switch names are checked against options.h instead.
@@ -168,6 +170,7 @@ msg.folder_is_drive	{folder} is a whole drive: choose a folder of its own for th
 msg.folder_not_empty	{folder} already holds other files ({others}) and no SF3PC install: choose an empty folder or a new one, so nothing of yours is mixed with the install or removed by it
 msg.folder_too_long	{folder} is too long a path ({n} characters; at most {max}): the install makes folders and files many levels below it, and the installer is tested to this length. Choose a shorter folder, for example {example}
 msg.gb	{n} GB
+msg.launcher_no_install	{folder} holds no SF3PC install: there is no sf3pc_install.json in it. Choose the install folder itself.
 msg.launcher_not_ready	This install isn't complete yet, so the launcher can't open it.
 msg.mb	{n} MB
 msg.no_cue_files	No disc images (.cue files) found there.
@@ -210,6 +213,9 @@ ui.discs.not_placed	Slot already set
 ui.discs.not_this_disc	Not this disc
 ui.discs.not_translation	Not a translation image
 ui.discs.not_translation_help	This is an original disc, not the translation's image. The link takes the translation project's image of this scenario (its English text); an original disc goes in the box above.
+ui.discs.open_install	Open an install's launcher
+ui.discs.open_install_lead	Installed already, or moved your install folder?
+ui.discs.open_install_title	Choose the install folder (the one with sf3pc64.exe and sf3pc_install.json)
 ui.discs.or_the_translation_s_english_image	) or the translation's English image of it
 ui.discs.original_disc_japanese	Original disc (Japanese)
 ui.discs.original_disc_us	Original disc (US)

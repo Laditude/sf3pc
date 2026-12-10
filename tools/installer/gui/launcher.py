@@ -22,7 +22,13 @@ be launched on this install. The calls that only make or test Saturn images answ
 
 A profile is a file in DATA/profiles (DATA: INSTALL/launcher unless --data names another folder): its name, its saves folder
 and the builder's own selection (the page's settings.selection: the template, the mods on per template, their settings) as
-the builder keeps it. The last profile used is DATA/launcher.json's. Launch writes the profile's switches to
+the builder keeps it. The last profile used is DATA/launcher.json's.
+
+A portable install moves (pmove, 10 Dec 2026; docs/INSTALL.md "Portable installs"): the launcher's records name nothing
+inside the install by its full path. A saves folder that is the program's own default is kept as null ("the default"), a
+folder or file inside a portable install relative to it (kept/found), sf3pc.ini's [run] opts relative to the ini's folder
+(ini_rel) and [run] banks to the install. Records an earlier launcher wrote in full heal at the start (heal_records): a
+path that is no longer there, in the install's old place (old_place), is the install's own. Launch writes the profile's switches to
 DATA/launch/<profile>.txt (the program's --opts preset format, switches.cpp) and starts the install's program with
 --opts that file and --saves the profile's folder (when it is not the install's usual one). A profile used or launched is
 also the direct start's: sf3pc.ini beside the program gets [run] opts (its switches file) and [saves] folder (remember),
@@ -321,9 +327,9 @@ def program():
 def usual_saves():
     """the usual saves folder: where the program kept saves before any profile set one (sf3pc.ini's [saves] folder, else its
     own default: a portable install's saves/, else the per-user folder). Recorded in DATA/launcher.json the first time the
-    launcher writes sf3pc.ini (remember), which from then on names the profile's folder"""
-    u = launcher_state().get('usual_saves')
-    if u: return u
+    launcher writes sf3pc.ini (remember), which from then on names the profile's folder; null there: the program's default"""
+    st = launcher_state()
+    if 'usual_saves' in st: return found_saves(st['usual_saves'])
     ini = ini_path()
     got = ini_read(ini) if ini else {}
     f = got.get('saves.folder')
@@ -362,6 +368,161 @@ def patch_report():
             'message': t('launcher.msg.patch_from_install', count=len(items)) if ok else (tr.get('message') or t('launcher.msg.no_patch_folder'))}
 
 
+# ------------------------------------------------------------------ paths in the records: a portable install moves
+
+def same_path(a, b):
+    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def inside(path, folder):
+    """PATH relative to FOLDER when it is FOLDER or inside it ('.' for FOLDER itself), else None (another drive too)"""
+    try: r = os.path.relpath(os.path.abspath(path), os.path.abspath(folder))
+    except ValueError: return None
+    return None if os.path.isabs(r) or r == os.pardir or r.startswith(os.pardir + os.sep) else r
+
+
+def kept(path):
+    """a folder or file as the launcher's records keep it: relative to the install when it is inside a portable install (the
+    folder can be moved or copied: portable.txt), else in full"""
+    if portable():
+        r = inside(path, L['install'])
+        if r not in (None, '.'): return r
+    return os.path.abspath(path)
+
+
+def found(value):
+    """a record's path in full: a relative one is the install's (kept); one in full that names the install's old place and is
+    no longer there is the install's own (moved)"""
+    if not value: return value
+    if not os.path.isabs(value): return os.path.normpath(os.path.join(L['install'], value))
+    return moved(value)
+
+
+def kept_saves(path):
+    """a saves folder as the records keep it (launcher.json's usual_saves, a profile's saves): null when it is the program's own
+    default (program_default_saves: a portable install's saves/, which moves with it; else the per-user folder), else kept"""
+    if not path or same_path(path, program_default_saves()): return None
+    return kept(path)
+
+
+def found_saves(value):
+    return found(value) if value else program_default_saves()
+
+
+def head_of(value, tail):
+    """VALUE (a path in full) less its last parts TAIL (a relative path; Windows' case ignored), or None when it doesn't end so"""
+    v, tl = os.path.normpath(value).split(os.sep), os.path.normpath(tail).split(os.sep)
+    if len(v) <= len(tl) or [os.path.normcase(x) for x in v[-len(tl):]] != [os.path.normcase(x) for x in tl]: return None
+    head = os.sep.join(v[:-len(tl)])
+    return head + os.sep if head.endswith(':') else head
+
+
+def old_place():
+    """the folder a moved portable install was in, from the records an earlier launcher wrote with full paths: sf3pc.ini's
+    [run] opts (DATA\\launch\\<profile>.txt), a profile's own data's stamp (DATA), else (no [run] opts yet) launcher.json's usual
+    saves (saves\\, the program's default there). The first such path that is no longer there gives it: the path less what it
+    names in the install. None: not moved, the records are this launcher's (relative), or a per-user install (its pointer
+    names it: setup installs it again)"""
+    if not portable(): return None
+    rd = inside(L['data'], L['install'])
+    ini = ini_path()
+    got = ini_read(ini) if ini else {}
+    opts = got.get('run.opts')
+    cands = []
+    if rd not in (None, '.'):
+        if opts: cands.append((opts, os.path.join(rd, 'launch', os.path.basename(opts))))
+        import profdata
+        cands += [(st.get('data'), rd) for st in profdata.folders(L['install']).values()]
+    if not opts: cands.append((launcher_state().get('usual_saves'), 'saves'))
+    for v, tail in cands:
+        if not isinstance(v, str) or not os.path.isabs(v) or os.path.exists(v): continue
+        head = head_of(v, tail)
+        if head and not same_path(head, L['install']): return head
+    return None
+
+
+def moved(value):
+    """VALUE (a path in full) in the install's old place (old_place, found at the start) and no longer there: the same place
+    in the install; else VALUE"""
+    old = L.get('old')
+    if not old or not value or not os.path.isabs(value) or os.path.exists(value): return value
+    r = inside(value, old)
+    if r is None: return value
+    return L['install'] if r == '.' else os.path.join(L['install'], r)
+
+
+def heal_records():
+    """a moved portable install (pmove, 10 Dec 2026): the records an earlier launcher wrote with full paths into the old place
+    (launcher.json's usual saves, each profile's saves folder, sf3pc.ini's [run] opts, [run] banks, [saves] folder and
+    [run] launcher_saves) name the install's own files again, kept as this launcher keeps them (relative, or the default),
+    so neither Launch nor a direct start goes back to the old place; then ini_saves. Said in the console. -> the old place,
+    or None"""
+    old = old_place()
+    if old: heal_old(old)
+    ini_saves()
+    return old
+
+
+def ini_saves():
+    """sf3pc.ini's [saves] folder as the launcher wrote it ([run] launcher_saves; in full, as the program reads it: a relative
+    one would be the working folder's), for a direct start of this launcher's profile in use ([run] opts its switches file),
+    that is no longer there and is not that profile's folder (a portable install moved with a profile of its own folder in
+    use): the profile's folder again, as remember writes it. Said in the console"""
+    if not portable(): return
+    ini, pid = ini_path(), launcher_state().get('profile')
+    prof = get_profile(pid) if pid else None
+    got = ini_read(ini) if prof and ini and os.path.isfile(ini) else {}
+    f, opts = got.get('saves.folder'), got.get('run.opts')
+    if not f or f != got.get('run.launcher_saves') or not opts or os.path.exists(f): return
+    if not same_path(os.path.join(os.path.dirname(ini), opts), os.path.join(L['data'], 'launch', pid + '.txt')): return
+    want = '' if same_path(prof['saves'], program_default_saves()) else prof['saves']
+    if same_path(f, want or program_default_saves()) or '#' in want: return
+    ini_update(ini, {'saves.folder': want, 'run.launcher_saves': want})
+    log(t('launcher.log.ini_saves', old=f, folder=want or program_default_saves()))
+
+
+def heal_old(old):
+    """heal_records' records named in the install's old place OLD (moved: the paths there that are no longer there)"""
+    L['old'] = old
+    done = []
+    u = launcher_state().get('usual_saves')
+    if isinstance(u, str) and moved(u) != u:
+        write_state(usual_saves=kept_saves(moved(u)))
+        done.append('launcher.json')
+    try: names = sorted(os.listdir(pdir()))
+    except OSError: names = []
+    for n in names:
+        f = os.path.join(pdir(), n)
+        try: p = json.load(open(f, encoding='utf-8')) if n.endswith('.json') else None
+        except (OSError, ValueError): continue
+        s = p.get('saves') if isinstance(p, dict) else None
+        if isinstance(s, str) and moved(s) != s:
+            write_json(f, dict(p, saves=kept_saves(moved(s))))
+            done.append('profiles/' + n)
+    import profdata
+    for pid, st in profdata.folders(L['install']).items():           # (a profile's own data: the launcher's data folder it is of)
+        d = st.get('data')
+        if isinstance(d, str) and moved(d) != d:
+            write_json(os.path.join(profdata.folder(L['install'], pid), profdata.STAMP), dict(st, data=profdata.data_name(L['install'], moved(d))))
+            done.append(profdata.FOLDER + pid)
+    ini = ini_path()
+    got = ini_read(ini) if ini and os.path.isfile(ini) else {}
+    vals = {}
+    for k in ('run.opts', 'run.banks', 'saves.folder', 'run.launcher_saves'):
+        v = got.get(k)
+        if not v or moved(v) == v: continue
+        new = moved(v)
+        if k == 'run.opts': new = ini_rel(ini, new)
+        elif k == 'run.banks': new = inside(new, L['install']) if inside(new, L['install']) not in (None, '.') else new
+        elif same_path(new, program_default_saves()): new = ''
+        if '#' not in new: vals[k] = new
+    if vals:
+        ini_update(ini, vals)
+        done.append('sf3pc.ini')
+    log(t('launcher.log.moved', old=old, folder=L['install'], records=', '.join(done) or '-'))
+    return old
+
+
 # ------------------------------------------------------------------ profiles
 
 def pdir():
@@ -389,24 +550,28 @@ def profiles():
         try: p = json.load(open(os.path.join(pdir(), n), encoding='utf-8'))
         except (OSError, ValueError): continue
         if isinstance(p, dict) and p.get('format') == 'sf3pc-profile':
-            out.append(dict(p, id=n[:-5]))
+            out.append(dict(p, id=n[:-5], saves=found_saves(p.get('saves'))))
     return out
 
 
 def get_profile(pid):
+    """the profile PID, its saves folder in full (its file keeps it as kept_saves does), or None"""
     # (an id names one file in the profiles folder and nothing beyond it: its own data folder is made and removed by it)
     import profdata
     if not profdata.safe_id(pid): return None
     try: p = json.load(open(os.path.join(pdir(), pid + '.json'), encoding='utf-8'))
     except (OSError, ValueError): return None
-    return dict(p, id=pid) if isinstance(p, dict) and p.get('format') == 'sf3pc-profile' else None
+    return dict(p, id=pid, saves=found_saves(p.get('saves'))) if isinstance(p, dict) and p.get('format') == 'sf3pc-profile' else None
 
 
 def save_profile(p):
+    """the profile's file, its saves folder kept as kept_saves does (null: the program's default; inside a portable install:
+    relative to it) -> the profile, its saves folder in full"""
     p = dict(p, format='sf3pc-profile', version=1, updated=time.strftime('%Y-%m-%dT%H:%M:%S'))
     pid = p.pop('id')
-    write_json(os.path.join(pdir(), pid + '.json'), p)
-    return dict(p, id=pid)
+    k = kept_saves(p.get('saves'))
+    write_json(os.path.join(pdir(), pid + '.json'), dict(p, saves=k))
+    return dict(p, id=pid, saves=found_saves(k))
 
 
 def new_id(name):
@@ -1071,22 +1236,30 @@ def own_data(prof, p, say=None):
     return folder
 
 
+def ini_rel(ini, path):
+    """PATH as sf3pc.ini keeps it: relative to the ini's folder when it is inside it (the program reads a relative [run] opts
+    so: runtime/app/frontend.cpp frontend_run_opts_ini), so a portable install can be moved; else in full"""
+    r = inside(path, os.path.dirname(ini))
+    return r if r not in (None, '.') else path
+
+
 def remember(prof, path, banks=None):
-    """the direct start (sf3pc64.exe with no --opts) runs this profile: sf3pc.ini's [run] opts names its switches file,
-    [run] banks its own data's folder (BANKS, none: empty, the install's banks/) and [saves] folder its saves (empty when
-    that is the program's own default, so the usual folder stays the default). Every other line of the file stays. A path
-    the ini can't hold (a # starts a comment there) is left out, said in the console"""
+    """the direct start (sf3pc64.exe with no --opts) runs this profile: sf3pc.ini's [run] opts names its switches file
+    (relative to the ini's folder when inside it: ini_rel), [run] banks its own data's folder (BANKS, the install's
+    banks-<profile>, relative to the install as the program reads it; none: empty, the install's banks/) and [saves] folder
+    its saves (empty when that is the program's own default, so the usual folder stays the default; another folder in full:
+    the program takes a relative one as the working folder's). Every other line of the file stays. A path the ini can't hold
+    (a # starts a comment there) is left out, said in the console"""
     ini = ini_path()
     if not ini: return None
     st = launcher_state()
     if 'usual_saves' not in st:          # (the first write: the ini's own folder until now is the usual one from here on)
-        write_state(usual_saves=usual_saves())
+        write_state(usual_saves=kept_saves(usual_saves()))
     saves = prof.get('saves') or usual_saves()
-    same = lambda x, y: os.path.normcase(os.path.abspath(x)) == os.path.normcase(os.path.abspath(y))
-    folder = '' if same(saves, program_default_saves()) else saves
+    folder = '' if same_path(saves, program_default_saves()) else saves
     # ([run] launcher_saves: the folder the launcher wrote, so a launcher that has lost its own record (DATA/launcher.json)
     # never takes a profile's folder for the player's usual one; the program doesn't read it)
-    vals = {'run.opts': path, 'run.banks': banks or '', 'saves.folder': folder, 'run.launcher_saves': folder}
+    vals = {'run.opts': ini_rel(ini, path), 'run.banks': banks or '', 'saves.folder': folder, 'run.launcher_saves': folder}
     bad = [k for k, v in vals.items() if '#' in v]
     for k in bad:
         log(t('launcher.log.ini_hash', key=k, path=vals.pop(k)))
@@ -1324,14 +1497,18 @@ def init(host, install, data=None, root=None):
     if not os.path.isfile(os.path.join(L['install'], 'sf3pc_install.json')):
         raise SystemExit(t('launcher.msg.not_an_install', folder=L['install']))
     load_builder(L['root'], L['data'])
+    # a moved portable install: an earlier launcher's records with full paths into the old place name the install's own
+    # files again (pmove), before anything reads them
+    heal_records()
     # Q-F (b): the usual saves folder is recorded at the launcher's first start (before it writes sf3pc.ini), so it is the
     # player's own in every case, also for one who edits the ini by hand later
-    if 'usual_saves' not in launcher_state(): write_state(usual_saves=usual_saves())
+    if 'usual_saves' not in launcher_state(): write_state(usual_saves=kept_saves(usual_saves()))
     # a profile's own data whose profile this launcher no longer has (deleted by hand): taken away. Only this DATA folder's
-    # (another --data on the same install keeps its own)
+    # (another --data on the same install keeps its own; the stamp names it relative to the install, or in full)
     import profdata
     for pid, st in profdata.folders(L['install']).items():
-        if os.path.normcase(st.get('data') or '') == os.path.normcase(L['data']) and not get_profile(pid):
+        d = st.get('data')
+        if isinstance(d, str) and d and same_path(found(d), L['data']) and not get_profile(pid):
             profdata.remove(L['install'], pid)
             log(t('launcher.log.data_removed', folder=profdata.FOLDER + pid))
     return L
