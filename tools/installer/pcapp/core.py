@@ -819,11 +819,17 @@ def launch_reasons(p, cat):
     return []
 
 
+def setup_step_switches(catalog):
+    """the switches whose files setup's banks step makes: catalog.BUILD_STEP_SWITCHES (a build step's, no C tests them) and,
+    from SF3 Decomp 3ef8f4eb (its review rev3 P3, docs/BUILDER_MODS.md), its sibling catalog.BUILD_DATA_SWITCHES (C-tested
+    switches whose data a build step makes too: POISON_ELEMENT, ROGAN_JOINS, SPECIALS_RAM, SPECIALS_CART); a switch may be in
+    both. An export without one of the two names gives none from it, so earlier pins' exports work as before"""
+    return set(getattr(catalog, 'BUILD_STEP_SWITCHES', ())) | set(getattr(catalog, 'BUILD_DATA_SWITCHES', ()))
+
+
 def build_data_switches():
-    """the switches setup's banks step makes files for: the catalog's BUILD_DATA_SWITCHES (newer builders), else its
-    BUILD_STEP_SWITCHES"""
-    c = B['catalog']
-    return set(getattr(c, 'BUILD_DATA_SWITCHES', None) or c.BUILD_STEP_SWITCHES)
+    """the switches setup's banks step makes files for (both of the catalog's lists: setup_step_switches)"""
+    return setup_step_switches(B['catalog'])
 
 
 def item_switches(m):
@@ -945,7 +951,7 @@ def pc_layer(p, cat, away, since_launch=True):
         if not d['ok']: d['why'] = t('launcher.msg.not_installed')
     for x in p['issues']:
         if (x.get('tech') or '').startswith('include_planned:'): x['level'] = 'info'
-    # the switches setup's banks step makes files for (catalog.BUILD_STEP_SWITCHES): a profile that differs from the install
+    # the switches setup's banks step makes files for (setup_step_switches: both catalog lists): a profile that differs from the install
     # there would run without those files; the plan says so (a warning: Launch pauses on it, as the builder's Build does).
     # Phase 3 (profdata.py): the Growth Randomizer's are the profile's own data, which the launcher makes (a warning with its
     # time and room, until it is made); EFFECTS_FROM_C has no files on the PC (profdata.NO_PC_DATA)

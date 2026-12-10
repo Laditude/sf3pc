@@ -2459,6 +2459,33 @@ the Spell Looks hooks in effects 1, 27 and 46 (SF3 Decomp cdb061f6): a runtime s
   discs (S1 US with its translation linked, translated S2/S3) passed p6b_s1_battle1 (36,706), p6b_s2_save (3,340) and
   p6b_s3_battle1 (35,306).
 
+**The third pin (10 Dec 2026).** The pin moves to SF3 Decomp 3ef8f4eb (decomp main, 10 Dec: the review rev3 fixes P1, P3,
+P10, P11 and PD Confuse L3, the Saraband sea fix 222874d8, Rogan joins), the owner's call made beforehand ("New pin if it
+passes"), after its candidate check (cand3e). The reference is `WorkingFiles/sf3pc/cand3e/ref_cand3e.json` (84 runs: 76 PASS,
+8 WARN, as pin 2's) and `ref_cand3e_us.json` (36,706 / 3,340 / 35,306), recorded on SF3PC 1671339's candidate build
+(program 747cc26c) at `--jobs 2` with `--slim`. Against pin 2's set, 79 of 84 runs are identical: the main set (61) and the
+P6 runs (18). The five p6b runs and the three US runs differ because their inputs changed, not the program. Pin 2 ran them
+on `p6banks/inst2` (an older bank format the program no longer opens) and on the release_test install. This set runs them
+on a fresh install of the candidate's setup with the owner-us discs. The owner's 7ef59ea8 setup, installed with the same
+discs and run with its own program, gives the same 8 results: logic and full-log hashes, saves and end frames.
+- What 3ef8f4eb changes in the program: 115 of 731 objects. In 24 only the runtime-switch numbers in the gate and patch
+  tables move: ROGAN_JOINS is a new switch (226). 66 S1/S2 scene units read the map header's light vector at
+  +0x4C/+0x4E/+0x50 instead of +0x44/+0x46/+0x48 (`MAPHDR_S12`: converted maps have two more header words). The other
+  ten have code under switches that are off by default: Rogan joins in 8 S2 scenes and X013, X012's luck clamp inside
+  `FIX_STATUS_CASTERS`, and X013's Confuse L3 guard under `BANK_PD_COMBAT`. 1ST's P1 compiles to the same object on the
+  PC. A build of 7ef59ea8 with the same SF3PC gives the owner's program but for the time stamp, PDB id and version string.
+- The sea: the converted maps put two words before the light vector, so S2's scene code read one of them as the sea
+  plane's height (X006's light vector, 0x060488B0). The flyover had the sea at +1459.6 and Saraband's docks at +684,
+  so it looked far below the camera. With 3ef8f4eb they are at -194 and +64 (the original's values), in battle 1 and
+  after it too. Only the drawing changes: the story runs through S2's start and S1's opening take the same steps at
+  the same frames with both programs.
+- PC side: the launcher warns for the decomp's new `catalog.BUILD_DATA_SWITCHES` too, beside `BUILD_STEP_SWITCHES`
+  (1671339). rt_hand.json's first 1ST cartridge entry no longer matches (optional, kept for older exports); the cand80
+  entry for 3c8dc913's condition is the one this export uses.
+- The setup built from it has a new layout record (layout-definitive-3bcde8277ae5-c3f63a672688). Its installs of the
+  owner's discs passed p6b_s1_battle1 (36,706), p6b_s2_save (3,340) and p6b_s3_battle1 (35,306). That holds for the
+  owner-us discs and for the original discs with the translation's Patches folder.
+
 ## 29. The speckled combat backdrop: X014's queued palette at a CPU budget above 1 (2 Dec 2026, branch `speckle`)
 
 Handover: `Work/runs/agents/2026-12-02_speckle_handover.md`; scratch `Work/sf3pc/v2/speckle/` (pictures there, not committed).
