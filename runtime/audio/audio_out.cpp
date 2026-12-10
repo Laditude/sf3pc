@@ -34,17 +34,53 @@ FILE *g_wav;
 uint64_t g_wav_frames;
 
 void le32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
-void wav_header(uint32_t data_bytes)
+void wav_header_to(FILE *f, uint32_t data_bytes)
 {
     uint8_t h[44];
     memcpy(h, "RIFF", 4); le32(h + 4, 36 + data_bytes); memcpy(h + 8, "WAVEfmt ", 8);
     le32(h + 16, 16); h[20] = 1; h[21] = 0; h[22] = 2; h[23] = 0;           // PCM, 2 channels
     le32(h + 24, RATE); le32(h + 28, RATE * 4); h[32] = 4; h[33] = 0; h[34] = 16; h[35] = 0;
     memcpy(h + 36, "data", 4); le32(h + 40, data_bytes);
-    fseek(g_wav, 0, SEEK_SET);
-    fwrite(h, 1, 44, g_wav);
+    fseek(f, 0, SEEK_SET);
+    fwrite(h, 1, 44, f);
 }
+void wav_header(uint32_t data_bytes) { wav_header_to(g_wav, data_bytes); }
 }  // namespace
+
+bool Wav::open(const char *path)
+{
+    FILE *w = fopen(path, "wb");
+    if (!w) return false;
+    f = w;
+    frames = 0;
+    wav_header_to(w, 0);
+    return true;
+}
+
+void Wav::put(const int16_t *lr, uint32_t n)
+{
+    if (!f || !n) return;
+    fwrite(lr, 4, n, (FILE *)f);
+    frames += n;
+}
+
+void Wav::silence(uint32_t n)
+{
+    static const int16_t zero[2 * 512] = {};
+    while (f && n) {
+        uint32_t k = n < 512 ? n : 512;
+        put(zero, k);
+        n -= k;
+    }
+}
+
+void Wav::close()
+{
+    if (!f) return;
+    wav_header_to((FILE *)f, (uint32_t)(frames * 4));
+    fclose((FILE *)f);
+    f = nullptr;
+}
 
 bool open(int device_frames, char *why, size_t n)
 {
@@ -73,6 +109,13 @@ uint32_t queued_ms()
     if (!g_st) return 0;
     int b = SDL_GetAudioStreamQueued(g_st);
     return b > 0 ? (uint32_t)((uint64_t)b * 1000 / BYTES_PER_MS_X1000) : 0;
+}
+
+uint32_t queued_frames()
+{
+    if (!g_st) return 0;
+    int b = SDL_GetAudioStreamQueued(g_st);
+    return b > 0 ? (uint32_t)b / 4 : 0;
 }
 
 void put(const int16_t *lr, uint32_t frames)

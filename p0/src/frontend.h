@@ -51,3 +51,8 @@ void audio_frame(u32 frame);                   // once per V-blank-in on the gam
 // the game)
 void sound_set_output(bool device, int latency_ms);
 void sound_set_volume(int which, int percent);
+// fast forward (the window's Tab): held or not (the window's thread, every pass of its loop), and what the sound does
+// meanwhile ([audio] fast_forward): music (true) the background music at the device's pace and nothing else, drop
+// (false) the frames past 3 times the latency dropped, as before
+void sound_set_fast(bool on);
+void sound_set_fast_forward(bool music);

@@ -139,7 +139,17 @@ slots, envelope generator, LFO, FM, timers, DMA, the effect DSP). Since 26 Nov (
   the default device, a 512-sample device buffer, a queue kept near 80 ms) and to a WAV file (`--wav`). Headless with
   `--audio` the device's clock paces the game thread. The window paces the frames by its own clock and turns the device
   on (`sound_set_output`, `[audio]` in sf3pc.ini): the device's play rate then follows the queue within +-0.5 %, and
-  frames faster than real time (fast forward) are dropped beyond three times the latency.
+  frames faster than real time (pacing off, or fast forward with `fast_forward = drop`) are dropped beyond three
+  times the latency.
+- **Fast forward** (Tab held, `[audio] fast_forward = music`, the default): the driver the game talks to runs on, on
+  the game's clock, and takes every command as without fast forward (the game waits on it; the movie library paces
+  its pictures by it). The device gets a copy's sound instead: at the first fast V-blank sound RAM, the driver's data,
+  stack and registers (`drv::State`) and the chip model are cloned into a second, output-only instance, stepped by
+  the device's need in the same lines and passes, sent only the music's commands (song players 0 and 1 and the global
+  ones) as the game's driver takes them, with what the SH-2 has written to sound RAM since; its other slots are
+  silent. At the release it goes on in step with the game's lines beside the game's driver's effects (that driver's
+  music slots at gain 0) until the next song start on player 0, where the music crosses back in 100 ms and the copy
+  is dropped. No copy is made while fast forward is never held.
 - **Mixer** (the options menu's Master, Music, Effects, Voice and Films, 0-100 %; `vol_master`, `vol_music`,
   `vol_sfx`, `vol_voice`, `vol_films` in sf3pc.ini's `[audio]`, or `--vol`; decided, round 2: perceptual, the gain is
   (percent / 100) squared, so 50 % is -12 dB): each of the chip's 32 slots gets a gain where its output enters the

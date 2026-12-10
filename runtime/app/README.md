@@ -157,6 +157,13 @@ sharp bilinear, smooth); F5 CRT, F6 / F7 its strength; F8 mesh as transparency; 
 or Alt+Enter window / borderless / fullscreen, Esc back to a window; F12 screenshot; Tab (held) fast forward; Pause
 or Ctrl+P pause; F1 the list. With `save_on_exit = 1` the changed settings are written back to `sf3pc.ini`.
 
+**Fast forward's sound** (`[audio] fast_forward` in sf3pc.ini, `--fast-forward music|drop` over it): `music` (the
+default) keeps the background music (jingles included) going at its own speed and pitch while Tab is held, with the
+effects, voices and films silent; at the release the effects come back and the music goes on from where it was, until
+the next song start hands it back to the game (`runtime/audio/sound.cpp`, the file's head). `drop`: the game's own
+sound as it comes, frames dropped once the device's queue holds three times the latency (the music in pieces at the
+game's speed), as before December 2026. Neither changes what the game sees of its sound driver.
+
 Default pad: keyboard arrows, Z X C = A B C, A S D = X Y Z, Q W = L R, Return = Start; gamepads by position as the
 project's emulator mapping (bottom = A, right = B, right shoulder = C, left = X, top = Y, left shoulder = Z, triggers =
 L and R, the left stick as the D-pad).

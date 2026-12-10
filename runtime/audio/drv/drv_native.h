@@ -76,4 +76,13 @@ u8 *ptr(u32 a);                          // a driver address's byte in this proc
 struct Stats { u64 passes, interrupts, calls, chip_reads, chip_writes; };
 const Stats &stats();
 
+// A second driver (runtime/audio/sound.cpp's music copy for fast forward): the code is shared, the state is its own.
+// The state is where its sound RAM (1 MB), data region (1 MB) and stack region (64 KB) are, the chip it drives, its
+// status register, its escaping stack pointer and its counts. state_get reads the active one's; state_set makes
+// another active (nothing is copied: the caller owns the buffers)
+struct State { u8 *ram, *data, *stack; Chip *chip; u16 sr; u32 ssp; Stats stats; };
+void state_get(State &s);
+void state_set(const State &s);
+const u32 DATA_SIZE = 0x100000, STACK_SIZE = STACK_TOP - STACK_BASE;
+
 }  // namespace drv
