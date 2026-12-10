@@ -150,9 +150,10 @@ function newView(st, el) {
         h('div', { class: 'card-head' }, h('div', { class: 'card-icon' }, icon('disc')),
           h('div', null, h('h3', null, t('pcapp.install.discs_title')), h('div', { class: 'sub' }, t('pcapp.install.discs_sub'))),
           h('span', { class: 'badge ' + (go_.S3 ? 'ok' : 'bad') }, all ? t('pcapp.install.all_three') : go_.S3 ? t('pcapp.install.s3_alone') : t('pcapp.install.no_s3'))),
-        h('div', { class: 'disc-row ' + (all && ed && ed.problem ? 'bad' : 'ok'), dataset: { pc: 'edition', template: want || '' } }, icon(all && ed && ed.problem ? 'xCircle' : 'box'),
+        // (why this setup can't make the edition's banks: shown at once, and it stops Install once Scenarios 1-3 are linked)
+        h('div', { class: 'disc-row ' + (ed && ed.problem ? 'bad' : 'ok'), dataset: { pc: 'edition', template: want || '' } }, icon(ed && ed.problem ? 'xCircle' : 'box'),
           h('div', null, h('b', null, t('pcapp.install.edition')), ' ', h('span', { class: 'what' }, tplName(want)),
-            h('div', { class: 'what' }, t('pcapp.install.edition_help')))),
+            h('div', { class: 'what' }, ed && ed.problem ? ed.problem : t('pcapp.install.edition_help')))),
         discRows,
         h('div', { class: 'disc-row ' + (pd && pd.state === 'ok' ? 'ok' : '') }, icon(pd && pd.state === 'ok' ? 'checkCircle' : 'info'),
           h('div', null, h('b', null, t('pcapp.install.translation')), ' ', h('span', { class: 'what' }, pd ? (pd.state === 'ok' ? pd.path : pd.message || '') : ''))),
