@@ -382,6 +382,40 @@ used as before (the marker beside the program still decides where the saves, set
 folder". The folder can be moved or copied whole to another place or drive and runs there. (Not in the program's hands: the
 graphics driver may keep its own shader cache in the user's data; the program does not write one.)
 
+**Moving it (10 Dec 2026, branch `pmove`).** Nothing in the install names the install by its full path, so a moved or copied
+folder runs from its new place:
+- the launcher's records (`launcher\`, "The launcher" below) keep a saves folder that is the program's own default as `null`,
+  "the default" (`INSTALL\saves`, wherever the install is), and any other folder or file inside the install relative to it:
+  `launcher.json`'s `usual_saves`, a profile's `saves` (`profiles\<id>.json`), a profile's own data's stamp (`data`);
+- `sf3pc.ini`'s `[run] opts` is relative to the ini's folder (`launcher\launch\<profile>.txt`) and `[run] banks` to the
+  install (`banks-<profile>`), which is how the program reads them (`frontend_run_opts_ini`, `main.cpp`);
+- the install record's `program_check.program` names the install's own program by its name (`sf3pc64.exe`).
+
+One key stays in full: `[saves] folder` when it names a profile's own folder (not the default, which is written empty). The
+program takes a relative folder there as the working folder's (`p0/src/saves.cpp` `set_folder`), and a portable program's
+working folder is not always its own. So after a move with such a profile in use, that key names the old place until the
+launcher starts (it writes the key again at its start: `launcher.py` `ini_saves`), and a direct start before then saves
+there. Outside the install, two things name it in full: the shortcuts setup made (make them again with
+`sf3install.py shortcut FOLDER desktop,startmenu`, or delete them) and setup's per-user pointer (per-user installs only;
+they are not moved).
+
+**An install moved with the earlier launcher's records** (the launcher of 9 and 10 Dec 2026 wrote full paths): the launcher
+heals them at its start (`heal_records`). It finds the install's old place from a record that named one of the install's
+own files in full and is no longer there: `[run] opts` (`OLD\launcher\launch\<profile>.txt`), a profile's own data's stamp
+(`OLD\launcher`), or, when the ini has no `[run] opts`, `launcher.json`'s usual saves (`OLD\saves`). Then every launcher
+record that names a path in the old place that is no longer there names the same place in the install, kept as above, and
+the console says "This install was moved from OLD ...". Before that, a direct start reads a `[run] opts` that isn't there
+("cannot be read: the install's own switches are used": the game runs without the profile's mods) and, with the default
+saves folder, the install's own saves. Once the launcher has run, nothing names the old place. A copy whose original is
+still there is not healed (its records' paths are still there).
+
+**Opening a moved install's launcher.** Setup's window (`sf3pc-launcher.exe`, `sf3pc-setup.cmd`) finds a complete install
+by itself only beside the setup (the default portable folder) or through the per-user pointer. For a moved one it opens
+setup's wizard, whose first page has "Installed already, or moved your install folder? Open an install's launcher": a
+folder dialog, then that install's launcher in its own window (`/api/launcher`; setup closes; a folder with no
+`sf3pc_install.json` is refused, saying so). From a shortcut or a command line: `sf3pc-launcher.exe --install FOLDER` (or
+`sf3pc-setup.cmd --install FOLDER`).
+
 **The installer.** `sf3install.py install FOLDER ...` writes a portable install unless `--per-user` is given: the marker,
 the program copied into the folder (`--program EXE`, else `SF3PC_PROGRAM`, else `sf3pc64.exe` beside the installer, with the
 `SDL3.dll` beside it; when none is found it says so and the folder holds the marker only, the program can be copied in
@@ -965,11 +999,23 @@ exactly, with Launch in place of Build. Starting the game directly uses the last
 **Setup opens it.** `server.py` with no command opens the launcher of a complete install (its record: nothing unfinished, no run
 going on): `--install DIR`, else the default portable folder beside the setup, else the install pointer's folder; `--setup` opens
 setup's wizard anyway. Setup's last page offers "Open the launcher" (`/api/launcher`: the launcher in its own process and
-window, then setup closes) beside Play.
+window, then setup closes) beside Play. Setup's first page offers it for any install folder the player chooses ("Open an
+install's launcher", a folder dialog: a portable install moved away from beside the setup, which setup no longer finds by
+itself; "Portable installs", "Opening a moved install's launcher"); `sf3pc-launcher.exe --install FOLDER` does the same.
 
 `--data` is the launcher's own folder (default `INSTALL/launcher`): `profiles/<id>.json`, `launcher.json` (the last profile),
 the builder's `settings.json`, `launch/<id>.txt` (what Launch gives the program) and `launch/<id>.last.txt` (what the profile's
 last launch ran with: below, "The last launch").
+
+**What is kept relative** (`pmove`, 10 Dec 2026; "Portable installs", "Moving it"): a saves folder that is the program's own
+default is `null` in `launcher.json` (`usual_saves`) and in a profile's file (`saves`), "the default", so it follows the
+install; another folder inside a portable install is kept relative to the install, one outside it in full (a per-user
+install keeps every folder in full, as before). The page and the API always get full paths. `sf3pc.ini`'s `[run] opts` is
+relative to the ini's folder when the switches file is in it (a portable install's), `[run] banks` relative to the install;
+`[saves] folder` names a profile's own folder in full (the program reads a relative one as the working folder's). Records
+an earlier launcher wrote in full into a moved install's old place heal at the launcher's start (`heal_records`, said in its
+console), and `[saves] folder`, when the launcher wrote it for its profile in use and that folder is no longer there, names
+that profile's folder again (`ini_saves`).
 
 **Reuse, not copies.** The page is the builder's Build tab itself: `tools/builder/static/` from SF3SYNC_ROOT (`js/`, `css/`,
 `img/`) is served at `/static/...` as it is, so its wizard, store, Mods step, bars, Review, Build step and log are the builder's
@@ -1046,8 +1092,13 @@ the switches file. Finding 41 (41 to 45): the ini writer's rules, the PC's words
 confirmation override, the direct-start keys and the usual folder, a program with and without `--list-switches`, setup's way
 in. Finding 46: the replacements applied to SF3SYNC_ROOT's own files (each once), four steps, the bars, the read-only Link
 step and "Change in setup", a stale replacement refused, Rename characters' call answered from the install's files (no room
-text on that install: the PC's words). The program's side: `p0/tests/runopts_check.py EXE INSTALL` (headless, its own `--config` and `--saves`): the list's
-format, `[run] opts` taken (absolute and relative), a missing file, `--opts` winning, no key.
+text on that install: the PC's words). Finding 52 (`pmove`): a portable install's records made, the folder moved, the launcher
+started on it (the direct start's keys, the folders, Launch's command line, nothing naming the old place, the old place not
+made again); an earlier launcher's full-path records moved and healed at the start (the player's keys kept, an orphan
+profile data folder whose stamp named the old place taken away); a per-user install's records as before; setup's "Open an
+install's launcher" and `/api/launcher` on a moved install and on a folder with none. The program's side:
+`p0/tests/runopts_check.py EXE INSTALL` (headless, its own `--config` and `--saves`): the list's format, `[run] opts` taken
+(absolute and relative), a missing file, `--opts` winning, no key.
 
 **The bundle** needs nothing more for the launcher: `release.py` lists every file of `tools/installer` in its trace (so
 `gui/launcher.py` and `gui/launcher/` go in), the bundle carries the whole export (`--whole-export`: the builder's static files

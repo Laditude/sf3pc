@@ -8,6 +8,8 @@ on an older tree (FAIL: the bug) and on a fixed one (PASS). No disc data, no rea
 under the system's temp folder: the disc reading and the steps' files are stand-ins (the way the review's harness did it),
 the program's save import is a function that writes a save file. Finding 8 starts the window's server (--no-open) and asks it over HTTP.
 Finding 51 compiles sf3pc-launcher.exe with llvm-mingw (SF3PC_LLVM, else SF3_PROJECT's or the repository's parent's Toolchain folder).
+Finding 52 (10 Dec 2026, a portable install moved): synthetic portable installs with the launcher's records, renamed, and the launcher
+started on them again (a stand-in program); setup's server with a pointer file that isn't there, for "Open an install's launcher".
 Exit code: the number of FAILs.
 """
 import os, sys, io, json, shutil, errno, struct, tempfile, argparse, threading, subprocess, contextlib, importlib, time
@@ -1587,8 +1589,8 @@ def t37_launcher(inst):
         saved = json.load(open(os.path.join(prof, 'default.json'), encoding='utf-8'))
         check(39, 'the page\'s selection is saved in the profile\'s file (profiles/default.json)', st == 200 and saved.get('selection') == mysel
               and saved.get('format') == 'sf3pc-profile')
-        check(39, 'the first profile keeps the install\'s usual saves folder (a portable install: its saves/)',
-              os.path.normcase(saved.get('saves') or '') == os.path.normcase(os.path.join(F, 'saves')), saved.get('saves'))
+        check(39, 'the first profile keeps the install\'s usual saves folder (a portable install: its saves/, kept relative to it)',
+              saved.get('saves') == 'saves', saved.get('saves'))
         check(39, 'the discs and the translation folder are the install\'s: the page can\'t change them (409)',
               lhttp(url, '/api/settings', 'POST', ck, dict(discs={'S3': 'X:/other.cue'}))[0] == 409 and lhttp(url, '/api/disc', 'POST', ck, dict(path='X:/a.cue'))[0] == 409)
         check(39, 'the Saturn builder\'s image calls answer 409 with a reason (test-play, images, emulator)',
@@ -1724,8 +1726,9 @@ def t41_launcher_direct(inst):
         nw = J(lhttp(url, '/api/pc/profile', 'POST', ck, dict(action='new', name='Direct')))
         got = lm.ini_read(ini)
         sw = os.path.join(F, 'launcher', 'launch', 'direct.txt')
-        check(43, "a profile in use is the direct start's: sf3pc.ini's [run] opts names its switches file, [saves] folder its saves",
-              os.path.normcase(got.get('run.opts') or '') == os.path.normcase(sw) and os.path.isfile(sw)
+        opts = lambda g: os.path.normcase(os.path.join(os.path.dirname(ini), g.get('run.opts') or '?'))   # (a relative one: the ini's folder's, as the program reads it)
+        check(43, "a profile in use is the direct start's: sf3pc.ini's [run] opts names its switches file (relative to the ini's folder), [saves] folder its saves",
+              opts(got) == os.path.normcase(sw) and not os.path.isabs(got.get('run.opts') or '') and os.path.isfile(sw)
               and os.path.normcase(got.get('saves.folder') or '') == os.path.normcase(os.path.join(F, 'saves-direct')), str(got))
         check(43, "the folder the launcher wrote is marked ([run] launcher_saves), so it is never taken for the player's usual one",
               got.get('run.launcher_saves') == got.get('saves.folder'), str(got))
@@ -1736,10 +1739,10 @@ def t41_launcher_direct(inst):
         lhttp(url, '/api/pc/profile', 'POST', ck, dict(action='use', id='default'))
         got = lm.ini_read(ini)
         check(43, "the usual saves folder (a portable install's saves/) stays the program's default: [saves] folder is left empty",
-              got.get('saves.folder') == '' and os.path.normcase(got.get('run.opts') or '') == os.path.normcase(os.path.join(F, 'launcher', 'launch', 'default.txt')), str(got))
+              got.get('saves.folder') == '' and opts(got) == os.path.normcase(os.path.join(F, 'launcher', 'launch', 'default.txt')), str(got))
         lst = json.load(open(os.path.join(F, 'launcher', 'launcher.json'), encoding='utf-8'))
-        check(43, 'the usual saves folder is recorded once, before the first write (launcher.json)',
-              os.path.normcase(lst.get('usual_saves') or '') == os.path.normcase(os.path.join(F, 'saves')), str(lst))
+        check(43, 'the usual saves folder is recorded once, before the first write (launcher.json; null: the program\'s default)',
+              'usual_saves' in lst and lst['usual_saves'] is None, str(lst))
         # a program that lists its switches: its names and its fixed ones decide
         base = [x for x in (pl.get('switches') or []) if x.split('=')[0] != 'CONFIG_PAGE']
         drop = base[0].split('=')[0] if base else 'NONE'
@@ -1763,7 +1766,7 @@ def t41_launcher_direct(inst):
         check(44, "a switch the program doesn't list is left out (its start would stop), and one it keeps fixed at another value",
               drop not in on and fixed not in on and re.search(r'^# left out \(the program does not know them.*\b' + re.escape(drop) + r'\b', txt, re.M) is not None
               and re.search(r'^# left out \(the program keeps them fixed\).*\b' + re.escape(fixed) + r'\b', txt, re.M) is not None, txt[:600])
-        check(44, "Launch makes the launched profile the direct start's too", os.path.normcase(lm.ini_read(ini).get('run.opts') or '') == os.path.normcase(r.get('switches') or ''))
+        check(44, "Launch makes the launched profile the direct start's too", opts(lm.ini_read(ini)) == os.path.normcase(r.get('switches') or ''))
         # the owner's answers of 9 Dec 2026 (L1, L3, L4, L5): three builder modules served with exact replacements
         bstatic = os.path.join(root, 'tools', 'builder', 'static')
         served = lambda rel: (lhttp(url, '/static/' + rel)[2] or b'').decode('utf-8')
@@ -1922,8 +1925,8 @@ def t47_profile_data(inst):
         J = lambda r: json.loads(r[2] or b'null')
         own = dict(ln.rstrip('\n').split('\t', 1) for ln in open(os.path.join(gui, 'text', 'wording.txt'), encoding='utf-8') if '\t' in ln)
         lst = json.load(open(os.path.join(G, 'launcher', 'launcher.json'), encoding='utf-8'))
-        check(47, 'Q-F: the usual saves folder is recorded at the launcher\'s first start, before any write of sf3pc.ini',
-              os.path.normcase(lst.get('usual_saves') or '') == os.path.normcase(os.path.join(G, 'saves')) and not os.path.exists(os.path.join(G, 'sf3pc.ini')), str(lst))
+        check(47, 'Q-F: the usual saves folder is recorded at the launcher\'s first start, before any write of sf3pc.ini (null: the program\'s default)',
+              'usual_saves' in lst and lst['usual_saves'] is None and not os.path.exists(os.path.join(G, 'sf3pc.ini')), str(lst))
         check(47, 'a profile\'s own data whose profile is gone (this DATA folder\'s) is taken away at the start', not os.path.exists(os.path.join(G, 'banks-gone')))
         s = J(lhttp(url, '/api/state', cookie=ck))
         cat = s['catalog']['items']
@@ -2550,13 +2553,234 @@ def t51_launcher_exe(inst):
     check(51, 'no python\\python.exe: exit 2, and the log names the missing file', r.returncode == 2 and os.path.join(py, 'python.exe') in text, f'exit {r.returncode}')
 
 
+# ---- (pmove, 10 Dec 2026) a portable install moved: "Move or copy the whole folder anywhere" (portable.txt) -----------------
+
+def launcher_up(gui, root, folder, stub, env):
+    """the launcher's server on FOLDER (--no-open, the program a stand-in): (process, url, page cookie, its first console lines)"""
+    import re
+    p = subprocess.Popen([sys.executable, '-I', '-B', os.path.join(gui, 'server.py'), 'launcher', '--install', folder, '--no-open', '--export', root,
+                          '--program', stub], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+    early = []
+    for _ in range(6):
+        ln = p.stdout.readline()
+        early.append(ln.rstrip('\n'))
+        m = re.search(r'(http://127\.0\.0\.1:\d+/)', ln)
+        if m: return p, m.group(1), (lhttp(m.group(1), '/')[1].get('Set-Cookie') or '').split(';')[0], early
+        if not ln: break
+    return p, None, None, early
+
+
+def launcher_down(p, url, ck):
+    """Quit (the launcher writes the direct start as it closes), the process gone"""
+    if url: lhttp(url, '/api/quit', 'POST', ck, {})
+    try: p.wait(timeout=60)
+    except subprocess.TimeoutExpired: p.kill(); p.wait()
+
+
+def launch_now(url, ck):
+    """Launch of the profile in use (its own selection), waited for: (the answer, the job's log)"""
+    r = json.loads(lhttp(url, '/api/build', 'POST', ck, {})[2] or b'{}')
+    job = {}
+    for _ in range(60):
+        job = json.loads(lhttp(url, '/api/job?since=0', cookie=ck)[2] or b'{}') or {}
+        if job.get('status') != 'running': break
+        time.sleep(0.5)
+    return r, job.get('status'), '\n'.join(x[2] for x in job.get('lines') or [])
+
+
+def names_place(folder, place):
+    """the small files under FOLDER whose text names PLACE in full (as it is, or JSON's doubled backslashes), case ignored"""
+    keys = {place.lower(), place.lower().replace('\\', '\\\\'), place.lower().replace('\\', '/')}
+    out = []
+    for d, _dirs, files in os.walk(folder):
+        for n in files:
+            f = os.path.join(d, n)
+            if os.path.getsize(f) > 1 << 20: continue
+            text = open(f, encoding='utf-8', errors='replace').read().lower()
+            if any(k in text for k in keys): out.append(os.path.relpath(f, folder))
+    return sorted(out)
+
+
+def t52_moved_install(inst):
+    """a portable install moved (pmove): the launcher's records name nothing of the install in full (the default saves folder as null, the rest relative), and an earlier launcher's full paths heal at its start"""
+    import re
+    root = os.environ.get('SF3SYNC_ROOT') or ''
+    gui = os.path.join(os.path.abspath(inst), 'gui')
+    if not os.path.isfile(os.path.join(root, 'tools', 'builder', 'static', 'js', 'build', 'view.js')) or not os.path.isfile(os.path.join(gui, 'launcher.py')):
+        check(52, 'SF3SYNC_ROOT names an SF3Sync tree with the builder, and the launcher is there', False, root)
+        return
+    base = fresh('t52')
+    env = {k: v for k, v in os.environ.items() if not k.startswith('PYTHON')}
+    env['APPDATA'] = os.path.join(base, 'appdata')             # (a per-user default saves folder in the scratch folder)
+    J = lambda r: json.loads(r[2] or b'null')
+    norm = lambda x: os.path.normcase(os.path.abspath(x)) if x else ''
+    ini_opts = lambda d: (lambda v: os.path.join(d, v) if v and not os.path.isabs(v) else v)(ini_get(d).get('run.opts'))
+    portable_install = lambda d: (synth_launcher_install(d, ['SCENARIO_BANKS']), open(os.path.join(d, 'portable.txt'), 'w').write('portable\n'))[0]
+
+    def ini_get(d):
+        out, sec = {}, ''
+        try: lines = open(os.path.join(d, 'sf3pc.ini'), encoding='utf-8').read().splitlines()
+        except OSError: return out
+        for ln in lines:
+            x = ln.split('#', 1)[0].strip()
+            if x.startswith('['): sec = x[1:].split(']', 1)[0].strip()
+            elif '=' in x: out[sec + '.' + x.split('=', 1)[0].strip()] = x.split('=', 1)[1].strip()
+        return out
+    rec = lambda d, *p: json.load(open(os.path.join(d, 'launcher', *p), encoding='utf-8'))
+
+    # 1. this launcher's records: made at A, the folder moved to B, the launcher on B
+    A, B = os.path.join(base, 'old place', 'Shining Force III Definitive Edition'), os.path.join(base, 'new place', 'SF3 moved')
+    os.makedirs(os.path.dirname(B))
+    stub = portable_install(A)
+    p, url, ck, early = launcher_up(gui, root, A, stub, env)
+    if not url:
+        check(52, "the launcher's server starts", False, str(early)[:200])
+        p.kill(); p.wait()
+        return
+    try:
+        cat = J(lhttp(url, '/api/state', cookie=ck))['catalog']['items']
+        defaults = list(cat['definitive'].get('defaults') or [])
+        lhttp(url, '/api/settings', 'POST', ck, dict(selection=dict(template='definitive', enabled_by_template={'definitive': defaults}, settings={})))
+        r0, s0, _ = launch_now(url, ck)                                       # (Default: the program's own saves folder)
+        two = J(lhttp(url, '/api/pc/profile', 'POST', ck, dict(action='new', name='Two')))    # (a folder of its own, in use from now)
+        r1, s1, log1 = launch_now(url, ck)
+    finally:
+        launcher_down(p, url, ck)
+    check(52, "this launcher's records at the old place: the default saves folder null, a profile's own folder and [run] opts relative",
+          s0 == 'done' and s1 == 'done' and rec(A, 'launcher.json').get('usual_saves', '?') is None and rec(A, 'profiles', 'default.json').get('saves', '?') is None
+          and rec(A, 'profiles', 'two.json').get('saves') == 'saves-two' and ini_get(A).get('run.opts') == os.path.join('launcher', 'launch', 'two.txt'),
+          f'{s0} {s1} {rec(A, "launcher.json")} {ini_get(A).get("run.opts")}')
+    check(52, "...and nothing else names the install in full but the ini's [saves] folder (in full: the program takes a relative one as the working folder's)",
+          names_place(A, A) == ['sf3pc.ini'] and norm(ini_get(A).get('saves.folder')) == norm(os.path.join(A, 'saves-two')), str(names_place(A, A)))
+    os.rename(A, B)
+    stub = os.path.join(B, 'stub.cmd')
+    p, url, ck, early = launcher_up(gui, root, B, stub, env)
+    try:
+        g = ini_get(B)
+        check(52, "moved: at the launcher's start the direct start is the moved install's: [run] opts found there, [saves] folder the profile's own there",
+              os.path.isfile(ini_opts(B) or '') and norm(ini_opts(B)) == norm(os.path.join(B, 'launcher', 'launch', 'two.txt'))
+              and norm(g.get('saves.folder')) == norm(os.path.join(B, 'saves-two')) and g.get('run.launcher_saves') == g.get('saves.folder'), f'{g} {early}')
+        st = J(lhttp(url, '/api/state', cookie=ck))['pc']
+        ps = {x['id']: x for x in st.get('profiles') or []}
+        check(52, "moved: the usual saves folder and each profile's are the moved install's (saves, saves-two)",
+              norm(st.get('usual_saves')) == norm(os.path.join(B, 'saves')) and norm(ps.get('default', {}).get('saves')) == norm(os.path.join(B, 'saves'))
+              and norm(ps.get('two', {}).get('saves')) == norm(os.path.join(B, 'saves-two')), str(st.get('usual_saves')))
+        r2, s2, log2 = launch_now(url, ck)
+        q = lambda a: f'"{a}"' if ' ' in a else a                # (the log's command line, as the job writes it)
+        check(52, 'moved: Launch starts the moved program on the moved install, its switches file and its saves folder there',
+              s2 == 'done' and f'--opts {q(os.path.join(B, "launcher", "launch", "two.txt"))}' in log2 and f'--saves {q(os.path.join(B, "saves-two"))}' in log2
+              and f'{q(stub)} {q(B)} ' in log2, log2[-400:])
+    finally:
+        launcher_down(p, url, ck)
+    check(52, 'moved: no record names the old place, and the old place was not made again', not names_place(B, A) and not os.path.exists(A),
+          str(names_place(B, A)))
+
+    # 2. the records an earlier launcher (e0f0e2a) wrote: full paths into the old place (the owner's install as moved, 10 Dec 2026)
+    C, D = os.path.join(base, 'old place', 'SF3 two'), os.path.join(base, 'new place', 'SF3 two moved')
+    stub = portable_install(C)
+    sel = dict(template='definitive', enabled_by_template={'definitive': defaults}, settings={})
+    prof = lambda saves: dict(name='x', saves=saves, selection=sel, format='sf3pc-profile', version=1, updated='2026-12-10T12:12:09')
+    os.makedirs(os.path.join(C, 'launcher', 'profiles'))
+    os.makedirs(os.path.join(C, 'launcher', 'launch'))
+    os.makedirs(os.path.join(C, 'saves', 'internal'))
+    open(os.path.join(C, 'saves', 'internal', 'SF3_SAVE.BUP'), 'wb').write(b'the player\'s save')
+    json.dump(dict(format=1, usual_saves=os.path.join(C, 'saves'), profile='default'), open(os.path.join(C, 'launcher', 'launcher.json'), 'w'), indent=1)
+    json.dump(prof(os.path.join(C, 'saves')), open(os.path.join(C, 'launcher', 'profiles', 'default.json'), 'w'), indent=1)
+    json.dump(prof(os.path.join(C, 'saves-two')), open(os.path.join(C, 'launcher', 'profiles', 'two.json'), 'w'), indent=1)
+    open(os.path.join(C, 'launcher', 'launch', 'default.txt'), 'w').write('# the last profile\'s switches\n')
+    open(os.path.join(C, 'sf3pc.ini'), 'w', newline='\n').write(
+        f'[run]\nopts = {os.path.join(C, "launcher", "launch", "default.txt")}\nbanks = \nlauncher_saves = \npacing = 1\n'
+        '[saves]\nfolder = \ncartridge = 1           # the backup cartridge\n\n[video]\nscale = 2               # mine\n')
+    for pid in ('gone', 'two'):                                  # (a profile's own data: one whose profile was deleted by hand)
+        os.makedirs(os.path.join(C, 'banks-' + pid))
+        open(os.path.join(C, 'banks-' + pid, 'layout.txt'), 'w').write('SF3PC-DISC 2\n')
+        json.dump({'format': 1, 'data': os.path.join(C, 'launcher')}, open(os.path.join(C, 'banks-' + pid, 'sf3pc_profile_data.json'), 'w'))
+    os.rename(C, D)
+    check(52, "(the earlier launcher's records, moved: the direct start's [run] opts is not there, launcher.json's usual saves folder is the old place's)",
+          not os.path.isfile(ini_opts(D)) and norm(rec(D, 'launcher.json')['usual_saves']) == norm(os.path.join(C, 'saves')))
+    stub = os.path.join(D, 'stub.cmd')
+    p, url, ck, early = launcher_up(gui, root, D, stub, env)
+    try:
+        g = ini_get(D)
+        said = any(C in x and D in x for x in early)               # (the console: moved from C, the records name D)
+        check(52, "an earlier launcher's records heal at the start: usual saves and Default's folder the default (null), Two's relative, [run] opts relative and there",
+              rec(D, 'launcher.json').get('usual_saves', '?') is None and rec(D, 'profiles', 'default.json').get('saves', '?') is None
+              and rec(D, 'profiles', 'two.json').get('saves') == 'saves-two' and g.get('run.opts') == os.path.join('launcher', 'launch', 'default.txt')
+              and os.path.isfile(ini_opts(D)) and g.get('saves.folder') == '' and said, f'{g} {early}')
+        check(52, "the player's own keys stay; a profile's own data whose profile is gone (its stamp naming the old place) is taken away, the other kept",
+              g.get('video.scale') == '2' and g.get('saves.cartridge') == '1' and not os.path.exists(os.path.join(D, 'banks-gone'))
+              and os.path.isdir(os.path.join(D, 'banks-two')))
+        st = J(lhttp(url, '/api/state', cookie=ck))['pc']
+        r3, s3, log3 = launch_now(url, ck)
+        g = ini_get(D)
+        check(52, "Launch: the saves folder is the moved install's own (the program's default there, with the player's save), no --saves, [saves] folder empty",
+              s3 == 'done' and norm(st.get('usual_saves')) == norm(os.path.join(D, 'saves')) and norm(st['profile'].get('saves')) == norm(os.path.join(D, 'saves'))
+              and os.path.isfile(os.path.join(D, 'saves', 'internal', 'SF3_SAVE.BUP')) and '--saves' not in log3 and g.get('saves.folder') == ''
+              and g.get('run.launcher_saves') == '' and norm(ini_opts(D)) == norm(os.path.join(D, 'launcher', 'launch', 'default.txt')), f'{s3} {g} {log3[-300:]}')
+    finally:
+        launcher_down(p, url, ck)
+    check(52, "healed: no record names the old place, and the old place was not made again", not names_place(D, C) and not os.path.exists(C),
+          str(names_place(D, C)))
+
+    # 3. a per-user install keeps its records as before: its folders in full, the ini beside the setup's program
+    E, S = os.path.join(base, 'per-user'), os.path.join(base, 'setup')
+    synth_launcher_install(E, ['SCENARIO_BANKS'])
+    r = json.load(open(os.path.join(E, 'sf3pc_install.json'), encoding='utf-8'))
+    json.dump(dict(r, kind='per-user'), open(os.path.join(E, 'sf3pc_install.json'), 'w', encoding='utf-8'))
+    os.makedirs(S)
+    shutil.copyfile(os.path.join(E, 'stub.cmd'), os.path.join(S, 'stub.cmd'))
+    p, url, ck, early = launcher_up(gui, root, E, os.path.join(S, 'stub.cmd'), env)
+    try:
+        J(lhttp(url, '/api/state', cookie=ck))
+        lhttp(url, '/api/settings', 'POST', ck, dict(selection=sel))
+        lhttp(url, '/api/pc/profile', 'POST', ck, dict(action='saves', id='default', saves=os.path.join(E, 'mysaves')))
+    finally:
+        launcher_down(p, url, ck)
+    g = ini_get(S)
+    check(52, "a per-user install: a folder inside it is kept in full; [run] opts in full (the ini is the setup program's); usual saves the default",
+          rec(E, 'profiles', 'default.json').get('saves') == os.path.join(E, 'mysaves') and norm(g.get('run.opts')) == norm(os.path.join(E, 'launcher', 'launch', 'default.txt'))
+          and os.path.isabs(g.get('run.opts') or '') and norm(g.get('saves.folder')) == norm(os.path.join(E, 'mysaves'))
+          and rec(E, 'launcher.json').get('usual_saves', '?') is None, f'{g} {rec(E, "profiles", "default.json").get("saves")}')
+
+    # 4. setup's way to a moved install: its first page opens the launcher of a folder the player chooses
+    app = open(os.path.join(gui, 'static', 'app.js'), encoding='utf-8').read()
+    check(52, "setup's first page: 'Open an install's launcher' with the folder dialog, then /api/launcher (setup closes)",
+          "t('ui.discs.open_install')" in app and "browse('folder', '', t('ui.discs.open_install_title'))" in app
+          and "call('/api/launcher', { folder: p[0] })" in app)
+    rd = json.load(open(os.path.join(D, 'sf3pc_install.json'), encoding='utf-8'))
+    json.dump(dict(rd, steps={'record': {'state': 'done'}}), open(os.path.join(D, 'sf3pc_install.json'), 'w', encoding='utf-8'))
+    sp = subprocess.Popen([sys.executable, '-I', '-B', os.path.join(gui, 'server.py'), '--no-open', '--export', root, '--program', stub,
+                           '--pointer', os.path.join(base, 'no_pointer.json')], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+    pid = None
+    try:
+        first = sp.stdout.readline()
+        m = re.search(r'(http://127\.0\.0\.1:\d+/)', first)
+        surl = m.group(1) if m else ''
+        tok = (re.search(rb'name="sf3-token" content="([0-9a-f]+)"', http(surl, '/')[1]) or [None, b''])[1].decode() if m else ''
+        st, body = http(surl, '/api/launcher', 'POST', tok, dict(folder=os.path.join(base, 'new place')))
+        own = dict(ln.rstrip('\n').split('\t', 1) for ln in open(os.path.join(gui, 'text', 'wording.txt'), encoding='utf-8') if '\t' in ln)
+        no_inst = own.get('msg.launcher_no_install', '?').split('{folder}')[1][:30]
+        check(52, "setup with the install moved away opens its wizard; /api/launcher on a folder with no install: refused, saying so",
+              first.startswith('SF3PC setup:') and st == 409 and no_inst in body.decode('utf-8', 'replace'), f'{first.strip()} {st} {body[:200]}')
+        st, body = http(surl, '/api/launcher', 'POST', tok, dict(folder=D))
+        got = json.loads(body or b'{}')
+        pid = got.get('pid')
+        args = got.get('started') or []
+        check(52, "/api/launcher on the moved install: its launcher (server.py launcher --install FOLDER) in its own process",
+              st == 200 and 'launcher' in args and norm(args[args.index('--install') + 1]) == norm(D) and '--no-open' in args, f'{st} {body[:300]}')
+    finally:
+        if pid: subprocess.run(['taskkill', '/PID', str(pid), '/T', '/F'], capture_output=True)
+        sp.kill()
+        sp.wait()
+
+
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
          23: t23_cleanups, 24: t24_pointer, 26: t26_shortcut, 27: t27_preflight, 28: t28_directory_room, 29: t29_dir_tables,
          30: t30_relink_back, 31: t31_patch_folder, 32: t32_patch_plan, 33: t33_files_from_folder, 34: t34_trv_patch, 35: t35_patch_env, 36: t36_trv_english,
          37: t37_launcher, 41: t41_launcher_direct, 47: t47_profile_data, 48: t48_renames, 49: t49_new_game, 50: t50_review_fixes,
-         51: t51_launcher_exe, 99: t25_leftovers}
+         51: t51_launcher_exe, 52: t52_moved_install, 99: t25_leftovers}
 
 
 def main():

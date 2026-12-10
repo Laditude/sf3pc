@@ -283,6 +283,22 @@ async function setPatch(path) {
   renderDiscs(); nav();
 }
 
+// ---------------------------------------------------------------- open an install (pmove, 10 Dec 2026)
+
+// an install the player has already, chosen with the folder dialog: a portable install moved away from beside the setup is
+// found by setup no more (server.py installed_folder). Its launcher opens in its own window (/api/launcher, as the last
+// page's button); setup's closes
+async function openInstall() {
+  const p = await browse('folder', '', t('ui.discs.open_install_title'));
+  if (!p[0]) return;
+  try {
+    await call('/api/launcher', { folder: p[0] });
+    toast(t('ui.play.launcher_opened'), 6000);
+    try { await call('/api/quit', {}); } catch (e) { /* gone already */ }
+    window.close();
+  } catch (e) { toast(e.message, 6000); }
+}
+
 // ---------------------------------------------------------------- carry on (an install folder that stopped)
 
 // what the chosen folder already holds (its install record): offered as "Carry on" when its last run did not finish
@@ -370,6 +386,8 @@ function renderDiscs() {
   clear(discBox,
     h('h3', { class: 'gold' }, t('ui.discs.your_discs')),
     h('p', { class: 'muted' }, t('ui.discs.intro')),
+    h('p', { class: 'small muted open-install' }, t('ui.discs.open_install_lead'), ' ',
+      h('button', { class: 'btn btn-sm', type: 'button', onclick: openInstall }, icon('folderOpen'), ' ', t('ui.discs.open_install'))),
     resumeCallout(),
     // the cards first, in fixed places (two columns, the patch folder across both); what the install will do comes after
     // them, so its panel growing never moves a card

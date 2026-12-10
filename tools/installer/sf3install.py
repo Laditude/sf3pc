@@ -1265,17 +1265,22 @@ def program_check(folder, rec, exe):
         return dict(state='not made', why=str(ex))
     text = (r.stdout or '') + (r.stderr or '')
     m = re.search(r'check-install: refused: (.*)', text)
+    try:                                         # (pmove: the install's own program by its name in the folder, which can move)
+        rel = os.path.relpath(os.path.abspath(exe), os.path.abspath(folder))
+        shown = exe if os.path.isabs(rel) or rel == os.pardir or rel.startswith(os.pardir + os.sep) else rel
+    except ValueError:
+        shown = exe
     if r.returncode == 0:
         say('program check: the program opens this install\'s scenario banks')
-        return dict(state='ok', program=exe)
+        return dict(state='ok', program=shown)
     if m:
         say(f'warning: the program and this install\'s scenario files do not go together: {m.group(1).strip()}')
-        return dict(state='refused', program=exe, why=m.group(1).strip())
+        return dict(state='refused', program=shown, why=m.group(1).strip())
     if 'unknown option --check-install' in text:
         say('program check: not made (the program is older than the check, 2 Dec 2026)')
-        return dict(state='not made', program=exe, why='the program has no --check-install')
+        return dict(state='not made', program=shown, why='the program has no --check-install')
     say(f'program check: not made (exit {r.returncode}: {text.strip()[-200:]})')
-    return dict(state='not made', program=exe, why=text.strip()[-200:])
+    return dict(state='not made', program=shown, why=text.strip()[-200:])
 
 
 def need_images(discs, slots):
