@@ -579,3 +579,12 @@ The rows D2-D18 were the decomp's (on this sheet at the owner's request) and wen
   installed, otherwise to Mods. The SF3-styled menu (the 25 Nov mockup) is being updated with font (d) for the owner.
 - **The font list (FT2): "A)".** Text Font: Original, Smooth (style (d), the default) and Smooth pixel (style (b)); both
   smooth fonts are made at install from the player's discs.
+
+## 10 Dec 2026, in chat (the third pin)
+
+**The pin moves to SF3 Decomp 3ef8f4eb.** The owner, asked about the sea far from the camera in S2's flyover and inside
+Saraband (the decomp's fix 2ea66ea8 is in 3ef8f4eb): "New pin if it passes". Its candidate check passed (cand3e): the
+installer tests on both exports, three test installs, 61 of 61 main reference runs and 18 of 18 P6 runs identical to the
+second pin's, the sea plane at the map's own height (S2 flyover -194 for +1459; the Saraband docks +64 for +684). The
+setup-step switches take the decomp's new BUILD_DATA_SWITCHES beside BUILD_STEP_SWITCHES. Checks and the reference:
+`PC_NATIVE.md` §28, "The third pin".
