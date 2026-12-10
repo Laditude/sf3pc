@@ -2413,7 +2413,7 @@ def t49_new_game(inst):
 
 
 def t50_review_fixes(inst):
-    """the code review of the next pin's range (rev3, 10 Dec 2026): a stopped run's view locks go at the first step (P5); a refused folder rename is tried again (P7); the launcher names the item of an 'also' switch (P9)"""
+    """the code review of the next pin's range (rev3, 10 Dec 2026): a stopped run's view locks go at the first step (P5); a refused folder rename is tried again (P7); the launcher names the item of an 'also' switch (P9); the launcher's setup-step switches take the decomp's BUILD_DATA_SWITCHES too (P3)"""
     import ast, types
     m = load(inst)
     F = fresh('t50')
@@ -2458,6 +2458,23 @@ def t50_review_fixes(inst):
     check(50, "P9: an 'also' switch of a setting (SPECIALS_TABLE, SPECIALS_RAM) names its item",
           ns['item_of']('SPECIALS_TABLE', {}, cat) == 'extended-specials' and ns['item_of']('SPECIALS_RAM', {'on': ['extended-specials']}, cat) == 'extended-specials'
           and ns['item_of']('NOT_A_SWITCH', {}, cat) is None)
+    # P3 (SF3 Decomp 3ef8f4eb): its catalog's BUILD_DATA_SWITCHES (a sibling of BUILD_STEP_SWITCHES) are setup-step switches too
+    fn = next(n for n in ast.parse(src_l).body if isinstance(n, ast.FunctionDef) and n.name == 'setup_step_switches')
+    exec(compile(ast.Module(body=[fn], type_ignores=[]), 'launcher.py', 'exec'), ns)
+    sss = ns['setup_step_switches']
+    old = types.SimpleNamespace(BUILD_STEP_SWITCHES={'FIX_MAP_ANIMS', 'SPECIALS_TABLE'})
+    new = types.SimpleNamespace(BUILD_STEP_SWITCHES={'FIX_MAP_ANIMS', 'SPECIALS_TABLE'}, BUILD_DATA_SWITCHES={'ROGAN_JOINS', 'SPECIALS_RAM', 'SPECIALS_TABLE'})
+    # the export's own two lists (SF3SYNC_ROOT's tools/builder/catalog.py, read as literals: nothing imported)
+    root, real = os.environ.get('SF3SYNC_ROOT') or '', {}
+    cp = os.path.join(root, 'tools', 'builder', 'catalog.py')
+    if os.path.isfile(cp):
+        for n in ast.parse(open(cp, encoding='utf-8').read()).body:
+            if isinstance(n, ast.Assign) and len(n.targets) == 1 and getattr(n.targets[0], 'id', '') in ('BUILD_STEP_SWITCHES', 'BUILD_DATA_SWITCHES'):
+                real[n.targets[0].id] = set(ast.literal_eval(n.value))
+    check(50, "P3: the launcher warns for the export's BUILD_STEP_SWITCHES and BUILD_DATA_SWITCHES (an export with only the first: those)",
+          sss(old) == {'FIX_MAP_ANIMS', 'SPECIALS_TABLE'} and sss(new) == {'FIX_MAP_ANIMS', 'SPECIALS_TABLE', 'ROGAN_JOINS', 'SPECIALS_RAM'}
+          and sss(types.SimpleNamespace()) == set() and bool(real.get('BUILD_STEP_SWITCHES'))
+          and sss(types.SimpleNamespace(**real)) == set().union(*real.values()), f'{cp}: {sorted(real)}')
 
 
 def pe_header(path):

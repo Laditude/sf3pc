@@ -1051,8 +1051,10 @@ disc headers and translation folder (not the images read again), the films' form
 that is the PC (the 4 MB cartridge's memory and both save places). Its answer gets a PC layer: the Saturn's budgets (RAM,
 cartridge, save, disc, code space, the hardware verdict, the target's notes) are kept aside under `saturn`; a mod with a Saturn-only
 switch (`banks.SATURN_ONLY`) is unavailable; `can_build` says whether the profile can be launched on this install (its banks'
-template; Scenario 3's alone without banks), and a switch setup's banks step makes files for (`catalog.BUILD_STEP_SWITCHES`) that
-differs from the install's is a warning. The builder's calls that change the discs answer 409 ("setup changes them"), the ones
+template; Scenario 3's alone without banks), and a switch setup's banks step makes files for (`catalog.BUILD_STEP_SWITCHES`, and
+from SF3 Decomp 3ef8f4eb its sibling `catalog.BUILD_DATA_SWITCHES`: POISON_ELEMENT, ROGAN_JOINS, SPECIALS_RAM, SPECIALS_CART, C-tested
+switches whose data a build step makes too; `launcher.setup_step_switches`, either list absent in an older export) that differs from
+the install's is a warning. The builder's calls that change the discs answer 409 ("setup changes them"), the ones
 that make or test images 409 with what they are. `/api/build` is Launch. The page's token is a cookie the page gets with `/`
 (HttpOnly, SameSite=Strict, named after the port), because the builder's `api.js` sends no header; a POST also needs a JSON body
 and no other site's Origin.

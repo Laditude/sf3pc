@@ -814,6 +814,14 @@ def item_of(sw, p, cat):
         or next((i for i, m in cat.items.items() if sw in sets(m)), None)
 
 
+def setup_step_switches(catalog):
+    """the switches whose files setup's banks step makes: catalog.BUILD_STEP_SWITCHES (a build step's, no C tests them) and,
+    from SF3 Decomp 3ef8f4eb (its review rev3 P3, docs/BUILDER_MODS.md), its sibling catalog.BUILD_DATA_SWITCHES (C-tested
+    switches whose data a build step makes too: POISON_ELEMENT, ROGAN_JOINS, SPECIALS_RAM, SPECIALS_CART); a switch may be in
+    both. An export without one of the two names gives none from it, so earlier pins' exports work as before"""
+    return set(getattr(catalog, 'BUILD_STEP_SWITCHES', ())) | set(getattr(catalog, 'BUILD_DATA_SWITCHES', ()))
+
+
 def size_text(n):
     return f'{n / 1048576:.1f} MB' if n >= 1048576 else f'{max(1, round(n / 1024))} KB'
 
@@ -918,14 +926,15 @@ def pc_layer(p, cat, away, since_launch=True):
         if not d['ok']: d['why'] = t('launcher.msg.not_installed')
     for x in p['issues']:
         if (x.get('tech') or '').startswith('include_planned:'): x['level'] = 'info'
-    # the switches setup's banks step makes files for (catalog.BUILD_STEP_SWITCHES): a profile that differs from the install
-    # there would run without those files; the plan says so (a warning: Launch pauses on it, as the builder's Build does).
+    # the switches setup's banks step makes files for (setup_step_switches: catalog.BUILD_STEP_SWITCHES and BUILD_DATA_SWITCHES):
+    # a profile that differs from the install there would run without those files; the plan says so (a warning: Launch pauses
+    # on it, as the builder's Build does).
     # Phase 3 (profdata.py): the Growth Randomizer's are the profile's own data, which the launcher makes (a warning with its
     # time and room, until it is made); EFFECTS_FROM_C has no files on the PC (profdata.NO_PC_DATA)
     import profdata
     want = {x.split('=')[0]: x for x in p.get('switches') or []}
     inst = {x.split('=')[0]: x for x in install_switches()}
-    for sw in sorted(B['catalog'].BUILD_STEP_SWITCHES):
+    for sw in sorted(setup_step_switches(B['catalog'])):
         if sw in profdata.GROWTH or sw in profdata.NO_PC_DATA: continue
         if want.get(sw) != inst.get(sw):
             who = item_of(sw, p, cat)
