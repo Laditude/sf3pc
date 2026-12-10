@@ -1295,3 +1295,96 @@ of that process tree was shown, Close setup ended the server and the exe with 0.
 (synthetic) install the same start opened that install's launcher; Launch ran the stand-in through the builder's runner
 (`--list-switches`, then the game's command line), no console window, the job done; Quit ended both with 0. 14 of 14.
 Not run yet: a whole bundle from `release.py` with the exe in it (waiting for room on the drive).
+
+## The one app and pcapp (10 Dec 2026, branch `pcapp`; DECISIONS.md, the one integrated builder and PC app)
+
+The owner: "For the builder/installer, we need this in one integrated package instead of hopping between two apps." The
+Saturn builder's page and server become the one app for both platforms. When the player chooses PC, the builder's server
+loads SF3PC's `pcapp` (`tools/installer/pcapp`) and the page shows the PC's own parts. The design is in the SF3PC working
+files' `onescreen/PC_PARTS.md`. The contract both sides build to is `tools/installer/pcapp/CONTRACT.md` (version 1).
+
+**How it attaches.**
+- The builder's server reads `SF3PC_INSTALLER` (the bundle's `installer\`, or a checkout's `tools/installer`), imports
+  `pcapp` from there and calls `pcapp.attach(ctx)` once at its start.
+- `ctx` gives pcapp the builder's own parts: its catalog module and `get_catalog`, `make_plan`, the job runner, the wording,
+  renames and app_paths modules, the run's token, and a shutdown function.
+- pcapp refuses a `ctx.version` it doesn't know (`pcapp.Refused`, a sentence the page shows).
+- What it gives back:
+  - the `/api/pc/*` routes;
+  - the hooks the builder calls when a call says `platform: 'pc'`: the plan, the state, names, the selection;
+  - the PC's words (`over`: the builder keys whose text is untrue on the PC; `own`: the PC's own keys);
+  - the folder dialog, used where the bundle's Python has no tkinter;
+  - the PC panels' folder, served at `/pc/`.
+
+**What it is made of.** The logic moved out of setup's window and the launcher, so all three run the same code:
+
+| Module | What it holds | Moved from |
+|---|---|---|
+| `pcapp/words.py` | the installer's wording file (`gui/text/wording.xlsx`) | `gui/server.py` |
+| `pcapp/dialogs.py` | Windows' folder and file dialogs through PowerShell | `gui/server.py` |
+| `pcapp/setup_core.py` | default folders, the cue scan, the patch folder, free space, an existing install, sf3install's arguments, a run's @-lines | `gui/server.py` |
+| `pcapp/core.py` | the install record, profiles, the plan's PC layer, switches, sf3pc.ini, Launch | `gui/launcher.py` |
+| `pcapp/app.py` | attach: the routes and hooks over the four above | new |
+
+`gui/server.py` (setup) and `gui/launcher.py` (the launcher) import these modules. Until the one app ships they work as before.
+
+**In the builder's process.**
+- The PC's words and the PC's Rename readers replace the builder's only inside pcapp's own calls (`core.pc_scope`, per
+  thread). The builder's own calls, and the catalog it caches, keep the builder's words.
+- One job runs at a time, on the builder's runner: an install, update, check, identify, saves import, Launch or a Saturn
+  build. A second one is refused (409).
+- Every POST needs the page's token, given to it in `index.html`.
+
+**The data folders (D4).**
+- Before the first install, the app keeps the PC's selection and its install's folder in the builder's data folder
+  (`pcapp.json`).
+- The install's job, when it ends well, makes that install the app's. Its first profile takes the selection.
+- From then on the profiles live in `INSTALL\launcher`, as the launcher keeps them, so a portable install moves with them.
+
+**What the page learns from it.**
+- `installed`: while nothing is installed, a PC card's Next goes to the Install tab.
+- `install_time` (OS3): the mods whose switches setup's banks step makes files for. They must be chosen at install time.
+- `update` (IA1, IA4): the page's disc fields and translation folder (the same fields as the Saturn's) compared with the
+  install's. They differ when:
+  - the page names another image or folder;
+  - files in the install's translation folder changed after the install was made.
+
+  The Install tab then offers Update, and Launch reads "Update and Launch".
+- The plan with the Developer Template box off (D5 (b)):
+  - The planned Core, locked and template items that the install's banks hold (setup built them) are present, so the
+    default Definitive launches.
+  - A planned mod ticked by hand is held back (`planned_held`). The box adds those.
+  - A planned item the banks don't hold is refused, with the builder's reason.
+- The plan's `classes` (IA2): the program's class of each switch and mod (`Live`, `On load`, `New game`, from
+  `--list-switches`). A loaded profile changes `Live` and `On load` mods freely; the others keep the New game warning.
+
+**A newer translation (IA4).**
+- `sf3install.py upgrade` hashes the translation's Patches folder by its files' contents, as identify always has.
+- Every step made from it takes that hash: the pipeline, the banks, and since this branch the S3 files made from the folder
+  and the engine values.
+- When the contents changed, the work folders made from the folder (`pipeline/views`, `pipeline/english`) are removed, so
+  they are made again. Their own keys go by the patch files' names, sizes and times.
+- A Patches folder that is away is not counted as changed.
+- An install made with a Patches folder before this change runs files:S3 and trv once more at its next upgrade: their
+  inputs gained the content hash.
+
+**Checks:** `test_installer.py` findings 53 and 54.
+
+Finding 53 runs pcapp in each builder export's own process: SF3SYNC_ROOT's, and the folders in `SF3PC_TEST_EXPORTS`. It
+uses a stand-in sf3install.py. It covers:
+- attach and its refusals;
+- every route's answers and refusals, and the token;
+- the hooks, including the words' thread scope;
+- D4;
+- install, check, update, identify and saves as jobs, and Launch;
+- config against the program's own defaults;
+- `update` and `classes`;
+- the plan, which must equal today's launcher's for the same install and selection;
+- D5 (b): the default Definitive with the box off, on an install whose banks hold its planned items, gets Launch, and a
+  planned mod ticked by hand is held back. Banks without them are refused.
+
+With `SF3PC_TEST_ONEAPP` set to an export whose server attaches pcapp, it also runs that server on a free port: attach,
+`platforms.pc`, a route through the page's token, the PC plan, the wording's `over`, the selection, `/pc/` and quit.
+
+Finding 54 changes a translation file in place (same size and time) and checks that every step made from it gets new
+inputs and that the work folders go.
