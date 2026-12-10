@@ -20,7 +20,7 @@ import os, sys, io, json, shutil, errno, struct, tempfile, argparse, threading, 
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRATCH = tempfile.mkdtemp(prefix='sf3pc_installer_test_')
-_SF3 = r'P:\Projects\Modding - SF3 Project\SF3Sync\sf3sync'
+_SF3 = os.environ.get('SF3SYNC_ROOT') or os.path.normpath(os.path.join(HERE, '..', '..', '..', '..', 'SF3Sync', 'sf3sync'))    # (the decomp's checkout beside this repo's folder)
 if os.path.isdir(_SF3): os.environ.setdefault('SF3SYNC_ROOT', _SF3)
 RESULTS, LOADED, COUNT = [], [], {}
 CONTENT = {}                                   # slot -> the content hash the stand-in identify reports (a test changes it)
@@ -955,7 +955,7 @@ def lnk_of(path):
 def t26_shortcut(inst):
     """the optional shortcuts (--shortcut desktop,startmenu): .lnk files to the install's program, only when asked, only in the folders given"""
     m = load(inst)
-    base = os.environ.get('SF3PC_SHORTCUT_TEST_DIR', r'P:\Projects\Modding - SF3 Project\Work\sf3pc\shortcut')    # (never the real Desktop or Start menu)
+    base = os.environ.get('SF3PC_SHORTCUT_TEST_DIR', os.path.join(SCRATCH, 'shortcut'))    # (never the real Desktop or Start menu)
     run = os.path.join(base, 'run_' + str(os.getpid()))
     shutil.rmtree(run, ignore_errors=True)
     desk, menu, F = os.path.join(run, 'desktop'), os.path.join(run, 'startmenu'), os.path.join(run, 'install')
