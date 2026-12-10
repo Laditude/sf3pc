@@ -20,7 +20,8 @@ _SF3 = r'P:\Projects\Modding - SF3 Project\SF3Sync\sf3sync'
 if os.path.isdir(_SF3): os.environ.setdefault('SF3SYNC_ROOT', _SF3)
 RESULTS, LOADED, COUNT = [], [], {}
 CONTENT = {}                                   # slot -> the content hash the stand-in identify reports (a test changes it)
-MODULES = ('sf3install', 'discid', 'shared', 'folderdisc', 'units', 'banks', 'server')
+MODULES = ('sf3install', 'discid', 'shared', 'folderdisc', 'units', 'banks', 'server',
+           'pcapp', 'pcapp.words', 'pcapp.dialogs', 'pcapp.setup_core', 'pcapp.core', 'pcapp.app')     # (pcapp: the tree's own)
 
 
 def check(finding, what, ok, detail=''):
@@ -2449,10 +2450,12 @@ def t50_review_fixes(inst):
     finally:
         m.os.replace = real
     check(50, 'P7: a rename Windows refuses twice is done at the third try; one that keeps failing still fails', ok and gave_up)
-    src_l = open(os.path.join(os.path.abspath(inst), 'gui', 'launcher.py'), encoding='utf-8').read()
-    fn = next(n for n in ast.parse(src_l).body if isinstance(n, ast.FunctionDef) and n.name == 'item_of')
+    # (the launcher's logic: gui/launcher.py's, since pcapp (10 Dec 2026) pcapp/core.py's; item_of and the helper it uses)
+    lsrc = [os.path.join(os.path.abspath(inst), *x) for x in (('pcapp', 'core.py'), ('gui', 'launcher.py'))]
+    src_l = open(next(f for f in lsrc if os.path.isfile(f)), encoding='utf-8').read()
+    fns = [n for n in ast.parse(src_l).body if isinstance(n, ast.FunctionDef) and n.name in ('item_of', 'item_switches')]
     ns = {}
-    exec(compile(ast.Module(body=[fn], type_ignores=[]), 'launcher.py', 'exec'), ns)
+    exec(compile(ast.Module(body=fns, type_ignores=[]), 'launcher.py', 'exec'), ns)
     cat = types.SimpleNamespace(items={'extended-specials': {'switches': ['EXTENDED_SPECIALS'], 'setting_switches': {'step': {
         'switch': 'SPECIALS_CART', 'values': {}, 'also': [{'switch': 'SPECIALS_RAM'}, {'switch': 'SPECIALS_TABLE'}]}}}})
     check(50, "P9: an 'also' switch of a setting (SPECIALS_TABLE, SPECIALS_RAM) names its item",
