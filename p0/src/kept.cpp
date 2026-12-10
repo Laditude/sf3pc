@@ -227,6 +227,10 @@ u32 kept_call(u32 addr, u32 a, u32 b, u32 c, u32 d, u32 e, u32 f, u32 g, u32 h)
     return r;
 }
 
+// the game's soft reset (main.cpp's game_restart) left any kept code that was running, as the Saturn's jump to 1ST's
+// entry leaves whatever ran: the next call starts at depth 0 again (its stack from the PC stack, or the master's area)
+void kept_restart(void) { g_depth = 0; }
+
 // (--pc-vacated-watch) the master interpreter's PC while kept code runs (the instruction after the one running, or the hooked
 // address during a hook), 0 when none runs
 u32 kept_cur_pc(void) { return g_depth && g_cpu ? g_cpu->pc : 0; }

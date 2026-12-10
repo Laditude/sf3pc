@@ -358,7 +358,7 @@ From `tools/decomp/classify_check.py`'s notes, 1ST's C and the boot's own calls:
 | 0x0600E984-0x0600EAC3 | The polygon-command handler, left original | P1 (VDP1) |
 | 0x0600F5F4-0x0600FAB3 | The polygon clipper (runs, from 0x060057C0) | P1 |
 | 0x0600FFC0-0x0600FFFF | The slave CPU's start: SR 0xF0, its stack from 0x06021484, IPRA/IPRB 0, FRT input capture on, calls 0x06016F42, then idles on the input-capture flag and runs the mailbox at 0x06010010 once | P1: the slave's jobs run on the main thread when the master signals (0x21000000) |
-| 0x06004000-0x0600402F | 1ST's entry | Done by the platform (8.5) |
+| 0x06004000-0x0600402F | 1ST's entry | Done by the platform (8.5); the game's soft reset calls it again (section 33) |
 | 0x06020C6C-0x06020E0F, 0x06021024-0x060210AF | The compiler's helpers (shifts, divisions) | 0x06020D3C, 0x06020E14, 0x06021024 done; others when called |
 | 0x0602137C-0x0602147F | 1ST's copy of the BIOS's SCU-mask routine (0x0602137C) and the interrupt entry stubs | Done (`p0/src/bios.cpp`) |
 | 0x0600A738-0x0600A7A3 | sgl_atan2's octant routines | Their work is in C (sgl_atan2); tables only |
@@ -368,7 +368,8 @@ From `tools/decomp/classify_check.py`'s notes, 1ST's C and the boot's own calls:
 read one, 0x06000310 set a handler through the BIOS (SETUINT: the exception screens), 0x06000320 change the system
 clock (the mode word at 0x06000324), 0x06000344 change the SCU mask (its copy at 0x06000348), 0x06000280 with
 0x060224E8 (likely the interrupt priority table: the emulator's BIOS area changes at 0x06000A80-0x06000A9B then; P0
-leaves it undone), 0x0600026C back to the system menu (GFS's error -23, A+B+C+Start), 0x06000250 the slave's start
+leaves it undone), 0x0600026C back to the system menu (GFS's error -23, A+B+C+Start; on PC the game started again as at
+power-on, section 33), 0x06000250 the slave's start
 address (SGL writes 0x0600FFC0). Data the game reads there: 0x06000CCC-0x06000CCF (GFS's directory load; not 1 in the
 emulator, so not used) and the vector table. Later phases: the backup library (0x06000354 / 0x06000358, saves), the
 semaphores (0x06000330 / 0x06000334). `p0/src/bios.cpp` has the platform's versions.
@@ -2730,3 +2731,40 @@ What changes on the PC side:
   and the new `plat_wcdata.o`. The phantom gate's 23 units are equal again.
 - *Unit checks.* `tools/installer/tests/test_wcdata.py` 14 PASS (new: the empty blob, the head offsets, either layout);
   `m3/tools/rt_gate_check.py` PASS (new: data under an absent generated header takes no gate; it fails without `dead_line`).
+
+## 33. The game's soft reset: A+B+C, then Start (10 Dec 2026, branch `sreset`)
+
+**On the Saturn.** 1ST's frame interrupt (`s1st_frame_irq`, 0x06010EDC) arms the reset when the pad holds exactly A+B+C
+(0x0700) and fires it at A+B+C+Start (0x0F00), unless a voice file streams (0x06024600 = 1; a film's 2 does not stop it);
+any other pad state in between disarms it, so Start alone or all four in the same frame do nothing. The sound channels
+and the DSP are stopped, then the function at 0x060214C8 is called with the byte 0x060214D0 set: `s1st_restart`
+(0x06011684), which Gabriel's room, S1/S2's sample rooms and X002's continue set. It clears VDP1's VRAM and calls 1ST's
+entry 0x06004000 from inside the V-blank-in interrupt; the old stack is left behind and main starts over. X002's main loop
+(`x002_main`) then sees 0x060214D0: with Start still held it continues the newest save (X032 exports 27, 17, 25), else the
+films are skipped and the title comes up. The arm flag 0x0602152C and PAD_HOLD lie outside the BSS main clears, so A, B
+and C must be let go before the frame interrupt reads the pad again (Beetle: about 95 frames after the reset; the PC's
+boot is faster, about 30): all four still held fire the reset once more, with nothing at 0x060214C8 by then. With nothing at 0x060214C8 (the title X1OPMOV clears it; the opening films) the
+frame interrupt calls the BIOS's 0x0600026C instead: the system menu.
+
+**Before.** No function was registered at 0x06004000 (main.cpp ran the entry's work itself), so `pc_fn` handed out the
+interpreter (`kept_thunk`): the hand-written entry ran from the player's 1ST.BIN and jumped to the *original* main, and the
+interpreter ran the whole game from then on, over memory the C had laid out. The original S3 disc happened to get through;
+a Definitive install crashed ("a call to 0x01010101, which has no host function"). The BIOS's 0x0600026C was a fatal stop.
+
+**Now** (`p0/src/main.cpp` `game_restart`, `p0/src/bios.cpp`):
+- 0x06004000 is a platform function: `game_restart(false)` puts back what the frames it leaves would have put back (no
+  interrupt in service, `sched_restart`; no kept code running, `kept_restart`; the PC stack's pointer as at the start) and
+  makes a non-local jump (`__builtin_longjmp`) to `game_thread`, which runs the entry's work and main's C again. Nothing is
+  unwound: no frame on the way from the frame interrupt to the entry holds a lock, and game C frames may have no unwind
+  tables.
+- 0x0600026C: `game_restart(true)`, the game started as at power-on (the sound CPU off, IP.BIN and 1ST.BIN read again,
+  the BIOS's vectors and routines, the CD block as the BIOS hands it over), since the PC has no system menu.
+- What carries over is what the Saturn keeps: the switches (host values from the profile), the install's banks and
+  saves. The game's own start clears its RAM, loads its resident units again (counted as loads), restarts the sound driver
+  (SNDOFF/SNDON: "driver reset") and the CD; X002's main loop puts the scenario layer back to bank 0, so a Definitive
+  install returns to its own title whatever campaign ran.
+- The run report prints `sf3pc: soft resets: N to 1ST's entry, M through the BIOS (as at power-on)` when there were any.
+
+**Test.** `tools/m2_runs.json` `soft_reset_town` (quick): the Destonia church save, `hold A+B+C 10; hold A+B+C+START 4`
+(p5_story's new plan step `hold BUTTONS N`), then 1,500 frames; `expect_log` (new in m2_runs: lines the program must print,
+else FAULT) wants the report line. Main's program before this branch fails it (no such line: the interpreter ran the game).

@@ -200,6 +200,8 @@ void run_report(void)
     kept_report(stdout);
     quick_turns_report();
     backdrop_pal_report();
+    void restart_report(void);                                // main.cpp: the soft resets
+    restart_report();
     void vw_report(void);                                     // vacated.cpp (--pc-vacated-watch)
     vw_report();
 }
@@ -362,6 +364,9 @@ void irq_call(void (*h)(void), int level)
     g_irq_depth--;
     g_sr = sr;
 }
+
+// the game's soft reset (main.cpp's game_restart): the handlers it left never return; 1ST's entry sets the level
+void sched_restart(void) { g_irq_depth = 0; }
 
 extern "C" void pc_enter(u32 addr)
 {

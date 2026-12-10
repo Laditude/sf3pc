@@ -161,5 +161,11 @@ Default pad: keyboard arrows, Z X C = A B C, A S D = X Y Z, Q W = L R, Return = 
 project's emulator mapping (bottom = A, right = B, right shoulder = C, left = X, top = Y, left shoulder = Z, triggers =
 L and R, the left stick as the D-pad).
 
+The game's own soft reset works as on the Saturn: A+B+C held, then Start with them. Let go at once, and the game starts
+again at its title ("Press Start"; a Definitive install's own title, whatever campaign was running); let go of A, B and C
+but keep Start held while it restarts, and it continues the last game saved. Where the game leaves the reset to the
+Saturn's BIOS (its system menu: on the title and the opening films, or all four kept held through the restart) the
+program starts the game again as at power-on (`p0/src/main.cpp`, `game_restart`; docs/PC_NATIVE.md section 33).
+
 `--virtual-pad FILE` (tests) attaches an SDL virtual gamepad pressed by a script (`FRAME[-LAST] BUTTONS`, SDL button
 names or south/east/west/north), so the whole gamepad path runs: SDL's gamepad state, the mapping file, the SMPC.
