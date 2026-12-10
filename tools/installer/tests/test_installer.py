@@ -18,6 +18,10 @@ Finding 55 (10 Dec 2026, pcapp phase 2): with SF3PC_TEST_ONEAPP, that export's o
 the page modules served (main.js and every module it imports), the Config rows read and written in a scratch sf3pc.ini.
 Finding 56 (10 Dec 2026, Enhanced restored as a preset of the Definitive): a profile of a preset template ("preset_of")
 launches on its base's install; another template is still refused.
+Finding 57 (10 Dec 2026, pcapp phase 3: OS1R (a), ED1 (a)): the small Launch on every step (step.launch) and the one Launch
+flow (launch.js launchFlow), each edition's profiles on each edition's install, the Install tab's --template, setup's
+edition check, the plan's switch_classes; with SF3PC_TEST_ONEAPP, that export's server with synthetic installs, and its
+page in a headless Brave, Chrome or Edge (SF3PC_TEST_BROWSER) over the DevTools protocol when one is found.
 Exit code: the number of FAILs.
 """
 import os, sys, io, json, shutil, errno, struct, tempfile, argparse, threading, subprocess, contextlib, importlib, time
@@ -34,7 +38,9 @@ MODULES = ('sf3install', 'discid', 'shared', 'folderdisc', 'units', 'banks', 'se
 
 def check(finding, what, ok, detail=''):
     RESULTS.append((finding, what, bool(ok)))
-    print(f'  [{finding:>2}] {"PASS" if ok else "FAIL"}  {what}' + (f'  ({detail})' if detail and not ok else ''), flush=True)
+    line = f'  [{finding:>2}] {"PASS" if ok else "FAIL"}  {what}' + (f'  ({detail})' if detail and not ok else '')
+    try: print(line, flush=True)
+    except UnicodeEncodeError: print(line.encode('ascii', 'backslashreplace').decode('ascii'), flush=True)     # (a console's code page)
 
 
 def load(inst):
@@ -2841,9 +2847,9 @@ else:
 sys.exit(int(os.environ.get('SF3PC_T53_RC_' + cmd.upper(), '0')))
 '''
 T53_ROUTES = {'/api/pc/' + x for x in ('state', 'identify', 'patch', 'existing', 'space', 'install', 'update', 'verify', 'shortcut', 'saves',
-                                      'open-install', 'profiles', 'profile', 'launch', 'last', 'switches', 'config', 'log', 'quit')}
+                                      'open-install', 'profiles', 'profile', 'launch', 'last', 'switches', 'config', 'log', 'quit', 'edition')}
 T53_OUT = {'routes', 'plan', 'state', 'wording', 'names', 'save_selection', 'pick', 'static'}
-T55_POINTS = ('tab.install', 'tab.profiles', 'header.profile', 'link.disc-detail', 'build.launch', 'confirm.rows', 'config.pc')     # (the page's mount points)
+T55_POINTS = ('tab.install', 'tab.profiles', 'header.profile', 'link.disc-detail', 'build.launch', 'step.launch', 'confirm.rows', 'config.pc')     # (the page's mount points)
 T53_PLAN_KEYS = ('template', 'target', 'on', 'switches', 'reasons', 'can_build', 'launch', 'issues', 'limits', 'unavailable', 'discs',
                  'profile_data', 'saturn')
 
@@ -3197,6 +3203,9 @@ def t53_oneapp_child(inst, one, data):
     sys.path.insert(0, os.path.join(one, 'tools', 'builder'))
     import server
     srv = server.serve(0)
+    if os.environ.get('SF3PC_T57_STANDIN'):          # (finding 57: pcapp's sf3install runs are the stand-in's, T53_STANDIN)
+        sc = sys.modules.get('pcapp.setup_core')
+        if sc: sc.SF3INSTALL = os.environ['SF3PC_T57_STANDIN']
     print(f'URL http://127.0.0.1:{srv.server_address[1]}/', flush=True)
     srv.serve_forever()
     print('ENDED', flush=True)
@@ -3591,13 +3600,631 @@ def t56_preset_template(inst):
         core.installed, core.banks_template, core.t = keep['installed'], keep['banks_template'], keep['t']
 
 
+T57_BROWSERS = (('BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'), ('Google', 'Chrome', 'Application', 'chrome.exe'),
+                ('Microsoft', 'Edge', 'Application', 'msedge.exe'))
+
+
+def t57_browser():
+    """a Chromium browser for the page's own parts (finding 57): SF3PC_TEST_BROWSER, else Brave, Chrome or Edge where Windows
+    installs them; None when there is none"""
+    cands = [os.environ.get('SF3PC_TEST_BROWSER')] + [os.path.join(os.environ[v], *p) for p in T57_BROWSERS
+                                                       for v in ('ProgramFiles', 'ProgramFiles(x86)', 'LOCALAPPDATA') if os.environ.get(v)]
+    return next((c for c in cands if c and os.path.isfile(c)), None)
+
+
+class Cdp:
+    """a headless Chromium browser with a scratch profile of its own, driven over the DevTools protocol (a websocket) with the
+    standard library only: goto(url), js(expression) (awaited, its value), wait(expression), shot(png, clip), close() (ends
+    the browser this started, by its process id)"""
+
+    def __init__(self, exe, profile, width=1400, height=900):
+        import socket, base64, urllib.parse, urllib.request
+        os.makedirs(profile, exist_ok=True)
+        self.s, self.buf, self.n = None, bytearray(), 0
+        self.p = subprocess.Popen([exe, '--headless=new', '--remote-debugging-port=0', '--remote-allow-origins=*', f'--user-data-dir={profile}',
+                                   '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-background-networking',
+                                   '--disable-component-update', '--disable-sync', '--hide-scrollbars', '--disable-background-timer-throttling',
+                                   '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', f'--window-size={width},{height}', 'about:blank'],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            port, targets = None, []
+            for _ in range(300):
+                try:
+                    port = int(open(os.path.join(profile, 'DevToolsActivePort'), encoding='ascii').read().split()[0])
+                    targets = [x for x in json.loads(urllib.request.urlopen(f'http://127.0.0.1:{port}/json/list', timeout=10).read())
+                               if x.get('type') == 'page' and x.get('webSocketDebuggerUrl')]
+                except (OSError, ValueError, IndexError):
+                    targets = []
+                if targets: break
+                time.sleep(0.1)
+            if not targets: raise OSError('the browser gave no DevTools page')
+            u = urllib.parse.urlparse(targets[0]['webSocketDebuggerUrl'])
+            self.s = socket.create_connection((u.hostname, u.port), timeout=120)
+            key = base64.b64encode(os.urandom(16)).decode()
+            self.s.sendall((f'GET {u.path} HTTP/1.1\r\nHost: {u.hostname}:{u.port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
+                            f'Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n').encode())
+            while b'\r\n\r\n' not in self.buf:
+                d = self.s.recv(4096)
+                if not d: raise OSError('the browser closed the DevTools connection')
+                self.buf += d
+            head, rest = bytes(self.buf).split(b'\r\n\r\n', 1)
+            if b' 101 ' not in head.split(b'\r\n')[0] + b' ': raise OSError(head[:200])
+            self.buf = bytearray(rest)
+            self.call('Emulation.setDeviceMetricsOverride', width=width, height=height, deviceScaleFactor=1, mobile=False)
+            self.call('Emulation.setFocusEmulationEnabled', enabled=True)       # (a page that counts as shown: its timers run at speed)
+        except BaseException:
+            self.close()
+            raise
+
+    def _read(self, n):
+        while len(self.buf) < n:
+            d = self.s.recv(1 << 20)
+            if not d: raise OSError('the browser closed the DevTools connection')
+            self.buf += d
+        out = bytes(self.buf[:n])
+        del self.buf[:n]
+        return out
+
+    def _send(self, data, op=1):
+        n = len(data)
+        hdr = bytes([0x80 | op]) + (bytes([0x80 | n]) if n < 126 else bytes([0x80 | 126]) + n.to_bytes(2, 'big') if n < 65536
+                                    else bytes([0x80 | 127]) + n.to_bytes(8, 'big'))
+        mask = os.urandom(4)
+        self.s.sendall(hdr + mask + bytes(c ^ mask[i & 3] for i, c in enumerate(data)))
+
+    def _message(self):
+        msg = bytearray()
+        while True:
+            b0, b1 = self._read(2)
+            ln = b1 & 0x7f
+            if ln == 126: ln = int.from_bytes(self._read(2), 'big')
+            elif ln == 127: ln = int.from_bytes(self._read(8), 'big')
+            data = self._read(ln)
+            op = b0 & 0x0f
+            if op == 8: raise OSError('the browser closed the DevTools connection')
+            if op == 9: self._send(data, 0xA); continue
+            if op == 10: continue
+            msg += data
+            if b0 & 0x80: return bytes(msg)
+
+    def call(self, method, **params):
+        self.n += 1
+        self._send(json.dumps({'id': self.n, 'method': method, 'params': params}).encode())
+        while True:
+            m = json.loads(self._message())
+            if m.get('id') == self.n:
+                if 'error' in m: raise RuntimeError(f"{method}: {m['error']}")
+                return m.get('result') or {}
+
+    def js(self, expr):
+        r = self.call('Runtime.evaluate', expression=expr, awaitPromise=True, returnByValue=True)
+        if r.get('exceptionDetails'):
+            ex = r['exceptionDetails']
+            raise RuntimeError(((ex.get('exception') or {}).get('description') or ex.get('text') or str(ex))[:400])
+        return (r.get('result') or {}).get('value')
+
+    def wait(self, expr, secs=30):
+        """EXPR's value once it is truthy (None after SECS)"""
+        for _ in range(int(secs * 10)):
+            try:
+                v = self.js(expr)
+                if v: return v
+            except RuntimeError:
+                pass
+            time.sleep(0.1)
+        return None
+
+    def goto(self, url):
+        self.call('Page.navigate', url=url)
+        time.sleep(0.2)
+        return self.wait("document.readyState === 'complete'")
+
+    def shot(self, path, clip=None):
+        import base64
+        kw = {'clip': dict(clip, scale=1)} if clip else {}
+        open(path, 'wb').write(base64.b64decode(self.call('Page.captureScreenshot', format='png', **kw)['data']))
+
+    def close(self):
+        try:
+            if self.s: self.s.close()
+        except OSError:
+            pass
+        if self.p.poll() is None:
+            if os.name == 'nt': subprocess.run(['taskkill', '/PID', str(self.p.pid), '/T', '/F'], capture_output=True)
+            else: self.p.kill()
+        try: self.p.wait(timeout=30)
+        except subprocess.TimeoutExpired: pass
+
+
+T57_ED_JS = '''(async () => {
+  const { store } = await import('/static/js/store.js');
+  const pt = await import('/static/js/pcpoints.js');
+  return !!(store.catalog && pt.pcModule());
+})()'''
+
+
+def t57_choose(b, tpl, wait_plan=True):
+    """the page's PC card TPL chosen (the page's own store.setTemplate(id, 'pc')), its PC plan read"""
+    b.js("(async () => { const { store } = await import('/static/js/store.js'); store.setTemplate(%s, 'pc'); return store.platform; })()" % json.dumps(tpl))
+    if wait_plan:
+        b.wait("(async () => { const { store } = await import('/static/js/store.js'); const p = store.currentPlan(); return !!(p && p.template === %s && 'launch' in p); })()"
+               % json.dumps(tpl))
+    time.sleep(0.3)
+
+
+T57_STEP_JS = '''(() => {
+  const b = document.querySelector('.wiz-foot-right [data-pc=step-launch]');
+  if (!b) return null;
+  const r = b.getBoundingClientRect(), box = b.closest('.wiz-launch');
+  return { text: b.textContent.trim(), disabled: b.disabled, w: Math.round(r.width), h: Math.round(r.height), icon: !!b.querySelector('svg'),
+           title: b.title, update: b.dataset.update, shown: !!box && !box.hidden && r.width > 0,
+           row: [...b.closest('.wiz-foot-right').children].map(x => x.classList.contains('wiz-launch') ? 'launch' : x.textContent.trim()) };
+})()'''
+
+# launch.js's launchState: its outputs for pcapp's state, the plan and a job running
+T57_STATE_JS = '''(async () => {
+  const L = await import('/pc/js/launch.js'); const s = L.launchState;
+  return [s(null, null, false), s({ installed: false }, { can_build: true }, false), s({ installed: true, update: { needed: true } }, { can_build: true }, false),
+          s({ installed: true }, { can_build: false, reasons: ['R1', 'R2'] }, false), s({ installed: true }, { can_build: true }, true)];
+})()'''
+
+# launch.js's launchFlow, its inputs (the point's ctx: the pause and the pop-up) and outputs (how it ended, the requests it made);
+# the page's fetch answers /api/pc/launch and /api/pc/update here, so no game runs
+T57_FLOW_JS = '''(async () => {
+  const L = await import('/pc/js/launch.js'); const C = await import('/pc/js/common.js'); const { store } = await import('/static/js/store.js');
+  const seen = [], answers = {}, orig = window.fetch;
+  const json = x => new Response(JSON.stringify(x), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  window.fetch = async (u, o) => {
+    const url = String(u), k = ['/api/pc/launch', '/api/pc/update'].find(x => url.includes(x));
+    if (k && o && o.method === 'POST') { seen.push([k, JSON.parse(o.body || '{}')]); return json(answers[k]); }
+    if (url.includes('/api/pc/state') && answers.state) { const j = await (await orig(u, o)).json(); return json(Object.assign(j, answers.state)); }
+    return orig(u, o);
+  };
+  const out = {}, yes = async () => true, no = async () => false;
+  let gave = null;
+  const run = async () => {
+    out.at = 'paused';
+    out.paused = [await L.launchFlow({ clearToBuild: no }), seen.length];
+    out.at = 'cancelled';
+    out.cancelled = [await L.launchFlow({ clearToBuild: yes, confirmBuild: async p => { gave = p; return false; } }), seen.length, gave && gave.template, store.template];
+    answers['/api/pc/launch'] = { ok: false, reasons: ['t57 refused'] };
+    out.at = 'refused';
+    out.refused = [await L.launchFlow({ clearToBuild: yes, confirmBuild: yes }), seen.splice(0)];
+    answers['/api/pc/launch'] = { ok: true, job: { id: 't57-launch', status: 'done', title: 't57', result: { kind: 'launch' } } };
+    out.at = 'started';
+    out.started = [await L.launchFlow({ clearToBuild: yes, confirmBuild: yes }), seen.splice(0).map(x => x[0])];
+    answers.state = { update: { needed: true, discs: { S3: { page: 'p', install: 'i' } }, translation: null } };
+    out.at = 'state';
+    await C.refreshState(true); await C.refreshState(true);          // (the first may be one already asked; the second is this state)
+    out.at = 'update_failed';
+    answers['/api/pc/update'] = { job: { id: 't57-upd1', status: 'failed', title: 't57', result: { kind: 'update' } } };
+    out.update_failed = [await L.launchFlow({ clearToBuild: yes, confirmBuild: yes }), seen.splice(0).map(x => x[0])];
+    answers['/api/pc/update'] = { job: { id: 't57-upd2', status: 'running', title: 't57', result: { kind: 'update' } } };
+    out.at = 'busy';
+    const first = L.launchFlow({ clearToBuild: yes, confirmBuild: yes });
+    await new Promise(r => setTimeout(r, 400));
+    out.busy = await L.launchFlow({ clearToBuild: yes, confirmBuild: yes });
+    answers.state = null;
+    out.at = 'updated';
+    store.emit('job', { id: 't57-upd2', status: 'done', title: 't57', result: { kind: 'update' } });
+    out.updated = [await first, seen.splice(0).map(x => x[0])];
+    out.at = 'end';
+  };
+  try { await Promise.race([run(), new Promise(r => setTimeout(r, 45000))]); }
+  finally { window.fetch = orig; }
+  out.seen = seen.map(x => x[0]);
+  await Promise.race([C.refreshState(true), new Promise(r => setTimeout(r, 5000))]);
+  return out;
+})()'''
+
+# a click on the page's own step.launch: the page's warnings pause and confirm pop-up (its PC rows, confirm.rows), recorded
+T57_CLICK_JS = '''(() => {
+  window.__t57 = window.__t57 || [];
+  if (!window.__t57orig) {
+    window.__t57orig = window.fetch;
+    window.fetch = async (u, o) => { if (String(u).includes('/api/pc/launch') && o && o.method === 'POST') window.__t57.push(JSON.parse(o.body || '{}')); return window.__t57orig(u, o); };
+  }
+  document.querySelector('[data-pc=step-launch]').click();
+  return true;
+})()'''
+
+T57_DIALOG_JS = '''(() => {
+  const c = document.querySelector('dialog.confirm-build[open]');
+  if (c) return { kind: 'confirm', rows: [...c.querySelectorAll('[data-pc=confirm] dt')].map(x => x.textContent.trim()) };
+  const p = document.querySelector('dialog.pause[open]');
+  if (p) return { kind: 'pause', go: !!p.querySelector('.mfoot .btn-primary'), text: p.textContent.trim().slice(0, 300) };
+  return null;
+})()'''
+
+
+def t57_confirm(b):
+    """after a Launch click: the page's pause (an information-only one is carried on through) and then its confirm pop-up ->
+    the pop-up's PC row names, or the pause's text when it can't be carried on through"""
+    for _ in range(3):
+        d = b.wait(T57_DIALOG_JS, 20)
+        if not d: return None, 'no dialog'
+        if d['kind'] == 'confirm': return d['rows'], ''
+        if not d['go']: return None, d['text']
+        b.js("document.querySelector('dialog.pause[open] .mfoot .btn-primary').click()")
+        time.sleep(0.3)
+    return None, 'the pause came back'
+
+
+def t57_page(b, url, w, items, has_base, reason, http):
+    """finding 57's checks in the one app's page (B a Cdp on it): step.launch on the steps, launchState and launchFlow, a
+    click through the page's own pause and pop-up, Base on the Definitive install (the button, the Install tab, the
+    install's template)"""
+    page_step = b'step.launch' in (http('/static/js/build/view.js')[1] or b'')
+    b.goto(url + '/#build/link')
+    if not b.wait(T57_ED_JS, 60):
+        check(57, 'page: the one app\'s page loads with the PC page modules', False)
+        return
+    t57_choose(b, 'definitive')
+    word = w.get('pcapp.step.launch')
+    if page_step:
+        s1 = b.wait(T57_STEP_JS, 20)
+        b.js("location.hash = '#build/review'")
+        time.sleep(0.5)
+        s2 = b.wait(T57_STEP_JS, 20)
+        check(57, "page: PC Definitive on its install: step.launch beside Previous / Next on the Link step and a middle step (Review): small (an icon and \"%s\"), enabled" % word,
+              s1 and s2 and all(x['shown'] and x['text'] == word and x['icon'] and not x['disabled'] and x['h'] <= 40 and x['w'] <= 160
+                                and x['row'][0] == 'launch' and len(x['row']) == 3 for x in (s1, s2)), (s1, s2))
+    else:
+        check(57, 'page: step.launch (not checked: this page has no step.launch point; pcapp\'s side is checked above)', True)
+    st = b.js(T57_STATE_JS)
+    want = [('loading', False, False, False, ''), ('install', False, False, False, w.get('pcapp.launch.install_first_text')),
+            ('launch', True, True, False, ''), ('launch', False, False, False, 'R1'), ('launch', False, False, True, '')]
+    got = [(x['show'], x['can'], x['update'], x['running'], x['reason']) for x in st or []]
+    check(57, "launchState (both Launch buttons): loading, install first, can (with the update first), can't (the plan's first reason), a job running",
+          got == want, got)
+    fl = b.js(T57_FLOW_JS) or {}
+    ref = fl.get('refused') or [None, []]
+    sel = (ref[1][0][1] if ref[1] and ref[1][0][0] == '/api/pc/launch' else {}).get('selection') or {}
+    check(57, "launchFlow (the one Launch flow): the pause not carried on -> paused, nothing asked; Back in the pop-up -> cancelled, nothing asked (the pop-up gets the page's plan)",
+          fl.get('paused') == ['paused', 0] and fl.get('cancelled') == ['cancelled', 0, 'definitive', 'definitive'], fl)
+    check(57, "launchFlow: Launch asked with the page's selection (template definitive): refused -> refused (pcapp's reason shown), ok -> started; an update first -> /api/pc/update, then Launch; the update failing -> no Launch; a second Launch while one runs -> busy",
+          ref[0] == 'refused' and len(ref[1]) == 1 and sel.get('template') == 'definitive' and fl.get('started') == ['started', ['/api/pc/launch']]
+          and fl.get('update_failed') == ['update_failed', ['/api/pc/update']] and fl.get('busy') == 'busy'
+          and fl.get('updated') == ['started', ['/api/pc/update', '/api/pc/launch']], fl)
+    if page_step:
+        b.js("location.hash = '#build/review'")
+        time.sleep(0.3)
+        b.wait(T57_STEP_JS)
+        b.js(T57_CLICK_JS)
+        rows, why = t57_confirm(b)
+        b.js("document.querySelector('dialog.confirm-build[open] [data-cb=back]') && document.querySelector('dialog.confirm-build[open] [data-cb=back]').click()")
+        time.sleep(0.8)
+        after_back = b.js('window.__t57.length')
+        b.js(T57_CLICK_JS)
+        rows2, why2 = t57_confirm(b)
+        prev = (http('/api/job')[1] or {}).get('id')
+        b.js("document.querySelector('dialog.confirm-build[open] [data-cb=go]') && document.querySelector('dialog.confirm-build[open] [data-cb=go]').click()")
+        sent = b.wait('window.__t57.length && window.__t57', 20) or []
+        for _ in range(300):              # (the Launch's job, at the server and then in the page, which follows it)
+            j = http('/api/job')[1]
+            if isinstance(j, dict) and j.get('id') != prev and j.get('status') != 'running': break
+            time.sleep(0.1)
+        b.wait("(async () => { const { store } = await import('/static/js/store.js'); return !!store.job && store.job.id === %s && store.job.status !== 'running'; })()"
+               % json.dumps((j or {}).get('id')), 30)
+        want_rows = [w.get('pcapp.confirm.target'), w.get('launcher.confirm.profile'), w.get('launcher.confirm.saves')]
+        check(57, "page: a click on step.launch opens the page's own confirm pop-up with pcapp's PC rows (%s); Back asks nothing; Build there asks Launch once, with the page's selection"
+              % ', '.join(str(x) for x in want_rows),
+              rows and rows[:3] == want_rows and after_back == 0 and rows2 and len(sent) == 1 and (sent[0].get('selection') or {}).get('template') == 'definitive',
+              (rows, why, after_back, why2, sent))
+    if not has_base:
+        check(57, 'page: Base on PC (not checked: this export has no base-edition template)', True)
+        return
+    # (the page's job, the Launch's: ended in the page too, as its log follows it)
+    b.wait("(async () => { const { store } = await import('/static/js/store.js'); return !(store.job && store.job.status === 'running'); })()", 60)
+    t57_choose(b, 'base-edition')
+    if page_step:
+        b.js("location.hash = '#build/link'")
+        s3 = b.wait("(() => { const x = %s; return x && x.disabled ? x : null; })()" % T57_STEP_JS.strip(), 20)
+        skips = b.js("(async () => { const { store } = await import('/static/js/store.js'); return typeof store.skipsStep === 'function' ? store.skipsStep('mods') : null; })()")
+        check(57, "page: the Base card on a Definitive install: step.launch can't start, its tip pcapp's reason (install again for the Base Edition); Base skips the Mods step",
+              s3 and s3['title'] == reason('base-edition', 'definitive') and skips is True,
+              (s3, skips, b.js("(async () => { const { store } = await import('/static/js/store.js'); return [store.job, Date.now()]; })()"), http('/api/job')[1]))
+    b.js("location.hash = '#install'")
+    ins = b.wait('''(() => { const c = document.querySelector('[data-pc=edition-other]'), a = document.querySelector('[data-pc=install-again]');
+                     return c && a ? { text: c.textContent.trim(), again: a.textContent.trim() } : null; })()''', 20)
+    again = (w.get('pcapp.install.install_again') or '').replace('{edition}', items['base-edition']['name'])
+    check(57, "page: the Install tab says the install is the Definitive Edition and the cards have Base chosen, and offers \"%s\"" % again,
+          ins and ins['again'] == again and items['definitive']['name'] in ins['text'] and items['base-edition']['name'] in ins['text'], ins)
+    b.js("document.querySelector('[data-pc=install-again]').click()")
+    form = b.wait('''(() => { const e = document.querySelector('[data-pc=edition]'); return e && document.querySelector('[data-pc=install-again-back]') ? e.dataset.template : null; })()''', 20)
+    bodies = b.js('''(async () => {
+      const I = await import('/pc/js/install.js'); const { store } = await import('/static/js/store.js');
+      const out = [I.installBody({ S3: 'x' }).template];
+      for (const id of %s) { store.setTemplate(id, 'pc'); out.push(I.installBody({ S3: 'x' }).template); }
+      return out;
+    })()''' % json.dumps([x for x in ('enhanced', 'definitive') if x in items]))
+    want_b = ['base-edition'] + ['definitive' for x in ('enhanced', 'definitive') if x in items]
+    check(57, "page: Install again shows the new install's form for the Base Edition (Back to this install); the install's request carries the cards' edition: %s" % want_b,
+          form == 'base-edition' and bodies == want_b, (form, bodies))
+    t57_choose(b, 'definitive', wait_plan=False)
+
+
+def t57_launch_editions(inst):
+    """pcapp phase 3 (10 Dec 2026): OS1R (a), a small Launch on every step (the page's step.launch) through the one Launch flow (launch.js launchFlow); ED1 (a), Base on PC: each edition's profiles launch only on its own install, the Install tab's install carries the cards' edition (template) and setup says first when it can't make that edition's banks; the plan's switch_classes for the page's Config"""
+    import re, types, inspect, urllib.request, urllib.error
+    inst = os.path.abspath(inst)
+    m = load(inst)
+    banks = importlib.import_module('banks')
+    setup_core = importlib.import_module('pcapp.setup_core')
+    core = importlib.import_module('pcapp.core')
+    F = fresh('t57')
+    os.makedirs(F)
+
+    # sf3install: --template, a record's edition, the banks step's inputs (the template only when it is not the Definitive)
+    r = subprocess.run([sys.executable, '-I', '-B', os.path.join(inst, 'sf3install.py'), 'install', '--help'], capture_output=True, text=True,
+                       encoding='utf-8', errors='replace', timeout=120)
+    s0, s1, s2 = (m.step_sig(rec, 'banks') for rec in ({}, {'template': banks.TEMPLATE}, {'template': 'base-edition'}))
+    src = open(os.path.join(inst, 'sf3install.py'), encoding='utf-8').read()
+    params = {f: inspect.signature(getattr(banks, f)).parameters.get('template') for f in ('choose_build', 'run_preflight', 'run_builder')}
+    check(57, "sf3install install --template ID: the edition the banks are built from (the Definitive, banks.TEMPLATE, without it); the banks step's inputs name it only when it is another, so an install made before keeps its banks",
+          '--template' in r.stdout and banks.TEMPLATE == 'definitive' and m.edition({}) == 'definitive' and m.edition({'template': 'base-edition'}) == 'base-edition'
+          and 'template' not in s0 and s0 == s1 and s2.get('template') == 'base-edition' and {k: v for k, v in s2.items() if k != 'template'} == s0
+          and all(p is not None and p.default == banks.TEMPLATE for p in params.values())
+          and 'LAYOUT_DIRS, edition(rec))' in src and 'template=edition(rec))' in src, (r.stdout[-200:], s0, s2, params))
+    body = dict(folder=os.path.join(F, 'args'), discs={'S3': os.path.join(F, 'S3.cue')})
+    a0, a1 = setup_core.install_args(body, None), setup_core.install_args(dict(body, template='base-edition'), None)
+    check(57, "setup_core.install_args: the body's template is --template (pcapp's Install tab); none without it (setup's own window, as before)",
+          '--template' not in a0 and a1[a1.index('--template') + 1] == 'base-edition', (a0, a1))
+
+    # setup_core.edition_problem on a synthetic export folder: the template, then a layout record of its banks (by decomp/)
+    R = os.path.join(F, 'bundle', 'sf3sync_src')
+    tdir = os.path.join(R, 'tools', 'builder', 'catalog', 'templates')
+    os.makedirs(tdir)
+    open(os.path.join(R, 'tools', 'builder', 'discs.py'), 'w').write('# t57\n')
+    json.dump({'id': 'base-edition'}, open(os.path.join(tdir, 'base-edition.json'), 'w', encoding='utf-8'))
+    lay = banks.layout_dirs(R)[0]
+    keep_root, keep_nb = os.environ.get('SF3SYNC_ROOT'), banks.ALLOW_NORMAL_BUILD
+    try:
+        os.environ['SF3SYNC_ROOT'], banks.ALLOW_NORMAL_BUILD = R, False
+        e = [setup_core.edition_problem('definitive'), setup_core.edition_problem('base-edition'), setup_core.edition_problem('no-such-edition')]
+        os.makedirs(lay)
+        open(os.path.join(lay, 'layout-base-edition-0123456789ab-abcdefabcdef.json.gz'), 'wb').write(b'')
+        e.append(setup_core.edition_problem('base-edition'))
+        json.dump({'decomp_sha1': '9' * 40}, open(os.path.join(R, 'sf3pc_bundle.json'), 'w', encoding='utf-8'))
+        e.append(setup_core.edition_problem('base-edition'))
+    finally:
+        banks.ALLOW_NORMAL_BUILD = keep_nb
+        if keep_root is None: os.environ.pop('SF3SYNC_ROOT', None)
+        else: os.environ['SF3SYNC_ROOT'] = keep_root
+    kinds = [x and x[0] for x in e]
+    check(57, "setup_core.edition_problem: the Definitive never; another edition needs its template in the export (no_template) and a layout record of its banks for the bundle's decomp/ (no_layout)",
+          kinds == [None, 'no_layout', 'no_template', None, 'no_layout'] and lay in e[1][1]['folders'], e)
+
+    # core.launch_reasons: each edition's profiles on each edition's install; pcapp's reason says what to do (the launcher's keeps its key)
+    cat = types.SimpleNamespace(items={'definitive': {'kind': 'template', 'name': 'Definitive', 'scenarios': ['S1', 'S2', 'S3', 'PD']},
+                                       'enhanced': {'kind': 'template', 'name': 'Enhanced', 'preset_of': 'definitive'},
+                                       'base-edition': {'kind': 'template', 'name': 'Base', 'scenarios': ['S1', 'S2', 'S3', 'PD']}})
+    keep = dict(L=dict(core.L), installed=core.installed, banks_template=core.banks_template, t=core.t)
+    got = {}
+    try:
+        core.t = lambda k, **kw: (k, kw)
+        core.installed = lambda: ['S1', 'S2', 'S3', 'PD']
+        for app in (None, 'pcapp'):
+            core.L.clear(); core.L.update(install=scratch('t57', 'unit install'))
+            if app: core.L['app'] = app
+            for bt in ('definitive', 'base-edition'):
+                core.banks_template = lambda bt=bt: bt
+                got[(app, bt)] = {x: core.launch_reasons({'template': x}, cat) for x in cat.items}
+    finally:
+        core.L.clear(); core.L.update(keep['L'])
+        core.installed, core.banks_template, core.t = keep['installed'], keep['banks_template'], keep['t']
+    ek = 'pcapp.msg.edition_not_installed'
+    want = {('pcapp', 'definitive'): {'definitive': [], 'enhanced': [], 'base-edition': [(ek, dict(name='Base', banks='Definitive', edition='Base'))]},
+            ('pcapp', 'base-edition'): {'base-edition': [], 'definitive': [(ek, dict(name='Definitive', banks='Base', edition='Definitive'))],
+                                        'enhanced': [(ek, dict(name='Enhanced', banks='Base', edition='Definitive'))]}}
+    check(57, "launch_reasons in pcapp: a Definitive install launches Definitive and Enhanced, not Base; a Base install launches Base, not Definitive or Enhanced; the reason names the edition to install again for",
+          all(got[k] == v for k, v in want.items()), {k: got[k] for k in want})
+    check(57, "...and the launcher's (no Install tab) keeps its own reason, naming setup", got[(None, 'definitive')]['base-edition'][0][0] == 'launcher.msg.template_not_installed'
+          and got[(None, 'base-edition')]['definitive'][0][0] == 'launcher.msg.template_not_installed', got[(None, 'definitive')])
+
+    # pcapp reads no `game` field of config_rows.json (now the Saturn's 0/1 in-game flag): its rows are the pc_only rows' pc_* fields
+    pfiles = [os.path.join(inst, 'pcapp', n) for n in os.listdir(os.path.join(inst, 'pcapp')) if n.endswith('.py')]
+    pfiles += [os.path.join(inst, 'pcapp', 'static', 'js', n) for n in os.listdir(os.path.join(inst, 'pcapp', 'static', 'js')) if n.endswith('.js')]
+    game = [os.path.basename(f) for f in pfiles if re.search(r"""\[\s*['"]game['"]\s*\]|\.get\(\s*['"]game['"]|\b(?:r|row|x)\.game\b""", open(f, encoding='utf-8').read())]
+    check(57, "nothing in pcapp reads config_rows.json's `game` (the Saturn's in-game flag, now 0/1)", not game, game)
+
+    one = os.environ.get('SF3PC_TEST_ONEAPP')
+    if not one:
+        check(57, 'the one app (not checked: SF3PC_TEST_ONEAPP names no builder export)', True)
+        return
+    # synthetic installs (test data, no disc): a Definitive one and a Base one; the stand-in program lists its switches
+    D, Bi, T = (os.path.join(F, x) for x in ('definitive install', 'base install', 'template'))
+    for d in (D, Bi, T): t53_install(d)
+    rb = record(Bi)
+    rb['banks']['template'] = 'base-edition'
+    json.dump(rb, open(os.path.join(Bi, 'sf3pc_install.json'), 'w', encoding='utf-8'))
+    os.makedirs(os.path.join(F, 'prog'))
+    prog, plist = os.path.join(F, 'prog', 'stub.cmd'), os.path.join(F, 'prog', 'list.json')
+    stub = '@if "%~1"=="--list-switches" (type "%~dp0list.json" & exit /b 0)\n@echo stub program: %*\n@exit /b 0\n'     # (%~1: the install's path is quoted)
+    open(prog, 'w', newline='\r\n').write(stub)
+    standin = os.path.join(F, 'sf3install_standin.py')
+    open(standin, 'w', encoding='utf-8', newline='\n').write(T53_STANDIN)
+    data = os.path.join(F, 'data')
+    os.makedirs(data)
+    json.dump({'format': 1, 'install': D}, open(os.path.join(data, 'pcapp.json'), 'w', encoding='utf-8'))
+    argf = os.path.join(F, 'args.txt')
+    env = {k: v for k, v in os.environ.items() if not k.startswith('PYTHON')}
+    env.update(APPDATA=os.path.join(F, 'appdata'), SF3PC_INSTALL_POINTER=os.path.join(F, 'no pointer', 'install.json'), SF3PC_PROGRAM=prog,
+               SF3PC_T57_STANDIN=standin, SF3PC_T53_ARGS=argf, SF3PC_T53_TEMPLATE=T)
+    p = subprocess.Popen([sys.executable, '-I', '-B', os.path.abspath(__file__), '--t53-oneapp', inst, one, data],
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+    url, early = None, []
+    for _ in range(40):
+        ln = p.stdout.readline()
+        early.append(ln.rstrip('\n'))
+        mm = re.match(r'URL (http://\S+)', ln)
+        if mm: url = mm.group(1).rstrip('/'); break
+        if not ln: break
+    if not url:
+        check(57, "the one app's server starts with SF3PC_INSTALLER and a synthetic install", False, ' | '.join(early)[-300:])
+        p.kill(); p.wait()
+        return
+    threading.Thread(target=lambda: [early.append(x.rstrip('\n')) for x in p.stdout], daemon=True).start()
+
+    def http(path, method='GET', body=None, tok=None):
+        rq = urllib.request.Request(url + path, method=method, data=json.dumps(body or {}).encode() if method == 'POST' else None)
+        if method == 'POST': rq.add_header('Content-Type', 'application/json')
+        if tok: rq.add_header('X-SF3-Token', tok)
+        try:
+            with urllib.request.urlopen(rq, timeout=180) as rr: data_, st = rr.read(), rr.status
+        except urllib.error.HTTPError as ex: data_, st = ex.read(), ex.code
+        try: return st, json.loads(data_)
+        except ValueError: return st, data_
+
+    def wait_job():
+        for _ in range(600):
+            j = http('/api/job')[1]
+            if not isinstance(j, dict) or j.get('status') != 'running': return j
+            time.sleep(0.1)
+        return None
+
+    def last_args():
+        try: return json.loads(open(argf, encoding='utf-8').read().splitlines()[-1])
+        except (OSError, ValueError, IndexError): return []
+    b = None
+    try:
+        st, page = http('/')
+        mm = re.search(rb'<meta name="sf3-token" content="([^"]+)">', page if isinstance(page, bytes) else b'')
+        tok = mm.group(1).decode() if mm else None
+        st, s = http('/api/state')
+        items = s['catalog']['items']
+        has_base = (items.get('base-edition') or {}).get('kind') == 'template'
+        eds = [x for x in ('definitive', 'enhanced', 'base-edition') if (items.get(x) or {}).get('kind') == 'template']
+        w = http('/api/wording')[1]
+        nm = lambda i: items[i].get('name') or i
+
+        def reason(tpl, bt):
+            return w[ek].replace('{name}', nm(tpl)).replace('{banks}', nm(bt)).replace('{edition}', nm(items[tpl].get('preset_of') or tpl))
+
+        # pcapp's side of step.launch: the manifest and main.js mount it from launch.js; both Launch buttons run launchFlow, the one
+        # place pcapp asks /api/pc/launch
+        man = http('/pc/manifest.json')[1]
+        mainjs, ljs = (http(u)[1].decode('utf-8') for u in ('/pc/js/main.js', '/pc/js/launch.js'))
+        exp = set(re.findall(r'export\s+(?:async\s+)?function\s+(\w+)', ljs))
+        alljs = ''.join(open(f, encoding='utf-8').read() for f in pfiles if f.endswith('.js'))
+        check(57, "step.launch is served: the manifest's mount (js/launch.js), main.js's point (mountStepLaunch from ./launch.js), which launch.js exports with launchFlow and launchState",
+              (man.get('mounts') or {}).get('step.launch') == 'js/launch.js' and "'step.launch': mountStepLaunch" in mainjs
+              and re.search(r"import\s*\{[^}]*\bmountStepLaunch\b[^}]*\}\s*from\s*'\./launch\.js'", mainjs) and {'mountStepLaunch', 'launchFlow', 'launchState', 'mountLaunch'} <= exp,
+              (man.get('mounts'), sorted(exp)))
+        check(57, "one Launch flow: the last step's Launch and step.launch both call launchFlow(ctx); /api/pc/launch is asked in one place of pcapp's page modules",
+              ljs.count('onclick: () => launchFlow(ctx)') == 2 and alljs.count("'/api/pc/launch'") == 1, (ljs.count('onclick: () => launchFlow(ctx)'), alljs.count("'/api/pc/launch'")))
+
+        # the program's switch list (every switch of the catalog, a class each): the plan's classes and switch_classes
+        names = sorted({x.split('=')[0] for it in items.values() for x in core.item_switches(it) if x} | {'SCENARIO_BANKS'})
+        classes = {n: ('New game', 'On load', 'Live')[i % 3] for i, n in enumerate(names)}
+        json.dump({'format': 'sf3pc-switches', 'version': 1, 'program': 'stub', 'count': len(names),
+                   'switches': [{'name': n, 'default': 0, 'fixed': False, 'class': classes[n]} for n in names]}, open(plist, 'w', encoding='utf-8'))
+        open(prog, 'w', newline='\r\n').write(stub + '@rem t57: the list is written\n')       # (pcapp reads a program's list once per file)
+        sel = lambda tpl: dict(template=tpl, enabled=list(items[tpl].get('defaults') or []), settings={})
+        plan = lambda tpl: http('/api/plan', 'POST', {'selection': sel(tpl), 'platform': 'pc'}, tok)[1]
+        # each install's banks hold its edition's items (the plan with the Developer Template box on: setup's plan of the banks)
+        http('/api/settings', 'POST', {'show_developer': True}, tok)
+        for d, tpl in ((D, 'definitive'), (Bi, 'base-edition')):
+            if tpl not in items: continue
+            open(os.path.join(d, 'banks', 'switches.txt'), 'w', newline='\n').write('# t57\n' + '\n'.join(sorted(set(plan(tpl).get('switches') or []) | {'SCENARIO_BANKS'})) + '\n')
+        http('/api/settings', 'POST', {'show_developer': False}, tok)
+        pd = plan('definitive')
+        cl = pd.get('classes') or {}
+        order = ('New game', 'On load', 'Live')
+        strict = {}
+        for i in cl.get('items') or {}:
+            ks = [order.index(classes[x]) for x in core.item_switches(items.get(i) or {}) if x in classes]
+            strict[i] = order[min(ks)] if ks else None
+        cfg = http('/static/js/build/config.js')[1]
+        check(57, "the PC plan's classes (CONTRACT.md 4): switches = the program's classes by name, items = each item's strictest, free = On load and Live; switch_classes (the name the page's Config reads%s) the same map"
+              % ('' if b'switch_classes' in (cfg if isinstance(cfg, bytes) else b'') else '; this page reads neither'),
+              cl.get('switches') == classes and cl.get('items') and cl['items'] == strict and cl.get('free') == ['On load', 'Live'] and pd.get('switch_classes') == classes,
+              (str(cl)[:200], pd.get('switch_classes') == classes))
+
+        # each edition on each install: the plan's Launch, and /api/pc/launch itself
+        def launches(where):
+            out = {}
+            for tpl in eds:
+                pl = plan(tpl)
+                stl, lr = http('/api/pc/launch', 'POST', {'selection': sel(tpl)}, tok)
+                jd = (wait_job() or {}).get('status') if lr.get('ok') else None
+                out[tpl] = (pl['launch']['ok'], pl['reasons'], stl, lr.get('ok') and jd == 'done', lr.get('reasons'))
+            return out
+        onD = launches(D)
+        ok_d = onD['definitive'][0] and onD['definitive'][3] and all(reason(x, 'definitive') not in onD[x][1] for x in eds if x != 'base-edition')
+        if 'enhanced' in onD: ok_d = ok_d and onD['enhanced'][0] and onD['enhanced'][3]
+        if has_base: ok_d = ok_d and onD['base-edition'][0] is False and onD['base-edition'][3] is False and reason('base-edition', 'definitive') in onD['base-edition'][1] \
+            and onD['base-edition'][4] and reason('base-edition', 'definitive') in onD['base-edition'][4]
+        check(57, "a synthetic Definitive install: the Definitive%s profiles' plans allow Launch and Launch runs%s"
+              % (' and Enhanced' if 'enhanced' in onD else '', '; a Base profile is refused (the plan and /api/pc/launch), with pcapp\'s reason' if has_base else ''), ok_d,
+              {k: (v[0], v[3], [x for x in v[1] if 'install' in x.lower()][:2]) for k, v in onD.items()})
+        if has_base:
+            st, so = http('/api/pc/open-install', 'POST', {'folder': Bi}, tok)
+            onB = launches(Bi)
+            ok_b = st == 200 and onB['base-edition'][0] and onB['base-edition'][3] and all(
+                onB[x][0] is False and onB[x][3] is False and reason(x, 'base-edition') in onB[x][1] for x in eds if x != 'base-edition')
+            check(57, "a synthetic Base install: the Base profile (skip_steps %s: its defaults, no Mods step) plans and launches; Definitive%s refused, each with the reason naming the Definitive Edition"
+                  % (items['base-edition'].get('skip_steps'), ' and Enhanced' if 'enhanced' in onB else ''),
+                  ok_b and items['base-edition'].get('skip_steps') == ['mods'], {k: (v[0], v[3], v[1][:1]) for k, v in onB.items()})
+            http('/api/pc/open-install', 'POST', {'folder': D}, tok)
+        else:
+            check(57, 'Base on PC (not checked: this export has no base-edition template)', True)
+
+        # the page itself in a browser: step.launch, launchFlow, Base on a Definitive install, the Install tab
+        exe = t57_browser()
+        if not exe:
+            check(57, 'the page in a browser (not checked: no Brave, Chrome or Edge found; SF3PC_TEST_BROWSER names one)', True)
+        else:
+            b = Cdp(exe, os.path.join(F, 'browser'))
+            t57_page(b, url, w, items, has_base, reason, http)
+            b.close()
+            b = None
+
+        # the Install tab's request: the edition of the cards' template (a preset's base); refused at once when setup can't make its banks
+        e1, e2 = http('/api/pc/edition?template=' + ('enhanced' if 'enhanced' in items else 'definitive'))[1], http('/api/pc/edition?template=no-such-template')
+        check(57, "/api/pc/edition: a preset gives its base (Enhanced: the Definitive), which this setup can make; not a template: 400",
+              e1 == {'template': 'definitive', 'name': nm('definitive'), 'problem': ''} and e2[0] == 400, (e1, e2))
+        cue = {s: os.path.join(F, 'discs', s + '.cue') for s in ('S1', 'S2', 'S3')}
+        st1, r1 = http('/api/pc/install', 'POST', {'folder': os.path.join(F, 'new one'), 'kind': 'portable', 'discs': {'S3': cue['S3']},
+                                                   'template': 'base-edition' if has_base else 'definitive'}, tok)
+        wait_job()
+        a1 = last_args()
+        st2, r2 = http('/api/pc/install', 'POST', {'folder': os.path.join(F, 'new two'), 'kind': 'portable', 'discs': cue,
+                                                   'template': 'enhanced' if 'enhanced' in items else 'definitive'}, tok)
+        wait_job()
+        a2 = last_args()
+        st4, r4 = http('/api/pc/install', 'POST', {'folder': os.path.join(F, 'new four'), 'kind': 'portable', 'discs': cue, 'template': 'no-such-template'}, tok)
+        tv = lambda a: a[a.index('--template') + 1] if '--template' in a else None
+        check(57, "/api/pc/install: sf3install install gets --template, the edition of the cards' template (%s; %s, with the banks: definitive); not a template: 400"
+              % ('Base alone: base-edition' if has_base else 'Definitive alone', 'Enhanced' if 'enhanced' in items else 'Definitive'),
+              st1 == 200 and tv(a1) == ('base-edition' if has_base else 'definitive') and '--pipeline' not in a1
+              and st2 == 200 and tv(a2) == 'definitive' and '--pipeline' in a2 and st4 == 400, (st1, a1, st2, a2, st4, r4))
+        if has_base:
+            eb = http('/api/pc/edition?template=base-edition')[1]
+            n0 = len(open(argf, encoding='utf-8').read().splitlines())
+            st3, r3 = http('/api/pc/install', 'POST', {'folder': os.path.join(F, 'new three'), 'kind': 'portable', 'discs': cue, 'template': 'base-edition'}, tok)
+            if st3 == 200: wait_job()
+            n1 = len(open(argf, encoding='utf-8').read().splitlines())
+            check(57, "a Base install with Scenarios 1-3 (its banks) from this setup: %s" % ('refused at once (409), with /api/pc/edition\'s reason, nothing run: ' + eb['problem'][:90]
+                                                                                           if eb.get('problem') else 'started with --template base-edition'),
+                  (st3 == 409 and r3.get('error') == eb['problem'] and n1 == n0) if eb.get('problem') else (st3 == 200 and tv(last_args()) == 'base-edition'), (st3, r3, eb))
+        st, q = http('/api/pc/quit', 'POST', {}, tok)
+        try: p.wait(timeout=30); ended = True
+        except subprocess.TimeoutExpired: ended = False
+        check(57, "the one app's server ends (/api/pc/quit)", st == 200 and ended, f'{st} {ended}')
+    finally:
+        if b: b.close()
+        if p.poll() is None: p.kill(); p.wait()
+
+
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
          23: t23_cleanups, 24: t24_pointer, 26: t26_shortcut, 27: t27_preflight, 28: t28_directory_room, 29: t29_dir_tables,
          30: t30_relink_back, 31: t31_patch_folder, 32: t32_patch_plan, 33: t33_files_from_folder, 34: t34_trv_patch, 35: t35_patch_env, 36: t36_trv_english,
          37: t37_launcher, 41: t41_launcher_direct, 47: t47_profile_data, 48: t48_renames, 49: t49_new_game, 50: t50_review_fixes,
-         51: t51_launcher_exe, 52: t52_moved_install, 53: t53_pcapp, 54: t54_translation_update, 55: t55_page_modules, 56: t56_preset_template, 99: t25_leftovers}
+         51: t51_launcher_exe, 52: t52_moved_install, 53: t53_pcapp, 54: t54_translation_update, 55: t55_page_modules, 56: t56_preset_template,
+         57: t57_launch_editions, 99: t25_leftovers}
 
 
 def main():

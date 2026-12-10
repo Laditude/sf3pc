@@ -804,14 +804,18 @@ def base_of(cat, tpl):
 def launch_reasons(p, cat):
     """why the profile can't be launched on this install (the PC's own check): the template's scenario files must be the
     install's (the banks' template on a banks install; Scenario 3's own on an S3 install); a preset template's are its
-    base's"""
+    base's. A Base profile on a Definitive install and the other way round (ED1, 10 Dec 2026): pcapp's reason says what to do,
+    install again for that edition on the Install tab (the launcher's, which has no Install tab, names setup)"""
     if not L.get('install'): return [t('pcapp.msg.no_install')]          # (pcapp before the first install)
-    name = (cat.items.get(p.get('template')) or {}).get('name') or p.get('template')
+    nm = lambda i: (cat.items.get(i) or {}).get('name') or i
+    name = nm(p.get('template'))
     tpl = cat.items.get(base_of(cat, p.get('template'))) or {}
     have, bt = set(installed()), banks_template()
     if bt:
         if base_of(cat, p.get('template')) != base_of(cat, bt):
-            return [t('launcher.msg.template_not_installed', name=name, banks=(cat.items.get(bt) or {}).get('name') or bt)]
+            if L.get('app') == 'pcapp':
+                return [t('pcapp.msg.edition_not_installed', name=name, banks=nm(bt), edition=nm(base_of(cat, p.get('template'))))]
+            return [t('launcher.msg.template_not_installed', name=name, banks=nm(bt))]
         return []
     need = set(tpl.get('scenarios') or tpl.get('discs') or ['S3'])
     if not need <= have:

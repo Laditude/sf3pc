@@ -279,7 +279,7 @@ DATA_AT patches over its load as on the disc (an image's files hold their patche
 
 ```
 python -I tools/installer/sf3install.py install FOLDER [--per-user] [--program EXE] [--import-saves PATH ...] --disc S3=IMAGE [--disc S1=IMAGE ...] [--translation PATCHES]
-                                        [--linked SLOT=IMAGE ...] [--pipeline] [--no-banks] [--build BUILD_DIR]
+                                        [--linked SLOT=IMAGE ...] [--pipeline] [--no-banks] [--build BUILD_DIR] [--template ID]
 python -I tools/installer/sf3install.py verify FOLDER [--deep]
 python -I tools/installer/sf3install.py upgrade FOLDER [--disc SLOT=IMAGE ...] [--translation PATCHES]
 python -I tools/installer/sf3install.py saves import PATH... [--saves DIR] [--program EXE] [--to internal|cartridge] [--replace]
@@ -1393,3 +1393,25 @@ With `SF3PC_TEST_ONEAPP` set to an export whose server attaches pcapp, it also r
 
 Finding 54 changes a translation file in place (same size and time) and checks that every step made from it gets new
 inputs and that the work folders go.
+
+**Phase 3 (10 Dec 2026, branch `pcapp3`; DECISIONS.md, OS1R (a) and ED1 (a)).**
+- **A Launch on every step (OS1R (a)).** Launch stays in place of Build on the last step. The page's `step.launch` point,
+  beside Previous / Next (shown while PC is chosen and installed), gets a small Launch: an icon and a word. Both buttons run
+  one function, `launch.js` `launchFlow`: the page's warnings pause, its confirm pop-up with the PC rows, the update first
+  ("Update and Launch") and the New game warning.
+- **Editions on PC (ED1 (a)).** The PC section has the Base, Definitive and Enhanced cards. A profile's edition is its
+  template's base (Enhanced is a preset of the Definitive). An install is made for one edition: `sf3install install
+  --template ID` builds the banks from that template (`banks.py`'s `TEMPLATE`, the Definitive, without it; the banks
+  step's inputs name the template only when it is another, so earlier installs keep theirs). The Install tab sends the
+  cards' edition; `/api/pc/edition` says first why this setup can't make it.
+  - A profile of the other edition can't launch: its reason says to install again for that edition on the Install tab.
+    The Install tab says the install is another edition and offers Install again, over it or into another folder.
+  - **What a Base install needs.** Today's setups can't make one: the SF3Sync version a setup installs from must have the
+    `base-edition` template (the pin, 3ef8f4eb, has none), and the banks' data-only build needs a layout record of its
+    switch list, which `bundle.py --record-layout` makes only for `banks.TEMPLATE`. The Install tab says so before Install.
+- The PC plan also carries `switch_classes` (the same map as `classes.switches`): the name the page's Config reads for its
+  in-game flag on PC.
+
+**Check:** finding 57 (the page's `step.launch` point and `launchFlow`, each edition's profiles on each install, the Install
+tab's `template`), against an export whose server attaches pcapp (`SF3PC_TEST_ONEAPP`), with headless Brave or Chrome for
+the page's own parts when one is found.

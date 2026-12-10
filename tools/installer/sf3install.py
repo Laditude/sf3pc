@@ -2,7 +2,7 @@
 
     python -I tools/installer/sf3install.py install FOLDER --disc S3=IMAGE [--disc S1=IMAGE ...] [--translation PATCHES] [--linked SLOT=IMAGE ...]
                                             [--pipeline] [--no-banks] [--layouts DIR] [--build BUILD_DIR] [--per-user] [--program EXE]
-                                            [--import-saves PATH ...] [--saves DIR]
+                                            [--import-saves PATH ...] [--saves DIR] [--template ID]
     python -I tools/installer/sf3install.py verify FOLDER [--deep]
 
 SF3SYNC_ROOT names the shared pipeline (SF3Sync's tree, a checkout or a read-only export; nothing is written there).
@@ -1073,7 +1073,7 @@ def step_banks(folder, rec, discs):
     with open(os.path.join(folder, 'logs', 'banks.log'), 'a', encoding='utf-8') as log:
         try:
             cue, recp, how = banks.run_builder(folder, discs, root, say, log, step_sig(rec, 'banks'), progress,
-                                               rec.get('pipeline', {}).get('decomp_sha1'), LAYOUT_DIRS)
+                                               rec.get('pipeline', {}).get('decomp_sha1'), LAYOUT_DIRS, edition(rec))
             rec['banks'] = banks.compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress)
             rec['banks']['build'] = {k: v for k, v in how.items() if k not in ('switches', 'looked_in')}
             banks_translated(folder, rec)
@@ -1101,6 +1101,12 @@ def banks_translated(folder, rec):
     rec['banks']['translated_release'] = dict(how='C, translated release', units={u['unit']: len(rows[u['unit']]) for u in tr['units']})
     say(f"  translated release: {len(tr['units'])} units with the patcher's bytes ({', '.join(u['unit'] for u in tr['units'])}) "
         f'have layout rows ({sum(len(rows[u["unit"]]) for u in tr["units"])}): their C runs')
+
+
+def edition(rec):
+    """the builder template the install's banks are built from (install --template; ED1): the record's, else the Definitive's"""
+    import banks
+    return rec.get('template') or banks.TEMPLATE
 
 
 BANKS_NOT = 'the scenario banks need the S3, S1 and S2 discs, --pipeline and pipeline:ports done'
@@ -1176,7 +1182,11 @@ def step_sig(rec, name):
     if tr: tools = dict(tools, translation=tr)
     if name == 'pipeline:ports': return dict(disc('S3', 'S1', 'S2'), **tools)
     if name == 'pipeline:pd': return dict(disc('S3', 'PD'), **tools)
-    if name == 'banks': return dict(disc('S3', 'S1', 'S2', 'PD'), **tools)
+    if name == 'banks':
+        # (the edition: only when it is not the Definitive, so the banks of an install made before ED1 keep their inputs)
+        import banks
+        ed = {} if edition(rec) == banks.TEMPLATE else {'template': edition(rec)}
+        return dict(disc('S3', 'S1', 'S2', 'PD'), **tools, **ed)
     if name == 'wcdata':
         return dict({s: sha for s, _, sha in wc_images(rec)}, wc_tools=wc_tools_sha())
     if name == 'trv':           # (a scenario whose text comes from the Patches folder: its key only with one, so nothing else redoes it)
@@ -1471,7 +1481,12 @@ def install_run(a):
     kind = install_kind(a, old_rec)
     rec['kind'] = kind
     rec['no_banks'] = bool(getattr(a, 'no_banks', False))
+    # the edition the banks are built from (ED1, 10 Dec 2026): --template, else the record's (a run again, an upgrade), else the
+    # Definitive's; another one than the record's makes the banks again (step_sig)
+    import banks
+    rec['template'] = getattr(a, 'template', None) or rec.get('template') or banks.TEMPLATE
     say(f'install kind: {kind}' + (' (everything stays in the folder; no pointer in the user data)' if kind == 'portable' else ''))
+    if rec['template'] != banks.TEMPLATE: say(f"edition: the scenario banks are built from the builder's {rec['template']} template")
     # a translation image given as the disc (no original for the slot) is the pipeline's text input as well: --linked implied
     # (an explicit --linked for that slot, another translation image, stays the pipeline's)
     cache = {s['path']: s for s in rec.get('sources', {}).values() if isinstance(s, dict) and s.get('path')}
@@ -1677,7 +1692,7 @@ def install_run(a):
 
 
 def preflight(folder, rec, steps, pdiscs, a):
-    """the builder's check-only run (`build.py definitive --check`) right after identify, with the discs the banks step's build
+    """the builder's check-only run (`build.py <the edition> --check`) right after identify, with the discs the banks step's build
     will use: False (after the problems in the log: "failed:" and "builder said:" lines the window shows) when the discs or
     choices cannot build, so nothing is built. Skipped, with one line, when the banks step will not run, is kept, the pipeline
     has no --check (an older one), or --no-preflight is given. Not a recorded step: it makes nothing."""
@@ -1701,7 +1716,7 @@ def preflight(folder, rec, steps, pdiscs, a):
     with open(os.path.join(folder, 'logs', 'preflight.log'), 'a', encoding='utf-8') as log:
         progress('preflight', 0, 1, 'checking')
         try:
-            ok, problems = banks.run_preflight(folder, dict(pdiscs), root, say, log)
+            ok, problems = banks.run_preflight(folder, dict(pdiscs), root, say, log, template=edition(rec))
         except OSError as ex:
             say(f'  failed: {os_error_text(ex, folder)}')
             return False
@@ -2073,6 +2088,9 @@ def main():
                    "step's data-only build (besides the bundle's sf3sync_src/layouts; docs/INSTALL.md 'The banks')")
     p.add_argument('--normal-build', action='store_true', help="DEVELOPERS ONLY: with no layout record, compile the banks the long way with the SH-2 compiler "
                    "(known to drop bank bytes); else SF3PC_ALLOW_NORMAL_BUILD=1. Without it a missing record stops the step")
+    p.add_argument('--template', metavar='ID', help="the builder template the scenario banks are built from (an edition: definitive, the "
+                   "default, or base-edition, the Base); kept in the record, so a run again or an upgrade builds the same. Another "
+                   "template than the record's makes the banks again (its layout record must be at hand, as for the Definitive's)")
     p.add_argument('--build', help='a program build folder (m3/build.py): record the units each file holds (and take its unit table)')
     p.add_argument('--units', help="the unit table (units.py export; default tools/installer/units_table.json): the units a translated release's files change")
     p.add_argument('--stop-after-files', type=int, default=0, help=argparse.SUPPRESS)

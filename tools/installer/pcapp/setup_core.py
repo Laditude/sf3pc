@@ -156,9 +156,9 @@ def installed_folder(install=None, pointer=None):
 def install_args(body, exe, pointer=None):
     """sf3install.py's arguments for an install of the page's BODY: {folder, kind (portable | per-user), discs {slot: image},
     linked {slot: image}, translation, shortcut (setup: both places) or shortcuts [desktop, startmenu] (pcapp), pointer,
-    no_default, set_default, import_saves [paths], saves}. EXE: the program (--program); POINTER: the pointer file when the
-    body names none. A folder that can't be installed into, one where an install is running, or S1/S2 without all three
-    scenarios: a RuntimeError with the wording's text"""
+    no_default, set_default, import_saves [paths], saves, template (pcapp: the edition the banks are built from, ED1)}. EXE: the
+    program (--program); POINTER: the pointer file when the body names none. A folder that can't be installed into, one where
+    an install is running, or S1/S2 without all three scenarios: a RuntimeError with the wording's text"""
     folder = absdir(body['folder'])
     parts = shared.problem_parts(folder, os.path.isfile(os.path.join(folder, RECORD)))
     if parts: raise RuntimeError(t(parts[0], **parts[1]))
@@ -184,7 +184,47 @@ def install_args(body, exe, pointer=None):
     if not portable and body.get('set_default'): args += ['--set-default']
     args += [x for p in body.get('import_saves') or [] for x in ('--import-saves', absdir(p))]
     if body.get('import_saves') and body.get('saves'): args += ['--saves', absdir(body['saves'])]
+    if body.get('template'): args += ['--template', str(body['template'])]
     return args
+
+
+def edition_problem(template, extra_dirs=()):
+    """why this setup can't make the scenario banks of TEMPLATE, the edition an install is made for (ED1, 10 Dec 2026), as
+    (kind: 'no_template' | 'no_layout', {placeholders}), or None when nothing says so before the install starts. Every setup is made for
+    banks.TEMPLATE (the Definitive: bundle.py --record-layout records its banks' layout), which is never refused here. Another
+    edition (the Base) needs (1) its template in the SF3Sync version setup installs from (SF3SYNC_ROOT: the bundle's
+    sf3sync_src), and (2) a layout record of its banks among the bundle's (banks.layout_dirs, EXTRA_DIRS), since a player's
+    computer has no SH-2 compiler for the normal build, unless the developer's normal build is allowed here and the compiler is
+    found. The banks step's own check (banks.choose_build: the record of this exact switch list) still decides at its step"""
+    import banks
+    if not template or template == banks.TEMPLATE: return None
+    root = os.environ.get('SF3SYNC_ROOT')
+    if not root or not os.path.isfile(os.path.join(root, 'tools', 'builder', 'discs.py')): return None     # (the install says so)
+    root = os.path.abspath(root)
+    ids = set()
+    for d, _dirs, files in os.walk(os.path.join(root, 'tools', 'builder', 'catalog', 'templates')):
+        for f in files:
+            if not f.endswith('.json'): continue
+            try:
+                with open(os.path.join(d, f), encoding='utf-8') as fh: ids.add(json.load(fh).get('id'))
+            except (OSError, ValueError, AttributeError):
+                pass
+    export = os.path.basename(root.rstrip('\\/'))
+    if template not in ids: return 'no_template', dict(export=export)
+    sha = None                                  # (a bundle names its export's decomp/ SHA-1: the records are named by it)
+    try:
+        with open(os.path.join(root, 'sf3pc_bundle.json'), encoding='utf-8') as fh: sha = json.load(fh).get('decomp_sha1')
+    except (OSError, ValueError, AttributeError):
+        pass
+    dirs = banks.layout_dirs(root, extra_dirs)
+    for d in dirs:
+        try: names = os.listdir(d)
+        except OSError: continue
+        if any(n.startswith(f'layout-{template}-') and n.endswith(('.json.gz', '.json')) and (not sha or n.split('.')[0].endswith('-' + sha[:12]))
+               for n in names):
+            return None
+    if banks.ALLOW_NORMAL_BUILD and banks.toolchain(root): return None
+    return 'no_layout', dict(export=export, folders=', '.join(dirs))
 
 
 def saves_args(paths, saves, exe, action, replace=None, to=None):

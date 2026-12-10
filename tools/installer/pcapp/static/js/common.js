@@ -12,8 +12,15 @@ import { t } from '/static/js/wording.js';
 import { watchJob } from '/static/js/build/log.js';
 import { go } from '/static/js/router.js';
 import { onPlatform, isPC } from '/static/js/platform.js';
+// the Build step's warnings pause and confirm pop-up (phase 3: step.launch's ctx has neither, so its Launch takes the page's own)
+import { clearToBuild } from '/static/js/build/pause.js';
+import { confirmBuild } from '/static/js/build/confirm.js';
 
-export { get, post, pick, api, store, h, clear, icon, toast, confirmBox, t, watchJob, go, isPC };
+export { get, post, pick, api, store, h, clear, icon, toast, confirmBox, t, watchJob, go, isPC, clearToBuild, confirmBuild };
+
+// the edition a template is built as (ED1): its preset_of (Enhanced: the Definitive), else itself; the page's
+// store.templateBase, which an older page lacks
+export const baseOf = id => { const m = id && store.item(id); return (m && m.preset_of) || id || null; };
 
 // ---- pcapp's state (GET /api/pc/state), kept for the points that draw at once (the confirm pop-up, the Config rows)
 const S = { st: null, at: 0, inflight: null };
@@ -23,24 +30,28 @@ export const installed = () => !!(S.st ? S.st.installed : store.pcInstalled());
 export function refreshState(force = false) {
   if (S.inflight) return S.inflight;
   if (!force && S.st && Date.now() - S.at < 1500) return Promise.resolve(S.st);
+  // (the page's api.js notes every /api/pc/ answer's state itself: step.launch shows once an install is made or opened here)
   S.inflight = get('/api/pc/state').then(st => { S.st = st; S.at = Date.now(); S.inflight = null; redraw(); return st; },
     e => { S.inflight = null; throw e; });
   return S.inflight;
 }
 
-// ---- the points drawn now: redrawn when pcapp's state changes (and, with job: true, at each tick of the job)
-const live = new Map();          // element -> {draw, job}
+// ---- the points drawn now: redrawn when pcapp's state changes (and, with job: true, at each tick of the job; with plan: true,
+// when the page has a new plan)
+const live = new Map();          // element -> {draw, job, plan}
 export function keep(el, draw, opts = {}) {
-  live.set(el, { draw, job: !!opts.job });
+  live.set(el, { draw, job: !!opts.job, plan: !!opts.plan });
   draw();
 }
-export function redraw(jobTick = false) {
+export function redraw(jobTick = false, planOnly = false) {
   for (const [el, x] of [...live]) {
     if (!el.isConnected) { live.delete(el); continue; }
     if (jobTick && !x.job) continue;
+    if (planOnly && !x.plan) continue;
     try { x.draw(); } catch (e) { console.error('pcapp: ', e); }
   }
 }
+store.on('plan', () => redraw(false, true));
 
 // ---- jobs: pcapp's runs (sf3install, the game) are the builder's RUNNER jobs; the page's log and job chip follow them
 const waiters = new Map();       // job id -> [resolve]

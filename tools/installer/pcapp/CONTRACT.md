@@ -82,6 +82,9 @@ An object with attributes (e.g. `types.SimpleNamespace`) or a dict with the same
     - The classes are the program's own (`--list-switches`): `Live`, `On load`, `New game`.
     - An item's class is that of its strictest switch.
     - A loaded profile changes `free` mods at any time. Changing any other mod keeps the New game warning (L7 (a)).
+  - it adds `switch_classes` (phase 3): `classes.switches` again (`{switch: class}`, the program's names) or `null`. The
+    page's Config reads this name for its in-game flag on PC (a row is in the PC's in-game menu when a switch of it is
+    `Live` or `On load`). A new field, so no version change.
 - Fields the builder adds later (e.g. `planned_held`) pass through unchanged.
 - **D5 (b), the Developer Template box off.**
   - The planned Core, locked and template items that the install's banks already hold count as present, because setup
@@ -92,6 +95,10 @@ An object with attributes (e.g. `types.SimpleNamespace`) or a dict with the same
   - A planned item the banks don't hold keeps the builder's refusal and its reason.
   - With the box on, the hand-tickable planned mods are in too (D5).
 - `p` (the builder's own plan) is not used. **Recommendation:** on PC the builder passes `p=None` and skips its own plan.
+- **Editions on PC (ED1, phase 3).** A profile's template may be the Base Edition, the Definitive Edition or a preset of one
+  (Enhanced is the Definitive's: `preset_of`). Its edition is the template's base. An install is made for one edition (its
+  banks' template, `install.banks_template`); a profile of the other edition can't launch there (`launch.reasons`: install
+  again for that edition on the Install tab). Base's `skip_steps: ["mods"]` changes nothing here: its plan has no mods.
 
 **state(st)** returns:
 
@@ -151,7 +158,8 @@ return self.send(status, answer)
 | `/api/pc/patch` | POST | `{path}` | `{state, path, items, found}` |
 | `/api/pc/existing` | POST | `{folder}` | `{found, readable, kind, steps, unfinished, missing, running, ...}` |
 | `/api/pc/space` | POST | `{path, check}` | `{free, on, problem}` |
-| `/api/pc/install` | POST | `{folder, kind, discs {slot: path}, linked {slot: path}, translation, shortcuts [desktop, startmenu], pointer, no_default, set_default, import_saves [], saves}` | `{job}`. When it ends well, it is the app's install and its first profile holds the PC selection (D4) |
+| `/api/pc/install` | POST | `{folder, kind, discs {slot: path}, linked {slot: path}, translation, shortcuts [desktop, startmenu], pointer, no_default, set_default, import_saves [], saves, template}` | `{job}`. When it ends well, it is the app's install and its first profile holds the PC selection (D4). `template` (ED1, phase 3): the template chosen on the cards; the install is made for its edition (a preset's base; `sf3install install --template`). Not a template: 400. With Scenarios 1-3, an edition this setup can't build banks for (`/api/pc/edition`): 409 with the reason. Without `template`, the Definitive, as before |
+| `/api/pc/edition` | GET | `?template=` | `{template, name, problem}` (ED1, phase 3): the edition an install for that template is made for (a preset's base), and why this setup can't make its banks (`''`: it can): the template must be in the SF3Sync version setup installs from, and a layout record of its banks must be among the bundle's (a player's PC has no compiler for the normal build) |
 | `/api/pc/update` | POST | `{folder?, discs?, linked?, translation?}` | `{job}` (`sf3install upgrade`) |
 | `/api/pc/verify` | POST | `{folder?, deep}` | `{job}`; `job.result.damaged`: `[{state: missing or changed, file}]`, `job.result.ok` |
 | `/api/pc/shortcut` | POST | `{folder?, places [desktop, startmenu]}` | `{ok, lines}` |
@@ -247,11 +255,12 @@ POST carries the page's token and a pcapp job is the page's job (its log and job
 
 | Point | Module | What it draws |
 |---|---|---|
-| `tab.install` | `install.js` | Before an install: the Link step's discs and translation, the folder (portable or per user) with its room, Install. With one: what it was made from against the page's discs (`update`) with Update, Check files and Repair, saves brought in, shortcuts, another install to open. The step and progress of the job |
+| `tab.install` | `install.js` | Before an install: the Link step's discs and translation, the edition (ED1: the cards' template's base, sent as `template`), the folder (portable or per user) with its room, Install. With one: what it was made from against the page's discs (`update`) with Update, Check files and Repair, saves brought in, shortcuts, another install to open; when the cards' edition is not the install's, a warning and Install again for it (over this install or into another folder). The step and progress of the job |
 | `tab.profiles` | `profiles.js` | The profiles (use, new, rename, copy, saves folder, save as a file, load a file, delete); the mods of the one in use by class (IA2: `plan.classes`, Live and On load change freely, New game keeps the L7 warning) |
 | `header.profile` | `profiles.js` | The profile in use (a click opens Profiles) |
 | `link.disc-detail` | `disc.js` | What the install holds for the slot; "Will be updated" when `update.discs[slot]` is there |
 | `build.launch` | `launch.js` | The profile Launch starts (IA3: picking one puts its choices in the page), Launch or "Update and Launch" (`update.needed`) through `ctx.clearToBuild()` and `ctx.confirmBuild(plan)`; before an install, Install first |
+| `step.launch` | `launch.js` | (phase 3, OS1R A) A small Launch beside Previous / Next on every step (an icon and a short word; the profile, the update first or why it can't start in its tip). The page shows the point while PC is chosen and installed; its ctx has no `clearToBuild` or `confirmBuild`, so pcapp imports the page's own (`/static/js/build/pause.js`, `/static/js/build/confirm.js`). Both Launch buttons run one function, `launchFlow(ctx)` |
 | `confirm.rows` | `launch.js` | Runs on (this PC), the profile, its saves folder, the profile data, Update first, the New game warning |
 | `config.pc` | `config.js` | The PC rows of a group, in the page's Config markup (its concept B look or the plain one), read and written through `/api/pc/config`; a group whose PC rows have no `pc_key` and are not In development (Text Font) is left to the page |
 
