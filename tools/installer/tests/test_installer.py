@@ -935,6 +935,15 @@ def t8(inst):
     t8_api(inst)
     t8_quit(inst)
 
+def setup_source(inst):
+    """the setup window's server source: gui/server.py, and pcapp/setup_core.py where its logic moved (pcapp, 10 Dec 2026)"""
+    out = ''
+    for rel in (('gui', 'server.py'), ('pcapp', 'setup_core.py')):
+        f = os.path.join(os.path.abspath(inst), *rel)
+        if os.path.isfile(f): out += open(f, encoding='utf-8').read()
+    return out
+
+
 def lnk_of(path):
     """(TargetPath, WorkingDirectory) of a .lnk, read back through the Windows shell"""
     ps = "$l=(New-Object -ComObject WScript.Shell).CreateShortcut($env:LNK); [Console]::Out.Write($l.TargetPath + '|' + $l.WorkingDirectory)"
@@ -992,7 +1001,7 @@ def t26_shortcut(inst):
     gui = os.path.join(inst, 'gui')
     js = open(os.path.join(gui, 'static', 'app.js'), encoding='utf-8').read()
     check(26, "the window's tick box starts unticked and sits on the portable install page", 'shortcut: false' in js and "id: 'shortcut-box'" in js)
-    srv = open(os.path.join(gui, 'server.py'), encoding='utf-8').read()
+    srv = setup_source(inst)
     check(26, 'the server adds --shortcut only for a portable install whose box was ticked', "portable and body.get('shortcut')" in srv)
     w = importlib.import_module('server').wording()
     keys = ('ui.where.shortcut', 'ui.where.shortcut_box', 'ui.where.shortcut_help')
@@ -1031,7 +1040,7 @@ def t27_preflight(inst):
     open(os.path.join(d, 'checkrun.py'), 'w').write('\n')
     check(27, '... and one with both is', banks.preflight_available(os.path.join(SCRATCH, 'fakeroot')))
     check(27, 'the window knows the step (server regex, page stage)',
-          'identify|preflight|files' in open(os.path.join(inst, 'gui', 'server.py'), encoding='utf-8').read()
+          'identify|preflight|files' in setup_source(inst)
           and "step === 'preflight'" in open(os.path.join(inst, 'gui', 'static', 'app.js'), encoding='utf-8').read())
 
 
