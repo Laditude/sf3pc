@@ -604,3 +604,21 @@ setup-step switches take the decomp's new BUILD_DATA_SWITCHES beside BUILD_STEP_
   read from "Agreed, with both, we can sort out what's in the menu later" and is withdrawn: **the PC's in-game options
   menu holds every option the program can change safely during play** (its switch classes Live and On load), in the
   Config page's concept B look; the Saturn's holds the options of the mods its build has.
+
+## 10 Dec 2026, the decomp's sheet (relayed by the decomp session)
+
+- **The reset guard is dropped (SR2 / SR2S).** The owner: "we don't need it on Saturn ... It would result in timing
+  differences on the PC but tbh we don't even need it, we just need soft reset to work." RESET_LOAD_GUARD never reaches a
+  pin (the decomp archived reset-guard-1); the PC does not turn it on and builds no guard of its own. SR2's earlier
+  reading (the PC turns it on) is withdrawn.
+- **The Menu section is retired as a pick section (RP1b "A", "it's redundant right?").** In-game rows follow the build: on
+  the Saturn the original options always, plus each mod's row with its mod; on the PC every row safe during play (the
+  classes rule of the round 29 correction). The feature-like Menu items (colour-blind colours, friendship counter, faster
+  auto cursor, Walcuray be quiet, PD battle tints) move to QoL.
+- **The Japanese English font (JF1 "A", JF2 "A").** Picture (c): the Japanese discs' Latin shapes on the English widths,
+  the missing marks from the English font; on the Saturn a build-time choice too. The PC's entries are FT3 (this sheet).
+- **Window colours per scenario (WC1 "A", WC2 "A").** Each scenario keeps its own window colour "for good unless changed
+  in the standard config"; the owner: "each config for each scenario perspective will need to be specific to that
+  scenario". In the Synchronology the colour follows the scenario. The PC keeps one value per scenario in its config.
+- **Base's contents (BE3).** The Synchronology is in Base; Unification features are out of Base except what the Premium
+  Disc needs; Elbesem's light is in Base.

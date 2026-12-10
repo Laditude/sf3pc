@@ -2801,9 +2801,9 @@ a Definitive install crashed ("a call to 0x01010101, which has no host function"
 **The arm word survives.** Nothing on either path writes 0x0602152C: `sys_reset` writes only 0x060214D0;
 `game_restart` resets host state only (the interrupt depth, the kept depth, the PC stack pointer); `s1st_restart` and
 main's BSS clear do not reach it; the decomp's only writer is `s1st_frame_irq` itself. The runs show it: armed (1) through
-the reset until the frame interrupt reads the pad again and disarms it (PC 1,730 to 1,760; Beetle to 2,292). The decomp's
-switch RESET_LOAD_GUARD keeps its 300-frame guard in the same word's high half, armed in the firing branch, so a guard
-armed there carries through both restarts.
+the reset until the frame interrupt reads the pad again and disarms it (PC 1,730 to 1,760; Beetle to 2,292). (The decomp's
+RESET_LOAD_GUARD, a 300-frame guard in the same word's high half, was dropped by the owner on 10 Dec 2026: "we just need
+soft reset to work". Holding the four buttons resets every 30 frames while held, then the title; no fault.)
 
 **The held continue.** X002's continue (decomp `x002.c` line 1928) calls X032's export 25 without the file name; the
 original passes it. With the C the continue finds no save and the title comes up; main's program ran the original code in
@@ -2817,7 +2817,7 @@ the 8 channels (0x06017CA8, `sl_slot_find`) then reads byte 0 sixteen times and 
 are 0 after main's BSS clear). It is the game's own code (Beetle shows SL_QUEUE 0 until 149 frames after the reset); on
 the Saturn those reads hit the BIOS ROM and the writes are ignored, so the PC's warning is left as it is.
 
-**A PC-only load guard** (not built: the decomp's RESET_LOAD_GUARD covers both machines) would be a host wrapper for
+**A PC-only load guard** (not built, and not wanted: the owner dropped the guard on 10 Dec 2026) would be a host wrapper for
 `s1st_frame_irq` 0x06010EDC registered with `disp_hle` in `bios.cpp`, as 0x06004000 is, keeping 0x0602152C clear for 300
 frames after a load (`dispatch.cpp` `residency_load`).
 
