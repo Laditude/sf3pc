@@ -14,6 +14,9 @@ void sgltap_e2_open(const char *path);         // --sgl-e2 FILE (test): gate E2,
 void sgltap_signal(void);                      // slave.cpp: the master signalled, before the slave runs
 void sgltap_list_dma(u32 table);               // io.cpp: an indirect SCU DMA reads its table here
 void sgltap_vblank_in(u32 frame);              // sched.cpp: each V-blank-in, after the frame-buffer decision
+// main.cpp game_restart: a soft reset; the frame being built and the lists before it are the old game's (the restarted
+// 1ST writes VDP1 VRAM itself before SGL's next list), so no scene list holds until the next one is DMAed
+void sgltap_restart(void);
 // the scene frame whose list SGL's DMA put in VDP1 VRAM last (null: none yet): what VDP1 draws from the next drawing
 // start; the window's latch takes it with its VRAM copy
 std::shared_ptr<const scene::SceneFrame> sgltap_vram_frame(void);
