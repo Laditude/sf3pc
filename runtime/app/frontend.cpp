@@ -412,6 +412,7 @@ void load_settings(const std::string &path)
     s.shots = ini.get("run.shots", "");
     // the sound (runtime/audio/sound.cpp): the device, its latency, the mixer's volumes
     sound_set_output(ini.geti("audio.enabled", 1) != 0, ini.geti("audio.latency_ms", 80));
+    sound_set_fast_forward(ini.get("audio.fast_forward", "music") != "drop");   // music | drop
     const char *vol[5] = {"audio.vol_master", "audio.vol_music", "audio.vol_sfx", "audio.vol_voice", "audio.vol_films"};
     for (int k = 0; k < 5; k++) sound_set_volume(k, std::clamp(ini.geti(vol[k], 100), 0, 100));
     // the command line over the file
@@ -1942,6 +1943,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         int nk = 0;
         const bool *ks = SDL_GetKeyboardState(&nk);
         g_ctl.fast = SDL_SCANCODE_TAB < nk && ks[SDL_SCANCODE_TAB];
+        sound_set_fast(g_ctl.fast);
         vpad_step(g_handover.newest_frame());
         input_frame(imp);
         if (g_finish_why && !finishing) finishing = true;      // the run's end: draw what is left, then close

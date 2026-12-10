@@ -16,6 +16,8 @@ void sound_ram_write(u32, u32, int) {}
 void sound_report(void) { standin_report(); }
 void sound_set_output(bool, int) {}
 void sound_set_volume(int, int) {}
+void sound_set_fast(bool) {}
+void sound_set_fast_forward(bool) {}
 
 u32 sound_reg_read(u32 off, int size)
 {

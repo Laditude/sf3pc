@@ -162,6 +162,28 @@ u32 addr(const char *name)
 const Stats &stats() { return g_stats; }
 int sr_mask() { return (g_sr >> 8) & 7; }
 
+void state_get(State &s)
+{
+    s.ram = (u8 *)drv_memmap[0];
+    s.data = (u8 *)(drv_memmap[DATA_BASE >> 20] + DATA_BASE);
+    s.stack = (u8 *)(drv_memmap[STACK_BASE >> 20] + STACK_BASE);
+    s.chip = g_chip;
+    s.sr = g_sr;
+    s.ssp = drv_ssp;
+    s.stats = g_stats;
+}
+
+void state_set(const State &s)
+{
+    drv_memmap[0] = (uintptr_t)s.ram;
+    drv_memmap[DATA_BASE >> 20] = (uintptr_t)s.data - DATA_BASE;
+    drv_memmap[STACK_BASE >> 20] = (uintptr_t)s.stack - STACK_BASE;
+    g_chip = s.chip;
+    g_sr = s.sr;
+    drv_ssp = s.ssp;
+    g_stats = s.stats;
+}
+
 void init(u8 *sound_ram, Chip *chip)
 {
     g_chip = chip;
