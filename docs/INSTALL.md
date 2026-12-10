@@ -663,6 +663,7 @@ proof run).
     OUT/sf3sync_src/<export>/   the pipeline's files (tools/, data/, decomp/, emu/): 925 files. In the folder name an
                       export has, where `pipeline_identity` reads its name from, so the record says `export: 06db4e78`
     sf3install.cmd    sets SF3SYNC_ROOT and runs `python\python.exe -I installer\sf3install.py %*`
+    sf3pc-setup.cmd, sf3pc-launcher.exe   (later) the window: "The window", and "The launcher exe" (no console window)
     NOTICE.txt        the package's LICENSE.txt (PSF licence, Microsoft distributable-code conditions, bzip2, libffi,
                       Zstandard, Apache-2.0 for OpenSSL, Tcl/Tk), MANIFEST.txt: size and SHA-1 of every file
 
@@ -707,6 +708,7 @@ step; "The banks" above); the PD is listed as recognised, not installable yet (i
     python -I tools/installer/gui/server.py [--no-open] [--port N] [--program EXE] [--discs DIR] [--install DIR] [--saves DIR] [--pointer FILE|none]
     (the window installs portable by default: "Portable installs" below)
     sf3pc-setup.cmd      (the bundle's launcher: the same, with SF3SYNC_ROOT set)
+    sf3pc-launcher.exe   (the same as the .cmd with no console window: "The launcher exe" below)
     python -I tools/installer/gui/server.py check        (the wording file against the code)
 
 **Technology, as the builder's:** a local server (`http.server`, 127.0.0.1, a random port, a per-run token on every `/api` call (GET included, except the wording) and a
@@ -823,7 +825,8 @@ runs Windows PowerShell 5.1 (on every Windows 10 and 11) with an inline script (
 paths to stdout. Every path box can also be typed or pasted into. (The folder dialog is Windows' older tree style; the modern
 Explorer-style one needs a COM interface declaration through `Add-Type`, a later polish.)
 
-**Bundle:** `bundle.py build` writes `sf3pc-setup.cmd` next to `sf3install.cmd` when the trace holds the window's server. The
+**Bundle:** `bundle.py build` writes `sf3pc-setup.cmd` next to `sf3install.cmd` when the trace holds the window's server (and,
+since 10 Dec 2026, compiles `sf3pc-launcher.exe` beside it: "The launcher exe" below). The
 trace is a run of the window's server under the tracer's python (`bundle.py tracer`), so `_socket`, `select` and the other
 modules `http.server` needs are in the bundle because they were imported. The game program (`sf3pc64.exe`, SDL3.dll) is not in
 the bundle: `--program`, `SF3PC_PROGRAM`, or beside the installer folder, as for `saves import`.
@@ -957,6 +960,7 @@ exactly, with Launch in place of Build. Starting the game directly uses the last
 
     python -I tools/installer/gui/server.py launcher --install DIR [--data DIR] [--no-open] [--port N] [--program EXE] [--export SF3SYNC_ROOT]
     sf3pc-setup.cmd [--install DIR]      (the bundle: the launcher when the install is complete, else setup; --setup: setup always)
+    sf3pc-launcher.exe [--install DIR]   (the same with no console window: "The launcher exe" below)
 
 **Setup opens it.** `server.py` with no command opens the launcher of a complete install (its record: nothing unfinished, no run
 going on): `--install DIR`, else the default portable folder beside the setup, else the install pointer's folder; `--setup` opens
@@ -1188,3 +1192,45 @@ New game mod switched on: one warning naming the mod and its switch, `pause: fal
 mod: none; a second Launch updates the record (no warning for it, the plan without the mod warns again); a new profile: none;
 an older program: none and no error. On the release smoke install (a stand-in program giving the real program's list): Restored
 Friendships switched on gives "Restored Friendships (RESTORED_FRIENDSHIPS) changed since this profile was last launched ...".
+
+### The launcher exe (10 Dec 2026, branch `lexe`)
+
+The owner: "launcher works from the cmd but I'll need an exe for the launcher as well." Every bundle with the window now has
+`sf3pc-launcher.exe` beside `sf3pc-setup.cmd` (which stays as it is). It does what the .cmd does, as a Windows GUI program, so
+no console window opens: setup, or the launcher of a complete install; its arguments go to server.py unchanged (`--setup`,
+`--install DIR`, ...). Source: `tools/installer/exe/sf3pc-launcher.c` (one file of C, commented).
+
+- **What it starts.** `SF3SYNC_ROOT` = its folder's `sf3sync_src\<export>`, the export's folder name built in when it is
+  compiled (`-DSF3SYNC_EXPORT`, the name bundle.py writes into the .cmd), so another export's folder left beside it changes
+  nothing. Then `python\python.exe -I -B installer\gui\server.py` and its own command line after its name, untouched (as
+  `%*`), in the caller's folder.
+- **No console window anywhere.** It starts `python.exe` with `CREATE_NO_WINDOW`, not `pythonw.exe`: Python gets a console
+  that has no window, and what server.py starts with no flags of its own shares it: the game from Play (`/api/play`;
+  sf3pc64.exe is a console program), the launcher's server from setup's last page (`/api/launcher`) and setup from the
+  launcher (`open_setup`). Under `pythonw.exe` (no console at all) each of those would get a new console window. The rest
+  already ran with `CREATE_NO_WINDOW` (sf3install.py's jobs, the folder dialogs' PowerShell, Launch's run through the
+  builder's runner) or is a window (Edge's app window). server.py's prints need no console: they go to the log.
+- **The log.** Python's stdout and stderr, and what its children print to theirs, are appended to `logs\launcher.log` in the
+  setup folder (`%TEMP%\sf3pc-launcher.log` when the folder can't be written; a log over 1 MiB is first renamed
+  `launcher.old.log`). Each run starts with `--- sf3pc-launcher <date> <time>`, the `SF3SYNC_ROOT` line and the command line.
+  The text is in the Windows ANSI code page, as Python 3.14 writes to a file.
+- **Errors.** It waits for Python. A plain message box (title SF3PC) when python.exe, server.py or the export's folder is
+  missing ("Unpack the setup again, whole, into an empty folder."), when Python can't be started, or when Python ends with an
+  error (exit code other than 0; not when Windows ends it with the session): it names the log and shows the end of this
+  run's output (up to 1,500 bytes, so a traceback's last lines). Its exit code is Python's (2 when Python didn't start).
+  `SF3PC_LAUNCHER_QUIET` in the environment: no box, the message only in the log (tests).
+- **No icon.** sf3pc64.exe has none (no resource section; no .rc or .ico in the repository), so the exe has none either; no
+  manifest or version resource.
+- **Build.** `bundle.py build` compiles it whenever it writes sf3pc-setup.cmd, with llvm-mingw's x86_64 clang (p0/targets.py's
+  compiler folder; `SF3PC_LLVM` overrides, `SF3_PROJECT` names the project): `-O2 -municode -mwindows -static -s
+  -Wl,--no-insert-timestamp`, 15.9 KB, importing KERNEL32, USER32 and the UCRT forwarders only; the same source and export
+  name give the same bytes. A failed compile stops the bundle. `bundle.py exe OUT --export-name NAME` builds it alone.
+  MANIFEST.txt lists it like every file; NOTICE.txt's MinGW-w64 and LLVM titles name it (LICENSES.md); release.py checks the
+  bundle has it and the .cmd.
+
+**Checks:** `test_installer.py` finding 51: `bundle.py build` from a stand-in trace (the window's server) and export gives
+the exe beside sf3pc-setup.cmd, a 64-bit Windows GUI program by its PE header (machine 0x8664, subsystem 2), in MANIFEST.txt;
+run on that bundle with the test's own Python as its python and a stand-in server.py: the arguments arrive unchanged (a
+quote, a trailing backslash, an empty one), `SF3SYNC_ROOT` is the bundle's export folder, the caller's folder is kept,
+server.py's stdout and stderr and a child's (started as Play starts the game) are in the log, neither shows a console
+window; server.py's exit code 3 is the exe's and the log says so; with no python.exe, exit 2 and the log names it.

@@ -14,6 +14,11 @@ TITLE=FILE` (new; `release.py` passes the four files marked *added*) now appends
 `api-ms-win-crt-*` (part of Windows 10+; not shipped). It imports no libc++, libunwind, winpthreads or VC runtime DLL: the link
 is `-static` (p0/targets.py `link_flags`), so those are inside the exe.
 
+`sf3pc-launcher.exe` (the bundle's window start with no console, since 10 Dec 2026; INSTALL.md "The launcher exe") is the
+project's own C, built by `bundle.py` with the same llvm-mingw, `-static`: it imports only KERNEL32, USER32 and the
+`api-ms-win-crt-*` forwarders, and holds the MinGW-w64 CRT's startup code and one compiler-rt builtin (`___chkstk_ms`), no
+libc++ or libunwind. Both are covered by the MinGW-w64 and LLVM rows below, whose NOTICE titles name it.
+
 | Component | Version | Licence | Notice needed in a binary? | In NOTICE |
 |---|---|---|---|---|
 | SDL3 (`SDL3.dll`, the project's mingw build) | 3.4.20 | zlib | No (the zlib licence asks only that source copies keep the notice); included as a courtesy | added |

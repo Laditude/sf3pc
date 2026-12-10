@@ -6,7 +6,8 @@
 
 EXPORT is SF3Sync's tree (a checkout or a read-only export; only read). OUT gets:
     build/ units/        m3/build.py --out OUT/build --units-dir OUT/units --jobs N (SF3SYNC_ROOT = EXPORT)
-    SF3PC-setup/         bundle.py build ... --whole-export --layout RECORD, then sf3pc64.exe and SDL3.dll beside sf3install.cmd
+    SF3PC-setup/         bundle.py build ... --whole-export --layout RECORD (it compiles sf3pc-launcher.exe too), then sf3pc64.exe
+                         and SDL3.dll beside sf3install.cmd
     smoke/               with --smoke: the install, the run file and the play checks' results
 
 Layout record: --layout takes one made before (a normal banks step leaves FOLDER/pipeline/banks/layout-*.json.gz; a glob
@@ -35,8 +36,9 @@ TRACE = os.path.join(SF3PC, 'bdata', 'trace', 'log')
 _MW = 'Toolchain/llvm-mingw-20261117/llvm-mingw-20261117-ucrt-x86_64'
 NOTICES = [
     ('SDL3 3.4.20 (SDL3.dll; zlib licence)', 'Toolchain/SDL3-3.4.20/SDL3-3.4.20/x86_64-w64-mingw32/share/licenses/SDL3/LICENSE.txt'),
-    ('MinGW-w64 runtime (statically linked into sf3pc64.exe and built into SDL3.dll)', _MW + '/x86_64-w64-mingw32/share/mingw32/COPYING.MinGW-w64-runtime.txt'),
-    ('LLVM project: libc++, libc++abi, libunwind, compiler-rt builtins (statically linked into sf3pc64.exe; Apache-2.0 with LLVM exceptions)', _MW + '/LICENSE.TXT'),
+    ('MinGW-w64 runtime (statically linked into sf3pc64.exe and sf3pc-launcher.exe, and built into SDL3.dll)', _MW + '/x86_64-w64-mingw32/share/mingw32/COPYING.MinGW-w64-runtime.txt'),
+    ('LLVM project: libc++, libc++abi, libunwind, compiler-rt builtins (statically linked into sf3pc64.exe, the builtins into '
+     'sf3pc-launcher.exe too; Apache-2.0 with LLVM exceptions)', _MW + '/LICENSE.TXT'),
     ('zlib / zlib-ng (inside python314.dll; the zlib licence)', 'Toolchain/sh-gcc-14.2.0/msys2/usr/share/licenses/zlib/LICENSE'),
 ]
 GATE = os.path.join(SF3PC, 'bdata', 'gate.ps1')
@@ -118,10 +120,12 @@ def step_bundle(a, out, env):
     r = run(cmd, os.path.join(out, 'bundle.log'), env)
     if r: raise SystemExit(f'bundle.py failed (exit {r}; {out}\\bundle.log)')
     for n in ('sf3pc64.exe', 'SDL3.dll'): shutil.copyfile(os.path.join(out, 'build', n), os.path.join(setup, n))
-    # check: the bundle's installer is this checkout's
+    # check: the bundle's installer is this checkout's, and its window has both starts (the .cmd and the exe, bundle.py)
     for n in ('sf3install.py', 'banks.py', 'bundle.py'):
         if open(os.path.join(setup, 'installer', n), 'rb').read() != open(os.path.join(HERE, n), 'rb').read():
             raise SystemExit(f'the bundle holds another installer than this checkout ({n})')
+    for n in ('sf3pc-setup.cmd', 'sf3pc-launcher.exe'):
+        if not os.path.isfile(os.path.join(setup, n)): raise SystemExit(f'the bundle has no {n}')
     say(f'bundle: {setup}')
     return setup
 
