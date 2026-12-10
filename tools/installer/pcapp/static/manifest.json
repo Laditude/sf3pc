@@ -7,6 +7,7 @@
   "header.profile": "js/profiles.js",
   "link.disc-detail": "js/disc.js",
   "build.launch": "js/launch.js",
+  "step.launch": "js/launch.js",
   "confirm.rows": "js/launch.js",
   "config.pc": "js/config.js"
  }

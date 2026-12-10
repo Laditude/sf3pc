@@ -83,7 +83,7 @@ def attach(ctx):
     core.pc_renames(B['renames'], scoped=True)
     L.clear()
     L.update(host=Host, planned='developer', first_selection=lambda: app_state().get('selection'),
-             root=os.path.dirname(os.path.dirname(bdir)))
+             root=os.path.dirname(os.path.dirname(bdir)), app='pcapp')
     use_install(found_install())
     if not A.get('atexit'):
         atexit.register(at_exit)
@@ -148,7 +148,10 @@ def pc_plan(selection):
             cat = core.get_catalog()           # (read outside the scope first: make_plan's own call then finds it loaded)
             sel, away = core.pc_selection(cat, selection or {})
             p = core.pc_layer(A['make_plan'](sel), cat, away, since_launch=False)
-        p['classes'] = classes()
+        c = p['classes'] = classes()
+        # (the page's Config reads the switches' classes as plan.switch_classes, its BUILDER_GUIDE "The Config page": the same
+        # map as classes.switches, the program's names; a row is in the PC's in-game menu when a switch of it is Live or On load)
+        p['switch_classes'] = dict(c['switches']) if c else None
         return p
 
 
@@ -451,9 +454,42 @@ def r_space(m, b, q):
     return setup_core.space(b['path'], b.get('check'))
 
 
+def edition_of(tpl):
+    """TPL (the body's or the query's `template`: one of the catalog's templates) as the edition an install is made for: a
+    preset's base (Enhanced: the Definitive's), else itself. Not a template: a ValueError (400)"""
+    cat = core.get_catalog()
+    if not isinstance(tpl, str) or (cat.items.get(tpl) or {}).get('kind') != 'template': raise ValueError('template: a template of the catalog')
+    return core.base_of(cat, tpl)
+
+
+def edition_text(tpl):
+    """why this setup can't make an install of the edition TPL's scenario banks, in words (setup_core.edition_problem), or ''"""
+    import banks
+    pr = setup_core.edition_problem(tpl)
+    if not pr: return ''
+    cat = core.get_catalog()
+    name = lambda i: (cat.items.get(i) or {}).get('name') or i
+    kw = dict(pr[1], name=name(tpl), default=name(banks.TEMPLATE))
+    return t('pcapp.msg.edition_no_template', **kw) if pr[0] == 'no_template' else t('pcapp.msg.edition_no_layout', **kw)
+
+
+@route('/api/pc/edition', 'GET')
+def r_edition(m, b, q):
+    """ED1 (10 Dec 2026): what an install of the edition ?template= (a preset gives its base) is made from: {template, name,
+    problem: why this setup can't make its scenario banks, in words, or ''}. The Install tab asks it before Install"""
+    tpl = edition_of(qget(q, 'template'))
+    return {'template': tpl, 'name': (core.get_catalog().items.get(tpl) or {}).get('name') or tpl, 'problem': edition_text(tpl)}
+
+
 @route('/api/pc/install')
 def r_install(m, b, q):
     not_busy()
+    if b.get('template') is not None:
+        # the edition chosen on the cards (ED1): the banks are built from it; refused at once when setup can't make its banks
+        b = dict(b, template=edition_of(b['template']))
+        if any(s in (b.get('discs') or {}) for s in setup_core.BANKS_SLOTS):
+            why = edition_text(b['template'])
+            if why: raise RuntimeError(why)
     args = setup_core.install_args(b, program(), os.environ.get('SF3PC_INSTALL_POINTER'))
     folder = args[1]
 

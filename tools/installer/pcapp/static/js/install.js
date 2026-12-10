@@ -3,9 +3,12 @@
 // made from against the page's discs and translation (pcapp's update offer) with Update, Check files (and Repair), saves
 // brought in from elsewhere, shortcuts, and another install to open. sf3install runs as the builder's job: the page's log
 // and job chip follow it, and this tab shows its step and progress.
+// ED1 (phase 3): an install is made for the edition chosen on the cards (the template's base: Base, or Definitive for Definitive
+// and Enhanced); its scenario banks are built from it. An install of another edition says so and offers Install again (over it,
+// or into another folder: the owner's "installing again when switching, or two installs" until profiles make their own data).
 
-import { h, clear, icon, t, toast, store, post, pick, api, go, keep, refreshState, pcNow, call, follow, jobOf, jobRunning, jobLastLine,
-         loadCurrent, updateBody, sizeText, errorText, FILL } from './common.js';
+import { h, clear, icon, t, toast, store, get, post, pick, api, go, keep, refreshState, pcNow, call, follow, jobOf, jobRunning, jobLastLine,
+         loadCurrent, updateBody, sizeText, errorText, baseOf, FILL } from './common.js';
 
 const SLOTS = ['S3', 'S1', 'S2', 'PD'];
 const SLOT_NAME = { S1: () => t('pcapp.slot.s1'), S2: () => t('pcapp.slot.s2'), S3: () => t('pcapp.slot.s3'), PD: () => t('pcapp.slot.pd') };
@@ -14,21 +17,45 @@ const EST = { s3: { final: 0.45e9, peak: 0.5e9 }, all: { final: 3.3e9, peak: 4.5
 const KINDS = ['install', 'update', 'verify', 'saves-plan', 'saves-import'];
 
 const I = { kind: 'portable', folder: '', touched: false, shortcuts: { desktop: false, startmenu: false }, noDefault: false,
-            space: null, spaceFor: '', deep: false, savePaths: [], choice: {}, other: '' };
+            space: null, spaceFor: '', deep: false, savePaths: [], choice: {}, other: '', again: false, edition: null, editionFor: '' };
+
+// the edition chosen on the cards (the template's base) and a template's name
+const wantEdition = () => baseOf(store.template);
+const tplName = id => (store.item(id) || {}).name || id || '';
+// the install's edition (its banks' template, as an edition); none for Scenario 3 alone
+const haveEdition = st => (st.install && st.install.banks_template ? baseOf(st.install.banks_template) : null);
+// another edition than the install's is chosen: Install again (ED1)
+export const otherEdition = st => { const have = st && st.installed ? haveEdition(st) : null, want = wantEdition(); return !!(have && want && have !== want); };
+
+// whether this setup can make the chosen edition's banks (GET /api/pc/edition): asked once per edition, as the folder's room is
+function checkEdition(el) {
+  const want = wantEdition();
+  if (!want || I.editionFor === want) return;
+  I.editionFor = want;
+  I.edition = null;
+  get('/api/pc/edition?template=' + encodeURIComponent(want)).then(r => { if (I.editionFor === want) { I.edition = r; draw(el); } }).catch(() => {});
+}
+
+// the tab is drawn again when another edition is chosen on the cards (not at every new plan: the folder field keeps its focus)
+let shown = null;
+store.on('plan', () => { if (shown && shown.isConnected && wantEdition() !== I.drawnFor) draw(shown); });
 
 export function mountInstall(el) {
+  shown = el;
   keep(el, () => draw(el), { job: true });
   refreshState(true).catch(e => toast(errorText(e)));
   if (!store.discs) store.refreshDiscs().then(() => draw(el)).catch(() => {});
 }
 
 function draw(el) {
+  I.drawnFor = wantEdition();
   const st = pcNow();
   const head = h('div', { class: 'page-head' }, h('div', null,
     h('h2', null, t('pcapp.install.title')),
-    h('p', { class: 'lead' }, st && st.installed ? t('pcapp.install.lead_installed') : t('pcapp.install.lead_new'))));
+    h('p', { class: 'lead' }, st && st.installed && !I.again ? t('pcapp.install.lead_installed') : t('pcapp.install.lead_new'))));
   if (!st) return clear(el, head, h('p', { class: 'muted' }, t('pcapp.common.loading')));
-  clear(el, head, st.installed ? installedView(st, el) : newView(st, el));
+  if (!st.installed) I.again = false;
+  clear(el, head, st.installed && !I.again ? installedView(st, el) : newView(st, el));
 }
 
 // ---- the job's step and progress (an sf3install run of this tab)
@@ -79,19 +106,24 @@ function checkSpace(el) {
 }
 
 function newView(st, el) {
-  if (!I.touched || !I.folder) I.folder = I.kind === 'portable' ? (st.defaults || {}).portable || '' : (st.defaults || {}).per_user || '';
+  const again = I.again && st.installed && st.install;
+  if (!I.touched || !I.folder) I.folder = again ? st.install.folder || '' : I.kind === 'portable' ? (st.defaults || {}).portable || '' : (st.defaults || {}).per_user || '';
   checkSpace(el);
+  checkEdition(el);
   const running = jobRunning();
   const go_ = toInstall(st);
   const all = Object.keys(go_).length > 1;
   const est = all ? EST.all : EST.s3;
   const sp = I.spaceFor === I.folder.trim() ? I.space : null;
   const lacks = sp && typeof sp.free === 'number' && sp.free < est.peak;
+  const want = wantEdition();
+  const ed = I.editionFor === want ? I.edition : null;
   const reasons = [];
   if (!go_.S3) reasons.push(t('pcapp.install.need_s3'));
   if (!I.folder.trim()) reasons.push(t('pcapp.install.need_folder'));
   if (sp && sp.problem) reasons.push(sp.problem);
   if (lacks) reasons.push(t('pcapp.install.no_room', { need: sizeText(est.peak), free: sizeText(sp.free) }));
+  if (all && ed && ed.problem) reasons.push(ed.problem);       // (the edition's banks: Scenario 3 alone has none to build)
   const pd = store.discs && store.discs.patch;
   const discRows = SLOTS.map(s => {
     const d = store.discs && store.discs.discs && store.discs.discs[s];
@@ -109,11 +141,19 @@ function newView(st, el) {
   const tick = (on, label, fn) => h('label', { class: 'check', style: { marginRight: '14px' } }, h('input', { type: 'checkbox', checked: on, onchange: e => fn(e.target.checked) }), label);
   const items = (st.install_time && st.install_time.items) || [];
   return h('div', { dataset: { pc: 'install-new' } },
+    again ? h('div', { class: 'callout info', dataset: { pc: 'install-again-note' }, style: { marginBottom: '14px' } }, icon('refresh'),
+      h('div', null, h('p', null, t('pcapp.install.again_text', { edition: tplName(want), have: tplName(haveEdition(st)), folder: st.install.folder || '' })),
+        h('p', null, h('button', { class: 'btn btn-sm', type: 'button', dataset: { pc: 'install-again-back' }, onclick: () => { I.again = false; I.touched = false; draw(el); } },
+          t('pcapp.install.again_back'))))) : null,
     h('div', { class: 'grid-cards', style: FILL },
       h('div', { class: 'card' },
         h('div', { class: 'card-head' }, h('div', { class: 'card-icon' }, icon('disc')),
           h('div', null, h('h3', null, t('pcapp.install.discs_title')), h('div', { class: 'sub' }, t('pcapp.install.discs_sub'))),
           h('span', { class: 'badge ' + (go_.S3 ? 'ok' : 'bad') }, all ? t('pcapp.install.all_three') : go_.S3 ? t('pcapp.install.s3_alone') : t('pcapp.install.no_s3'))),
+        // (why this setup can't make the edition's banks: shown at once, and it stops Install once Scenarios 1-3 are linked)
+        h('div', { class: 'disc-row ' + (ed && ed.problem ? 'bad' : 'ok'), dataset: { pc: 'edition', template: want || '' } }, icon(ed && ed.problem ? 'xCircle' : 'box'),
+          h('div', null, h('b', null, t('pcapp.install.edition')), ' ', h('span', { class: 'what' }, tplName(want)),
+            h('div', { class: 'what' }, ed && ed.problem ? ed.problem : t('pcapp.install.edition_help')))),
         discRows,
         h('div', { class: 'disc-row ' + (pd && pd.state === 'ok' ? 'ok' : '') }, icon(pd && pd.state === 'ok' ? 'checkCircle' : 'info'),
           h('div', null, h('b', null, t('pcapp.install.translation')), ' ', h('span', { class: 'what' }, pd ? (pd.state === 'ok' ? pd.path : pd.message || '') : ''))),
@@ -146,14 +186,20 @@ function newView(st, el) {
     progressCard(['install']));
 }
 
-async function install(el, st, discs) {
+// the install's request (POST /api/pc/install): the folder and its kind, the page's DISCS and translation folder, the shortcuts, and
+// the edition chosen on the cards (template: the base of the template, ED1)
+export function installBody(discs) {
   const pd = store.discs && store.discs.patch;
-  const body = { folder: I.folder.trim(), kind: I.kind, discs, translation: pd && pd.state === 'ok' ? pd.path : undefined,
-                 shortcuts: I.kind === 'portable' ? Object.keys(I.shortcuts).filter(k => I.shortcuts[k]) : [], no_default: I.kind !== 'portable' && I.noDefault };
-  const r = await call(() => post('/api/pc/install', body));
+  return { folder: I.folder.trim(), kind: I.kind, discs, translation: pd && pd.state === 'ok' ? pd.path : undefined,
+           shortcuts: I.kind === 'portable' ? Object.keys(I.shortcuts).filter(k => I.shortcuts[k]) : [], no_default: I.kind !== 'portable' && I.noDefault,
+           template: wantEdition() || undefined };
+}
+
+async function install(el, st, discs) {
+  const r = await call(() => post('/api/pc/install', installBody(discs)));
   if (!r) return;
   const j = await follow(r);
-  if (j && j.status === 'done') { await call(loadCurrent); toast(t('pcapp.install.done')); }
+  if (j && j.status === 'done') { I.again = false; I.touched = false; await call(loadCurrent); toast(t('pcapp.install.done')); }
   draw(el);
 }
 
@@ -185,7 +231,13 @@ function installedView(st, el) {
   const savesIn = h('input', { class: 'input mono', value: '', placeholder: t('pcapp.install.saves_placeholder'), 'aria-label': t('pcapp.install.saves_add') });
   const addPath = p => { p = (p || '').trim().replace(/^"|"$/g, ''); if (p && !I.savePaths.includes(p)) I.savePaths.push(p); draw(el); };
   const stateBadge = s => ({ new: ['ok', t('pcapp.saves.new')], same: ['', t('pcapp.saves.same')], differs: ['warn', t('pcapp.saves.differs')], also: ['warn', t('pcapp.saves.also')] }[s.state] || ['', s.state]);
+  const other = otherEdition(st);
   return h('div', { dataset: { pc: 'install-installed' } },
+    other ? h('div', { class: 'callout warn', dataset: { pc: 'edition-other' }, style: { marginBottom: '14px' } }, icon('alert'),
+      h('div', null, h('p', null, t('pcapp.install.edition_other', { have: tplName(haveEdition(st)), want: tplName(store.template), edition: tplName(wantEdition()) })),
+        h('p', null, h('button', { class: 'btn btn-primary', type: 'button', disabled: running, dataset: { pc: 'install-again' },
+          onclick: () => { I.again = true; I.touched = false; I.kind = inst.portable ? 'portable' : 'per-user'; draw(el); } },
+          icon('box'), t('pcapp.install.install_again', { edition: tplName(wantEdition()) }))))) : null,
     h('div', { class: 'grid-cards', style: FILL },
       h('div', { class: 'card' },
         h('div', { class: 'card-head' }, h('div', { class: 'card-icon' }, icon('box')),
@@ -194,6 +246,7 @@ function installedView(st, el) {
         h('dl', { class: 'kv' },
           h('dt', null, t('pcapp.install.folder')), h('dd', { class: 'mono small' }, inst.folder || ''),
           h('dt', null, t('pcapp.install.scenarios')), h('dd', null, (inst.slots || []).map(s => (SLOT_NAME[s] || (() => s))()).join(', ')),
+          haveEdition(st) ? [h('dt', null, t('pcapp.install.edition')), h('dd', { dataset: { pc: 'install-edition' } }, tplName(haveEdition(st)))] : null,
           h('dt', null, t('pcapp.install.program')), h('dd', { class: 'mono small' }, inst.program || '')),
         h('div', { class: 'card-foot' },
           h('button', { class: 'btn btn-sm', type: 'button', onclick: () => call(() => api.reveal(inst.folder)) }, icon('folderOpen'), t('pcapp.install.show_folder')),

@@ -113,6 +113,9 @@ def built_image(out):
 
 
 # ---- data-only or normal: the layout record, the SH-2 compiler ----
+# the builder template the banks are built from: the Definitive, unless the install names another edition (sf3install install
+# --template, kept in the record's `template`: the Base, ED1 10 Dec 2026). The functions below take the template; a layout
+# record holds for one template (bundle.py --record-layout makes this one's)
 TEMPLATE = 'definitive'
 LAYOUTS = 'layouts'                # the bundle's folder of layout records: sf3sync_src/layouts/, beside the export's folder
 LAYOUT_TMP = 'layout_record.json.gz'
@@ -263,13 +266,13 @@ def plan_switches(root, env, discs, template=TEMPLATE):
 ALLOW_NORMAL_BUILD = os.environ.get('SF3PC_ALLOW_NORMAL_BUILD', '') not in ('', '0')   # the developer's opt-in (install --normal-build)
 
 
-def choose_build(root, env, discs, decomp_sha1, extra_dirs=(), say=print):
-    """data-only or normal (the module's text) -> dict(mode 'data-only' | 'normal', layout (path), layout_sha1, switches,
-    toolchain, why); raises RuntimeError with a plain message when neither can run here"""
-    switches, why_plan = plan_switches(root, env, discs)
+def choose_build(root, env, discs, decomp_sha1, extra_dirs=(), say=print, template=TEMPLATE):
+    """data-only or normal (the module's text) for TEMPLATE -> dict(mode 'data-only' | 'normal', layout (path), layout_sha1,
+    switches, toolchain, why); raises RuntimeError with a plain message when neither can run here"""
+    switches, why_plan = plan_switches(root, env, discs, template)
     if switches is None: say(f"  the builder's plan: not read ({why_plan}): the layout record is matched by template and decomp/ only")
     dirs = layout_dirs(root, extra_dirs)
-    lay, info = find_layout(dirs, TEMPLATE, switches, decomp_sha1)
+    lay, info = find_layout(dirs, template, switches, decomp_sha1)
     tc = toolchain(root)
     blocked = sorted({s.split('=')[0] for s in switches or []} & set(DATA_ONLY_NOT))
     how = dict(switches=switches, switch_sig=switch_sig(switches) if switches is not None else None, toolchain=tc, looked_in=dirs)
@@ -293,7 +296,7 @@ def choose_build(root, env, discs, decomp_sha1, extra_dirs=(), say=print):
         "the scenario banks can't be made on this computer: "
         + (f"the build's switches include {', '.join(blocked)}, which the data-only build can't make yet, "
            if blocked else
-           f"this installer has no layout record for the {TEMPLATE} template's switches and this SF3Sync version "
+           f"this installer has no layout record for the {template} template's switches and this SF3Sync version "
            f"(decomp {(decomp_sha1 or '?')[:12]}; looked in {', '.join(dirs)}), ")
         + "and the SH-2 compiler a full build needs is not here. Use the installer bundle made for this SF3Sync version (it "
           "carries the layout record), or install Scenario 3 alone")
@@ -330,8 +333,8 @@ def preflight_available(root):
     return "'--check'" in src and os.path.isfile(os.path.join(root, 'tools', 'builder', 'checkrun.py'))
 
 
-def run_preflight(folder, discs, root, say, log, tick=None):
-    """the builder's check-only run with the arguments the banks step's build will use (same discs, same template), before
+def run_preflight(folder, discs, root, say, log, tick=None, template=TEMPLATE):
+    """the builder's check-only run with the arguments the banks step's build will use (same discs, same TEMPLATE), before
     anything is built: 8-10 s when the discs were seen before, about 100 s the first time. -> (ok, problems): the builder's own
     BAD / `problem:` lines in plain words; a line `still checking` every 15 s through SAY (and TICK(seconds)) while it runs"""
     out = os.path.join(folder, 'pipeline', 'banks')
@@ -339,7 +342,7 @@ def run_preflight(folder, discs, root, say, log, tick=None):
     os.makedirs(out, exist_ok=True)
     os.makedirs(tmp, exist_ok=True)
     env = builder_env(os.path.join(folder, 'pipeline'), tmp)
-    cmd = [sys.executable, '-I', '-B', '-X', 'utf8', os.path.join(root, 'tools', 'builder', 'build.py'), TEMPLATE, '--check', '--force',
+    cmd = [sys.executable, '-I', '-B', '-X', 'utf8', os.path.join(root, 'tools', 'builder', 'build.py'), template, '--check', '--force',
            '--out', out] + [f'--disc={s}={discs[s]}' for s in ('S3', 'S1', 'S2', 'PD') if s in discs] + setting_args(root)
     if test_hook('preflight') == 'fail':
         cmd = [sys.executable, '-I', '-B', '-c', PREFLIGHT_FAKE]
@@ -369,8 +372,9 @@ def run_preflight(folder, discs, root, say, log, tick=None):
     return p.returncode == 0, problems
 
 
-def run_builder(folder, discs, root, say, log, stamp=None, progress=None, decomp_sha1=None, extra_layouts=()):
-    """SF3Sync's builder, template `definitive` (the all-in-one: S3, S1, S2 and the layer), from the pipeline's discs (the
+def run_builder(folder, discs, root, say, log, stamp=None, progress=None, decomp_sha1=None, extra_layouts=(), template=TEMPLATE):
+    """SF3Sync's builder, TEMPLATE (`definitive`, the all-in-one: S3, S1, S2 and the layer; or another edition of its recipe,
+    the Base's `base-edition`), from the pipeline's discs (the
     linked translation images where given), its data folder FOLDER/pipeline (the from-disc preparation pipeline:ports
     made: the same key, so the builder takes it as it is), into FOLDER/pipeline/banks. Data-only with a layout record,
     else normal with the SH-2 compiler (choose_build; the module's text); a normal build also writes its layout record
@@ -388,7 +392,7 @@ def run_builder(folder, discs, root, say, log, stamp=None, progress=None, decomp
     if test_hook('banks') == 'fail':          # (the test hook: no plan or compiler needed, the failure comes at once)
         how = dict(mode='normal', layout=None, layout_sha1=None, switches=None, why='test hook')
     else:
-        how = choose_build(root, env, discs, decomp_sha1, extra_layouts, say)
+        how = choose_build(root, env, discs, decomp_sha1, extra_layouts, say, template)
     say(f"  the builder's run: {how['mode']}: {how['why']}")
     stamp = stamp and dict(stamp, build=how['mode'], layout_sha1=how['layout_sha1'])
     cue, recp = built_image(out)
@@ -400,7 +404,7 @@ def run_builder(folder, discs, root, say, log, stamp=None, progress=None, decomp
     if os.path.isfile(sp): os.remove(sp)
     for n in os.listdir(out):                 # (an earlier run's manifest or layout record: not this run's)
         if n.endswith('.dataonly.json') or n.startswith('layout-') or n == LAYOUT_TMP: os.remove(os.path.join(out, n))
-    cmd = [sys.executable, '-I', '-B', '-X', 'utf8', os.path.join(root, 'tools', 'builder', 'build.py'), TEMPLATE, '--out', out,
+    cmd = [sys.executable, '-I', '-B', '-X', 'utf8', os.path.join(root, 'tools', 'builder', 'build.py'), template, '--out', out,
            '--replace', '--force'] + [f'--disc={s}={discs[s]}' for s in ('S3', 'S1', 'S2', 'PD') if s in discs] + setting_args(root)
     cmd += ['--data-only', '--layout', how['layout']] if how['mode'] == 'data-only' else \
         ['--record-layout', os.path.join(out, LAYOUT_TMP)]
@@ -439,7 +443,7 @@ def run_builder(folder, discs, root, say, log, stamp=None, progress=None, decomp
         lt = os.path.join(out, LAYOUT_TMP)
         info = layout_info(lt) if os.path.isfile(lt) else None
         if info:                              # (the normal build's own layout record, named for what it holds)
-            name = layout_name(TEMPLATE, info['switches'], decomp_sha1)
+            name = layout_name(template, info['switches'], decomp_sha1)
             os.replace(lt, os.path.join(out, name))
             how.update(recorded_layout=os.path.relpath(os.path.join(out, name), folder).replace('\\', '/'))
     if stamp: write_stamp(sp, stamp)

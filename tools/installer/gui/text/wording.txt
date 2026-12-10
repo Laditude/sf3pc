@@ -210,6 +210,8 @@ pcapp.confirm.update_text	Your discs or the translation changed: the install is 
 pcapp.disc.in_install	In the PC install: {summary}.
 pcapp.disc.not_in_install	Not in the PC install.
 pcapp.disc.will_update	Will be updated.
+pcapp.install.again_back	Back to this install
+pcapp.install.again_text	Installing again for the {edition}. This install ({folder}) is the {have}: keep its folder to replace it, or choose another folder to keep both.
 pcapp.install.all_three	Scenarios 1, 2 and 3
 pcapp.install.change_discs	Change the discs
 pcapp.install.changed	changed:
@@ -225,9 +227,13 @@ pcapp.install.col_scenario	Scenario
 pcapp.install.discs_sub	The discs on the Link step. Scenario 3 is needed; Scenarios 1 and 2 install together, with Scenario 3.
 pcapp.install.discs_title	Your discs
 pcapp.install.done	The game is installed.
+pcapp.install.edition	Edition
+pcapp.install.edition_help	The edition chosen on the cards: the scenario banks are built for it. Enhanced is the Definitive Edition with mods, so it uses a Definitive install.
+pcapp.install.edition_other	This install is the {have}, and the cards have {want} chosen, which needs a {edition} install. Its profiles can't launch here: install again for the {edition}, over this install or into another folder to keep both.
 pcapp.install.folder	Install folder
 pcapp.install.folder_pick	Choose where to install
 pcapp.install.install	Install
+pcapp.install.install_again	Install again for the {edition}
 pcapp.install.install_time	Set when the game is installed: {names}. They are made from your discs by the install, so a profile that changes them needs the install made again.
 pcapp.install.installed	Installed
 pcapp.install.installing	Installing…
@@ -315,6 +321,9 @@ pcapp.msg.config_planned	{setting} is still in development: it can't be changed 
 pcapp.msg.config_value	{setting} can't be {value}: it takes {allowed}.
 pcapp.msg.contract_fields	The builder gave SF3PC's package too little to work with (missing: {fields}): use the SF3PC package made for this builder.
 pcapp.msg.contract_version	This SF3PC package speaks the builder's contract version {known}, and this builder asked for version {version}: use the SF3PC package made for this builder.
+pcapp.msg.edition_no_layout	This setup can't install the {name} yet: its scenario banks are built from a record of their layout, and this setup carries only the {default}'s (looked in: {folders}). This PC has no compiler for a full build either. Install the {default}, or use a setup that carries the {name}.
+pcapp.msg.edition_no_template	This setup can't install the {name}: the SF3Sync version it was made from ({export}) has no {name}. Install the {default}, or use a setup made from a newer SF3Sync version.
+pcapp.msg.edition_not_installed	This install is the {banks}: {name} needs a {edition} install. On the Install tab, install again for the {edition}: over this install, or into another folder to keep both.
 pcapp.msg.method	{method} isn't taken here (only {methods}).
 pcapp.msg.no_install	Nothing is installed on this PC yet: install the game first (the Install tab).
 pcapp.msg.no_log	There is no log {file} in this install's logs folder.
@@ -348,6 +357,10 @@ pcapp.slot.pd	Premium Disc
 pcapp.slot.s1	Scenario 1
 pcapp.slot.s2	Scenario 2
 pcapp.slot.s3	Scenario 3
+pcapp.step.busy_tip	A job is running: Launch waits until it has finished.
+pcapp.step.launch	Launch
+pcapp.step.launch_tip	Launch the game on this PC with the profile {name}: the same as Launch on the last step.
+pcapp.step.update_tip	Update the install from your discs, then launch the game with the profile {name}.
 ui.common.browse	Browse…
 ui.common.english	English
 ui.common.file	File
