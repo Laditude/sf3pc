@@ -1234,3 +1234,13 @@ run on that bundle with the test's own Python as its python and a stand-in serve
 quote, a trailing backslash, an empty one), `SF3SYNC_ROOT` is the bundle's export folder, the caller's folder is kept,
 server.py's stdout and stderr and a child's (started as Play starts the game) are in the log, neither shows a console
 window; server.py's exit code 3 is the exe's and the log says so; with no python.exe, exit 2 and the log names it.
+By hand: the box itself (exit 3) is the exe's one window, titled SF3PC, naming the log with the stand-in's last lines; closing
+it ends the exe with 3. The real server under the exe (10 Dec, a scratch setup folder whose `installer`, export and Python
+were links to this branch's `tools/installer`, the 7ef59ea8 export and an installed Python 3.14.2: the drive was under its
+free-space floor for a copied bundle), started as from a double click with `--no-open` only: setup's server came up (its
+address in the log), its `python.exe` has a console with no window (attached to from outside: `GetConsoleWindow` NULL), Play
+(`/api/play`) started a stand-in console program whose console had no window and whose output reached the log, no new window
+of that process tree was shown, Close setup ended the server and the exe with 0. With `--install` naming a complete
+(synthetic) install the same start opened that install's launcher; Launch ran the stand-in through the builder's runner
+(`--list-switches`, then the game's command line), no console window, the job done; Quit ended both with 0. 14 of 14.
+Not run yet: a whole bundle from `release.py` with the exe in it (waiting for room on the drive).
