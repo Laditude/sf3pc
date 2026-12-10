@@ -98,9 +98,10 @@ PATCHES = {
          "      key: 'disc:' + slot, label: store.catalog.slots[slot], placeholder: absent ? '' : t('ui.common.path_to_the_cue_bin_or'),"),
         ("      value: d && d.path && d.path !== '.' ? d.path : '', mark, detail,",
          "      value: absent ? d.message : d && d.path && d.path !== '.' ? d.path : '', mark, detail,"),
-        ("      h('p', { class: 'small muted lead-s' }, (t('ui.link.the_builder_reads_the_game_from') + ' '),\n"
-         "        h('a', { href: '#discs' }, t('ui.link.look_for_discs_in_a_folder'))),\n",
-         "      h('p', { class: 'small muted lead-s' }, t('launcher.link.discs_are_setup')),\n"),
+        # (two short pieces, not the whole lines: the builder's indentation of this paragraph changes between versions;
+        # h() skips a null child)
+        ("(t('ui.link.the_builder_reads_the_game_from') + ' '),", "t('launcher.link.discs_are_setup'),"),
+        ("h('a', { href: '#discs' }, t('ui.link.look_for_discs_in_a_folder'))", "null"),
         ("      browse: { kind: 'disc', title: t('ui.link.choose_your_slot_disc_image', { slot: store.catalog.slots[slot] }) },\n    });",
          "      browse: { kind: 'disc', title: t('ui.link.choose_your_slot_disc_image', { slot: store.catalog.slots[slot] }) },\n"
          "      readonly: true, button: h('span', { class: 'lf-nobrowse' }),\n    });"),
