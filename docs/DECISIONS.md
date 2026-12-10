@@ -511,3 +511,17 @@ program are this project's. The owner asked for every question from the notes on
   distinguish them with icons as with the default behaviour, internal and cartridge (will come up with a new icon)".**
   The PC's whole-state saves (any moment, mid-battle too) and the game's own saves in one list, told apart by icons:
   internal, cartridge, and a new one for the PC's saves (the owner draws it).
+
+## 10 Dec 2026, in chat with the decomp session (relayed whole; ~16:05)
+
+- **One integrated package.** "For the builder/installer, we need this in one integrated package instead of hopping
+  between two apps. They're basically displaying the same things (except the PC exclusive stuff), just in different
+  orders/areas." The builder's own steps and tabs serve both platforms; choosing PC adds the PC's own parts on those
+  pages (install, PC settings, Launch), instead of a separate set of PC screens after the first step. This refines round
+  22's A1. The first step itself is the owner's spec of the same day: 'Select Template' in two headed sections, Saturn
+  and PC (PC: Definitive and Enhanced), Next following the platform chosen.
+- **The text font.** "For the font (PC) - b,c,d and f are all fine - b and d are preferences, any of them would be
+  absolutely fine on Saturn. Traced and Penstrokes are a bit too soft for my liking but still perfectly acceptable. For
+  the Saturn font, C looks good, we'll go with that." The PC's smooth font is (b) corner rules or (d) traced and
+  grid-snapped (which one is on the sheet as FT1); the Saturn's is (c), traced (the decomp's). The drafts are made from
+  the player's own discs, never shipped.
