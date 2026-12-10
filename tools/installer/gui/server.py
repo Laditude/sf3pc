@@ -29,6 +29,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 INSTALLER = os.path.dirname(HERE)
 sys.path.insert(0, INSTALLER)
 import shared                       # (what the window and sf3install.py must agree on: the folder check, the default kind)
+# setup's logic, its wording file and its dialogs (pcapp, phase 1: moved into the package the one app loads; this window
+# calls the same functions)
+from pcapp import setup_core, words, dialogs
+from pcapp.words import read_xlsx, wording, t
+from pcapp.dialogs import PICK_PS, PICK_CS, pick
+from pcapp.setup_core import (READY_SLOTS, BANKS_SLOTS, RECORD, default_saves, default_install, default_portable, absdir,
+                              find_cues, patch_folder, free_space, existing, installed_folder)
 SF3INSTALL = os.path.join(INSTALLER, 'sf3install.py')
 STATIC = os.path.join(HERE, 'static')
 
@@ -43,11 +50,9 @@ def launcher_module():
         spec.loader.exec_module(m)
     return m
 
-TEXT = os.path.join(HERE, 'text')
+TEXT = words.TEXT
 # the builder's files the page reuses (nothing else of its tree is served)
 SHARED = ('css/builder.css', 'img/icon.svg', 'js/dom.js', 'js/wording.js')
-READY_SLOTS = ['S1', 'S2', 'S3']   # the scenarios the installer can install: S3 alone, or S1, S2 and S3 together (the scenario banks); the PD joins when it is in the banks
-BANKS_SLOTS = ('S1', 'S2')         # ticking these runs the pipeline and the banks step (needs S3 too)
 # no request from the page for IDLE_S and nothing running: the window is gone, the server ends (SF3PC_IDLE_S is for tests)
 IDLE_S = int(os.environ.get('SF3PC_IDLE_S') or 900)
 KEEP_AFTER_FAILURE_S = 12 * 3600   # ... but after a failed job the window waits for "Try again": the server stays far longer
@@ -56,7 +61,6 @@ KEEP_AFTER_FAILURE_S = 12 * 3600   # ... but after a failed job the window waits
 CFG = {}
 TOKEN = secrets.token_hex(16)
 LOCK = threading.RLock()
-PICK_LOCK = threading.Lock()       # (a folder dialog is open for as long as the player takes: it must not hold LOCK, which the job's output needs)
 # the calls the page may make. A GET must change nothing (any page in the player's browser can make the browser send one), so only
 # these four are allowed on GET; every /api call needs the token the page was given. The one exception: the builder's own wording.js
 # (shared, read only) asks /api/wording before it can know the token; it is the page's text, nothing else.
@@ -66,185 +70,17 @@ POST_API = ('/api/pick', '/api/scan', '/api/patch', '/api/existing', '/api/space
             '/api/reveal', '/api/play', '/api/quit', '/api/launcher') + GET_API
 
 
-# ------------------------------------------------------------------ wording (the builder's file format)
-
-def _col(ref):
-    n = 0
-    for c in re.match(r'[A-Z]+', ref).group(0): n = n * 26 + ord(c) - 64
-    return n - 1
-
-
-def read_xlsx(path):
-    """[(key, where, text, notes)] of the Wording sheet, standard library only (the bundle's python has no openpyxl)"""
-    import zipfile
-    import xml.etree.ElementTree as ET
-    ns = {'m': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
-    z = zipfile.ZipFile(path)
-    try:
-        shared = []
-        if 'xl/sharedStrings.xml' in z.namelist():
-            for si in ET.fromstring(z.read('xl/sharedStrings.xml')).findall('m:si', ns):
-                shared.append(''.join(t.text or '' for t in si.iter('{%s}t' % ns['m'])))
-        rows = []
-        for row in ET.fromstring(z.read('xl/worksheets/sheet1.xml')).iter('{%s}row' % ns['m']):
-            if int(row.get('r', '0')) < 2: continue
-            cells = [None] * 4
-            for c in row.findall('m:c', ns):
-                i = _col(c.get('r'))
-                if i > 3: continue
-                v = c.find('m:v', ns)
-                if c.get('t') == 'inlineStr': val = ''.join(x.text or '' for x in c.iter('{%s}t' % ns['m']))
-                elif v is None: val = None
-                elif c.get('t') == 's': val = shared[int(v.text)]
-                else: val = v.text
-                cells[i] = val
-            if cells[0] is None or not str(cells[0]).strip(): continue
-            rows.append(tuple(('' if x is None else x.replace('\r\n', '\n')) for x in cells))
-        return rows
-    finally:
-        z.close()
-
-
-def wording():
-    """{key: text}; the sheet, read again when its time changes"""
-    p = os.path.join(TEXT, 'wording.xlsx')
-    sig = (os.path.getmtime(p), os.path.getsize(p))
-    if CFG.get('wsig') != sig:
-        CFG['wsig'], CFG['wmap'] = sig, {r[0].strip(): r[2] for r in read_xlsx(p)}
-    return CFG['wmap']
-
-
-def t(key, **kw):
-    s = wording().get(key, key)
-    for k, v in kw.items(): s = s.replace('{' + k + '}', str(v))
-    return s
-
-
-# ------------------------------------------------------------------ the folder dialogs
-
-PICK_PS = r'''
-$ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-Add-Type -AssemblyName System.Windows.Forms
-[System.Windows.Forms.Application]::EnableVisualStyles()
-$o = New-Object System.Windows.Forms.Form
-$o.TopMost = $true; $o.ShowInTaskbar = $false; $o.StartPosition = 'CenterScreen'; $o.Size = New-Object System.Drawing.Size(1, 1)
-$o.Opacity = 0; $o.Show(); $o.Activate()
-$kind = $env:SF3_PICK_KIND; $start = $env:SF3_PICK_START
-if ($kind -eq 'folder') {
-  # (9 Dec 2026, the owner: the folder dialog should be the Explorer window the disc dialogs are.) Windows' own
-  # file dialog in folder mode (PICK_CS); FolderBrowserDialog's tree only if that can't be made
-  $done = $false
-  try {
-    Add-Type -TypeDefinition $env:SF3_PICK_CS -ErrorAction Stop
-    if ($start -and (Test-Path -LiteralPath $start -PathType Leaf)) { $start = Split-Path -Parent $start }
-    $p = [SF3FolderPick]::Pick($o.Handle, $env:SF3_PICK_TITLE, $start)
-    if ($p) { [Console]::Out.Write($p) }
-    $done = $true
-  } catch { }
-  if (-not $done) {
-    $d = New-Object System.Windows.Forms.FolderBrowserDialog
-    $d.Description = $env:SF3_PICK_TITLE; $d.ShowNewFolderButton = $true
-    if ($start -and (Test-Path -LiteralPath $start)) { $d.SelectedPath = $start }
-    if ($d.ShowDialog($o) -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }
-  }
-} else {
-  $d = New-Object System.Windows.Forms.OpenFileDialog
-  $d.Title = $env:SF3_PICK_TITLE; $d.Filter = $env:SF3_PICK_FILTER; $d.Multiselect = ($kind -eq 'files')
-  if ($start -and (Test-Path -LiteralPath $start)) { $d.InitialDirectory = $(if (Test-Path -LiteralPath $start -PathType Leaf) { Split-Path -Parent $start } else { $start }) }
-  if ($d.ShowDialog($o) -eq 'OK') { [Console]::Out.Write(($d.FileNames -join "`n")) }
-}
-$o.Close()
-'''
-
-
-# the folder dialog (PICK_PS, kind 'folder'): Windows' file dialog with FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM |
-# FOS_PATHMUSTEXIST, compiled by Add-Type (Windows PowerShell's own C# compiler); IFileDialog's methods in vtable order
-PICK_CS = r'''
-using System;
-using System.Runtime.InteropServices;
-public static class SF3FolderPick {
-  [ComImport, Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")] class FileOpenDialogCo { }
-  [ComImport, Guid("42f85136-db7e-439c-85f1-e4075d135fc8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-  interface IFileDialog {
-    [PreserveSig] int Show(IntPtr parent);
-    void SetFileTypes(uint n, IntPtr specs);
-    void SetFileTypeIndex(uint i);
-    void GetFileTypeIndex(out uint i);
-    void Advise(IntPtr events, out uint cookie);
-    void Unadvise(uint cookie);
-    void SetOptions(uint fos);
-    void GetOptions(out uint fos);
-    void SetDefaultFolder(IShellItem item);
-    void SetFolder(IShellItem item);
-    void GetFolder(out IShellItem item);
-    void GetCurrentSelection(out IShellItem item);
-    void SetFileName([MarshalAs(UnmanagedType.LPWStr)] string name);
-    void GetFileName([MarshalAs(UnmanagedType.LPWStr)] out string name);
-    void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string title);
-    void SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string text);
-    void SetFileNameLabel([MarshalAs(UnmanagedType.LPWStr)] string label);
-    void GetResult(out IShellItem item);
-    void AddPlace(IShellItem item, int where);
-    void SetDefaultExtension([MarshalAs(UnmanagedType.LPWStr)] string ext);
-    void Close(int hr);
-    void SetClientGuid(ref Guid guid);
-    void ClearClientData();
-    void SetFilter(IntPtr filter);
-  }
-  [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-  interface IShellItem {
-    void BindToHandler(IntPtr pbc, ref Guid bhid, ref Guid riid, out IntPtr ppv);
-    void GetParent(out IShellItem parent);
-    void GetDisplayName(uint sigdn, [MarshalAs(UnmanagedType.LPWStr)] out string name);
-    void GetAttributes(uint mask, out uint attribs);
-    void Compare(IShellItem other, uint hint, out int order);
-  }
-  [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
-  static extern void SHCreateItemFromParsingName(string path, IntPtr pbc, [MarshalAs(UnmanagedType.LPStruct)] Guid riid, out IShellItem item);
-  public static string Pick(IntPtr owner, string title, string start) {
-    IFileDialog d = (IFileDialog)new FileOpenDialogCo();
-    uint o; d.GetOptions(out o);
-    d.SetOptions(o | 0x20u | 0x40u | 0x800u);
-    if (!String.IsNullOrEmpty(title)) d.SetTitle(title);
-    if (!String.IsNullOrEmpty(start) && System.IO.Directory.Exists(start)) {
-      IShellItem f; SHCreateItemFromParsingName(start, IntPtr.Zero, typeof(IShellItem).GUID, out f); d.SetFolder(f);
-    }
-    if (d.Show(owner) != 0) return null;
-    IShellItem r; d.GetResult(out r);
-    string p; r.GetDisplayName(0x80058000u, out p);
-    return p;
-  }
-}
-'''
-
-
-def pick(kind, start='', title=''):
-    """the paths the player chose ([] if cancelled). Windows' own dialogs through PowerShell (Windows PowerShell 5.1 is
-    on every Windows 10 and 11), because the bundled python has no tkinter and no ctypes."""
-    flt = {'disc': t('msg.dialog.disc_images') + '|*.cue;*.iso;*.bin;*.img|' + t('msg.dialog.all_files') + '|*.*',
-           'files': t('msg.dialog.all_files') + '|*.*'}.get(kind, t('msg.dialog.all_files') + '|*.*')
-    env = dict(os.environ, SF3_PICK_KIND='files' if kind == 'files' else ('folder' if kind == 'folder' else 'file'),
-               SF3_PICK_START=start or '', SF3_PICK_TITLE=title or '', SF3_PICK_FILTER=flt, SF3_PICK_CS=PICK_CS)
-    enc = base64.b64encode(PICK_PS.encode('utf-16-le')).decode()
-    exe = shutil.which('powershell') or 'powershell.exe'
-    with PICK_LOCK:
-        r = subprocess.run([exe, '-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', enc],
-                           capture_output=True, env=env, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-    if r.returncode != 0:
-        raise RuntimeError(t('msg.dialog.no_dialog') + ' ' + r.stderr.decode('utf-8', 'replace')[-200:])
-    return [os.path.normpath(x) for x in r.stdout.decode('utf-8', 'replace').split('\n') if x.strip()]
-
-
 # ------------------------------------------------------------------ jobs: a run of sf3install.py
 
 class Job:
     def __init__(self, kind, args, env=None):
         self.id = secrets.token_hex(4)
         self.kind, self.args = kind, args
-        self.lines, self.discs, self.saves, self.problems = [], [], [], []
-        self.facts = {}                  # '@json {...}' lines: values with any characters in them (pointer, log_file), not read from the text
-        self.progress, self.step, self.rc, self.status = None, None, None, 'running'
+        self.lines = []
+        # (setup_core.new_result: step, progress, discs, saves, problems; facts: '@json {...}' lines, values with any characters in
+        # them (pointer, log_file), not read from the text)
+        self.r = setup_core.new_result(kind)
+        self.rc, self.status = None, 'running'
         self.t0 = time.time()
         self.proc = subprocess.Popen([sys.executable, '-I', '-B', '-X', 'utf8', SF3INSTALL] + args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                      env=dict(os.environ, **(env or {}), PYTHONIOENCODING='utf-8'), cwd=INSTALLER,
@@ -255,29 +91,17 @@ class Job:
         for raw in self.proc.stdout:
             line = raw.decode('utf-8', 'replace').rstrip('\r\n')
             with LOCK:
-                try:
-                    if line.startswith('@json '): self.facts.update(json.loads(line[6:]))
-                    elif line.startswith('@disc '): self.discs.append(json.loads(line[6:]))
-                    elif line.startswith('@save '): self.saves.append(json.loads(line[6:]))
-                    elif line.startswith('@saveproblem '): self.problems.append(json.loads(line[13:]))
-                    elif line.startswith('@progress '):
-                        _, step, d, n, *text = line.split(None, 4)
-                        self.progress = dict(step=step, done=int(d), total=int(n), text=text[0] if text else '')
-                    else:
-                        self.lines.append(line)
-                        m = re.match(r'^(identify|preflight|files:\w+|trv|pipeline:\w+|banks|record):$', line)
-                        if m: self.step = m.group(1)
-                except (ValueError, json.JSONDecodeError):
-                    self.lines.append(line)
+                if setup_core.take_line(self.r, line): self.lines.append(line)
         self.rc = self.proc.wait()
         with LOCK:
             if self.status == 'running': self.status = 'done' if self.rc in (0,) else 'failed'
 
     def view(self, since=0):
         with LOCK:
-            return dict(id=self.id, kind=self.kind, status=self.status, rc=self.rc, step=self.step, progress=self.progress,
-                        elapsed=int(time.time() - self.t0), n=len(self.lines), lines=self.lines[since:], discs=list(self.discs),
-                        saves=list(self.saves), problems=list(self.problems), facts=dict(self.facts))
+            r = self.r
+            return dict(id=self.id, kind=self.kind, status=self.status, rc=self.rc, step=r['step'], progress=r['progress'],
+                        elapsed=int(time.time() - self.t0), n=len(self.lines), lines=self.lines[since:], discs=list(r['discs']),
+                        saves=list(r['saves']), problems=list(r['problems']), facts=dict(r['facts']))
 
 
 JOB = [None]
@@ -292,31 +116,10 @@ def start_job(kind, args, env=None):
 
 # ------------------------------------------------------------------ what the page asks
 
-def default_saves():
-    return os.path.join(os.environ.get('APPDATA') or os.path.expanduser('~'), 'SF3Sync', 'SF3PC', 'saves')
-
-
-def default_install():
-    """a per-user install's suggested folder"""
-    return os.path.join(os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'), 'SF3PC')
-
-
-def default_portable():
-    """a portable install's suggested folder: 'Shining Force III Definitive Edition' next to the setup (a sibling of the
-    folder the setup is unpacked in: the bundle's root, or tools/ in a checkout; the owner's choice, 28 Nov 2026)"""
-    root = os.path.dirname(INSTALLER)
-    return os.path.join(os.path.dirname(root), 'Shining Force III Definitive Edition')
-
-
 def program():
     for c in shared.program_candidates(CFG.get('program'), INSTALLER):
         if c and os.path.isfile(c): return os.path.abspath(c)
     return shutil.which('sf3pc64')
-
-
-def absdir(path):
-    """a path as the page typed it, made absolute here: the engine runs in the installer's folder, not in this server's"""
-    return os.path.abspath(os.path.expanduser(str(path or '').strip().strip('"')))
 
 
 def state():
@@ -327,65 +130,6 @@ def state():
                 default_saves=default_saves(), saves_fixed=bool(CFG.get('saves')))
 
 
-def find_cues(folder, depth=2):
-    out = []
-    base = os.path.abspath(folder)
-    for root, dirs, files in os.walk(base):
-        if root[len(base):].count(os.sep) >= depth: dirs[:] = []
-        dirs.sort()
-        out += [os.path.join(root, f) for f in sorted(files) if f.lower().endswith('.cue')]
-    return out
-
-
-def patch_folder(path):
-    """the translation's Patches folder, as the builder's card reads it (SF3Sync discs.patch_folder): the folder itself or the
-    one above it; its items are the folders holding a metadata.json. {state: ok|missing|wrong, path, items, found}"""
-    p = os.path.normpath(os.path.expanduser((path or '').strip().strip('"')))
-    r = dict(state='missing', path=p, items=0, found=os.path.isdir(p))
-    if not path or not r['found']: return r
-    if os.path.isdir(os.path.join(p, 'Patches')): p = r['path'] = os.path.join(p, 'Patches')
-    r['items'] = sum(1 for d in os.listdir(p) if os.path.isfile(os.path.join(p, d, 'metadata.json')))
-    r['state'] = 'ok' if r['items'] else 'wrong'
-    return r
-
-
-def free_space(path):
-    p = os.path.abspath(path)
-    while p and not os.path.exists(p):
-        q = os.path.dirname(p)
-        if q == p: break
-        p = q
-    return shutil.disk_usage(p).free, p
-
-
-RECORD = 'sf3pc_install.json'      # (the install record sf3install.py writes into the folder)
-
-
-def existing(folder):
-    """what an install folder already holds, from its record: {found, kind, discs, linked, translation, steps, unfinished,
-    missing}. unfinished: the steps that failed or never ended (a record whose last run stopped), so the window can offer
-    "Carry on" instead of starting over; missing: the recorded disc images no longer where they were. running: another
-    process holds the folder's run lock (an install is running there: no Carry on, nothing else started)"""
-    if not (folder or '').strip().strip('"'): return dict(found=False)
-    folder = absdir(folder)
-    p = os.path.join(folder, RECORD)
-    pid = shared.lock_holder(os.path.join(folder, shared.LOCK))
-    if pid is not None: return dict(found=os.path.isfile(p), readable=True, running=True, pid=pid, unfinished=[], steps={})
-    if not os.path.isfile(p): return dict(found=False)
-    try:
-        rec = json.load(open(p, encoding='utf-8'))
-        steps = {k: (v or {}).get('state') for k, v in (rec.get('steps') or {}).items() if k in shared.KNOWN_STEPS}
-    except (OSError, ValueError, AttributeError):
-        return dict(found=True, readable=False, unfinished=[], steps={})
-    unfinished = [k for k, v in steps.items() if v in ('failed', 'running')]
-    if steps.get('record') != 'done' and 'record' not in unfinished: unfinished.append('record')
-    discs, linked = rec.get('discs') or {}, rec.get('linked') or {}
-    tr = ((rec.get('sources') or {}).get('translation') or {}).get('path') or ''
-    why = {k: (v or {}).get('why', '') for k, v in (rec.get('steps') or {}).items() if (v or {}).get('state') == 'failed'}
-    return dict(found=True, readable=True, kind=shared.record_kind(rec), discs=discs, linked=linked, translation=tr, steps=steps,
-                unfinished=unfinished, why=why, missing=[s for s, f in {**discs, **{'link ' + s: f for s, f in linked.items() if f not in discs.values()}}.items() if not os.path.isfile(f)])
-
-
 def api(path, body, query):
     if path == '/api/wording': return wording()
     if path == '/api/state': return state()
@@ -393,8 +137,8 @@ def api(path, body, query):
     if path == '/api/pick':
         return dict(paths=pick(body.get('kind', 'folder'), body.get('start', ''), body.get('title', '')))
     if path == '/api/scan':
-        if body.get('file') and not os.path.isfile(absdir(body['file'])): return dict(started=False, count=0, missing=True)      # (a typed path that is not a file)
-        cues = [absdir(body['file'])] if body.get('file') else find_cues(absdir(body['folder']))
+        cues = setup_core.cues_of(body)
+        if cues is None: return dict(started=False, count=0, missing=True)      # (a typed path that is not a file)
         if not cues: return dict(started=False, count=0)
         j = start_job('identify', ['identify'] + cues)
         return dict(started=True, count=len(cues), job=j.id)
@@ -403,37 +147,11 @@ def api(path, body, query):
     if path == '/api/existing':
         return existing(body.get('folder', ''))
     if path == '/api/space':
-        where = absdir(body['path'])
-        free, on = free_space(where)
-        parts = shared.problem_parts(where, os.path.isfile(os.path.join(where, RECORD))) if body.get('check') else None
-        return dict(free=free, on=on, problem=t(parts[0], **parts[1]) if parts else '')
+        return setup_core.space(body['path'], body.get('check'))
     if path == '/api/install':
-        folder = absdir(body['folder'])
-        parts = shared.problem_parts(folder, os.path.isfile(os.path.join(folder, RECORD)))
-        if parts: raise RuntimeError(t(parts[0], **parts[1]))
-        pid = shared.lock_holder(os.path.join(folder, shared.LOCK))
-        if pid is not None: raise RuntimeError(t('msg.running_here', folder=folder, pid=pid or '?'))
-        if any(s in body['discs'] for s in BANKS_SLOTS) and not all(s in body['discs'] for s in ('S1', 'S2', 'S3')):
-            raise RuntimeError(t('msg.banks_need_all'))
-        portable = body.get('kind', 'portable') != 'per-user'
-        args = ['install', folder, '--progress'] + (['--portable'] if portable else ['--per-user'])
-        if program(): args += ['--program', program()]
-        if portable and body.get('shortcut'): args += ['--shortcut', 'desktop,startmenu']       # (off unless ticked; the engine makes both)
-        args += [x for s, p in body['discs'].items() for x in ('--disc', f'{s}={absdir(p)}')]
-        args += [x for s, p in (body.get('linked') or {}).items() for x in ('--linked', f'{s}={absdir(p)}')]   # (translation images: the pipeline's text input, never installed)
-        if body.get('translation'): args += ['--translation', absdir(body['translation'])]      # (the patcher's Patches folder, optional: recorded with the install)
-        if any(s in body['discs'] for s in BANKS_SLOTS): args += ['--pipeline']     # (the pipeline's steps and the banks step)
-        ptr = absdir(body['pointer']) if body.get('pointer') else CFG.get('pointer')
-        if portable: pass                                             # (a portable install has no pointer)
-        elif body.get('no_default'): args += ['--pointer', 'none']
-        elif ptr: args += ['--pointer', ptr]
-        return dict(job=start_job('install', args).id)
+        return dict(job=start_job('install', setup_core.install_args(body, program(), CFG.get('pointer'))).id)
     if path == '/api/saves':
-        exe = program()
-        if not exe: raise RuntimeError(t('msg.no_program'))
-        base = ['saves', 'import'] + [absdir(x) for x in body['paths']] + ['--program', exe, '--saves', absdir(body['saves'])]
-        if body['action'] == 'plan': args = base + ['--plan']
-        else: args = base + (['--replace-names'] + body['replace'] if body.get('replace') else [])
+        args = setup_core.saves_args(body['paths'], body['saves'], program(), body['action'], body.get('replace'))
         return dict(job=start_job('saves-' + body['action'], args).id)
     if path == '/api/job':
         j = JOB[0]
@@ -468,10 +186,7 @@ def api(path, body, query):
         # server's Python and environment, so SF3SYNC_ROOT is the same tree); setup's window then closes (its page quits).
         # (pmove, 10 Dec 2026) the first page's "Open an install" too: any install folder the player chooses, e.g. a portable
         # install moved away from beside the setup (installed_folder finds it no more)
-        folder = absdir(body.get('folder'))
-        e = existing(folder)
-        if not e.get('found'): raise RuntimeError(t('msg.launcher_no_install', folder=folder))
-        if e.get('unfinished') or e.get('running'): raise RuntimeError(t('msg.launcher_not_ready'))
+        folder = setup_core.complete(body.get('folder'))
         with LOCK:
             if JOB[0] and JOB[0].status == 'running': raise RuntimeError(t('msg.quit_busy'))
         args = [sys.executable, '-I', '-B', os.path.abspath(__file__), 'launcher', '--install', folder]
@@ -480,26 +195,6 @@ def api(path, body, query):
         p = subprocess.Popen(args, cwd=INSTALLER)
         return dict(started=args, pid=p.pid)
     raise KeyError(path)
-
-
-def installed_folder(install=None, pointer=None):
-    """the install the window opens the launcher for when it is started with no command: INSTALL (--install), else the
-    default portable folder beside the setup, else the install pointer's folder (a per-user install); only one whose record
-    says it is complete (existing: found, readable, nothing unfinished, no run going on). None: setup's wizard"""
-    cands = [install] if install else [default_portable()]
-    if not install:
-        try:
-            sys.path.insert(0, INSTALLER)
-            import sf3install
-            with open(sf3install.pointer_path(None if pointer in (None, 'none') else pointer), encoding='utf-8') as f:
-                cands.append(json.load(f).get('install'))
-        except (OSError, ValueError, AttributeError, ImportError, SystemExit):
-            pass
-    for c in cands:
-        if not c: continue
-        e = existing(c)
-        if e.get('found') and e.get('readable') and not e.get('unfinished') and not e.get('running'): return absdir(c)
-    return None
 
 
 def safe_join(root, rel):
@@ -666,7 +361,8 @@ def check():
     """keys the code uses and the file lacks, keys nothing uses"""
     have = set(wording())
     used = set()
-    for f in [os.path.join(STATIC, 'app.js'), os.path.abspath(__file__)]:
+    # (setup's logic and dialogs moved into pcapp, phase 1: their keys are setup's)
+    for f in [os.path.join(STATIC, 'app.js'), os.path.abspath(__file__)] + [os.path.join(INSTALLER, 'pcapp', n) for n in ('setup_core.py', 'dialogs.py')]:
         used |= set(re.findall(r"""\bt\(\s*['"]([a-z0-9_.]+)['"]""", open(f, encoding='utf-8').read()))
     used |= set(re.findall(r'data-t(?:-[a-z-]+)?="([a-z0-9_.]+)"', open(os.path.join(STATIC, 'index.html'), encoding='utf-8').read()))
     used.add('ui.nav.title')
@@ -683,6 +379,9 @@ def check():
     launcher = launcher_module()
     bkeys = builder_keys()
     lfiles = [os.path.join(HERE, 'launcher.py'), os.path.join(launcher.STATIC, 'launcher.js'), os.path.join(launcher.STATIC, 'index.html')]
+    # (pcapp, phase 1: the launcher's logic is pcapp's core; pcapp's own calls are app.py's. Their keys are the launcher's
+    # (launcher.*, pcapp.*) or the builder's)
+    lfiles += [p for p in (os.path.join(INSTALLER, 'pcapp', n) for n in ('core.py', 'app.py')) if os.path.isfile(p)]
     lfiles += [os.path.join(launcher.OVER_DIR, *r.split('/')) for r in launcher.OVERRIDES]
     lused = set()
     for f in lfiles:
