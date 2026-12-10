@@ -542,9 +542,14 @@ The rows D2-D18 were the decomp's (on this sheet at the owner's request) and wen
   so both platforms have it).
 - **Where Launch sits (OS1): "A), though Characters should not be a step, it should be a tab, neither should
   Randomizer be a step, again it should be a tab. These tabs should both be linked at the final stage as options before
-  the build."** Launch only on the last step, in place of Build; Characters and Randomizer are tabs, linked from the
-  last step.
-- **Enhanced (OS2): "A)".** Enhanced is dropped: the PC section holds the Definitive only.
+  the build."** Read as: Launch only on the last step, in place of Build; Characters and Randomizer are tabs, linked
+  from the last step. **Being checked (10 Dec, OS1R):** the options were listed with the recommended one first but
+  lettered (b), so "A)" may have meant it (Launch on the last step and also beside Previous / Next on every step).
+- **Enhanced (OS2): "A)". Misread, corrected 10 Dec.** The options were listed with the recommended one first but
+  lettered (b), and "A)" was taken as (a) "Drop Enhanced". The owner, 10 Dec: "The enhanced edition card has
+  disappeared, I don't recall asking for this." Enhanced stays: a mods preset on top of Definitive, the same in the
+  Saturn and PC sections (the recommended option). From now on the sheet letters options A, B, C in the order shown,
+  the recommended one first as A.
 - **One Config page (OS3): "A), the only difference is where it occurs during the process - it's part of the builder
   for Saturn, and part of the Launcher for PC, so it wouldn't appear as part of the PC installer flow (unless we still
   have some mods that must be set at intstall time, in which case the step is required and they're to be shown)."**
