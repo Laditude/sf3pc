@@ -76,19 +76,36 @@ An object with attributes (e.g. `types.SimpleNamespace`) or a dict with the same
   - the Saturn budgets and verdicts go under `saturn`;
   - `limits` keeps the PC's own;
   - `reasons` and `can_build` say whether Launch can run;
-  - it adds `launch: {ok, reasons}`, `profile_data` and `unavailable`.
+  - it adds `launch: {ok, reasons}`, `profile_data` and `unavailable`;
+  - it adds `classes` (IA2): `{switches: {switch: class}, items: {item: class}, free: ['On load', 'Live']}`, or `null`
+    when the program can't list its switches.
+    - The classes are the program's own (`--list-switches`): `Live`, `On load`, `New game`.
+    - An item's class is that of its strictest switch.
+    - A loaded profile changes `free` mods at any time. Changing any other mod keeps the New game warning (L7 (a)).
 - Fields the builder adds later (e.g. `planned_held`) pass through unchanged.
+- **D5 and Launch:** with the Developer Template box off, a selection holding planned items is refused, as the builder
+  refuses it. Today the Definitive template's defaults hold 9 planned items, so its Launch needs the box on. Today's
+  launcher always plans with them.
 - `p` (the builder's own plan) is not used. **Recommendation:** on PC the builder passes `p=None` and skips its own plan.
 
 **state(st)** returns:
 
 ```
 {available: true, version: 1, installed, install (folder or null), profile {id, name} or null,
- target {id: 'emulator', name, text}, install_time}
+ target {id: 'emulator', name, text}, install_time, update}
 ```
 
+- `installed` (IA5): `true` or `false`. While it is false, the page sends a PC card's Next to the Install tab.
 - `install_time` (OS3): `{switches, items: [{id, name, switches}], install: {switch: value or null} or null}`.
-- It lists the mods whose switches the install's banks step makes files for, so they must be set at install time.
+  - It lists the mods whose switches the install's banks step makes files for, so they must be set at install time.
+- `update` (IA1, IA4): `{needed, discs {slot: {page, install}}, translation {page, install, why} or null}`, or `null`
+  with no install.
+  - It compares the page's disc fields and translation folder (`st['settings']`, the same fields on both platforms)
+    with the install's.
+  - `why` is `path` (another folder), or `newer` (files in the install's folder changed after its record).
+  - When `needed`, the Install tab offers Update and Launch reads "Update and Launch".
+  - Update (`POST /api/pc/update` with the page's discs and translation) compares the translation's files by their
+    contents and makes again what depends on them.
 - The whole PC state is `GET /api/pc/state`.
 
 ## 5. Routes, the token, errors
@@ -124,7 +141,7 @@ return self.send(status, answer)
 
 | Route | Method | In | Out |
 |---|---|---|---|
-| `/api/pc/state` | GET | | `{available, version, install {folder, kind, portable, slots, banks_template, program, record} or null, profile, profiles, usual_saves, discs, patch, install_time, target, data {app, profiles}, selection}` |
+| `/api/pc/state` | GET | | `{available, version, installed, install {folder, kind, portable, slots, banks_template, program, record} or null, profile, profiles, usual_saves, discs, patch, install_time, update, target, data {app, profiles}, selection}` |
 | `/api/pc/identify` | POST | `{file}` or `{folder}` | `{started, count, missing?, job}`; `job.result.discs`: one per image |
 | `/api/pc/patch` | POST | `{path}` | `{state, path, items, found}` |
 | `/api/pc/existing` | POST | `{folder}` | `{found, readable, kind, steps, unfinished, missing, running, ...}` |
@@ -145,6 +162,8 @@ return self.send(status, answer)
 | `/api/pc/config` | POST | `{"section.key": value, ...}` (sections video, window, audio, keyboard, gamepad, options) | `{ok, written}`. A key not in `rows`, or a value out of range: 409. Refused while a job runs (the game writes the file as it closes) |
 | `/api/pc/log` | GET | `?file=&lines=` | `{folder, files [{name, bytes, modified}], job_log_file, file? {name, lines}}` |
 | `/api/pc/quit` | POST | | `{}`. Refused while a job runs. It writes the direct start (sf3pc.ini), then ends the server |
+
+`/api/pc/config` will later carry a Text Font row (FT1: the PC's default is style (d)). It will be a new row, so no version change.
 
 **Before an install:**
 - `profiles`, `profile`, `launch`, `last` and `config` (POST) answer 409, saying nothing is installed yet.
@@ -193,4 +212,5 @@ It reads the file again when it changes.
 - **over:** the `launcher.over.<builder key>` rows, keyed by the builder key. When `platform` is `'pc'`, the page's `t(key)` looks here first.
 - **own:** the PC's own keys (`launcher.*` and `pcapp.*`). Their names never clash with the builder's.
 - **Not in `own`:** setup's `ui.*` and `msg.*` keys, which do clash. Phase 2 renames them when the Install panel takes them over.
-- **Suggested `/api/wording` answer:** the builder's map, `own` merged in, and `over` as `pc_over`. Then `t()` can switch on `store.platform` with no second call.
+- **The builder's `/api/wording` answer** (one-app-1a): the builder's map with `own` merged in, and `over` as a top-level
+  `over` object. The page applies `over` only while `platform` is `pc`, so `t()` switches with no second call.
