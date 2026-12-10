@@ -4,6 +4,7 @@
     python -I tools/installer/bundle.py build   OUT_DIR  --embed UNPACKED --export SF3SYNC_ROOT --trace LOG_DIR [--zip FILE] [--no-decomp | --whole-export]
                                                 [--record-layout --disc S3=IMAGE --disc S1=IMAGE --disc S2=IMAGE [--layout-work DIR]]
                                                 [--layout RECORD ...]
+    python -I tools/installer/bundle.py exe     OUT_EXE --export-name NAME     (sf3pc-launcher.exe alone, as `build` makes it)
 
 UNPACKED is python.org's embeddable package (python-3.x.y-embed-amd64.zip) unpacked; it is only read. SF3SYNC_ROOT is the
 shared pipeline (SF3Sync's tree, a checkout or a read-only export); it is only read.
@@ -24,7 +25,9 @@ Nothing is listed by hand. What goes in is what a real install opened:
      of the installer, only that the extension is never loaded.
    Then python314._pth (the search path: the stdlib zip, the python folder, the installer folder; no `import site`, so no
    user site, no PYTHONPATH, no registry), the launcher sf3install.cmd, NOTICE.txt (the package's LICENSE.txt) and
-   MANIFEST.txt (every file's size and SHA-1) are written.
+   MANIFEST.txt (every file's size and SHA-1) are written. With the window's server in the trace: sf3pc-setup.cmd and
+   sf3pc-launcher.exe (the same start with no console window; compiled here from tools/installer/exe/sf3pc-launcher.c with
+   llvm-mingw's clang, p0/targets.py's compiler folder, SF3PC_LLVM overriding).
 
 The layout records (28 Nov 2026, SF3Sync request 37; docs/INSTALL.md "The banks"): the installer's banks step runs the
 builder's data-only build, which needs no SH-2 compiler, when the bundle carries a layout record for the template's switch
@@ -38,13 +41,15 @@ holds), worked out again with SF3Sync's own recipes._tree_sig; it goes in as
 sf3sync_src/layouts/layout-<template>-<switches' SHA-1>-<the export's decomp SHA-1>.json.gz, the name the installer looks for.
 
 Bundle layout:   python/  installer/  sf3sync_src/<export name>/ (SF3SYNC_ROOT's files)  sf3sync_src/layouts/ (layout records)
-                 sf3install.cmd  sf3pc-setup.cmd (the window)  NOTICE.txt  MANIFEST.txt
+                 sf3install.cmd  sf3pc-setup.cmd (the window)  sf3pc-launcher.exe (the window, no console)  NOTICE.txt  MANIFEST.txt
 """
-import os, sys, json, time, shutil, hashlib, argparse, zipfile, subprocess
+import os, re, sys, json, time, shutil, hashlib, argparse, zipfile, subprocess
 sys.dont_write_bytecode = True        # (the export's modules imported here, read only: no __pycache__ written into it)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
+LAUNCHER_C = os.path.join(HERE, 'exe', 'sf3pc-launcher.c')
+LAUNCHER_EXE = 'sf3pc-launcher.exe'
 
 # DLLs that only one extension module loads (the package's layout; checked by the full install's own run)
 DLL_OF = {'sqlite3.dll': '_sqlite3', 'libssl-3.dll': '_ssl', 'libffi-8.dll': '_ctypes'}
@@ -221,6 +226,36 @@ def layouts_in(a, export, dsha):
     return out
 
 
+def launcher_exe(dest, export_name):
+    """sf3pc-launcher.exe (tools/installer/exe/sf3pc-launcher.c) compiled to DEST with the export's folder name built in, as
+    sf3pc-setup.cmd has it: a Windows GUI program, static, stripped and with no time stamp (the same source and name give
+    the same bytes). The compiler is the program's own (p0/targets.py's windows row: SF3PC_LLVM, else the project's Toolchain
+    folder; SF3_PROJECT names the project) -> DEST"""
+    if not re.fullmatch(r'[A-Za-z0-9._-]+', export_name or ''):
+        raise SystemExit(f'sf3pc-launcher.exe: the export folder name {export_name!r} is not a plain name (letters, digits, . _ -)')
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('sf3pc_targets', os.path.join(REPO, 'p0', 'targets.py'))
+    targets = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(targets)
+    project = os.path.normpath(os.environ.get('SF3_PROJECT') or os.path.join(REPO, '..'))
+    t = targets.get(project, 'windows')
+    cc = os.path.join(t['llvm'], t['cc64']) if t['llvm'] else t['cc64']
+    if t['llvm'] and not os.path.isfile(cc):
+        raise SystemExit(f'sf3pc-launcher.exe: no compiler at {cc} (SF3PC_LLVM names llvm-mingw\'s bin folder)')
+    dest = os.path.abspath(dest)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    cmd = [cc, '-O2', '-Wall', '-municode', '-mwindows', '-static', '-s', '-Wl,--no-insert-timestamp',
+           f'-DSF3SYNC_EXPORT="{export_name}"', LAUNCHER_C, '-o', dest]
+    r = subprocess.run(cmd, capture_output=True, text=True, errors='replace')
+    if r.returncode or not os.path.isfile(dest):
+        raise SystemExit(f'sf3pc-launcher.exe: the compile failed (exit {r.returncode}):\n{r.stdout}{r.stderr}')
+    return dest
+
+
+def exe(a):
+    print(f'{launcher_exe(a.out, a.export_name)}: {os.path.getsize(a.out):,} bytes')
+
+
 def build(a):
     out = os.path.abspath(a.out)
     if os.path.exists(out) and os.listdir(out): raise SystemExit(f'{out} is not empty')
@@ -302,6 +337,8 @@ def build(a):
         with open(os.path.join(out, 'sf3pc-setup.cmd'), 'w', newline='\r\n') as f:
             f.write('@echo off\nset "SF3SYNC_ROOT=%~dp0' + PIPE.rstrip('/').replace('/', '\\') + '"\n'
                     '"%~dp0python\\python.exe" -I -B "%~dp0installer\\gui\\server.py" %*\n')
+        # the same start as a Windows program with no console window (exe/sf3pc-launcher.c), the export's folder built in
+        launcher_exe(os.path.join(out, LAUNCHER_EXE), os.path.basename(export))
     rows = []
     for root, _, names in os.walk(out):
         for n in sorted(names):
@@ -338,6 +375,9 @@ def main():
     b.add_argument('--layout', action='append', default=[], metavar='RECORD', help="a layout record made before (a normal banks step's "
                    'FOLDER/pipeline/banks/layout-*.json.gz), shipped as it is')
     b.set_defaults(fn=build)
+    e = sub.add_parser('exe', help='sf3pc-launcher.exe alone (build makes it in every bundle with the window)')
+    e.add_argument('out'); e.add_argument('--export-name', required=True, help="the export's folder name in sf3sync_src")
+    e.set_defaults(fn=exe)
     a = ap.parse_args()
     a.fn(a)
 

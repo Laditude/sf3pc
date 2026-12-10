@@ -175,7 +175,7 @@ msg.no_program	The game program (sf3pc64.exe) was not found next to setup.
 msg.quit_busy	Setup is still working. Closing it now would stop the install: wait until it has finished.
 msg.running_here	An install is running in {folder} (process {pid}). Wait for it to end, or close it, then try again.
 msg.server_answered	Setup's server answered {status}.
-msg.server_gone	Setup's helper stopped. Close this window and start sf3pc-setup.cmd again: it carries on where it stopped.
+msg.server_gone	Setup's helper stopped. Close this window and start sf3pc-launcher.exe (or sf3pc-setup.cmd) again: it carries on where it stopped.
 ui.common.browse	Browse…
 ui.common.english	English
 ui.common.file	File

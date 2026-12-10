@@ -7,6 +7,7 @@ leftovers, as test 99).
 on an older tree (FAIL: the bug) and on a fixed one (PASS). No disc data, no real install, nothing outside a scratch folder
 under the system's temp folder: the disc reading and the steps' files are stand-ins (the way the review's harness did it),
 the program's save import is a function that writes a save file. Finding 8 starts the window's server (--no-open) and asks it over HTTP.
+Finding 51 compiles sf3pc-launcher.exe with llvm-mingw (SF3PC_LLVM, else SF3_PROJECT's or the repository's parent's Toolchain folder).
 Exit code: the number of FAILs.
 """
 import os, sys, io, json, shutil, errno, struct, tempfile, argparse, threading, subprocess, contextlib, importlib, time
@@ -2456,12 +2457,106 @@ def t50_review_fixes(inst):
           and ns['item_of']('NOT_A_SWITCH', {}, cat) is None)
 
 
+def pe_header(path):
+    """(machine, subsystem) from a program's PE header (subsystem 2: Windows GUI, 3: console); None when it is not one"""
+    with open(path, 'rb') as f: b = f.read(4096)
+    if len(b) < 0x40 or b[:2] != b'MZ': return None
+    pe = struct.unpack_from('<I', b, 0x3c)[0]
+    if b[pe:pe + 4] != b'PE\0\0' or struct.unpack_from('<H', b, pe + 24)[0] not in (0x10b, 0x20b): return None
+    return struct.unpack_from('<H', b, pe + 4)[0], struct.unpack_from('<H', b, pe + 24 + 68)[0]   # (Subsystem: offset 68 in both forms)
+
+
+# the launcher exe check's stand-in server.py: what it was given, its console, and a child started as /api/play starts the game
+LEXE_STUB = r'''import os, sys, json, subprocess
+def console():
+    try:
+        import ctypes
+        k, u = ctypes.windll.kernel32, ctypes.windll.user32
+        k.GetConsoleWindow.restype = ctypes.c_void_p
+        hw = k.GetConsoleWindow()
+        return bool(hw and u.IsWindowVisible(ctypes.c_void_p(hw)))
+    except ImportError:
+        return None
+if sys.argv[1:2] == ['child']:
+    print('lexe child: console window shown', console(), flush=True)
+    sys.exit(0)
+out = os.environ['LEXE_OUT']
+subprocess.Popen([sys.executable, '-I', '-B', __file__, 'child']).wait()
+json.dump(dict(argv=sys.argv[1:], root=os.environ.get('SF3SYNC_ROOT'), cwd=os.getcwd(), shown=console()), open(out, 'w'))
+print('lexe stub: on stdout', flush=True)
+print('lexe stub: on stderr', file=sys.stderr, flush=True)
+sys.exit(int(os.environ.get('LEXE_EXIT') or 0))
+'''
+
+
+def t51_launcher_exe(inst):
+    """sf3pc-launcher.exe (exe/sf3pc-launcher.c): every bundle with the window has it, a Windows GUI program, which starts server.py as sf3pc-setup.cmd does"""
+    inst = os.path.abspath(inst)
+    F = fresh('t51')
+    emb, exp, trace, out = (os.path.join(F, n) for n in ('embed', 'export', 'trace', 'SF3PC-setup'))
+    name = 'exp51'
+    root = os.path.join(exp, name)
+    os.makedirs(emb); os.makedirs(trace)
+    open(os.path.join(emb, 'LICENSE.txt'), 'w').write('stand-in licence\n')
+    open(os.path.join(emb, 'python.exe'), 'wb').close()
+    css = os.path.join(root, 'tools', 'builder', 'static', 'css', 'builder.css')
+    os.makedirs(os.path.dirname(css)); open(css, 'w').close()
+    with open(os.path.join(trace, '1.txt'), 'w', encoding='utf-8') as f:     # (a trace: the window's server ran)
+        for p in (os.path.join(inst, 'sf3install.py'), os.path.join(inst, 'gui', 'server.py'), css): f.write('O\t' + p + '\n')
+        f.write('X\tsys\n')
+    r = subprocess.run([sys.executable, '-I', '-B', os.path.join(inst, 'bundle.py'), 'build', out, '--embed', emb, '--export', root,
+                        '--trace', trace], capture_output=True, text=True, errors='replace')
+    exe = os.path.join(out, 'sf3pc-launcher.exe')
+    check(51, 'a bundle with the window gets sf3pc-launcher.exe beside sf3pc-setup.cmd (bundle.py build)',
+          r.returncode == 0 and os.path.isfile(exe) and os.path.isfile(os.path.join(out, 'sf3pc-setup.cmd')),
+          (r.stdout + r.stderr)[-300:] + ' (the compiler: SF3PC_LLVM, or SF3_PROJECT\'s Toolchain)')
+    if not os.path.isfile(exe): return
+    check(51, 'it is a 64-bit Windows GUI program (PE header: machine x64, subsystem 2), not a console one', pe_header(exe) == (0x8664, 2), str(pe_header(exe)))
+    man = open(os.path.join(out, 'MANIFEST.txt'), encoding='utf-8').read()
+    check(51, 'MANIFEST.txt lists it', any(ln.endswith('  sf3pc-launcher.exe') for ln in man.splitlines()))
+    # a run on the bundle with this Python as its python (its stdlib named by a ._pth) and a stand-in server.py
+    py = os.path.join(out, 'python')
+    shutil.rmtree(py); os.makedirs(py)
+    base, v = sys.base_prefix, f'{sys.version_info[0]}{sys.version_info[1]}'
+    for n in os.listdir(base):
+        if n.lower() == 'python.exe' or (n.lower().endswith('.dll') and n.lower().startswith(('python', 'vcruntime'))):
+            shutil.copyfile(os.path.join(base, n), os.path.join(py, n))
+    with open(os.path.join(py, f'python{v}._pth'), 'w') as f:
+        f.write(''.join(p + '\n' for p in (os.path.join(base, f'python{v}.zip'), os.path.join(base, 'DLLs'), os.path.join(base, 'Lib'), base) if os.path.exists(p)))
+    open(os.path.join(out, 'installer', 'gui', 'server.py'), 'w', encoding='utf-8').write(LEXE_STUB)
+    res, log = os.path.join(F, 'stub.json'), os.path.join(out, 'logs', 'launcher.log')
+    env = dict(os.environ, SF3PC_LAUNCHER_QUIET='1', LEXE_OUT=res)
+    env.pop('SF3SYNC_ROOT', None)
+    args = ['--install', os.path.join(F, 'a folder'), 'q"uote', 'end\\', '']
+    r = subprocess.run([exe] + args, env=env, cwd=F, timeout=120)
+    got = json.load(open(res)) if os.path.isfile(res) else {}
+    check(51, "the run: server.py gets the exe's arguments unchanged, SF3SYNC_ROOT = sf3sync_src\\<export>, the caller's folder, exit 0",
+          r.returncode == 0 and got.get('argv') == args and got.get('root') == os.path.join(out, 'sf3sync_src', name) and got.get('cwd') == F,
+          f'exit {r.returncode}, {got}')
+    text = open(log, encoding='mbcs', errors='replace').read() if os.path.isfile(log) else ''
+    check(51, "Python's stdout and stderr, and a child's (started as Play starts the game), go to logs\\launcher.log",
+          all(s in text for s in ('lexe stub: on stdout', 'lexe stub: on stderr', 'lexe child:', '-I -B')), text[-300:])
+    shown = [got.get('shown'), 'lexe child: console window shown False' in text]
+    check(51, 'no console window is shown, for server.py or the child' + (' (not checked: no ctypes in this Python)' if got.get('shown') is None else ''),
+          got.get('shown') is None or (shown == [False, True]), str(shown))
+    env['LEXE_EXIT'] = '3'
+    r = subprocess.run([exe], env=env, cwd=F, timeout=120)
+    text = open(log, encoding='mbcs', errors='replace').read()
+    check(51, "server.py's error exit is the exe's exit code, and the log says it (the box: SF3PC_LAUNCHER_QUIET keeps it off)",
+          r.returncode == 3 and 'Python ended with exit code 3' in text, f'exit {r.returncode}')
+    shutil.rmtree(py)
+    r = subprocess.run([exe], env=env, cwd=F, timeout=120)
+    text = open(log, encoding='mbcs', errors='replace').read()
+    check(51, 'no python\\python.exe: exit 2, and the log names the missing file', r.returncode == 2 and os.path.join(py, 'python.exe') in text, f'exit {r.returncode}')
+
+
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
          23: t23_cleanups, 24: t24_pointer, 26: t26_shortcut, 27: t27_preflight, 28: t28_directory_room, 29: t29_dir_tables,
          30: t30_relink_back, 31: t31_patch_folder, 32: t32_patch_plan, 33: t33_files_from_folder, 34: t34_trv_patch, 35: t35_patch_env, 36: t36_trv_english,
-         37: t37_launcher, 41: t41_launcher_direct, 47: t47_profile_data, 48: t48_renames, 49: t49_new_game, 50: t50_review_fixes, 99: t25_leftovers}
+         37: t37_launcher, 41: t41_launcher_direct, 47: t47_profile_data, 48: t48_renames, 49: t49_new_game, 50: t50_review_fixes,
+         51: t51_launcher_exe, 99: t25_leftovers}
 
 
 def main():
