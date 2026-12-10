@@ -157,10 +157,13 @@ sharp bilinear, smooth); F5 CRT, F6 / F7 its strength; F8 mesh as transparency; 
 or Alt+Enter window / borderless / fullscreen, Esc back to a window; F12 screenshot; Tab (held) fast forward; Pause
 or Ctrl+P pause; F1 the list. With `save_on_exit = 1` the changed settings are written back to `sf3pc.ini`.
 
-**Fast forward's sound** (`[audio] fast_forward` in sf3pc.ini, `--fast-forward music|drop` over it): `music` (the
-default) keeps the background music (jingles included) going at its own speed and pitch while Tab is held, with the
-effects, voices and films silent; at the release the effects come back and the music goes on from where it was, until
-the next song start hands it back to the game (`runtime/audio/sound.cpp`, the file's head). `drop`: the game's own
+**Fast forward's sound** (`[audio] fast_forward` in sf3pc.ini, `--fast-forward music|drop` over it; `--vol` and
+`--audio-latency` likewise win over the file's volumes and `latency_ms`): `music` (the default) keeps the background
+music going at its own speed and pitch while Tab is held, with the effects, voices, films and jingles (level up,
+victory, item fanfares) silent, the music not paused or stopped for a jingle, and the song heard playing on through
+the game's song changes (a battle's turn songs, a new scene's); at the release the effects come back, and the music
+goes on from where it was until the next song start hands it back to the game, or, when the game has moved to another
+song meanwhile, crosses over to the game's in 100 ms (`runtime/audio/sound.cpp`, the file's head). `drop`: the game's own
 sound as it comes, frames dropped once the device's queue holds three times the latency (the music in pieces at the
 game's speed), as before December 2026. Neither changes what the game sees of its sound driver.
 

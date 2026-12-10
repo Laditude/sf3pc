@@ -48,11 +48,11 @@ void audio_frame(u32 frame);                   // once per V-blank-in on the gam
 // the window's settings ([audio] in sf3pc.ini): the audio device on or off, its queue's latency, and the mixer's
 // volumes (0 master, 1 music, 2 effects, 3 voice, 4 films; 0-100 %, the gain its square). With a window the frames
 // come at its clock: the device's play rate follows the queue instead of pacing the game (headless, --audio, it paces
-// the game)
+// the game). A latency or volume the command line gave (--audio-latency, --vol) stays as given
 void sound_set_output(bool device, int latency_ms);
 void sound_set_volume(int which, int percent);
 // fast forward (the window's Tab): held or not (the window's thread, every pass of its loop), and what the sound does
-// meanwhile ([audio] fast_forward): music (true) the background music at the device's pace and nothing else, drop
-// (false) the frames past 3 times the latency dropped, as before
+// meanwhile ([audio] fast_forward; --fast-forward over it): music (true) the background music at the device's pace and
+// nothing else, drop (false) the frames past 3 times the latency dropped, as before
 void sound_set_fast(bool on);
 void sound_set_fast_forward(bool music);

@@ -31,14 +31,20 @@
 // emulated sample as without fast forward. What the device hears comes from a copy instead (Copy below): at the first
 // fast V-blank the whole sound state (sound RAM, the driver's data and stack, its registers, the chip model) is
 // cloned into a second, output-only instance, which is stepped by the device's clock (what its queue needs, in the
-// same lines of 2-3 samples and a pass) and gets only the game's music commands (song players 0 and 1, and the
-// global ones: area, mixer, effect bank, volume), each as the game's driver takes it, with what the SH-2 has written
-// to sound RAM since (the banks, the area map). Its slots other than players 0-1's are silent, and so is the game's
-// driver's output, so the effects, voices and films are not heard. At the release the copy goes on in step with the
-// game's lines, its music added to the game's driver's effects (which fade in; the game's driver's music slots stay at
-// gain 0), until the next song start on player 0: both start it on the same line, and the music crosses over to the
-// game's driver in 100 ms, the copy then dropped. With fast forward never held there is no copy and nothing here
-// changes. fast_forward = drop: as before (frames past three times the latency dropped).
+// same lines of 2-3 samples and a pass). Its slots other than song players 0 and 1's are silent (the effects' players
+// and streams it had are stopped), and so is the game's driver's output, so the effects, voices and films are not
+// heard. While held it takes none of the game's commands (the owner, F2 (a) and F3 (a), 10 Dec 2026): the song heard
+// plays on through the game's song changes (a battle's two songs as the turns change; a new scene's song, the old one
+// playing on until the release), and no jingle (level up, victory, item fanfares: player 1 from SEQ bank 1) is heard,
+// nor are its pause, stop or release of the music; a jingle playing at the press fades out like the effects
+// (copy_ff_start). At the release the copy goes on in step with the game's lines, its music added to the game's
+// driver's effects (which fade in; the game's driver's music slots stay at gain 0). On the game's song (or the copy
+// took nothing while held) it takes the game's music commands (song players 0 and 1, and the global ones: area, mixer,
+// effect bank, volume) as the game's driver takes them, with what the SH-2 has written to sound RAM since (the banks,
+// the area map), until the next song start on player 0: both start it on the same line, and the music crosses over to
+// the game's driver in 100 ms, the copy then dropped. On another song it crosses over at once (copy_release). With
+// fast forward never held there is no copy and nothing here changes. fast_forward = drop: as before (frames past
+// three times the latency dropped).
 #include "sat.h"
 #include "scsp.h"
 #include "drv_native.h"
@@ -137,6 +143,9 @@ double g_wav_seconds;
 const char *g_record_dir;
 int g_vol[VOLS] = {100, 100, 100, 100, 100};
 bool g_gains_on;
+// what the command line gave (--audio-latency, --vol's keys, --fast-forward): the window's settings from sf3pc.ini
+// (sound_set_output, sound_set_volume, sound_set_fast_forward, applied after the command line was read) leave them
+bool g_cl_latency, g_cl_vol[VOLS], g_cl_ff;
 
 // what happened
 u64 g_samples;
@@ -202,6 +211,14 @@ u16 gain_q12(int v) { return (u16)(v <= 0 ? 0 : v >= 100 ? 4096 : v * v * 4096 /
 
 // the game's driver's music slots' share (Q12) while the fast-forward copy has the music (0; the crossover back: up to
 // 4096); 4096 without a copy
+//
+// What a slot's gain below 4096 changes besides the sound (the sliders, and this while the copy has the music): the
+// effect DSP's input, so its ring and its outputs. Nothing the game reads comes from them today, but one thing could:
+// the driver's level meter (level_meter_update, run by its timer tick once command 0A has turned it on; SF3Sync
+// decomp/drv68k lv1_b.c) averages three of the DSP's output words (EFREG, 0xED2-0xED6; with the CD inputs 0xEE0,
+// 0xEE2) into the host words 0x790-0x79E, which the game could read. S3 never sends 0A (decomp/s3/1st_sound.c: the
+// library's 0A is called by no S3 file), so it's safe; a game or a mod that sends it would see levels that the gains
+// change. (The streams' level poll, which does run, reads the slots' envelopes, which the gains don't touch.)
 u16 g_game_music = 4096;
 
 // each slot's gain by its owner (the file's head says how they are told apart)
@@ -248,7 +265,7 @@ u32 g_line_cycles = 1707;               // the scheduler's line (sound_line's cy
 // TEST (--ff-test FROM-TO[xK], synthetic): fast forward held for frames FROM to TO with the game at K times real
 // time, and the device simulated: its queue (samples) fed by the frames and drained at real time, a frame's samples
 // at 1x, a K-th of them while fast. --wav-device FILE: what the device is given, as it plays it (its gaps as silence)
-u32 g_fft_from, g_fft_to, g_fft_k;
+u32 g_fft_from, g_fft_to, g_fft_k, g_fft_from2, g_fft_to2;    // (a second hold: to2 > 0)
 double g_sim_q, g_sim_drained;
 u64 g_sim_under, g_sim_short;
 audio_out::Wav g_dev_wav;
@@ -258,6 +275,11 @@ Resync g_resync = Resync::song;         // TEST (--ff-resync): the music back to
                                         // on player 0 (the default) or at the release (it jumps ahead)
 const u32 FADE = 441;                   // 10 ms: the effects out at the start, in after the release
 const u32 XF_LINES = 1573, TAIL_LINES = 7867;   // the crossover (100 ms of lines), then the copy's echo (0.5 s)
+const u64 FRAME_SAMPLES = 738;          // a frame's samples, rounded up (263 lines of 1,707 master cycles: 737.5)
+// how long after a jingle's start the copy didn't take (held) its end is dropped (the stop of player 1, the release of
+// player 0: copy_after_pass): the pump's 0x1C2-frame timer, and 8 frames
+const u64 JINGLE_END = (0x1C2 + 8) * FRAME_SAMPLES;
+const u32 SEQ_JINGLES = 1;              // the jingles' SEQ bank (1ST's pump: snd_start(1, 1, id & 0xFF, 2))
 
 struct Copy {
     bool on;
@@ -269,16 +291,34 @@ struct Copy {
     u32 line_left;                      // samples to its line's end (then a pass)
     u8 cmd[128], opt[2];                // the command blocks as the game's driver's pass found them
     std::vector<s16> buf;               // LOCK: its samples of this frame
-    std::vector<s16> fade;              // FF's start: the game's driver's first fast frame, faded out over FADE
-    u32 fade_pos;
-    bool fade_wait;
-    u32 fx_in;                          // after a release: the game's driver's samples faded in so far (to FADE)
+    // the game's driver's effects around a press and a release, without a step: at a hold's start the next frame's
+    // first FADE samples fade out over the copy's (fx_tail, scaled as taken); a release before that tail is done (a
+    // short tap: fast frames take few samples each) leaves the rest to play on, fading still, while the effects of the
+    // frames in step fade in from 0
+    std::vector<s32> fx_tail;           // (stereo)
+    u32 fx_tail_pos;
+    bool fade_wait;                     // the next frame's effects start the fade-out
+    u32 fx_in;                          // after a release: the game's driver's effects' level (of FADE; +1 a sample)
     bool xf_on;                         // the crossover back to the game's driver
     u32 xf, tail;                       // its lines done, the echo's lines after it
     u16 music_q12;                      // the copy's music slots' share (Q12)
     u16 out_q12;                        // its output's (the echo's fade at the end)
+    u16 xf_from;                        // music_q12 at the crossover's start (4096 but during a ramp)
+    // while held (copy_after_pass): the commands for it not taken this hold; the game sample until which a jingle's end
+    // is dropped (0: none); a jingle playing at a hold's start fading out in it (player 1's slots: samples left)
+    u32 skipped;
+    u64 j_until;
+    u32 j_fade;
+    // the release onto another song than the game's (copy_release): the copy takes nothing more, its music crossing
+    // over to the game's driver's at once. Its music's share rising over ramp_n lines from ramp_from (a hold again
+    // during that crossover: the new copy's music coming in as the old one's goes)
+    bool frozen;
+    u32 ramp, ramp_n;
+    u16 ramp_from;
     // what happened
     u64 made, forwarded, synced, stopped, samples, ff_frames, lock_frames, handbacks;
+    u64 held_skipped, songs_kept, jingles, j_dropped, j_faded, rel_same, rel_xfade, re_clones;
+    u64 fx_players, fx_streams, fx_lines, fx_last;
 } g_copy;
 std::vector<s16> g_out;                 // what the device gets this frame (the copy's samples or the mix)
 
@@ -312,14 +352,41 @@ struct CopyActive {
 
 s16 sat16(s32 v) { return (s16)(v > 32767 ? 32767 : v < -32768 ? -32768 : v); }
 
-// (the copy active) its slots' gains: players 0 and 1's at the music's volume, every other one silent
+// (the copy active) its slots' gains: players 0 and 1's at the music's volume, every other one silent; player 1's
+// fading out over FADE while a jingle that played at a hold's start fades (j_fade). Counted: the lines with a slot
+// sounding that isn't the music's (the effects' and streams' the clone had: stopped by copy_ff_start, so only their
+// notes' release, at gain 0)
 void copy_gains()
 {
     u16 m = (u16)(gain_q12(g_vol[MUSIC]) * g_copy.music_q12 >> 12);
+    u16 m1 = g_copy.j_fade ? (u16)(m * g_copy.j_fade / FADE) : m;
+    bool fx = false;
     for (int s = 0; s < 32; s++) {
         u32 rec = RAM + 0x8000 + 0x40 * s;
-        bool music = !(rd8(rec + 0x34) & 0x80) && (rd16(rec + 6) >> 9) <= 1;
-        g_copy.chip->set_slot_gain(s, music ? m : 0);
+        u32 p = rd16(rec + 6) >> 9;
+        bool music = !(rd8(rec + 0x34) & 0x80) && p <= 1;
+        g_copy.chip->set_slot_gain(s, !music ? 0 : p == 1 ? m1 : m);
+        if (!music && !fx && g_copy.chip->slot_view(s).active) fx = true;
+    }
+    if (fx) {
+        g_copy.fx_lines++;
+        g_copy.fx_last = g_copy.samples;
+    }
+}
+
+// (the copy active) a jingle fading out (j_fade): n more samples; at the fade's end player 1's slots still sounding
+// (its notes' release) are stopped, silent already
+void copy_j_fade(u32 n)
+{
+    if (!g_copy.j_fade) return;
+    g_copy.j_fade = g_copy.j_fade > n ? g_copy.j_fade - n : 0;
+    if (g_copy.j_fade) return;
+    for (int s = 0; s < 32; s++) {
+        u32 rec = RAM + 0x8000 + 0x40 * s;
+        if ((rd8(rec + 0x34) & 0x80) || (rd16(rec + 6) >> 9) != 1) continue;
+        scsp::Scsp::SlotView v = g_copy.chip->slot_view(s);
+        if (v.active)
+            g_copy.chip->set_slot_state(s, scsp::Scsp::SlotState{false, 3, 0x3FF, 0, 0, false, false, v.lfo_pos, 0});
     }
 }
 
@@ -352,7 +419,112 @@ void copy_drop()
     g_copy.on = false;
     g_game_music = 4096;
     g_copy.buf.clear();
-    g_copy.fade.clear();
+    g_copy.fx_tail.clear();
+    g_copy.fx_tail_pos = 0;
+    g_copy.skipped = 0;
+    g_copy.j_until = 0;
+    g_copy.j_fade = 0;
+    g_copy.frozen = false;
+    g_copy.ramp = g_copy.ramp_n = 0;
+}
+
+// a driver's sound RAM (the game's, sat_ptr(RAM) outside CopyActive, or the copy's): a big-endian long
+u32 be32(const u8 *m, u32 a) { return (u32)m[a] << 24 | (u32)m[a + 1] << 16 | (u32)m[a + 2] << 8 | m[a + 3]; }
+
+// the SEQ bank holding sound RAM address a, as a driver's area map at 0x500 places it (8 bytes an area: the type in
+// bits 4-6 of the first byte, 1 a SEQ bank, the bank in its low nibble, the offset in the low 20 bits of that long;
+// the size in the low 24 bits of the second; drv68k lv0_a.c area_song_find): the bank (-1: none), its offset and size
+int seq_area(const u8 *m, u32 a, u32 *base, u32 *size)
+{
+    for (u32 e = 0x500; e < 0x600; e += 8) {
+        u8 b = m[e];
+        if (b & 0x80) break;
+        if ((b & 0x70) != 0x10) continue;
+        u32 o = be32(m, e) & 0xFFFFF, z = be32(m, e + 4) & 0xFFFFFF;
+        if (a >= o && a < o + z) {
+            *base = o;
+            *size = z;
+            return b & 0xF;
+        }
+    }
+    return -1;
+}
+
+// a driver's song player p (its record at 0x9900 + 96 p): its song's header (+0x10) while it has one (bit 7), else 0
+u32 player_song(const u8 *m, int p)
+{
+    u32 r = 0x9900 + 96 * p;
+    return (m[r] & 0x80) ? be32(m, r + 0x10) & 0xFFFFF : 0;
+}
+
+bool jingle_song(const u8 *m, u32 hdr)
+{
+    u32 b, z;
+    return hdr && seq_area(m, hdr, &b, &z) == (int)SEQ_JINGLES;
+}
+
+// a driver's background song: player 1's when it plays one that isn't a jingle (an overlay song, Unbroken Music's
+// combat songs), else player 0's (held or not); 0 none
+u32 bg_song(const u8 *m, int *player)
+{
+    u32 h1 = player_song(m, 1);
+    if (h1 && !jingle_song(m, h1)) {
+        *player = 1;
+        return h1;
+    }
+    *player = 0;
+    return player_song(m, 0);
+}
+
+// commands straight to the copy's driver (between its lines: at a hold's start), in order, 8 blocks a pass, each pass at
+// once
+void copy_direct(const u8 (*cmds)[16], u32 n)
+{
+    CopyActive on;
+    for (u32 i = 0; i < n; i += 8) {
+        u8 *b = g_copy.ram + 0x700;
+        memset(b, 0, 128);
+        for (u32 k = 0; k < 8 && i + k < n; k++) memcpy(b + 16 * k, cmds[i + k], 16);
+        copy_pass();
+    }
+}
+
+// a hold's start in the copy (the clone, and held again after a release). At the clone: the effects' players (2-7) and
+// the PCM streams still running in it stopped (the copy never takes their commands, so the game's own stops wouldn't
+// reach it; at gain 0 they'd still take the chip's slots). Then a jingle it plays (F2 (a): silent while held) stopped,
+// its slots fading out over FADE like the effects (copy_gains), player 0 resumed when it is held (the jingle's hold),
+// and that jingle's end dropped when the game sends it
+void copy_ff_start(bool clone)
+{
+    g_copy.skipped = 0;
+    u8 c[18][16] = {};
+    u32 n = 0;
+    if (clone) {
+        for (u32 p = 2; p <= 7; p++)
+            if (g_copy.ram[0x9900 + 96 * p] & 0x80) {
+                c[n][0] = 0x02;
+                c[n++][2] = (u8)p;
+                g_copy.fx_players++;
+            }
+        for (u32 s = 0; s < 8; s++)                         // (drv68k lv1_b.c: STREAM_TABLE, bit 7 a slot running)
+            if ((g_copy.ram[0x8890 + 2 * s] | g_copy.ram[0x8891 + 2 * s]) & 0x80) {
+                c[n][0] = 0x86;
+                c[n++][2] = (u8)s;
+                g_copy.fx_streams++;
+            }
+    }
+    if (jingle_song(g_copy.ram, player_song(g_copy.ram, 1))) {
+        c[n][0] = 0x02;
+        c[n++][2] = 1;
+        if ((g_copy.ram[0x9900] & 0xC0) == 0xC0) {         // player 0 has a song, held
+            c[n][0] = 0x04;
+            c[n++][2] = 0;
+        }
+        g_copy.j_fade = FADE;
+        g_copy.j_until = g_scsp->samples() + JINGLE_END;
+        g_copy.j_faded++;
+    }
+    if (n) copy_direct(c, n);
 }
 
 // the clone, at a V-blank (the game's driver between two lines)
@@ -384,13 +556,21 @@ void copy_make()
     g_copy.acc = g_acc;                 // its lines as the game's would come
     g_copy.line_left = 0;
     g_copy.buf.clear();
+    g_copy.fx_tail.clear();
+    g_copy.fx_tail_pos = 0;
     g_copy.fade_wait = true;            // the first fast frame's own sound (its effects) fades out over the copy's
-    g_copy.fade_pos = 0;
+    g_copy.fx_in = FADE;
     g_copy.xf_on = false;
     g_copy.music_q12 = 4096;
     g_copy.out_q12 = 4096;
+    g_copy.xf_from = 4096;
+    g_copy.j_until = 0;
+    g_copy.j_fade = 0;
+    g_copy.frozen = false;
+    g_copy.ramp = g_copy.ramp_n = 0;
     g_game_music = 0;                   // the copy has the music
     g_copy.made++;
+    copy_ff_start(true);
 }
 
 // the commands the copy takes: song players 0 and 1's (the music and the jingles) and the global ones; not the
@@ -456,6 +636,8 @@ void copy_handback()
     if (g_copy.xf_on) return;
     g_copy.xf_on = true;
     g_copy.xf = g_copy.tail = 0;
+    g_copy.xf_from = g_copy.music_q12;
+    g_copy.ramp = g_copy.ramp_n;        // (a ramp ends: the crossover goes on from its level)
     g_copy.handbacks++;
 }
 
@@ -466,44 +648,89 @@ void copy_before_pass()
     memcpy(g_copy.opt, sat_ptr(RAM + 0x4E0), 2);
 }
 
-// (after it) what it took that the copy wants, to the copy's blocks: taken at once while the copy is stepped by the
-// device, at the end of this line's samples in step
+// While held the copy takes none of the game's commands (the owner's F2 (a) and F3 (a), 10 Dec 2026): it keeps the
+// song it plays through the game's song changes (a battle's songs as the turns change; a new scene's song, its old one
+// playing on until the release), and plays no jingle. The game's commands around a jingle (1ST's pump, decomp/s3/1st.c
+// s1st_sound_pump, as the driver took them in the M2 battle run's --sound-record host.log): with its start (01, player
+// 1, SEQ bank 1) the pump sends the hold of player 0 (03) and player 1's volume (05) just before it, in the same call;
+// X014's level up also stops the music first (request 0: 02 for players 0 and 1), a frame before. When the jingle ends
+// the pump stops player 1 (02, at its timer's 5; not when the jingle ended early) and lets player 0 go (04, at 1; not
+// when no music was current, as after the level up's stop): those two are dropped after the release too, for
+// JINGLE_END after the start, or until the copy takes a song start on player 0 or 1. In step (after a release onto
+// the game's song) it takes them as the game's driver does; after a release onto another song (frozen), nothing.
+bool is_jingle(const u8 *b) { return b[0] == 0x01 && b[2] == 1 && b[3] == SEQ_JINGLES; }
+bool jingle_end(const u8 *b) { return (b[0] == 0x02 && b[2] == 1) || (b[0] == 0x04 && b[2] == 0); }
+
+// (after it) what it took that the copy wants: to the copy's blocks (with the sound RAM brought up to date first), for
+// its pass at the end of this line in step; none while held (counted)
 void copy_after_pass()
 {
+    u64 now = g_scsp->samples();
+    if (g_copy.j_until && now >= g_copy.j_until) g_copy.j_until = 0;
+    if (g_copy.frozen) return;
     if ((g_copy.opt[1] & 0x80) && !(g_copy.opt[0] & 0x80)) return;      // the driver took none (the host filling them)
+    bool ff = g_copy.mode == Copy::FF, song0 = false;
     u8 blk[128] = {};
-    bool any = false, song0 = false;
+    u32 n = 0;
     for (int k = 0; k < 8; k++) {
         const u8 *b = g_copy.cmd + 16 * k;
         if (!b[0] || !copy_wants(b)) continue;
-        memcpy(blk + 16 * k, b, 16);
-        any = true;
+        if (ff) {
+            g_copy.skipped++;
+            g_copy.held_skipped++;
+            if (is_jingle(b)) {
+                g_copy.jingles++;
+                g_copy.j_until = now + JINGLE_END;
+            } else if (b[0] == 0x01 && b[2] <= 1) {
+                g_copy.songs_kept++;
+                g_copy.j_until = 0;
+            }
+            continue;
+        }
+        if (g_copy.j_until && jingle_end(b)) {            // the end of a jingle the copy didn't take
+            g_copy.j_dropped++;
+            continue;
+        }
+        memcpy(blk + 16 * n++, b, 16);
+        if (b[0] == 0x01 && b[2] <= 1) g_copy.j_until = 0; // a new song on player 0 or 1: what follows is its own
         if (b[0] == 0x01 && b[2] == 0) song0 = true;
-        g_copy.forwarded++;
     }
-    if (!any) return;
+    if (!n) return;
     copy_sync();
     memcpy(g_copy.ram + 0x700, blk, 128);
     memcpy(g_copy.ram + 0x4E0, g_copy.opt, 2);
-    if (g_copy.mode == Copy::FF) {
-        CopyActive on;
-        copy_pass();
-    } else if (song0 && g_resync == Resync::song) copy_handback();
+    g_copy.forwarded += n;
+    if (song0 && g_resync == Resync::song) copy_handback();
 }
 
-// LOCK: the copy's line, in step with the game's (its n samples, then its pass); the crossover's step
-void copy_line(u32 n)
+// the copy's music's share rising (ramp): a line's step
+void copy_ramp_line()
+{
+    if (g_copy.ramp >= g_copy.ramp_n) return;
+    g_copy.ramp++;
+    g_copy.music_q12 = (u16)(g_copy.ramp_from + (4096u - g_copy.ramp_from) * g_copy.ramp / g_copy.ramp_n);
+}
+
+// a line's step of the crossover to the game's driver (its music's share, then the copy's echo's), or of the ramp
+void copy_step_line()
 {
     if (g_copy.xf_on) {
         if (g_copy.xf < XF_LINES) {
             g_copy.xf++;
             g_game_music = (u16)(4096 * g_copy.xf / XF_LINES);
-            g_copy.music_q12 = (u16)(4096 - g_game_music);
+            g_copy.music_q12 = g_copy.xf_from == 4096 ? (u16)(4096 - g_game_music)
+                                                      : (u16)(g_copy.xf_from * (XF_LINES - g_copy.xf) / XF_LINES);
         } else if (g_copy.tail < TAIL_LINES) {
             g_copy.tail++;
             g_copy.out_q12 = (u16)(4096 - 4096ull * g_copy.tail / TAIL_LINES);
         }
-    }
+    } else copy_ramp_line();
+}
+
+// LOCK: the copy's line, in step with the game's (its n samples, then its pass); the crossover's step
+void copy_line(u32 n)
+{
+    copy_step_line();
     size_t at = g_copy.buf.size();
     g_copy.buf.resize(at + 2 * n);
     s16 *out = g_copy.buf.data() + at;
@@ -511,6 +738,7 @@ void copy_line(u32 n)
         CopyActive on;
         copy_gains();
         copy_samples(out, n);
+        copy_j_fade(n);
         copy_pass();
     }
     if (g_copy.out_q12 != 4096)
@@ -522,17 +750,19 @@ void copy_line(u32 n)
 void copy_render(s16 *out, u32 n)
 {
     CopyActive on;
-    g_copy.samples += n;
     while (n) {
         if (!g_copy.line_left) {
             g_copy.acc += (u64)g_line_cycles * 44100;
             g_copy.line_left = (u32)(g_copy.acc / MASTER_HZ);
             g_copy.acc %= MASTER_HZ;
+            copy_step_line();
             copy_gains();
             if (!g_copy.line_left) { copy_pass(); continue; }
         }
         u32 k = n < g_copy.line_left ? n : g_copy.line_left;
         copy_samples(out, k);
+        copy_j_fade(k);
+        g_copy.samples += k;
         out += 2 * k;
         n -= k;
         g_copy.line_left -= k;
@@ -540,7 +770,11 @@ void copy_render(s16 *out, u32 n)
     }
 }
 
-bool fast_now(u32 frame) { return g_fft_k ? frame >= g_fft_from && frame <= g_fft_to : g_fast.load(std::memory_order_relaxed); }
+bool fast_now(u32 frame)
+{
+    if (!g_fft_k) return g_fast.load(std::memory_order_relaxed);
+    return (frame >= g_fft_from && frame <= g_fft_to) || (g_fft_to2 && frame >= g_fft_from2 && frame <= g_fft_to2);
+}
 
 // the simulated device (--ff-test): what it played since the last frame (a frame's length at 1x, a K-th fast); a
 // queue that ran dry is a gap, silence in --wav-device
@@ -585,7 +819,7 @@ bool sound_option(int argc, char **argv, int *i)
     else if (!strcmp(o, "--no-audio-pace")) g_pace = false;
     else if (!strcmp(o, "--audio-wallclock")) { g_pace = false; g_wallclock = true; }   // a test of steer(): the frames
                                                                                     // paced by the PC's clock instead
-    else if (!strcmp(o, "--audio-latency") && more) g_latency_ms = (u32)atoi(argv[++*i]);
+    else if (!strcmp(o, "--audio-latency") && more) { g_latency_ms = (u32)atoi(argv[++*i]); g_cl_latency = true; }
     else if (!strcmp(o, "--audio-buffer") && more) g_device_frames = (u32)atoi(argv[++*i]);
     else if (!strcmp(o, "--wav") && more) g_wav_path = argv[++*i];
     else if (!strcmp(o, "--wav-seconds") && more) g_wav_seconds = atof(argv[++*i]);
@@ -595,14 +829,19 @@ bool sound_option(int argc, char **argv, int *i)
         if (!strcmp(v, "music")) g_ff = Ff::music;
         else if (!strcmp(v, "drop")) g_ff = Ff::drop;
         else fatal("--fast-forward music | drop");
+        g_cl_ff = true;
     }
-    else if (!strcmp(o, "--ff-test") && more) {             // TEST: FROM-TO[xK] (frames; K times real time, default 8)
-        unsigned f = 0, t = 0, k = 8;
-        int got = sscanf(argv[++*i], "%u-%ux%u", &f, &t, &k);
-        if (got < 2 || t < f || !k) fatal("--ff-test FROM-TO[xK] (frames, K times real time)");
+    else if (!strcmp(o, "--ff-test") && more) {             // TEST: FROM-TO[xK][,FROM2-TO2] (frames; K times real
+        unsigned f = 0, t = 0, k = 8, f2 = 0, t2 = 0;       // time, default 8; a second hold after the first)
+        const char *v = argv[++*i], *c = strchr(v, ',');
+        int got = sscanf(v, "%u-%ux%u", &f, &t, &k);
+        if (got < 2 || t < f || !k || (c && (sscanf(c + 1, "%u-%u", &f2, &t2) != 2 || t2 < f2 || f2 <= t + 1)))
+            fatal("--ff-test FROM-TO[xK][,FROM2-TO2] (frames, K times real time; the second hold after the first)");
         g_fft_from = f;
         g_fft_to = t;
         g_fft_k = k;
+        g_fft_from2 = f2;
+        g_fft_to2 = t2;
     }
     else if (!strcmp(o, "--ff-resync") && more) {           // TEST: song (default) | release
         const char *v = argv[++*i];
@@ -632,7 +871,7 @@ bool sound_option(int argc, char **argv, int *i)
             size_t q = kv.find('=');
             bool ok = false;
             for (int k = 0; k < VOLS && q != std::string::npos; k++)
-                if (kv.substr(0, q) == VOL_NAMES[k]) { g_vol[k] = atoi(kv.c_str() + q + 1); ok = true; }
+                if (kv.substr(0, q) == VOL_NAMES[k]) { g_vol[k] = atoi(kv.c_str() + q + 1); g_cl_vol[k] = ok = true; }
             if (!ok) fatal("--vol: '%s' (want master=, music=, sfx=, voice=, films=)", kv.c_str());
             if (e == std::string::npos) break;
             p = e + 1;
@@ -641,13 +880,17 @@ bool sound_option(int argc, char **argv, int *i)
     return true;
 }
 
-// the volumes as config values (the options menu's vol_master, vol_music, vol_sfx, vol_voice, vol_films: 0-100)
-void sound_set_volume(int which, int percent) { if (which >= 0 && which < VOLS) g_vol[which] = percent; }
+// the volumes as config values (the options menu's vol_master, vol_music, vol_sfx, vol_voice, vol_films: 0-100); a
+// volume --vol gave stays (the command line over sf3pc.ini)
+void sound_set_volume(int which, int percent)
+{
+    if (which >= 0 && which < VOLS && !g_cl_vol[which]) g_vol[which] = percent;
+}
 
 // fast forward: the window's key, held or not (its thread, each pass of its loop), and what the sound does meanwhile
-// ([audio] fast_forward: music, the file's head; drop, as before)
+// ([audio] fast_forward: music, the file's head; drop, as before; --fast-forward over it)
 void sound_set_fast(bool on) { g_fast.store(on, std::memory_order_relaxed); }
-void sound_set_fast_forward(bool music) { g_ff = music ? Ff::music : Ff::drop; }
+void sound_set_fast_forward(bool music) { if (!g_cl_ff) g_ff = music ? Ff::music : Ff::drop; }
 static void device_open(void)
 {
     char why[256];
@@ -658,12 +901,12 @@ static void device_open(void)
 }
 
 // the window's settings (frontend.h; [audio] in sf3pc.ini, read on the main thread before the game's starts): the
-// device on or off and its latency. The window paces the frames by its own clock, so the device's play rate follows
-// the queue (steer) instead of pacing the game
+// device on or off and its latency (--audio-latency over it). The window paces the frames by its own clock, so the
+// device's play rate follows the queue (steer) instead of pacing the game
 void sound_set_output(bool device, int latency_ms)
 {
     g_audio = g_audio || device;
-    if (latency_ms >= 10 && latency_ms <= 500) g_latency_ms = (u32)latency_ms;
+    if (!g_cl_latency && latency_ms >= 10 && latency_ms <= 500) g_latency_ms = (u32)latency_ms;
     g_pace = false;
     device_open();
 }
@@ -752,17 +995,27 @@ void sound_line(u32 cycles)
 }
 
 namespace {
-// the samples (stereo, `frames`) through the master volume, to the peak and the WAV
-void master_peak_wav(s16 *p, u32 frames)
+// the samples (stereo, `frames`) through the master volume
+void master_apply(s16 *p, u32 frames)
 {
     if (g_vol[MASTER] != 100) {
         s32 m = gain_q12(g_vol[MASTER]);
         for (size_t i = 0; i < 2 * (size_t)frames; i++) p[i] = (s16)((p[i] * m) >> 12);
     }
+}
+
+// the peak of what the device gets
+void peak_take(const s16 *p, u32 frames)
+{
     for (size_t i = 0; i < 2 * (size_t)frames; i++) {
         u32 a = (u32)(p[i] < 0 ? -p[i] : p[i]);
         if (a > g_peak) g_peak = a;
     }
+}
+
+// a frame of the game's own sound at game time to the WAV (--wav; up to --wav-seconds)
+void wav_frame(const s16 *p, u32 frames)
+{
     if (g_wav_path) {
         u64 limit = g_wav_seconds > 0 ? (u64)(g_wav_seconds * 44100) : ~0ull;
         u64 have = audio_out::wav_frames();
@@ -800,16 +1053,100 @@ void device_frame(s16 *p, u32 frames, bool fast)
     }
 }
 
+// a hold's start: this frame's first FADE samples of the game's driver (its effects: its music muted) fading out,
+// scaled now, added to what is left in fx_tail (copy_reclone's)
+void fx_tail_start()
+{
+    u32 pos = g_copy.fx_tail_pos, left = (u32)(g_copy.fx_tail.size() / 2) - pos;
+    u32 k = (u32)(g_buf.size() / 2);
+    if (k > FADE) k = FADE;
+    std::vector<s32> t(2 * (size_t)(left > k ? left : k), 0);
+    for (u32 i = 0; i < 2 * left; i++) t[i] = g_copy.fx_tail[2 * pos + i];
+    for (u32 i = 0; i < k; i++)
+        for (int c = 0; c < 2; c++) t[2 * i + c] += g_buf[2 * i + c] * (s32)(FADE - i) / (s32)FADE;
+    g_copy.fx_tail.swap(t);
+    g_copy.fx_tail_pos = 0;
+}
+
+// The release after commands the copy didn't take while held (F3 (a)). The game's driver on the song the copy plays
+// (the same player and header, and its SEQ bank's bytes the same in both: not a new scene's bank in the same place),
+// or on none while a jingle plays or its time runs (the level up's stop belongs to its jingle: F2, the copy carries
+// on): in step as built, the music back to the game's driver at its next song start. Else (a battle's other song, a
+// new scene's, or none): the copy takes nothing more (frozen) and its music crosses over to the game's driver's at once
+// (XF_LINES, as a hand-back's; then its echo fades, and it is dropped)
+void copy_release()
+{
+    const u8 *g = sat_ptr(RAM), *c = g_copy.ram;
+    int pg, pc;
+    u32 sg = bg_song(g, &pg), sc = bg_song(c, &pc);
+    bool same;
+    if (!sg) same = !sc || jingle_song(g, player_song(g, 1)) || g_copy.j_until;
+    else {
+        u32 bg = 0, zg = 0, bc = 0, zc = 0;
+        int kg = seq_area(g, sg, &bg, &zg), kc = seq_area(c, sc, &bc, &zc);
+        same = sg == sc && pg == pc && kg >= 0 && kg == kc && bg == bc && zg == zc && bg + zg <= 0x80000 &&
+               !memcmp(g + bg, c + bc, zg);
+    }
+    if (same) {
+        g_copy.rel_same++;
+        return;
+    }
+    g_copy.rel_xfade++;
+    g_copy.frozen = true;
+    copy_handback();
+}
+
+// Held again while the copy crosses over to the game's sound (frozen): the rest of its crossover (its music's share
+// falling as in step, on its own lines) and FADE samples more (its echo, fading out) rendered now into fx_tail; then a
+// new copy from the game's state (its song, in step with the game's driver's), its music rising over the same lines
+// from where the game's driver's had got to, so that the two add up as the crossover would have
+void copy_reclone()
+{
+    u32 left = g_copy.xf < XF_LINES ? XF_LINES - g_copy.xf : 0, n = 0;
+    u16 from = g_game_music;
+    u64 acc = g_acc;
+    for (u32 i = 0; i < left; i++) {
+        acc += (u64)g_line_cycles * 44100;
+        n += (u32)(acc / MASTER_HZ);
+        acc %= MASTER_HZ;
+    }
+    std::vector<s16> r(2 * (size_t)(n + FADE));
+    g_copy.acc = g_acc;
+    g_copy.line_left = 0;
+    copy_render(r.data(), n + FADE);
+    s32 q = g_copy.out_q12;
+    std::vector<s32> t(r.size());
+    for (u32 i = 0; i < n + FADE; i++) {
+        s32 f = i < n ? 4096 * (s32)FADE : q * (s32)(FADE - (i - n));
+        for (int c = 0; c < 2; c++) t[2 * i + c] = (s32)((s64)r[2 * i + c] * f / (4096 * (s32)FADE));
+    }
+    copy_drop();
+    copy_make();
+    g_copy.re_clones++;
+    g_copy.fx_tail.swap(t);
+    g_copy.fx_tail_pos = 0;
+    if (left) {
+        g_copy.music_q12 = g_copy.ramp_from = from;
+        g_copy.ramp = 0;
+        g_copy.ramp_n = left;
+    }
+}
+
+// fast forward's music copy wanted: fast_forward = music, a device (or --ff-test's) not pacing the game, the sound CPU
+// running the driver
+bool ff_music() { return g_ff == Ff::music && (g_fft_k || (g_audio && !g_pace)) && g_cpu == Cpu::driver; }
+
 // a frame while the music copy lives (the file's head): what the device gets, then what the next frame is
 void copy_frame(bool fast)
 {
     u32 frames = (u32)(g_buf.size() / 2), n;
+    u32 tail_n = (u32)(g_copy.fx_tail.size() / 2);
     if (g_copy.mode == Copy::FF) {
         // the device's need from the copy (its queue to the latency and half a frame, as steer keeps it); nothing of
         // the game's driver but its first fast frame (its effects, its music muted), fading out over the copy's start
         if (g_copy.fade_wait) {
-            g_copy.fade.assign(g_buf.begin(), g_buf.end());
-            g_copy.fade_pos = 0;
+            fx_tail_start();
+            tail_n = (u32)(g_copy.fx_tail.size() / 2);
             g_copy.fade_wait = false;
         }
         if (g_fft_k) sim_drain(frames, fast);         // (the release's frame went at 1x)
@@ -818,18 +1155,16 @@ void copy_frame(bool fast)
         if (n > 2 * want) n = 2 * want;
         g_out.resize(2 * (size_t)n);
         if (n) copy_render(g_out.data(), n);
-        u32 have = (u32)(g_copy.fade.size() / 2);
-        for (u32 i = 0; i < n && g_copy.fade_pos < FADE && g_copy.fade_pos < have; i++, g_copy.fade_pos++) {
-            s32 r = (s32)(FADE - g_copy.fade_pos);
+        for (u32 i = 0; i < n && g_copy.fx_tail_pos < tail_n; i++, g_copy.fx_tail_pos++)
             for (int c = 0; c < 2; c++)
-                g_out[2 * i + c] = sat16(g_out[2 * i + c] + g_copy.fade[2 * g_copy.fade_pos + c] * r / (s32)FADE);
-        }
-        master_peak_wav(g_out.data(), n);
+                g_out[2 * i + c] = sat16(g_out[2 * i + c] + g_copy.fx_tail[2 * g_copy.fx_tail_pos + c]);
+        master_apply(g_out.data(), n);
+        peak_take(g_out.data(), n);
         if (n && (g_fft_k || g_audio)) dev_put(g_out.data(), n);
         g_copy.ff_frames++;
     } else {
         // in step: the game's driver's frame (effects, voices, films; its music muted, or crossing over), fading in
-        // after the release, and the copy's
+        // after the release, what is left of the fade-out's tail (a release soon after the press), and the copy's
         n = frames;
         g_out.resize(2 * (size_t)n);
         bool both = g_copy.buf.size() == g_buf.size();
@@ -840,34 +1175,70 @@ void copy_frame(bool fast)
                 r = r * (s32)g_copy.fx_in / (s32)FADE;
                 g_copy.fx_in++;
             }
+            if (g_copy.fx_tail_pos < tail_n) {
+                l += g_copy.fx_tail[2 * g_copy.fx_tail_pos];
+                r += g_copy.fx_tail[2 * g_copy.fx_tail_pos + 1];
+                g_copy.fx_tail_pos++;
+            }
             if (both) { l += g_copy.buf[2 * i]; r += g_copy.buf[2 * i + 1]; }
             g_out[2 * i] = sat16(l);
             g_out[2 * i + 1] = sat16(r);
         }
         g_copy.buf.clear();
-        master_peak_wav(g_out.data(), n);
+        master_apply(g_out.data(), n);
+        peak_take(g_out.data(), n);
         device_frame(g_out.data(), n, false);
         g_copy.lock_frames++;
     }
+    // the WAV: the game's own sound at game time, a frame's samples a frame (its driver's: its music slots silent while
+    // the copy has the music, the copy's music being the device's)
+    master_apply(g_buf.data(), frames);
+    wav_frame(g_buf.data(), frames);
     g_buf.clear();
+    if (g_copy.fx_tail_pos >= tail_n && tail_n) {
+        g_copy.fx_tail.clear();
+        g_copy.fx_tail_pos = 0;
+    }
     // the next frame
-    if (fast && g_copy.mode == Copy::LOCK) {            // held again: the copy has the music alone
+    if (fast && g_copy.mode == Copy::LOCK && g_copy.frozen) {
+        if (ff_music()) copy_reclone();
+        else copy_drop();
+    } else if (fast && g_copy.mode == Copy::LOCK) {       // held again: the copy has the music alone
         g_copy.mode = Copy::FF;
         g_game_music = 0;
-        g_copy.music_q12 = g_copy.out_q12 = 4096;
+        if (g_copy.ramp >= g_copy.ramp_n) g_copy.music_q12 = 4096;
+        g_copy.out_q12 = 4096;
         g_copy.xf_on = false;
         g_copy.fade_wait = true;
         g_copy.acc = g_acc;
         g_copy.line_left = 0;
+        copy_ff_start(false);
     } else if (!fast && g_copy.mode == Copy::FF) {      // the release: the copy in step with the game's lines
         g_copy.mode = Copy::LOCK;
         g_copy.fx_in = 0;
         g_copy.buf.clear();
-        if (g_resync == Resync::release) copy_handback();
+        if (g_copy.skipped) copy_release();
+        if (!g_copy.frozen && g_resync == Resync::release) copy_handback();
     } else if (g_copy.mode == Copy::LOCK && g_copy.xf_on && g_copy.tail >= TAIL_LINES) copy_drop();
 }
 
 bool g_was_fast;
+
+// TEST (--ff-test): a line at each frame's end where the hold or the copy's state changed: the frame, the game's
+// sample and the device WAV's (--wav-device) at that point
+void fft_note(u32 frame, bool fast)
+{
+    static int last = -1;
+    int st = (fast ? 1 : 0) | (g_copy.on ? 2 : 0) | (g_copy.mode == Copy::LOCK ? 4 : 0) | (g_copy.frozen ? 8 : 0) |
+             (g_copy.xf_on ? 16 : 0) | (int)(g_copy.re_clones & 0xFF) << 5;
+    if (st == last) return;
+    last = st;
+    const char *mode = !g_copy.on ? "none" : g_copy.mode == Copy::FF ? "paced by the device" : "in step";
+    printf("sf3pc: --ff-test: after frame %u: %s, copy %s%s%s, game sample %llu, device sample %llu\n", frame,
+           fast ? "held" : "not held", mode, g_copy.on && g_copy.frozen ? " onto the game's sound" : "",
+           g_copy.on && g_copy.xf_on ? " crossing over" : "", (unsigned long long)g_scsp->samples(),
+           (unsigned long long)g_dev_wav.frames);
+}
 }  // namespace
 
 // a V-blank-in (sched.cpp, the sound's one call per frame on the game thread): the frame's samples through the master
@@ -879,12 +1250,15 @@ void audio_frame(u32 frame)
     if (g_copy.on) {
         copy_frame(fast);
         g_was_fast = fast;
+        if (g_fft_k) fft_note(frame, fast);
         return;
     }
     u32 frames = (u32)(g_buf.size() / 2);
     s16 *p = g_buf.data();
-    bool music = g_ff == Ff::music && (g_fft_k || (g_audio && !g_pace));
-    master_peak_wav(p, frames);
+    bool music = g_ff == Ff::music && (g_fft_k || (g_audio && !g_pace));      // (ff_music, but the sound CPU)
+    master_apply(p, frames);
+    peak_take(p, frames);
+    wav_frame(p, frames);
     if (music && fast && g_was_fast) {
         // held, with no copy (the sound CPU off or not the driver: a sound reset): nothing to the device
         if (g_fft_k) sim_drain(frames, true);
@@ -900,6 +1274,7 @@ void audio_frame(u32 frame)
     // was, its sound the last before the copy's)
     if (music && fast && g_cpu == Cpu::driver) copy_make();
     g_was_fast = fast;
+    if (g_fft_k) fft_note(frame, fast);
 }
 
 // the SH-2's view of the chip's registers (io.cpp: 0x25B00000-0x25B00FFF); a long access is two word accesses
@@ -974,10 +1349,25 @@ void sound_report(void)
                (unsigned long long)g_copy.lock_frames, (unsigned long long)g_copy.samples,
                (unsigned long long)g_copy.forwarded, (unsigned long long)g_copy.synced, (unsigned long long)g_copy.stopped,
                (unsigned long long)g_copy.handbacks, g_copy.on ? " (still on)" : "");
+    if (g_copy.made)
+        printf("sf3pc: fast forward's music copy while held: %llu commands not taken (%llu song starts, %llu jingle "
+               "starts), %llu jingles faded out at a hold's start, %llu jingle ends dropped after; releases onto the "
+               "game's song %llu, onto another (crossed over at once) %llu, held again meanwhile %llu; at the clone "
+               "%llu effect players and %llu streams stopped; lines with an effect's or stream's slot sounding in the "
+               "copy %llu (the last at its sample %llu)\n", (unsigned long long)g_copy.held_skipped,
+               (unsigned long long)g_copy.songs_kept, (unsigned long long)g_copy.jingles,
+               (unsigned long long)g_copy.j_faded, (unsigned long long)g_copy.j_dropped,
+               (unsigned long long)g_copy.rel_same, (unsigned long long)g_copy.rel_xfade,
+               (unsigned long long)g_copy.re_clones, (unsigned long long)g_copy.fx_players,
+               (unsigned long long)g_copy.fx_streams, (unsigned long long)g_copy.fx_lines,
+               (unsigned long long)g_copy.fx_last);
     if (g_fft_k)
-        printf("sf3pc: --ff-test (synthetic) frames %u-%u at %ux, fast forward %s: the simulated device played %.0f "
-               "samples, %llu gaps (%llu samples), %llu dropped, %u fills with silence\n", g_fft_from, g_fft_to, g_fft_k,
-               g_ff == Ff::music ? "music" : "drop", g_sim_drained, (unsigned long long)g_sim_under,
+        printf("sf3pc: --ff-test (synthetic) frames %u-%u (and %u-%u) at %ux, fast forward %s, latency %u ms, "
+               "volumes %d %d %d %d %d (master music sfx voice films): the simulated device played %.0f samples, "
+               "%llu gaps (%llu samples), %llu dropped, %u fills with silence\n", g_fft_from, g_fft_to, g_fft_from2,
+               g_fft_to2, g_fft_k,
+               g_ff == Ff::music ? "music" : "drop", g_latency_ms, g_vol[MASTER], g_vol[MUSIC], g_vol[EFFECTS],
+               g_vol[VOICE], g_vol[FILMS], g_sim_drained, (unsigned long long)g_sim_under,
                (unsigned long long)g_sim_short, (unsigned long long)g_dropped, g_primes);
     if (g_dev_wav.f) {
         printf("sf3pc: device WAV: %llu samples (%.1f s) to %s\n", (unsigned long long)g_dev_wav.frames,
