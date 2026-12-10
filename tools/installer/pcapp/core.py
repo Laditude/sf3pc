@@ -725,13 +725,56 @@ def pc_selection(cat, selection):
     return sel, away
 
 
-def plan(selection, s=None, since_launch=True):
+def plan(selection, s=None, since_launch=True, planned=None):
     """the builder's plan of SELECTION for this install (catalog.plan, the install's discs), then the PC layer (SINCE_LAUNCH:
-    with the warning about New game switches changed since the profile's last launch; base_switches' own plan has none)"""
+    with the warning about New game switches changed since the profile's last launch; base_switches' own plan has none).
+    PLANNED: include_planned as given (base_plan: as setup planned the banks), else include_planned()"""
     cat = get_catalog()
     sel, away = pc_selection(cat, selection)
-    p = B['catalog'].plan(cat, sel, plan_env(s))
+    env = plan_env(s)
+    if planned is not None: env['include_planned'] = planned
+    if env['include_planned'] or L.get('planned') != 'developer' or not L.get('install'):
+        p = B['catalog'].plan(cat, sel, env)
+    else:
+        p = plan_held(cat, sel, env)
     return pc_layer(p, cat, away, since_launch)
+
+
+def plan_held(cat, sel, env):
+    """D5 (b), the Developer Template box off (pcapp): the planned items the install's banks hold (install_planned: Core,
+    locked and the template's, setup built them) are present, so the plan takes them as Developer on would; the planned mods a
+    player ticks by hand are held back (the owner's U1: listed in planned_held, as on the builder's page; the box adds them).
+    A planned item the banks don't hold keeps the builder's refusal and its reason"""
+    plan_of = B['catalog'].plan
+    p0 = plan_of(cat, sel, env)
+    locked = set(p0.get('locked') or [])
+    hand = [i for i in p0.get('planned') or [] if not cat.items[i].get('core') and i not in locked]   # (an export before U1)
+    held = list(dict.fromkeys(list(p0.get('planned_held') or []) + hand))
+    sel = dict(sel, enabled=[i for i in sel.get('enabled') or [] if i not in held])
+    have = install_planned()
+    p = plan_of(cat, sel, dict(env, include_planned=True))
+    ours = [i for i in p.get('planned') or [] if i in have]
+    if len(ours) != len(p.get('planned') or []):
+        p = plan_of(cat, sel, env)              # (one the banks don't hold: the builder's refusal, its reason)
+    elif ours:
+        tech = [x for x in p.get('issues') or [] if (x.get('tech') or '').startswith('include_planned:')]
+        p['issues'] = [x for x in p.get('issues') or [] if x not in tech]
+        p['issues'].append({'level': 'info', 'tech': 'pc: planned items in the install: ' + ', '.join(ours),
+                            'text': t('pcapp.plan.planned_in_install', list=', '.join(cat.items[i]['name'] for i in ours))})
+        p['planned_included'] = False
+    p['planned_held'] = held
+    p['planned_in_install'] = ours
+    return p
+
+
+def install_planned():
+    """the planned items the install's banks hold (D5 (b)): on in setup's plan of its banks template (base_plan: as setup
+    made it, the planned items in), and their own switches in the install's list"""
+    on = base_plan()[1]
+    have = {x.split('=')[0] for x in install_switches()}
+    cat = get_catalog()
+    return {i for i in on if (cat.items.get(i) or {}).get('status') == 'planned'
+            and set(cat.items[i].get('switches') or []) <= have}
 
 
 def text_re(key, **fixed):
@@ -982,18 +1025,24 @@ def base_switches():
     """the switches of the install's banks template as setup planned it (its defaults, the films' original forms): with the
     install's own list they tell its layout's switches (the recipe's: SCENARIO_BANKS, CAMPAIGN_SELECT ...) from the template's.
     Kept per catalog and install record: the plan takes seconds, and the New game warning (new_game_issue) asks on every plan"""
+    return base_plan()[0]
+
+
+def base_plan():
+    """(switches, items on) of setup's plan of the install's banks template: its defaults, the planned items in (setup builds
+    the banks with the builder's --force, so whatever the Developer Template box says)"""
     bt = banks_template()
-    if not bt: return set()
+    if not bt: return set(), set()
     cat = get_catalog()
     key = (bt, L.get('rsig'))
     with LOCK:
         got = L.get('base')
-        if got and got[0] is cat and got[1] == key: return got[2]
+        if got and got[0] is cat and got[1] == key: return got[2], got[3]
     tm = cat.items.get(bt) or {}
-    pb = plan({'template': bt, 'enabled': list(dict.fromkeys(tm.get('defaults') or [])), 'disabled': []}, since_launch=False)
-    out = {x.split('=')[0] for x in pb.get('switches') or []}
-    with LOCK: L['base'] = (cat, key, out)
-    return out
+    pb = plan({'template': bt, 'enabled': list(dict.fromkeys(tm.get('defaults') or [])), 'disabled': []}, since_launch=False, planned=True)
+    out, on = {x.split('=')[0] for x in pb.get('switches') or []}, set(pb.get('on') or [])
+    with LOCK: L['base'] = (cat, key, out, on)
+    return out, on
 
 
 def launch_switches(p):

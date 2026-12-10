@@ -3053,11 +3053,44 @@ def t53_child(inst, root, work, lplan_file):
     p = o['plan'](None, cat, sel2)
     out(no_inst not in p['reasons'] and 'launch' in p and 'profile_data' in p, "the plan with the install: the install's (its reasons, the profile's data)", p.get('reasons'))
     out(isinstance(o['names'](sel2), dict), 'names with the install')
-    r0 = R('/api/pc/launch', 'POST', {})
-    planned = [i for i in core.plan(sel2)['on'] if cat.items[i].get('status') == 'planned']
-    out(not planned or (r0[0] == 200 and r0[1]['ok'] is False and r0[1]['reasons']),
-        "Launch follows the Developer Template box (D5): off, a selection with planned items is refused, saying so", r0)
+    # D5 (b), the Developer Template box off: the planned items the install's banks hold are present; a planned mod ticked by
+    # hand is held back (U1); one the banks don't hold keeps the builder's refusal
+    dsel = dict(sel, enabled=list(cat.items['definitive'].get('defaults') or []))
+    full = core.plan(dsel, planned=True, since_launch=False)              # (setup's plan of the banks: the planned items in)
+    planned = list(full.get('planned') or [])
+    hand = None
+    for i, m_ in sorted(cat.items.items()):
+        if m_.get('kind') != 'mod' or m_.get('status') != 'planned' or m_.get('core') or m_.get('extension') or i in full['on']: continue
+        if i in core.plan(dict(dsel, enabled=dsel['enabled'] + [i]), planned=True, since_launch=False)['on']: hand = i; break
+    bank_sw = os.path.join(F, 'banks', 'switches.txt')
+    open(bank_sw, 'w', newline='\n').write('# t53\n' + '\n'.join(sorted(set(full.get('switches') or []) | {'SCENARIO_BANKS'})) + '\n')
+    pb = o['plan'](None, cat, dict(dsel, enabled=dsel['enabled'] + [hand]))
+    ours = set(pb.get('planned_in_install') or [])
+    out(planned and pb['launch']['ok'] and ours == set(planned) - {hand} and hand in pb['planned_held'] and hand not in pb['on']
+        and any(x.get('tech', '').startswith('pc: planned items in the install') for x in pb['issues'])
+        and not any(x.get('tech', '').startswith('include_planned:') for x in pb['issues']),
+        f"D5 (b): box off, the default Definitive on an install whose banks hold its {len(planned)} planned items: Launch allowed; a planned mod ticked by hand ({hand}) held back",
+        (pb['launch'], sorted(ours), pb.get('planned_held')))
+    core.save_profile(dict(core.current(), selection=dict(dsel, enabled=dsel['enabled'] + [hand])))
+    st, r = R('/api/pc/launch', 'POST', {})
+    j = wait_job(srv.RUNNER)
+    out(st == 200 and r.get('ok') and j['status'] == 'done', "...and Launch runs, the box off", (st, r.get('reasons'), j.get('status')))
+    rf = os.path.join(F, 'sf3pc_install.json')
+    keep = open(rf, encoding='utf-8').read()
+    rj = json.loads(keep)
+    rj['banks']['template'] = None                      # (banks made without them: none of the planned items is the install's)
+    json.dump(rj, open(rf, 'w', encoding='utf-8'))
+    pn = o['plan'](None, cat, dsel)
+    open(rf, 'w', encoding='utf-8').write(keep)
+    pp = pn.get('planned') or []
+    refusal = (wording.t('msg.plan.count_of_the_chosen_changes_are', count=len(pp)) if len(pp) > 1 else
+               wording.t('msg.plan.name_is_planned_not_ready_yet', name=cat.items[pp[0]]['name']) if pp else None)
+    out(pn['launch']['ok'] is False and pp and not pn.get('planned_in_install') and refusal in pn['reasons'],
+        "...an install whose banks don't hold them: refused, with the builder's reason", pn['reasons'])
     app_paths.save_settings({'show_developer': True})
+    pd = o['plan'](None, cat, dict(dsel, enabled=dsel['enabled'] + [hand]))
+    out(hand in pd['on'] and not pd.get('planned_held'), "the box on: the planned mod ticked by hand is in (D5)", pd.get('planned_held'))
+    core.save_profile(dict(core.current(), selection=sel2))
     st, r = R('/api/pc/launch', 'POST', {})
     j = wait_job(srv.RUNNER)
     log_ = '\n'.join(x[2] for x in j.get('lines') or [])

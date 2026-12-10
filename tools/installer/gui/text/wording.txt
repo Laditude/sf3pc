@@ -197,6 +197,7 @@ pcapp.msg.no_install	Nothing is installed on this PC yet: install the game first
 pcapp.msg.no_log	There is no log {file} in this install's logs folder.
 pcapp.msg.run_failed	{title} stopped with code {rc}: the log above says why.
 pcapp.msg.token	This call needs the page's own token: reload the page.
+pcapp.plan.planned_in_install	Still in development, and already in this install (setup built them): {list}. They stay on.
 ui.common.browse	Browse…
 ui.common.english	English
 ui.common.file	File

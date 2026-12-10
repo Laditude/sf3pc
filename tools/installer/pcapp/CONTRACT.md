@@ -83,9 +83,14 @@ An object with attributes (e.g. `types.SimpleNamespace`) or a dict with the same
     - An item's class is that of its strictest switch.
     - A loaded profile changes `free` mods at any time. Changing any other mod keeps the New game warning (L7 (a)).
 - Fields the builder adds later (e.g. `planned_held`) pass through unchanged.
-- **D5 and Launch:** with the Developer Template box off, a selection holding planned items is refused, as the builder
-  refuses it. Today the Definitive template's defaults hold 9 planned items, so its Launch needs the box on. Today's
-  launcher always plans with them.
+- **D5 (b), the Developer Template box off.**
+  - The planned Core, locked and template items that the install's banks already hold count as present, because setup
+    built them. "Already hold" means they are on in setup's plan of the banks template, and their own switches are in the
+    install's list.
+  - The plan lists them in `planned_in_install` (with an info issue), and Launch can run.
+  - A planned mod ticked by hand is held back (the owner's U1). It is listed in `planned_held`, as on the builder's page.
+  - A planned item the banks don't hold keeps the builder's refusal and its reason.
+  - With the box on, the hand-tickable planned mods are in too (D5).
 - `p` (the builder's own plan) is not used. **Recommendation:** on PC the builder passes `p=None` and skips its own plan.
 
 **state(st)** returns:
