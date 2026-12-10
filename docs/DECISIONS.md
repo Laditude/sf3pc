@@ -588,3 +588,19 @@ installer tests on both exports, three test installs, 61 of 61 main reference ru
 second pin's, the sea plane at the map's own height (S2 flyover -194 for +1459; the Saraband docks +64 for +684). The
 setup-step switches take the decomp's new BUILD_DATA_SWITCHES beside BUILD_STEP_SWITCHES. Checks and the reference:
 `PC_NATIVE.md` §28, "The third pin".
+
+## 10 Dec 2026, round 29 and a correction (the sheet saved 21:59; archive sf3pc_questions_answers_29_archive.xlsx)
+
+- **Where Launch sits, checked (OS1R): "A)".** Launch in place of Build on the last step, and also a small Launch button
+  beside Previous / Next on every step (with PC chosen and the game installed). This replaces the reading of OS1 above.
+- **Base on PC (ED1): "A)".** The PC section has the same three editions as the Saturn's: Base, Definitive, Enhanced.
+  Until profiles make their own data (round 19, L2 (b)), playing Base and Definitive on one PC means installing again
+  when switching, or two installs.
+- **The in-game options menu (correcting M2, round 18).** The owner, on the decomp's sheet (RP1b): "what appears on the
+  ingame menu should be limited for the Saturn and unlimited for the PC, and I thoguht this was established." It was:
+  Q15 (25 Nov): "all QoL items that can be added to a config and changed safely during runtime added ... The config menu
+  would need to go through an overhaul/redesign to accommodate them all", and A1 (round 22): "Ideally, a version of this
+  menu should be usable during game." M2's "(a) for now" (only display, sound, controls, Difficulty, Battle > Rules) was
+  read from "Agreed, with both, we can sort out what's in the menu later" and is withdrawn: **the PC's in-game options
+  menu holds every option the program can change safely during play** (its switch classes Live and On load), in the
+  Config page's concept B look; the Saturn's holds the options of the mods its build has.
