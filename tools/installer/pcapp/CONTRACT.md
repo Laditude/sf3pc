@@ -62,7 +62,7 @@ An object with attributes (e.g. `types.SimpleNamespace`) or a dict with the same
 | `names` | `names(selection)` → Rename characters' table (`renames.table`'s shape) | `/api/rename` with `platform: 'pc'` |
 | `save_selection` | `save_selection(sel)` → `{'profile': id or None, 'selection': sel}` | `/api/settings` with `platform: 'pc'` and a `selection`. The builder saves the other keys itself, but not `selection` |
 | `pick` | `pick(kind='folder', start='', title='')` → path str (`''`: cancelled) | `/api/pick`, when `pickers.pick` raises `RuntimeError` (no tkinter: D3). Its own `RuntimeError`: no dialog either. Kinds: `folder`, `disc`, `file`, `exe` |
-| `static` | str: a folder | Served read only at `/pc/<path>`, as the builder serves `/static/`. `manifest.json` there is `{"contract": 1, "mounts": {}}`; phase 2 fills `mounts` with `{mount point: module path under /pc/}` |
+| `static` | str: a folder | Served read only at `/pc/<path>`, as the builder serves `/static/`. The page imports `/pc/js/main.js` (section 9). `manifest.json` there is `{"contract": 1, "module": "js/main.js", "mounts": {mount point: module path under /pc/}}` |
 
 **The plan rule.**
 - With an install, pcapp plans the selection itself (PC_PARTS 1d, D7). Its input:
@@ -146,7 +146,7 @@ return self.send(status, answer)
 
 | Route | Method | In | Out |
 |---|---|---|---|
-| `/api/pc/state` | GET | | `{available, version, installed, install {folder, kind, portable, slots, banks_template, program, record} or null, profile, profiles, usual_saves, discs, patch, install_time, update, target, data {app, profiles}, selection}` |
+| `/api/pc/state` | GET | | `{available, version, installed, install {folder, kind, portable, slots, banks_template, program, record} or null, profile, profiles, usual_saves, discs, patch, install_time, update, target, data {app, profiles}, selection, defaults {portable, per_user}, slots {ready, banks}}`. `update` (IA1, IA4): `{needed, discs {slot: {page, install}}, translation {page, install, why: path or newer} or null}` for the scenarios setup installs (`slots.ready`) |
 | `/api/pc/identify` | POST | `{file}` or `{folder}` | `{started, count, missing?, job}`; `job.result.discs`: one per image |
 | `/api/pc/patch` | POST | `{path}` | `{state, path, items, found}` |
 | `/api/pc/existing` | POST | `{folder}` | `{found, readable, kind, steps, unfinished, missing, running, ...}` |
@@ -163,15 +163,30 @@ return self.send(status, answer)
 | `/api/pc/launch` | POST | `{selection?}` | `{ok, job, command, switches}` or `{ok: false, reasons}` |
 | `/api/pc/last` | GET | `?profile=` | `{profile, switches {name: value} or null, when, job {status, ended, title} or null}` |
 | `/api/pc/switches` | GET | | `{available, switches {name: {name, default, fixed, class}}}` |
-| `/api/pc/config` | GET | | `{files {settings, input}, exists, video {}, window {}, audio {}, input {keyboard, gamepad, options}, rows [{key, kind, min, max, choices, default}]}` |
-| `/api/pc/config` | POST | `{"section.key": value, ...}` (sections video, window, audio, keyboard, gamepad, options) | `{ok, written}`. A key not in `rows`, or a value out of range: 409. Refused while a job runs (the game writes the file as it closes) |
+| `/api/pc/config` | GET | | `{files {settings}, exists, installed, developer, busy, rows [{key, pc_key, cat, group, t, n, range, d, pc_values, pc_scale, status, planned, usable, why}], values {row key: the page's value}, ini {pc_key: the file's text or null}}` |
+| `/api/pc/config` | POST | `{row key or pc_key: the page's value, ...}` | `{ok, written {pc_key: ini text}, values {row key: value}}`. 409: nothing installed, a job running (the game writes the file as it closes), a key that is no PC row, a row In development with Developer Template off, a row with no `pc_key`, a value the row doesn't take. Nothing is written unless every key is right |
 | `/api/pc/log` | GET | `?file=&lines=` | `{folder, files [{name, bytes, modified}], job_log_file, file? {name, lines}}` |
 | `/api/pc/quit` | POST | | `{}`. Refused while a job runs. It writes the direct start (sf3pc.ini), then ends the server |
 
-`/api/pc/config` today keeps pcapp's own list of rows. In phase 2 it reads and writes by the decomp's
-`data/config_rows.json` (config-page-1): every row with a `pc_key`, mapped by `pc_values` and `pc_scale`. A `pc_values`
-entry `"@key"` means that key's value: crt's on value is `"@video.crt_level"`. The rows file is then the one list, and the Text Font row (FT1: the PC's default
-is style (d)) comes with it. Nothing calls the route yet, so the change will be announced, not versioned.
+**`/api/pc/config` (phase 2).** The rows are the builder's `data/config_rows.json` (its `catalog.CONFIG_FILE`): the rows
+with `pc_only`, in the file's order. pcapp keeps no list of its own; a builder without the file has no PC rows (`rows: []`,
+every key refused). `sf3pc.ini` beside the program is the source of truth for them: machine settings, not a profile's.
+- A row's value is the page's: a list's choice number, a toggle's `true` or `false`, a slider's number.
+- **List and toggle rows** name the ini value of each choice in `pc_values` (a toggle: `[off, on]`). Read: the entry the
+  ini text equals (numbers by value: `"0.0"` is `"0"`); an entry `"@key"` stands for any other value. Write: the entry,
+  where `"@key"` writes that key's value (the same request's, else the ini's, else its row's default). So CRT on
+  (`["0", "@video.crt_level"]`) writes the CRT Strength value.
+- **A key an `"@key"` entry names** is followed: writing `video.crt_level` while CRT reads as on writes `video.crt` too,
+  as the program's F6 / F7 do.
+- **Slider rows:** the ini holds the value divided by `pc_scale` (`crt_str`: 0-1 in the ini, % in the row).
+- **Not in the ini yet** (`null` in `ini`): the row's default `d`.
+- **In development** (`status: planned`, or `pc_later`): refused unless Developer Template (`show_developer`) is on (U1).
+- **No `pc_key`** (Text Font, the In development rows with no key in the program yet): never written here; the page keeps
+  their values in the choice's `config_values`.
+- `audio.fast_forward` is written though SF3PC main doesn't read it yet: the program keeps keys it doesn't know and never
+  reads them (`Ini::load`), and `ini_update` keeps every other line.
+
+The change from phase 1's own list was announced, not versioned: nothing called the route then.
 
 **Before an install:**
 - `profiles`, `profile`, `launch`, `last` and `config` (POST) answer 409, saying nothing is installed yet.
@@ -219,6 +234,31 @@ Outside that scope both are the builder's own. So:
 It reads the file again when it changes.
 - **over:** the `launcher.over.<builder key>` rows, keyed by the builder key. When `platform` is `'pc'`, the page's `t(key)` looks here first.
 - **own:** the PC's own keys (`launcher.*` and `pcapp.*`). Their names never clash with the builder's.
-- **Not in `own`:** setup's `ui.*` and `msg.*` keys, which do clash. Phase 2 renames them when the Install panel takes them over.
+- **Not in `own`:** setup's `ui.*` and `msg.*` keys, which do clash. The Install tab (phase 2) has its own `pcapp.install.*` keys.
 - **The builder's `/api/wording` answer** (one-app-1a): the builder's map with `own` merged in, and `over` as a top-level
   `over` object. The page applies `over` only while `platform` is `pc`, so `t()` switches with no second call.
+
+## 9. The page modules (phase 2)
+
+`static/js/main.js` exports `version` (1) and `mount(point, element, ctx)` (the decomp's BUILDER_GUIDE "The PC page
+modules"). The modules import the page's own `/static/js/` modules by their URLs (`api.js` `get`, `post`, `pick`; `store.js`;
+`dom.js`; `wording.js`; `build/log.js` `watchJob`; `router.js`; `platform.js`), the instances the page itself runs, so every
+POST carries the page's token and a pcapp job is the page's job (its log and job chip follow it).
+
+| Point | Module | What it draws |
+|---|---|---|
+| `tab.install` | `install.js` | Before an install: the Link step's discs and translation, the folder (portable or per user) with its room, Install. With one: what it was made from against the page's discs (`update`) with Update, Check files and Repair, saves brought in, shortcuts, another install to open. The step and progress of the job |
+| `tab.profiles` | `profiles.js` | The profiles (use, new, rename, copy, saves folder, save as a file, load a file, delete); the mods of the one in use by class (IA2: `plan.classes`, Live and On load change freely, New game keeps the L7 warning) |
+| `header.profile` | `profiles.js` | The profile in use (a click opens Profiles) |
+| `link.disc-detail` | `disc.js` | What the install holds for the slot; "Will be updated" when `update.discs[slot]` is there |
+| `build.launch` | `launch.js` | The profile Launch starts (IA3: picking one puts its choices in the page), Launch or "Update and Launch" (`update.needed`) through `ctx.clearToBuild()` and `ctx.confirmBuild(plan)`; before an install, Install first |
+| `confirm.rows` | `launch.js` | Runs on (this PC), the profile, its saves folder, the profile data, Update first, the New game warning |
+| `config.pc` | `config.js` | The PC rows of a group, in the page's Config markup (its concept B look or the plain one), read and written through `/api/pc/config`; a group whose PC rows have no `pc_key` and are not In development (Text Font) is left to the page |
+
+**A PC profile's choices in the page (IA3).** The page holds one selection. When PC is chosen, the profile in use's
+selection (before an install: `pcapp.json`'s, when there is one) is put in the page with the page's own `store.load`;
+when the Saturn is chosen again, the Saturn's choice as it stood before is put back. Using another profile (Profiles, Launch)
+puts its selection in the page.
+
+All their words are `pcapp.*` and `launcher.*` keys of SF3PC's wording.xlsx (`gui/server.py check` reads the modules); the
+Config rows' labels, helps and choices are the page's.

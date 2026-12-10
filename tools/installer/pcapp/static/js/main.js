@@ -1,0 +1,39 @@
+// pcapp's page modules (SF3PC, phase 2; the decomp's docs/BUILDER_GUIDE.md "The PC page modules", CONTRACT.md 9).
+// The page imports this file once when /api/state says platforms.pc.available and calls mount(point, element, ctx) each time
+// a point is shown; a point may be mounted again into the same element (it is then drawn again).
+//
+//   tab.install       install.js    Install, Update, Check files; the install folder; the install's discs against the page's
+//   tab.profiles      profiles.js   the profiles: new, rename, saves folder, share, delete, use; the mods of the one in use
+//   header.profile    profiles.js   the profile in use, in the app bar
+//   link.disc-detail  disc.js       under a disc field: what the install holds for that scenario
+//   build.launch      launch.js     Launch (or Update and Launch) in place of Build, with the profile it starts
+//   confirm.rows      launch.js     the confirm pop-up's PC rows
+//   config.pc         config.js     the Config page's PC-only rows, read and written in sf3pc.ini (/api/pc/config)
+
+import { mountInstall } from './install.js';
+import { mountProfiles, mountHeader } from './profiles.js';
+import { mountDisc } from './disc.js';
+import { mountLaunch, mountConfirm } from './launch.js';
+import { mountConfigPc, prefetchConfig } from './config.js';
+import { refreshState } from './common.js';
+
+export const version = 1;
+
+const POINTS = {
+  'tab.install': mountInstall,
+  'tab.profiles': mountProfiles,
+  'header.profile': mountHeader,
+  'link.disc-detail': mountDisc,
+  'build.launch': mountLaunch,
+  'confirm.rows': mountConfirm,
+  'config.pc': mountConfigPc,
+};
+
+export function mount(point, element, ctx) {
+  const fn = POINTS[point];
+  if (fn) fn(element, ctx || {});
+}
+
+// (read once now: the points that must draw at once, the confirm rows and the Config rows, then have pcapp's answers)
+refreshState(true).catch(() => {});
+prefetchConfig();
