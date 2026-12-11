@@ -18,6 +18,10 @@ if folder:
         PC_MESSAGE = str(ex)                          # a sentence for the page (the PC cards say it)
 ```
 
+The setup bundle's `sf3pc-launcher.exe` and `sf3pc-setup.cmd` start `installer\front.py`. It sets `SF3PC_INSTALLER` (its own
+folder) and the environment below, then runs the export's `tools/builder/server.py` in its own process, so the attach
+above happens at that server's start (SF3PC docs/INSTALL.md, "The front door", 11 Dec 2026).
+
 - `pcapp.CONTRACT_VERSION`: the version this pcapp speaks (1).
 - `pcapp.KNOWN_VERSIONS`: the `ctx.version` values it takes (`(1,)`).
 - `pcapp.Refused` (a `RuntimeError`): attach refuses the ctx. Its text says what to do. It is raised when:
@@ -154,7 +158,7 @@ return self.send(status, answer)
 
 | Route | Method | In | Out |
 |---|---|---|---|
-| `/api/pc/state` | GET | | `{available, version, installed, install {folder, kind, portable, slots, banks_template, program, record} or null, profile, profiles, usual_saves, discs, patch, install_time, update, target, data {app, profiles}, selection, defaults {portable, per_user}, slots {ready, banks}}`. `update` (IA1, IA4): `{needed, discs {slot: {page, install}}, translation {page, install, why: path or newer} or null}` for the scenarios setup installs (`slots.ready`) |
+| `/api/pc/state` | GET | | `{available, version, installed, install {folder, kind, portable, slots, banks_template, program, record} or null, profile, profiles, usual_saves, discs, patch, install_time, update, target, data {app, profiles, installer}, selection, defaults {portable, per_user}, slots {ready, banks}}`. `update` (IA1, IA4): `{needed, discs {slot: {page, install}}, translation {page, install, why: path or newer} or null}` for the scenarios setup installs (`slots.ready`). `data.installer` (11 Dec 2026): the folder pcapp was loaded from; the front door tells its own app from another setup folder's by it |
 | `/api/pc/identify` | POST | `{file}` or `{folder}` | `{started, count, missing?, job}`; `job.result.discs`: one per image |
 | `/api/pc/patch` | POST | `{path}` | `{state, path, items, found}` |
 | `/api/pc/existing` | POST | `{folder}` | `{found, readable, kind, steps, unfinished, missing, running, ...}` |
@@ -221,7 +225,8 @@ Outside that scope both are the builder's own. So:
 
 ## 7. The data folders (D4)
 
-- **The builder's `app_paths.DATA_DIR`:** the bundle sets `SF3SYNC_BUILDER_DATA` to its own `data\`. It holds:
+- **The builder's `app_paths.DATA_DIR`:** the setup's front door (`front.py`) sets `SF3SYNC_BUILDER_DATA` to
+  `%APPDATA%\SF3Sync\SF3PC\builder` (per user, beside SF3PC's own user data) unless it is set already. It holds:
   - the builder's `settings.json` (the Saturn's discs, output folder, emulator; `show_developer`);
   - `mods\` and `art\`;
   - pcapp's `pcapp.json`: `{format: 1, install, selection}`, which is:

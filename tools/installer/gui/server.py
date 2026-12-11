@@ -33,7 +33,7 @@ import shared                       # (what the window and sf3install.py must ag
 # calls the same functions)
 from pcapp import setup_core, words, dialogs
 from pcapp.words import read_xlsx, wording, t
-from pcapp.dialogs import PICK_PS, PICK_CS, pick
+from pcapp.dialogs import PICK_PS, PICK_CS, pick, find_app_browser
 from pcapp.setup_core import (READY_SLOTS, BANKS_SLOTS, RECORD, default_saves, default_install, default_portable, absdir,
                               find_cues, patch_folder, free_space, existing, installed_folder)
 SF3INSTALL = os.path.join(INSTALLER, 'sf3install.py')
@@ -332,21 +332,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 # ------------------------------------------------------------------ opening the window
-
-def find_app_browser():
-    import glob
-    for env in ('PROGRAMFILES(X86)', 'PROGRAMFILES'):             # (Edge's newer layout: EdgeCore\<version>\msedge.exe, newest last)
-        base = os.environ.get(env)
-        found = sorted(glob.glob(os.path.join(base or '', 'Microsoft', 'EdgeCore', '*', 'msedge.exe')))
-        if found: return found[-1]
-    for env in ('PROGRAMFILES(X86)', 'PROGRAMFILES', 'LOCALAPPDATA'):
-        base = os.environ.get(env)
-        if not base: continue
-        for rel in ('Microsoft\\Edge\\Application\\msedge.exe', 'Google\\Chrome\\Application\\chrome.exe'):
-            p = os.path.join(base, rel)
-            if os.path.isfile(p): return p
-    return None
-
 
 def open_window(url):
     b = find_app_browser()

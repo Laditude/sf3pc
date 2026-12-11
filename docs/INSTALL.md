@@ -697,7 +697,8 @@ proof run).
     OUT/sf3sync_src/<export>/   the pipeline's files (tools/, data/, decomp/, emu/): 925 files. In the folder name an
                       export has, where `pipeline_identity` reads its name from, so the record says `export: 06db4e78`
     sf3install.cmd    sets SF3SYNC_ROOT and runs `python\python.exe -I installer\sf3install.py %*`
-    sf3pc-setup.cmd, sf3pc-launcher.exe   (later) the window: "The window", and "The launcher exe" (no console window)
+    sf3pc-setup.cmd, sf3pc-launcher.exe   (later) the window: "The window", and "The launcher exe" (no console window);
+                      since 11 Dec 2026 they start the one app instead: "The front door"
     NOTICE.txt        the package's LICENSE.txt (PSF licence, Microsoft distributable-code conditions, bzip2, libffi,
                       Zstandard, Apache-2.0 for OpenSSL, Tcl/Tk), MANIFEST.txt: size and SHA-1 of every file
 
@@ -733,6 +734,9 @@ need `-B` on those steps (SF3Sync's `jobs`/launch code) or a cache folder: an op
 - *Other notices* (30 Nov 2026, [LICENSES.md](LICENSES.md)). `build --notice TITLE=FILE` (repeatable) appends a licence text the same way, under an index at the top of NOTICE.txt. `release.py` passes four from the toolchain folders: SDL3's, the MinGW-w64 runtime's (statically linked; its notice is required in a binary), LLVM's `LICENSE.TXT` (libc++, libunwind, compiler-rt) and zlib's. A missing file stops the release. (Until 10 Dec 2026, branch `lexe`, release.py held the list but never passed it: the release bundles before then, up to `SF3PC-setup-7ef59ea8-353f088`, have Expat's notice only.)
 
 ## The window (27 Nov 2026, branch `installer-gui`)
+
+Since 11 Dec 2026 (branch `fd1`) the bundle's exe and .cmd no longer start this window. They open the one app instead:
+"The front door" below, which also lists what still uses this window.
 
 The owner's decision (DECISIONS.md, round 5): a short wizard in the SF3Sync builder's style. Since 27 Nov (branch `gui3`,
 report `Work/sf3pc/gui3_report.md`) it installs S3 alone (quick) or S1, S2 and S3 together (the pipeline and the banks
@@ -896,7 +900,8 @@ builds the program, makes or takes the layout record, bundles `OUT/SF3PC-setup` 
 bundled one, so the trace's installer paths don't matter) and, with `--smoke`, installs from a disc set and runs the play
 checks. Run `release.py --help`; the time estimate in the window is 20 to 35 minutes (measured data-only: 20 to 32).
 
-`--setup BUNDLE` reuses a bundle made before (no build, no bundling), to run the smoke again in a fresh OUT.
+`--setup BUNDLE` reuses a bundle made before (no build, no bundling), to run the smoke again in a fresh OUT. Since 11 Dec
+2026 the smoke installs through the one app's install call ("The front door"); `--no-play` stops after the install.
 
 **Known issue (29 Nov 2026):** `--smoke --discs owner-us` on SF3Sync export 940e0803 stops in the banks step (`X1BTL107.BIN 0605E814: 0x22f, 1 mov.w: not the S1 item site expected`): the builder's data-only path does not accept the original US S1 there, while the same discs pass the normal build. It is the builder's to fix (reported to SF3Sync as request 44), not the installer's; `owner-linked` is the smoke that passes meanwhile.
 SF3Sync's answer (30 Nov, branch pcr40b-check 3bd6f75c, not on main yet): it was not the data-only path. The S1 port took S1's
@@ -1259,7 +1264,7 @@ no console window opens: setup, or the launcher of a complete install; its argum
 - **What it starts.** `SF3SYNC_ROOT` = its folder's `sf3sync_src\<export>`, the export's folder name built in when it is
   compiled (`-DSF3SYNC_EXPORT`, the name bundle.py writes into the .cmd), so another export's folder left beside it changes
   nothing. Then `python\python.exe -I -B installer\gui\server.py` and its own command line after its name, untouched (as
-  `%*`), in the caller's folder.
+  `%*`), in the caller's folder. Since 11 Dec 2026 it starts `installer\front.py` instead ("The front door").
 - **No console window anywhere.** It starts `python.exe` with `CREATE_NO_WINDOW`, not `pythonw.exe`: Python gets a console
   that has no window, and what server.py starts with no flags of its own shares it: the game from Play (`/api/play`;
   sf3pc64.exe is a console program), the launcher's server from setup's last page (`/api/launcher`) and setup from the
@@ -1415,3 +1420,107 @@ inputs and that the work folders go.
 **Check:** finding 57 (the page's `step.launch` point and `launchFlow`, each edition's profiles on each install, the Install
 tab's `template`), against an export whose server attaches pcapp (`SF3PC_TEST_ONEAPP`), with headless Brave or Chrome for
 the page's own parts when one is found.
+
+## The front door (11 Dec 2026, branch `fd1`; DECISIONS.md rounds 18, 22, 28, 29 and the 11 Dec sections)
+
+The owner opened the setup bundle `SF3PC-setup-3ef8f4eb-458b6fa` and got setup's own window (`gui/server.py`), where they
+expected the builder's edition cards. What they asked for is one app that is the installer, the builder and the launcher
+(the editors are a separate suite). Since this branch the bundle's `sf3pc-launcher.exe` and `sf3pc-setup.cmd` open that one
+app: the builder's own server and page, with pcapp attached ("The one app and pcapp" above).
+
+    sf3pc-launcher.exe [--port N] [--open ADDRESS] [--no-browser] [--data DIR] [--dry-run] [server.py's own options]
+    sf3pc-setup.cmd    [the same]       (the same start, with a console window)
+    python -I -B tools/installer/front.py [the same]      (a checkout: SF3SYNC_ROOT names the builder's tree)
+
+**What starts.**
+- The exe and the .cmd set `SF3SYNC_ROOT` to the bundle's `sf3sync_src\<export>`, as before. They run
+  `python\python.exe -I -B installer\front.py`, with their own arguments after it.
+- `front.py` (in `tools/installer`) sets the environment, then runs the export's `tools/builder/server.py` in its own process
+  (Python's `runpy`), the same as `python server.py` would. The builder's server reads `SF3PC_INSTALLER` and attaches pcapp.
+- The environment it sets:
+  - `SF3PC_INSTALLER`: the bundle's `installer\` (front.py's own folder), always.
+  - `SF3SYNC_BUILDER_DATA`: the builder's data folder (its settings, `pcapp.json`, mods). It is `--data`, else the variable
+    when it is already set, else `%APPDATA%\SF3Sync\SF3PC\builder`, beside SF3PC's own user data (the saves, the install
+    pointer). Without it the builder would use its own default, `%APPDATA%\SF3Sync Builder`.
+  - `SF3_NO_DEV_DISCS=1`: the builder suggests no developer's disc paths.
+  - `BROWSER`, when it is not set: the app window (below).
+- `--dry-run` prints what would start (the lines that begin `front door:`) and starts nothing. The same lines begin every
+  start in `logs\launcher.log`.
+
+**The first page.**
+- No install yet: `#build/link`, the builder's home. It is the Link step, with the edition cards in a Saturn section and a
+  PC section.
+- An install the app can use: `#build/build`, the Build step. On PC that step is "Launch the Game", with pcapp's Launch in
+  place of Build (`build.launch`). This is the launcher's role.
+- "An install the app can use" is pcapp's own rule (`pcapp.app.found_install`): `pcapp.json`'s install when its record is
+  complete, else the portable folder beside the setup, else the install pointer's.
+- The page opens on the platform saved in the builder's settings. So before it opens `#build/build`, front.py sets that
+  saved platform to PC with the builder's own `app_paths.save_settings`. Only the `platform` key changes; the Saturn's
+  selection and discs stay. A player who last chose Saturn gets PC at the next start of the exe, one click from the cards.
+- `--open ADDRESS` opens another page (for example `#install`, `#profiles` or `#config`) and leaves the saved platform alone.
+- A builder older than the decomp's c4854df3 has no `--open`. front.py then leaves it out, and the page opens where that
+  builder starts it.
+
+**The window.** The builder's own start opens the page with Python's `webbrowser`, 0.8 s after the server starts. `BROWSER`
+steers that to an app window of Edge or Chrome: `"msedge.exe" --app=%s --window-size=1280,860 &`. The browser is found
+the way setup's window found it (under `EdgeCore\<version>`, Program Files or the user's local programs), by
+`pcapp.dialogs.find_app_browser`, moved there from `gui/server.py`. With neither, the default browser opens. The address is
+`http://localhost:8735#build/link` (or `#build/build`).
+
+**The port** is fixed at 8735. The developer's `builder.bat` uses 8730 and the editors 8723, so neither is taken for the
+setup's app.
+- A second start finds the app running. The builder's own start then only opens its page, and the second Python ends.
+- The app on the port may be another setup folder's: its `/api/pc/state` names another `data.installer`. front.py asks it
+  to quit (`/api/pc/quit`), waits up to 20 s for the port, and starts in its place, so a newer setup never shows an older
+  setup's app. While that app runs a job it refuses (409), and its page opens instead.
+- Something else on the port: the builder's start says the port is taken.
+
+**How it ends.** pcapp's `/api/pc/quit` ends the server, and the exe with it, with exit code 0 (it writes `sf3pc.ini`
+first). Closing the window does not end the server: the builder has no idle end and the page no Quit. It stays, with no
+window, until a Quit or the end of the Windows session, and the next start reuses it. Setup's own window used to end 15
+minutes after its window closed. This is a request to the decomp (the fd1 handover in the SF3PC working files).
+
+**What is retired.** `gui/server.py` (setup's own window) and `gui/launcher.py` (the launcher's) are no longer reached from
+the exe or the .cmd. They stay in the repository and still work when started by hand. What still uses them:
+- test_installer.py findings 8 (with 10 inside it), 23, 25, 26, 27, 37, 41, 47, 48, 49, 50, 52 and 53. Finding 53 compares
+  pcapp's plan with the launcher's.
+- `gui/server.py check`: the wording check of `gui/text/wording.xlsx` against the code. pcapp's words read that file too.
+- The sections "The window" and "The launcher" of this file.
+- release.py no longer uses them.
+
+**The release smoke.** `release.py --smoke` installs through the one app, as the owner would.
+- It starts the bundle's `sf3pc-launcher.exe --no-browser --port N` on a free port. The builder's data folder, APPDATA and
+  LOCALAPPDATA are folders inside the smoke's own, so nothing of this machine's user data is read or written.
+- It reads the page's token, checks that the PC is available, and posts `/api/pc/install`: the disc set, the translation
+  folder, the template (`definitive`), portable, no shortcuts.
+- It follows the job on `/api/job` into `smoke\install.log`. The install is good when the job is done, its `result.install`
+  and `/api/pc/state`'s install are the smoke's folder, and Quit ends the exe with 0. `smoke\launcher.log` keeps the app's
+  log.
+- Then the play checks run on that install, as before. `--no-play` stops after the install.
+- Until this branch the smoke ran `sf3install.cmd` with the arguments setup's window gave it.
+
+**Checks:** test_installer.py finding 58, with `SF3PC_TEST_ONEAPP` naming an export whose server has `--open` (the
+decomp's c4854df3 or newer). It makes a bundle of this installer and that export the way release.py does (`bundle.py build
+--whole-export`, with the release's embeddable Python and trace when they are on this machine), in a scratch APPDATA, and
+checks:
+- (a) the .cmd's `--dry-run` lines; the .cmd starting the builder's server with pcapp attached and the per-user data folder,
+  and Quit ending it with 0; the exe started as from a double click, whose builder start opened
+  `http://localhost:PORT#build/link` (a stand-in `BROWSER` writes the address down);
+- (b) that page in headless Brave (or Chrome or Edge; `SF3PC_TEST_BROWSER`) over the DevTools protocol: the Link step, the
+  Saturn cards and the PC card, pcapp attached;
+- (c) the PC Definitive card's Next opens the Install tab; `/api/pc/install` runs the bundle's sf3install (finding 53's
+  stand-in, which copies a synthetic install) with `--portable --template definitive` as the app's job, which ends done;
+  Quit ends the exe with 0;
+- (d) with the builder's saved platform made Saturn, the same exe opens `#build/build` and sets the saved platform back to
+  PC; the page is on PC at the Build step, with pcapp's Launch;
+- another setup folder's front door on the same port: the bundle's app is asked to quit and the new one serves there;
+- (e) release.py's `app_install` on that bundle (synthetic): the job done, the install, Quit with 0, both logs kept.
+
+Finding 51 now builds its bundle with the front door and puts its stand-in in `installer\front.py`.
+
+**By hand (11 Dec 2026).** A bundle of this branch and the decomp's c4854df3 export, with the release's Python and trace:
+2,277 files, 58.7 MB. The same nine extension modules were left out as in the 3ef8f4eb release bundle, and nothing in the
+builder or pcapp imports them. A program was copied in but never started. Its exe was started as from a double click, with
+a scratch APPDATA. It showed the first screen, then the Install tab, then, after a synthetic install through the app, the
+app reopened at the Launch step. `logs\launcher.log` had no errors. The pictures are in the SF3PC working files' `fd1`
+folder (`flip.html`).

@@ -25,9 +25,12 @@ Nothing is listed by hand. What goes in is what a real install opened:
      of the installer, only that the extension is never loaded.
    Then python314._pth (the search path: the stdlib zip, the python folder, the installer folder; no `import site`, so no
    user site, no PYTHONPATH, no registry), the launcher sf3install.cmd, NOTICE.txt (the package's LICENSE.txt) and
-   MANIFEST.txt (every file's size and SHA-1) are written. With the window's server in the trace: sf3pc-setup.cmd and
-   sf3pc-launcher.exe (the same start with no console window; compiled here from tools/installer/exe/sf3pc-launcher.c with
-   llvm-mingw's clang, p0/targets.py's compiler folder, SF3PC_LLVM overriding).
+   MANIFEST.txt (every file's size and SHA-1) are written. With the front door (installer/front.py) and the builder's server
+   (the export's tools/builder/server.py) in the bundle: sf3pc-setup.cmd, which starts the one app (front.py runs the
+   builder's server with pcapp attached; docs/INSTALL.md "The front door"), and sf3pc-launcher.exe (the same start with no
+   console window; compiled here from tools/installer/exe/sf3pc-launcher.c with llvm-mingw's clang, p0/targets.py's
+   compiler folder, SF3PC_LLVM overriding). (Until 11 Dec 2026 both started installer/gui/server.py, SF3PC's own setup
+   window, which is retired.)
 
 The layout records (28 Nov 2026, SF3Sync request 37; docs/INSTALL.md "The banks"): the installer's banks step runs the
 builder's data-only build, which needs no SH-2 compiler, when the bundle carries a layout record for the template's switch
@@ -41,7 +44,7 @@ holds), worked out again with SF3Sync's own recipes._tree_sig; it goes in as
 sf3sync_src/layouts/layout-<template>-<switches' SHA-1>-<the export's decomp SHA-1>.json.gz, the name the installer looks for.
 
 Bundle layout:   python/  installer/  sf3sync_src/<export name>/ (SF3SYNC_ROOT's files)  sf3sync_src/layouts/ (layout records)
-                 sf3install.cmd  sf3pc-setup.cmd (the window)  sf3pc-launcher.exe (the window, no console)  NOTICE.txt  MANIFEST.txt
+                 sf3install.cmd  sf3pc-setup.cmd (the one app)  sf3pc-launcher.exe (the one app, no console)  NOTICE.txt  MANIFEST.txt
 """
 import os, re, sys, json, time, shutil, hashlib, argparse, zipfile, subprocess
 sys.dont_write_bytecode = True        # (the export's modules imported here, read only: no __pycache__ written into it)
@@ -50,6 +53,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 LAUNCHER_C = os.path.join(HERE, 'exe', 'sf3pc-launcher.c')
 LAUNCHER_EXE = 'sf3pc-launcher.exe'
+FRONT = 'installer/front.py'          # the one app's front door: what sf3pc-setup.cmd and sf3pc-launcher.exe start
+BUILDER_SERVER = 'tools/builder/server.py'    # (under the export: the server front.py runs)
 
 # DLLs that only one extension module loads (the package's layout; checked by the full install's own run)
 DLL_OF = {'sqlite3.dll': '_sqlite3', 'libssl-3.dll': '_ssl', 'libffi-8.dll': '_ctypes'}
@@ -332,11 +337,12 @@ def build(a):
     with open(os.path.join(out, 'sf3install.cmd'), 'w', newline='\r\n') as f:
         f.write('@echo off\nset "SF3SYNC_ROOT=%~dp0' + PIPE.rstrip('/').replace('/', '\\') + '"\n'
                 '"%~dp0python\\python.exe" -I -B "%~dp0installer\\sf3install.py" %*\n')
-    if 'installer/gui/server.py' in files:
-        # the window (installer/gui): the same environment as sf3install.cmd; arguments (--program, --discs ...) are the server's
+    if FRONT in files and PIPE + BUILDER_SERVER in files:
+        # the one app (front.py: the builder's server with pcapp attached): the same environment as sf3install.cmd; front.py
+        # sets the rest (SF3PC_INSTALLER, the builder's data folder, ...); arguments (--port, --open ...) are front.py's and the server's
         with open(os.path.join(out, 'sf3pc-setup.cmd'), 'w', newline='\r\n') as f:
             f.write('@echo off\nset "SF3SYNC_ROOT=%~dp0' + PIPE.rstrip('/').replace('/', '\\') + '"\n'
-                    '"%~dp0python\\python.exe" -I -B "%~dp0installer\\gui\\server.py" %*\n')
+                    '"%~dp0python\\python.exe" -I -B "%~dp0' + FRONT.replace('/', '\\') + '" %*\n')
         # the same start as a Windows program with no console window (exe/sf3pc-launcher.c), the export's folder built in
         launcher_exe(os.path.join(out, LAUNCHER_EXE), os.path.basename(export))
     rows = []
@@ -375,7 +381,7 @@ def main():
     b.add_argument('--layout', action='append', default=[], metavar='RECORD', help="a layout record made before (a normal banks step's "
                    'FOLDER/pipeline/banks/layout-*.json.gz), shipped as it is')
     b.set_defaults(fn=build)
-    e = sub.add_parser('exe', help='sf3pc-launcher.exe alone (build makes it in every bundle with the window)')
+    e = sub.add_parser('exe', help='sf3pc-launcher.exe alone (build makes it in every bundle with the front door)')
     e.add_argument('out'); e.add_argument('--export-name', required=True, help="the export's folder name in sf3sync_src")
     e.set_defaults(fn=exe)
     a = ap.parse_args()
