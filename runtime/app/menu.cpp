@@ -199,6 +199,7 @@ void draw(Menu &m, std::vector<uint32_t> &out, int w, int h)
             }
         }
         if (p.top > 0) text(cv, x1 - pad - text_w("\x82"), ry0 - ROW + DOT, "\x82", SOFT);
+        if (p.top + rows < (int)p.items.size()) text(cv, x1 - pad - text_w("\x81"), ry0 + rows * ROW, "\x81", SOFT);   // more below
         // the foot: the status line or the chosen row's note, and the keys
         const int fy = y1 - foot + 2 * DOT;
         cv.rect(x0 + pad, fy - 2 * DOT, x1 - pad, fy - 2 * DOT + DOT / 2 + 1, edge, 0.5f);
