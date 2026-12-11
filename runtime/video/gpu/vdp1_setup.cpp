@@ -9,6 +9,9 @@
 #include <map>
 #include <tuple>
 
+// the texture filter's command flags (Vdp1SetupOptions::filter)
+static u32 filter_flags(int f) { return f == 1 ? F_FILTER : f == 2 ? F_OUTLINE : f == 3 ? F_EDGES : 0u; }
+
 namespace vdpgpu {
 uint32_t g_dbg_rec = 0;     // hdxdots test hook: the record index of the command cmd_hd is called for (the trace prints it)
 using namespace vdpref;
@@ -200,7 +203,7 @@ struct Builder {
             for (int i = 0; i < 4; i++) g[i] = rd16((u32)grda * 8 + 2 * i);
         std::vector<u32> r = base_record(octl & 0x3F, pmod, colr, srca, tw, th, g);
         r[C_KIND] = K_FQUAD;
-        r[C_FLAGS] = (textured ? (F_TEXTURED | (o.filter ? F_FILTER : 0u)) : 0u) | (S > 1 ? F_HIRES : 0u);
+        r[C_FLAGS] = (textured ? (F_TEXTURED | filter_flags(o.filter)) : 0u) | (S > 1 ? F_HIRES : 0u);
         if (textured && !(pmod & 0x80) && tex_has_endcode(r[C_TEXBASE], tw, th, mode)) r[C_FLAGS] |= F_ENDCODE;
         double mnx = 1e30, mny = 1e30, mxx = -1e30, mxy = -1e30;
         for (int i = 0; i < 4; i++) {
@@ -246,7 +249,7 @@ struct Builder {
         if ((pmod & 7) >= 4)
             for (int i = 0; i < 4; i++) g[i] = rd16((u32)grda * 8 + 2 * i);
         // texture filtering: 3D textures only; a command known to come from the 2D side (sprites, windows, text, the HUD) stays sharp
-        u32 tex_flags = F_TEXTURED | (o.filter && cls != CMD_FROM_2D ? F_FILTER : 0u);
+        u32 tex_flags = F_TEXTURED | (cls != CMD_FROM_2D ? filter_flags(o.filter) : o.edges_2d ? F_EDGES : 0u);
         switch (cmd) {
         case 0: {               // normal sprite
             if (!tw || !th) return;
@@ -470,6 +473,7 @@ void vdp1_setup(const VdpSnapshot &s, const Vdp1SetupOptions &o, Vdp1Frame &f)
     f.ewdr = s.v1.ewdr;
     Vdp1SetupOptions oo = o;
     if (const char *ef = getenv("VDPGPU_EDGEFAT")) oo.edge_fat = atoi(ef) != 0;
+    if (const char *ef = getenv("VDPGPU_EDGES2D")) oo.edges_2d = atoi(ef) != 0;
     if (const char *ef = getenv("VDPGPU_SNAP1X")) oo.snap_1x = atoi(ef) != 0;
     if (const char *ef = getenv("VDPGPU_SIDEFAT")) oo.side_fat = atoi(ef) != 0;
     if (const char *ef = getenv("VDPGPU_CLS")) oo.use_cls = atoi(ef) != 0;

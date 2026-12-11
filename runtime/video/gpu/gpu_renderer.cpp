@@ -311,7 +311,7 @@ bool GpuRenderer::render(SDL_GPUCommandBuffer *cmd, const VdpSnapshot &s, const 
 
     int skip = getenv("VDPGPU_SKIP") ? atoi(getenv("VDPGPU_SKIP")) : 0;     // profiling: 1 skips VDP1, 2 skips VDP2
     if (!o.fb_override && skip != 1) run_vdp1(cmd, 0);
-    const uint32_t flt = o.texture_filter ? vdp2_filter_layers(v2.fc) : 0u;
+    const uint32_t flt = o.texture_filter == 1 ? vdp2_filter_layers(v2.fc) : 0u;   // (the outline modes leave the backgrounds sharp)
     if (skip != 2) run_vdp2(cmd, 0, flt);
     last_mesh_blend = o.mesh_transparency && v1.has_mesh && !o.fb_override;
     if (last_mesh_blend) {

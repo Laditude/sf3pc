@@ -75,7 +75,7 @@ const char *FILTER_NAMES[] = {"sharp", "sharp-bilinear", "smooth"};
 struct CmdLine {
     std::string config, input_map, driver, shots, frame_log, vpad, mode, scene_check;
     int scene_host = 0, scene_time = 0, sgl_limits = -1;
-    int scale = 0, vsync = -1, pacing = -1, w = 0, h = 0, scene_list = -1, film_scaler = -1, sgl_enhanced = -1;
+    int scale = 0, vsync = -1, pacing = -1, w = 0, h = 0, scene_list = -1, film_scaler = -1, tex_filter = -1, sgl_enhanced = -1;
     int sgl_persp = -1, sgl_color24 = -1, hd_pool_mb = 0;     // SG4c: --sgl-persp, --sgl-color24, --hd-pool-mb
     int hd_mipmaps = -1;                    // hdmip: --hd-mipmaps 0|1
     int frame_rate = -1;                    // SG8: --frame-rate 30|60|120
@@ -112,7 +112,8 @@ struct CmdLine {
 struct Settings {
     int scale = 2, scaling = SCALE_FIT, filter = FILTER_SHARP_BILINEAR, mode = MODE_WINDOWED, w = 1280, h = 960;
     float crt = 0, crt_level = 0.6f;
-    bool mesh = false, tex = false, vsync = true, pacing = true, save = true;
+    bool mesh = false, vsync = true, pacing = true, save = true;
+    int tex = 0;                    // [video] texture_filter: 0 off, 1 bilinear, 2 smooth outlines, 3 smooth outlines and edges
     // (11 Dec 2026, the owner: upscaled intro films) the films' picture while one plays: 0 as the filter draws it, 1 a bicubic,
     // 2 the edge-directed upscale (sharp across edges, smooth along them; present.hlsl film_sample_edge). Default 1 (the owner, 12 Dec)
     int film_scaler = 1;
@@ -398,7 +399,7 @@ void load_settings(const std::string &path)
     s.crt = std::clamp((float)ini.getf("video.crt", 0), 0.0f, 1.0f);
     s.crt_level = std::clamp((float)ini.getf("video.crt_level", 0.6), 0.1f, 1.0f);
     s.mesh = ini.get("video.mesh", "dots") == "transparency";
-    s.tex = ini.geti("video.texture_filter", 0) != 0;
+    s.tex = std::clamp(ini.geti("video.texture_filter", 0), 0, 3);
     s.vsync = ini.geti("video.vsync", 1) != 0;
     s.driver = ini.get("video.driver", "");
     s.scene_list = ini.geti("video.scene_list", 0) != 0;
@@ -454,6 +455,7 @@ void load_settings(const std::string &path)
     if (g_cl.hd_mipmaps >= 0) s.hd_mipmaps = g_cl.hd_mipmaps;
     if (g_cl.frame_rate >= 0) s.frame_rate = norm_rate(g_cl.frame_rate);
     if (g_cl.film_scaler >= 0) s.film_scaler = std::clamp(g_cl.film_scaler, 0, 2);
+    if (g_cl.tex_filter >= 0) s.tex = std::clamp(g_cl.tex_filter, 0, 3);
 }
 
 void save_settings(const std::string &path, SDL_Window *win)
@@ -466,7 +468,7 @@ void save_settings(const std::string &path, SDL_Window *win)
     v["video.crt"] = fmt("%.1f", s.crt);
     v["video.crt_level"] = fmt("%.1f", s.crt_level);
     v["video.mesh"] = s.mesh ? "transparency" : "dots";
-    v["video.texture_filter"] = s.tex ? "1" : "0";
+    v["video.texture_filter"] = std::to_string(s.tex);
     v["video.film_upscale"] = s.film_scaler == 0 ? "off" : s.film_scaler == 1 ? "bicubic" : "sharp";
     v["video.vsync"] = s.vsync ? "1" : "0";
     v["text.font"] = std::to_string(s.text_font);
@@ -1737,6 +1739,7 @@ int frontend_arg(int argc, char **argv, int i)
     if (a == "--no-save") { g_cl.no_save = true; return 1; }
     if (a == "--scene-list" && v) { g_cl.scene_list = atoi(n); return 2; }
     if (a == "--film-scaler" && v) { g_cl.film_scaler = atoi(n); return 2; }
+    if (a == "--texture-filter" && v) { g_cl.tex_filter = atoi(n); return 2; }     // 0 off, 1 bilinear, 2 outlines, 3 outlines and edges
     if (a == "--scene-time" && v) { g_cl.scene_time = atoi(n); return 2; }
     if (a == "--sgl-limits" && v) { void sglbuf_cl(int); g_cl.sgl_limits = atoi(n); sglbuf_cl(g_cl.sgl_limits); return 2; }   // (p0/src/sglbuf.cpp: the PC-sized slave buffers)
     if (a == "--scene-host" && v) { g_cl.scene_host = atoi(n); return 2; }
@@ -1870,8 +1873,10 @@ void menu_build(menu::Menu &m, MenuCtx c)
                  }, {}, "F6 / F7"});
     D.push_back({"Mesh", [] { return std::string(g_set.mesh ? "Transparency" : "Dots"); }, [](int) { g_set.mesh = !g_set.mesh; }, {},
                  "Mesh shadows and effects as the Saturn's dots or as transparency (F8)"});
-    D.push_back({"Texture filtering", [] { return onoff(g_set.tex); }, [](int) { g_set.tex = !g_set.tex; }, {},
-                 "Bilinear filtering of the 3D and the backgrounds (F9)"});
+    D.push_back({"Texture filtering", [] { static const char *n[4] = {"Off", "Bilinear", "Outlines", "Outlines+edges"};
+                                           return std::string(n[std::clamp(g_set.tex, 0, 3)]); },
+                 [](int d) { g_set.tex = cycle(g_set.tex, d, 4); }, {},
+                 "The 3D's textures: Bilinear smooths all; Outlines smooths only the sprites' outlines (F9)"});
     D.push_back({"Vsync", [] { return onoff(g_set.vsync); },
                  [win, dev, rel](int) { g_set.vsync = !g_set.vsync; apply_vsync(dev, win, g_set.vsync); rel("vsync"); }, {}, "F10"});
     D.push_back({"Film upscaling", [] { static const char *n[3] = {"Off", "Bicubic", "Sharp"}; return std::string(n[std::clamp(g_set.film_scaler, 0, 2)]); },
@@ -2246,7 +2251,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
                     g_set.crt_level = std::clamp(g_set.crt_level + (k == SDLK_F6 ? -0.1f : 0.1f), 0.1f, 1.0f);
                     if (g_set.crt > 0) g_set.crt = g_set.crt_level;
                 } else if (k == SDLK_F8) g_set.mesh = !g_set.mesh;
-                else if (k == SDLK_F9) g_set.tex = !g_set.tex;
+                else if (k == SDLK_F9) g_set.tex = (g_set.tex + 1) % 4;
                 else if (k == SDLK_F10) { g_set.vsync = !g_set.vsync; apply_vsync(dev, win, g_set.vsync); relock("vsync"); }
                 else if (k == SDLK_F11 || (alt && k == SDLK_RETURN)) { g_set.mode = (g_set.mode + 1) % 3; apply_mode(win, g_set.mode); relock(MODE_NAMES[g_set.mode]); }
                 else if (k == SDLK_ESCAPE && !e.key.repeat) { menu_open(); changed = false; }

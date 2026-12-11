@@ -35,7 +35,7 @@ typedef int (*HdFetch)(void *ctx, uint32_t host_id, HdTexture &out);
 struct RenderOptions {
     int scale = 1;                  // internal resolution 1-8
     bool mesh_transparency = false; // mesh drawn as 50% transparency (two compositions averaged by the output pass)
-    bool texture_filter = false;    // bilinear filtering of VDP1's RGB textures
+    int texture_filter = 0;         // VDP1's textures: 0 none, 1 bilinear (RGB), 2 smooth outlines, 3 smooth outlines and edges
     const uint16_t *fb_override = nullptr;   // 1x only: compose over this 512 x 256 framebuffer (VDP1 skipped)
     // the replay's test oracles only (see Vdp1SetupOptions): extra VDP1 VRAM copies, per-command copy, list cut-off
     std::vector<const uint8_t *> vram_copies;
