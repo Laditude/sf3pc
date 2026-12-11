@@ -1,8 +1,9 @@
-"""Release script: an SF3Sync export -> the program build, the layout record, the installer bundle, optionally a smoke test.
+"""Release script: an SF3Sync export -> the program build, the layout records, the installer bundle, optionally a smoke test.
 
-    python -I tools/installer/release.py EXPORT OUT [--layout RECORD | --disc S3=IMG --disc S1=IMG --disc S2=IMG]
+    python -I tools/installer/release.py EXPORT OUT [--layout [TEMPLATE=]RECORD ... | --disc S3=IMG --disc S1=IMG --disc S2=IMG]
                                          [--jobs 4] [--embed DIR] [--trace LOGDIR] [--expat COPYING] [--no-gate]
-                                         [--setup BUNDLE] [--smoke --discs owner-us|owner-linked|owner-originals [--carry-on FOLDER] [--runs FILE] [--runs-jobs 2]]
+                                         [--setup BUNDLE] [--smoke --discs owner-us|owner-linked|owner-originals [--template ID]
+                                          [--carry-on FOLDER] [--runs FILE] [--runs-jobs 2]]
 
 EXPORT is SF3Sync's tree (a checkout or a read-only export; only read). OUT gets:
     build/ units/        m3/build.py --out OUT/build --units-dir OUT/units --jobs N (SF3SYNC_ROOT = EXPORT)
@@ -10,8 +11,13 @@ EXPORT is SF3Sync's tree (a checkout or a read-only export; only read). OUT gets
                          and SDL3.dll beside sf3install.cmd
     smoke/               with --smoke: the install, the run file and the play checks' results
 
-Layout record: --layout takes one made before (a normal banks step leaves FOLDER/pipeline/banks/layout-*.json.gz; a glob
-is fine), else bundle.py makes one (--record-layout, one normal build with the SH-2 compiler from the --disc images).
+Layout records: --layout takes records made before (a normal banks step leaves FOLDER/pipeline/banks/layout-<template>-*.json.gz;
+a glob is fine; TEMPLATE= names the template of a record whose name doesn't), else bundle.py makes them (--record-layout: one
+normal build with the SH-2 compiler from the --disc images for each edition an install can be made for on the PC, the export's
+templates whose base is the Definitive or the Base edition: bundle.py pc_editions; 11 Dec 2026, pin 4).
+
+Smoke --template ID: the install's edition (sf3install install --template, as the PC app's Install tab sends the cards' edition;
+a preset such as Enhanced is installed as its base, so give the base: definitive or base-edition). Without it, the Definitive.
 
 The trace pitfall (bundle.py: "the trace holds no installer run"): a trace names the installer's files by the path they had
 when it was recorded, and bundle.py takes only those under ITS OWN tools/installer. So the trace is copied to OUT/trace and a
@@ -115,8 +121,13 @@ def step_bundle(a, out, env):
         if not os.path.isfile(p): raise SystemExit(f'the licence text for "{title}" is not here: {p}')
         cmd += ['--notice', f'{title}={p}']
     if a.layout:
-        recs = [p for g in a.layout for p in sorted(glob.glob(g))]
-        if not recs: raise SystemExit(f'--layout {a.layout}: no such file')
+        recs = []
+        for g in a.layout:
+            m = re.match(r'([a-z0-9][a-z0-9-]*)=(.+)$', g)        # (TEMPLATE=RECORD: the template kept with each file of the glob)
+            pre, pat = (m.group(1) + '=', m.group(2)) if m else ('', g)
+            found = sorted(glob.glob(pat))
+            if not found: raise SystemExit(f'--layout {g}: no such file')
+            recs += [pre + p for p in found]
         for p in recs: cmd += ['--layout', p]
     else:
         if not a.disc: raise SystemExit('no layout record: give --layout RECORD, or --disc S3=.. --disc S1=.. --disc S2=.. to make one (slow: a normal build)')
@@ -153,11 +164,23 @@ def smoke(a, out, setup):
     args += [x for s, (d, l) in discs.items() if l for x in ('--linked', f'{s}={l}')]
     if os.path.isdir(PATCHES): args += ['--translation', PATCHES]
     args += ['--pipeline']
+    if a.template: args += ['--template', a.template]       # (the PC app's Install tab: the cards' edition, setup_core.install_args)
     gate(4, a)
     t0 = time.time()
     r = run([os.path.join(setup, 'sf3install.cmd')] + args, os.path.join(sm, 'install.log'))
     say(f'install exit {r} in {(time.time() - t0) / 60:.1f} min')
     inst_ok = r == 0 and os.path.isfile(os.path.join(folder, 'banks', 'layout.txt'))
+    if inst_ok:
+        # the edition the banks were built from and how (the install's record): the one asked for, by the data-only build
+        try:
+            bk = json.load(open(os.path.join(folder, 'sf3pc_install.json'), encoding='utf-8')).get('banks') or {}
+        except (OSError, ValueError):
+            bk = {}
+        got, want = bk.get('template'), a.template or 'definitive'
+        say(f"banks: template {got}, build {(bk.get('build') or {}).get('mode')} ({(bk.get('build') or {}).get('why') or ''})")
+        if got != want:
+            say(f'the banks are the {got} template\'s, not the {want} asked for')
+            inst_ok = False
     if not inst_ok: return False, False
     runs = json.load(open(a.runs, encoding='utf-8'))
     fwd = folder.replace('\\', '/')
@@ -180,13 +203,16 @@ def main():
     global ARGS
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('export'); ap.add_argument('out')
-    ap.add_argument('--layout', action='append', default=[], metavar='RECORD', help='a layout record (a glob is fine), instead of making one')
-    ap.add_argument('--disc', action='append', default=[], metavar='SLOT=IMAGE', help='to make the record: S3, S1, S2 (bundle.py --record-layout)')
+    ap.add_argument('--layout', action='append', default=[], metavar='[TEMPLATE=]RECORD', help='a layout record (a glob is fine; TEMPLATE= when its '
+                    'name does not say), instead of making them')
+    ap.add_argument('--disc', action='append', default=[], metavar='SLOT=IMAGE', help="to make the records: S3, S1, S2 (bundle.py --record-layout, "
+                    'one per edition the PC offers)')
     ap.add_argument('--jobs', type=int, default=4)
     ap.add_argument('--embed', default=EMBED); ap.add_argument('--trace', default=TRACE); ap.add_argument('--expat', default=EXPAT)
     ap.add_argument('--setup', metavar='SF3PC-setup', help='use a bundle made before (no build, no bundling): with --smoke, to test it again')
     ap.add_argument('--no-gate', action='store_true', help='skip the CPU gate (bdata/gate.ps1)')
     ap.add_argument('--smoke', action='store_true'); ap.add_argument('--discs', choices=sorted(DISC_SETS), default='owner-us')
+    ap.add_argument('--template', metavar='ID', help="smoke: the install's edition (sf3install --template: definitive, base-edition); default the Definitive")
     ap.add_argument('--carry-on', metavar='FOLDER', help='smoke: install into a copy of this install instead of a fresh folder')
     ap.add_argument('--runs', default=RUNS, help='smoke: the run file (its install path is rewritten)')
     ap.add_argument('--runs-jobs', type=int, default=2)
