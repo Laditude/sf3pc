@@ -3176,7 +3176,7 @@ def t53_child(inst, root, work, lplan_file):
     recd = core.record()
     same = {'settings': {'discs': dict(recd['discs']), 'patch_folder': recd['sources']['translation']['path']}}
     u0, u1 = o['state'](same)['update'], o['state']({'settings': {'discs': dict(recd['discs'], S3=img), 'patch_folder': cues}})['update']
-    out(u0 == {'needed': False, 'discs': {}, 'translation': None} and u1['needed'] and u1['discs'] == {'S3': {'page': img, 'install': recd['discs']['S3']}}
+    out(u0 == {'needed': False, 'discs': {}, 'translation': None, 'program': None} and u1['needed'] and u1['discs'] == {'S3': {'page': img, 'install': recd['discs']['S3']}}
         and u1['translation'] == {'page': cues, 'install': recd['sources']['translation']['path'], 'why': 'path'},
         "state's update: nothing when the page's discs and translation folder are the install's; another image or folder: needed, naming them", (u0, u1))
     rf = os.path.join(F, 'sf3pc_install.json')
@@ -3188,8 +3188,22 @@ def t53_child(inst, root, work, lplan_file):
     json.dump(rj, open(rf, 'w', encoding='utf-8'))
     os.utime(rf, None)
     u3 = o['state']({'settings': {'discs': dict(recd['discs']), 'patch_folder': up}})['update']
-    out(u3 == {'needed': False, 'discs': {}, 'translation': None},
+    out(u3 == {'needed': False, 'discs': {}, 'translation': None, 'program': None},
         "...the page naming the folder above the install's Patches folder: nothing (the same translation)", u3)
+    # R3 (11 Dec 2026): a portable install whose own program is not this setup's (an R2 install, the R3 setup folder): Update offered,
+    # naming both, and Update gives the engine this setup's program (it was the install's own, so the install kept its old program)
+    own = os.path.join(F, 'sf3pc64.exe')
+    had = os.path.isfile(own)
+    keepb = open(own, 'rb').read() if had else None
+    with open(own, 'ab') as f: f.write(b'R2 program')
+    mine = setup_core.program()
+    u4 = o['state'](same)['update']
+    if had: open(own, 'wb').write(keepb)
+    else: os.remove(own)
+    appsrc = open(app.__file__, encoding='utf-8').read()
+    out((not mine or (u4['needed'] and u4['program'] == {'page': mine, 'install': own})) and core.portable()
+        and "exe = setup_core.program() or program()" in appsrc,
+        "...a portable install whose program is not this setup's: needed, naming both; Update gives the engine this setup's program (R3)", (mine, u4))
     rj['sources']['translation']['path'] = cues
     json.dump(rj, open(rf, 'w', encoding='utf-8'))
     os.utime(rf, (time.time() - 3600, time.time() - 3600))

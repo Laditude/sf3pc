@@ -224,6 +224,9 @@ function installedView(st, el) {
     h('td', null, pagePatch && pagePatch.state === 'ok' ? pagePatch.path : h('span', { class: 'muted' }, pagePatch ? pagePatch.message || '' : '')),
     h('td', null, tr ? h('span', { class: 'badge warn' }, tr.why === 'newer' ? t('pcapp.install.newer_translation') : t('pcapp.install.will_update'))
       : pp.state === 'ok' && pagePatch && pagePatch.state === 'ok' ? h('span', { class: 'badge ok' }, t('pcapp.install.same')) : null)));
+  if (upd.program) rows.push(h('tr', { dataset: { slot: 'program' } }, h('td', null, h('b', null, t('pcapp.install.program'))),
+    h('td', { class: 'mono small' }, upd.program.install || ''), h('td', { class: 'mono small' }, upd.program.page || ''),
+    h('td', null, h('span', { class: 'badge warn' }, t('pcapp.install.will_update')))));
   const vj = jobOf('verify');
   const vr = vj && vj.status !== 'running' ? vj.result || {} : null;
   const sj = jobOf('saves-plan');

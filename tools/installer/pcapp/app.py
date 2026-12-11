@@ -233,7 +233,9 @@ def newer_than(folder, when, limit=20000):
 def update_offer(st=None):
     """IA1, IA4: what the page's discs and translation folder (the builder's settings: the same fields on both platforms)
     would change in the install: {needed, discs {slot: {page, install}}, translation {page, install, why: path or newer} or
-    null}; null with no install. needed: the Install tab offers Update, and Launch reads "Update and Launch" (the page's)"""
+    null, program {page, install} or null}; null with no install. needed: the Install tab offers Update, and Launch reads
+    "Update and Launch" (the page's). program: a portable install whose own program is not this setup's (a newer setup folder:
+    its Update copies this setup's program in and redoes what its pipeline makes differently, R3, 11 Dec 2026)"""
     if not installed_here(): return None
     s = (st or {}).get('settings') if isinstance(st, dict) else None
     if not isinstance(s, dict): s = B['app_paths'].load_settings()
@@ -253,7 +255,35 @@ def update_offer(st=None):
         try: made = os.path.getmtime(os.path.join(L['install'], setup_core.RECORD))
         except OSError: made = None
         if made and newer_than(tr, made): translation = {'page': page or tr, 'install': tr, 'why': 'newer'}
-    return {'needed': bool(discs or translation), 'discs': discs, 'translation': translation}
+    prog = program_offer()
+    return {'needed': bool(discs or translation or prog), 'discs': discs, 'translation': translation, 'program': prog}
+
+
+_SHA = {}
+
+
+def file_sha(path):
+    """a file's SHA-1, kept while its size and time stay (the state is asked often; the program is 40 MB)"""
+    import hashlib
+    try: st = os.stat(path)
+    except OSError: return None
+    k = (norm(path), st.st_size, st.st_mtime_ns)
+    if k not in _SHA:
+        h = hashlib.sha1()
+        with open(path, 'rb') as f:
+            for b in iter(lambda: f.read(1 << 20), b''): h.update(b)
+        _SHA[k] = h.hexdigest()
+    return _SHA[k]
+
+
+def program_offer():
+    """{page: this setup's sf3pc64.exe, install: the install's own} when a portable install's program is not this setup's, else
+    None (a per-user install starts this setup's program already)"""
+    if not core.portable(): return None
+    own, mine = os.path.join(L['install'], 'sf3pc64.exe'), setup_core.program()
+    if not mine or not os.path.isfile(own) or norm(own) == norm(mine): return None
+    a, b = file_sha(own), file_sha(mine)
+    return {'page': mine, 'install': own} if a and b and a != b else None
 
 
 def wording_hook():
@@ -521,7 +551,9 @@ def r_update(m, b, q):
     not_busy()
     folder = target_folder(b)
     args = ['upgrade', folder]
-    exe = program()
+    # (this setup's program: a portable install takes it in, so a newer setup folder's Update brings its program; the install's own
+    # program was given before, which kept an install on the program it was made with: R3, 11 Dec 2026)
+    exe = setup_core.program() or program()
     if exe: args += ['--program', exe]
     args += [x for s, p in (b.get('discs') or {}).items() for x in ('--disc', f'{s}={setup_core.absdir(p)}')]
     args += [x for s, p in (b.get('linked') or {}).items() for x in ('--linked', f'{s}={setup_core.absdir(p)}')]
