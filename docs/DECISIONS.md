@@ -622,3 +622,12 @@ setup-step switches take the decomp's new BUILD_DATA_SWITCHES beside BUILD_STEP_
   scenario". In the Synchronology the colour follows the scenario. The PC keeps one value per scenario in its config.
 - **Base's contents (BE3).** The Synchronology is in Base; Unification features are out of Base except what the Premium
   Disc needs; Elbesem's light is in Base.
+
+## 11 Dec 2026, in chat (00:14)
+
+- **Presets preselect, never force.** On the pcapp3 pictures: "The mockups look fine, but 'Mods' shouldn't disappear if
+  Base is chosen, the page should still be there. The point of the presets is to preselect for people and signpost them,
+  not obligate or force them." Base starts with no mods chosen and keeps its Mods step (the decomp's base-edition
+  `skip_steps` goes); on the PC a Base profile may turn on any mod the program can set at launch.
+- **P: quiet hours.** "The overnight limit doesn't start until 2am, I'm fine with lots of activity until then": disk-heavy
+  P: work stops from 02:00 to 08:00.
