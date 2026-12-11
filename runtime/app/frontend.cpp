@@ -114,8 +114,8 @@ struct Settings {
     float crt = 0, crt_level = 0.6f;
     bool mesh = false, tex = false, vsync = true, pacing = true, save = true;
     // (11 Dec 2026, the owner: upscaled intro films) the films' picture while one plays: 0 as the filter draws it, 1 a bicubic,
-    // 2 the edge-directed upscale (default: sharp across edges, smooth along them; present.hlsl film_sample_edge)
-    int film_scaler = 2;
+    // 2 the edge-directed upscale (sharp across edges, smooth along them; present.hlsl film_sample_edge). Default 1 (the owner, 12 Dec)
+    int film_scaler = 1;
     bool scene_list = false;        // the 3D from the SGL-level scene list (the exact back end); off: VDP1's memory
     bool sgl_limits = false;        // SG6: the PC-raised drawing limits (the scene list's frame is trusted over VDP1's list)
     bool sgl_enhanced = false;      // SG4b: the 3D drawn from the float front end's polygons (needs the scene list; default off)
@@ -416,8 +416,8 @@ void load_settings(const std::string &path)
     s.text_font = std::clamp(ini.geti("text.font", 1), 0, 2);
     {   // film_upscale = off | bicubic | sharp (0 | 1 | 2 too). The old key film_scaler (off | on, written "off" by every save
         // before 11 Dec 2026, so not a choice) is not read: an install updated to this program has the films upscaled
-        std::string v = ini.get("video.film_upscale", "sharp");
-        s.film_scaler = v == "off" || v == "0" ? 0 : v == "bicubic" || v == "1" ? 1 : 2;
+        std::string v = ini.get("video.film_upscale", "bicubic");
+        s.film_scaler = v == "off" || v == "0" ? 0 : v == "sharp" || v == "2" ? 2 : 1;
     }
     s.mode = index_of(MODE_NAMES, 3, ini.get("window.mode", "windowed"), MODE_WINDOWED);
     s.w = std::max(320, ini.geti("window.width", 1280));
