@@ -1903,7 +1903,13 @@ void menu_build(menu::Menu &m, MenuCtx c)
         int *v = sf3_opt_table[i].v;
         int hi = std::max({1, sf3_opt_table[i].def, *v});      // (the values seen: a switch's range is not in the program)
         std::string name = w.name;
-        G.push_back({w.label, [v, hi] { return hi == 1 ? onoff(*v != 0) : std::to_string(*v); },
+        // a valued switch's values by the Builder's names where the menu knows them (catalog weapon-rank: descriptions)
+        static const char *WEAPON_TEXT_NAMES[] = {"As is", "Curse icon", "Purple name"};
+        const char *const *vn = name == "WEAPON_TEXT" ? WEAPON_TEXT_NAMES : nullptr;
+        int vn_n = vn ? 3 : 0;
+        if (vn) hi = std::max(hi, vn_n - 1);
+        G.push_back({w.label, [v, hi, vn, vn_n] { return hi == 1 ? onoff(*v != 0) : vn && *v >= 0 && *v < vn_n ? std::string(vn[*v])
+                                                                                                    : std::to_string(*v); },
                      [v, hi, name, mp, cls](int d) {
                          *v = hi == 1 ? !*v : (d == 0 ? (*v + 1) % (hi + 1) : step(*v, d, 0, hi));
                          sf3_opt_imply();

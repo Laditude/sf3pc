@@ -1,4 +1,5 @@
 // The PC's in-game menu: see menu.h.
+#include <vector>
 #include "menu.h"
 #include "../video/hd/png.h"
 #include <algorithm>
@@ -181,7 +182,7 @@ void draw(Menu &m, std::vector<uint32_t> &out, int w, int h)
         text(cv, x0 + pad, y0 + 5 * DOT, title, SOFT);
         cv.rect(x0 + pad, y0 + 5 * DOT + ROW, x1 - pad, y0 + 5 * DOT + ROW + DOT / 2 + 1, edge, 0.5f);
         // the rows
-        const int ry0 = y0 + 8 * DOT + ROW, foot = 2 * ROW + 6 * DOT, rows = std::max(1, (y1 - foot - ry0) / ROW);
+        const int ry0 = y0 + 8 * DOT + ROW, foot = 3 * ROW + 6 * DOT, rows = std::max(1, (y1 - foot - ry0) / ROW);
         if (p.sel < p.top) p.top = p.sel;
         if (p.sel >= p.top + rows) p.top = p.sel - rows + 1;
         for (int r = 0; r < rows && p.top + r < (int)p.items.size(); r++) {
@@ -202,9 +203,24 @@ void draw(Menu &m, std::vector<uint32_t> &out, int w, int h)
         const int fy = y1 - foot + 2 * DOT;
         cv.rect(x0 + pad, fy - 2 * DOT, x1 - pad, fy - 2 * DOT + DOT / 2 + 1, edge, 0.5f);
         std::string note = !m.status.empty() ? m.status : p.items.empty() ? "" : p.items[p.sel].note;
-        text(cv, x0 + pad, fy, note, !m.status.empty() ? CHOSEN : SOFT);
+        // the note in two lines at most, broken at spaces to the panel's width (a word wider than it is cut)
+        std::vector<std::string> lines(1);
+        const int wmax = x1 - x0 - 2 * pad;
+        for (size_t a = 0; a < note.size();) {
+            size_t b = note.find(' ', a);
+            if (b == std::string::npos) b = note.size();
+            std::string word = note.substr(a, b - a), cand = lines.back().empty() ? word : lines.back() + " " + word;
+            if (text_w(cand) <= wmax || lines.back().empty()) lines.back() = cand;
+            else lines.push_back(word);
+            a = b + 1;
+        }
+        if (lines.size() > 2) { lines.resize(2); lines[1] += "..."; }
+        for (size_t k = 0; k < lines.size(); k++) {
+            while (lines[k].size() > 1 && text_w(lines[k]) > wmax) lines[k].pop_back();
+            text(cv, x0 + pad, fy + (int)k * ROW, lines[k], !m.status.empty() ? CHOSEN : SOFT);
+        }
         std::string keys = std::string("Enter: choose  ") + LARR + RARR + ": change  Esc: " + (m.stack.size() > 1 ? "back" : "close");
-        text(cv, x0 + pad, fy + ROW, keys, GREY);
+        text(cv, x0 + pad, fy + 2 * ROW, keys, GREY);
     }
     out.resize((size_t)w * h);
     for (size_t i = 0; i < out.size(); i++) {
