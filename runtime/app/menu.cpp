@@ -41,7 +41,10 @@ struct Canvas {
     }
 };
 
-int code_of(unsigned char ch) { return ch < 32 || ch > 126 || F.width[ch] == 0 ? '?' : ch; }
+// a character's glyph: ASCII, and the font's own symbols 0x80-0x84 (fontlib.SYM: star, down, up, left, right); '<' and '>' are not
+// in this font (a blank and a note): the menu writes its arrows with 0x83 / 0x84
+const char LARR[] = "\x83", RARR[] = "\x84";
+int code_of(unsigned char ch) { return ch < 32 || (ch > 126 && ch > 0x84) || ch == '<' || ch == '>' || F.width[ch] == 0 ? '?' : ch; }
 
 int text_w(const std::string &s)
 {
@@ -174,7 +177,7 @@ void draw(Menu &m, std::vector<uint32_t> &out, int w, int h)
         const int pad = 8 * DOT;
         // the title, its pages' path
         std::string title;
-        for (size_t k = 0; k < m.stack.size(); k++) title += (k ? "  >  " : "") + m.pages[m.stack[k]].title;
+        for (size_t k = 0; k < m.stack.size(); k++) title += (k ? std::string("  ") + RARR + "  " : std::string()) + m.pages[m.stack[k]].title;
         text(cv, x0 + pad, y0 + 5 * DOT, title, SOFT);
         cv.rect(x0 + pad, y0 + 5 * DOT + ROW, x1 - pad, y0 + 5 * DOT + ROW + DOT / 2 + 1, edge, 0.5f);
         // the rows
@@ -187,21 +190,21 @@ void draw(Menu &m, std::vector<uint32_t> &out, int w, int h)
             bool on = !it.enabled || it.enabled(), chosen = i == p.sel;
             if (chosen) cv.rect(x0 + pad - 3 * DOT, y - DOT, x1 - pad + 3 * DOT, y + ROW - DOT, {0.3f, 0.42f, 0.85f}, 0.55f);
             Rgb c = !on ? GREY : chosen ? CHOSEN : WHITE;
-            text(cv, x0 + pad, y + DOT, it.label + (it.page >= 0 ? "  >" : ""), c);
+            text(cv, x0 + pad, y + DOT, it.label + (it.page >= 0 ? std::string("  ") + RARR : std::string()), c);
             if (it.value) {
                 std::string v = it.value();
-                if (chosen && on && it.change) v = "< " + v + " >";
+                if (chosen && on && it.change) v = std::string(LARR) + " " + v + " " + RARR;
                 text(cv, x1 - pad - text_w(v), y + DOT, v, c);
             }
         }
-        if (p.top > 0) text(cv, x1 - pad - text_w("^"), ry0 - ROW + DOT, "^", SOFT);
+        if (p.top > 0) text(cv, x1 - pad - text_w("\x82"), ry0 - ROW + DOT, "\x82", SOFT);
         // the foot: the status line or the chosen row's note, and the keys
         const int fy = y1 - foot + 2 * DOT;
         cv.rect(x0 + pad, fy - 2 * DOT, x1 - pad, fy - 2 * DOT + DOT / 2 + 1, edge, 0.5f);
         std::string note = !m.status.empty() ? m.status : p.items.empty() ? "" : p.items[p.sel].note;
         text(cv, x0 + pad, fy, note, !m.status.empty() ? CHOSEN : SOFT);
-        text(cv, x0 + pad, fy + ROW, m.stack.size() > 1 ? "Enter: choose   Left/Right: change   Esc: back" :
-                                                          "Enter: choose   Left/Right: change   Esc: close", GREY);
+        std::string keys = std::string("Enter: choose  ") + LARR + RARR + ": change  Esc: " + (m.stack.size() > 1 ? "back" : "close");
+        text(cv, x0 + pad, fy + ROW, keys, GREY);
     }
     out.resize((size_t)w * h);
     for (size_t i = 0; i < out.size(); i++) {

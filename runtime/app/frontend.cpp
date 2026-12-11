@@ -1891,7 +1891,7 @@ void menu_build(menu::Menu &m, MenuCtx c)
     for (int k = 0; k < 5; k++)
         S.push_back({vn[k], [k] { return std::to_string(g_set.vol[k]) + "%"; },
                      [k](int d) { g_set.vol[k] = step(g_set.vol[k], d == 0 ? 5 : d * 5, 0, 100); sound_set_volume(k, g_set.vol[k]); },
-                     {}, "Left / Right: 5% a step"});
+                     {}, "\x83\x84: 5% a step"});
 
     auto &G = m.pages[P_GAME].items;
     for (auto &w : MENU_SWITCHES) {
