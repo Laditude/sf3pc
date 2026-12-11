@@ -129,7 +129,9 @@ struct Settings {
     std::string driver, shots;
     std::string hd_pack;            // SG3b: the HD texture pack folder (empty: none); --hd-pack wins
     int text_font = 1;              // FT1/FT2: 0 the original font, 1 smooth (fontlib style d, the default), 2 smooth pixel (style b)
-    int vol[5] = {100, 100, 100, 100, 100};     // [audio] vol_master, vol_music, vol_sfx, vol_voice, vol_films (the menu's)
+    // [audio] vol_master, vol_music, vol_sfx, vol_voice, vol_films, vol_menu, vol_battle (the menu's; sound.cpp's order). (12 Dec
+    // 2026, the owner: menu sounds and battle sounds each their own slider) vol_sfx: the other effects (towns, the field)
+    int vol[7] = {100, 100, 100, 100, 100, 100, 100};
 } g_set;
 
 int index_of(const char *const *names, int n, const std::string &v, int def)
@@ -428,8 +430,9 @@ void load_settings(const std::string &path)
     // the sound (runtime/audio/sound.cpp): the device, its latency, the mixer's volumes
     sound_set_output(ini.geti("audio.enabled", 1) != 0, ini.geti("audio.latency_ms", 80));
     sound_set_fast_forward(ini.get("audio.fast_forward", "music") != "drop");   // music | drop
-    const char *vol[5] = {"audio.vol_master", "audio.vol_music", "audio.vol_sfx", "audio.vol_voice", "audio.vol_films"};
-    for (int k = 0; k < 5; k++) { s.vol[k] = std::clamp(ini.geti(vol[k], 100), 0, 100); sound_set_volume(k, s.vol[k]); }
+    const char *vol[7] = {"audio.vol_master", "audio.vol_music", "audio.vol_sfx", "audio.vol_voice", "audio.vol_films",
+                          "audio.vol_menu", "audio.vol_battle"};
+    for (int k = 0; k < 7; k++) { s.vol[k] = std::clamp(ini.geti(vol[k], 100), 0, 100); sound_set_volume(k, s.vol[k]); }
     // the command line over the file
     if (g_cl.scale) s.scale = std::clamp(g_cl.scale, 1, 8);
     if (g_cl.vsync >= 0) s.vsync = g_cl.vsync != 0;
@@ -468,8 +471,9 @@ void save_settings(const std::string &path, SDL_Window *win)
     v["video.vsync"] = s.vsync ? "1" : "0";
     v["text.font"] = std::to_string(s.text_font);
     {
-        const char *vol[5] = {"audio.vol_master", "audio.vol_music", "audio.vol_sfx", "audio.vol_voice", "audio.vol_films"};
-        for (int k = 0; k < 5; k++) v[vol[k]] = std::to_string(s.vol[k]);
+        const char *vol[7] = {"audio.vol_master", "audio.vol_music", "audio.vol_sfx", "audio.vol_voice", "audio.vol_films",
+                              "audio.vol_menu", "audio.vol_battle"};
+        for (int k = 0; k < 7; k++) v[vol[k]] = std::to_string(s.vol[k]);
     }
     v["window.mode"] = MODE_NAMES[s.mode];
     if (s.mode == MODE_WINDOWED && win) {
@@ -1872,14 +1876,24 @@ void menu_build(menu::Menu &m, MenuCtx c)
                  [win, dev, rel](int) { g_set.vsync = !g_set.vsync; apply_vsync(dev, win, g_set.vsync); rel("vsync"); }, {}, "F10"});
     D.push_back({"Film upscaling", [] { static const char *n[3] = {"Off", "Bicubic", "Sharp"}; return std::string(n[std::clamp(g_set.film_scaler, 0, 2)]); },
                  [](int d) { g_set.film_scaler = cycle(g_set.film_scaler, d, 3); }, {},
-                 "The films' picture while one plays: Sharp keeps edges crisp, Bicubic is softer (Shift+F4)"});
+                 "The films' picture while one plays: Bicubic is smooth, Sharp keeps edges crisp (Shift+F4)"});
 
     auto &S = m.pages[P_SOUND].items;
-    static const char *vn[5] = {"Master volume", "Music", "Sound effects", "Voices", "Films"};
-    for (int k = 0; k < 5; k++)
-        S.push_back({vn[k], [k] { return std::to_string(g_set.vol[k]) + "%"; },
+    // the rows' order and words; k is the volume's index (sound.cpp: master, music, sfx, voice, films, menu, battle)
+    static const struct { int k; const char *name, *note; } vn[7] = {
+        {0, "Master volume", "Everything. \x83\x84: 5% a step"},
+        {1, "Music", "Music and jingles. \x83\x84: 5% a step"},
+        {5, "Menu sounds", "The cursor, choosing, refusals, windows and the message click. \x83\x84: 5% a step"},
+        {6, "Battle sounds", "Battles: the map's and the combat scenes' sounds. \x83\x84: 5% a step"},
+        {2, "Other sounds", "Towns and the field: doors, chests, footsteps. \x83\x84: 5% a step"},
+        {3, "Voices", "\x83\x84: 5% a step"},
+        {4, "Films", "The films' sound. \x83\x84: 5% a step"}};
+    for (const auto &r : vn) {
+        int k = r.k;
+        S.push_back({r.name, [k] { return std::to_string(g_set.vol[k]) + "%"; },
                      [k](int d) { g_set.vol[k] = step(g_set.vol[k], d == 0 ? 5 : d * 5, 0, 100); sound_set_volume(k, g_set.vol[k]); },
-                     {}, "\x83\x84: 5% a step"});
+                     {}, r.note});
+    }
 
     // (11 Dec 2026, the owner: "every active switch that can be adjusted within gameplay safely, ... prompting the player to save
     // and reload if the changes require a reload") the Game page: one page per Builder folder (gen/menu_switches_gen.h, made by

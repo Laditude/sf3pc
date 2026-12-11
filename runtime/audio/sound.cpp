@@ -66,8 +66,8 @@ void standin_report(void);
 namespace {
 const u32 RAM = 0x25A00000;
 const u64 MASTER_HZ = 26846588;                           // the master's clock as the scheduler counts it
-enum { MASTER, MUSIC, EFFECTS, VOICE, FILMS, VOLS };
-const char *const VOL_NAMES[VOLS] = {"master", "music", "sfx", "voice", "films"};
+enum { MASTER, MUSIC, EFFECTS, VOICE, FILMS, MENU, BATTLE, VOLS };
+const char *const VOL_NAMES[VOLS] = {"master", "music", "sfx", "voice", "films", "menu", "battle"};
 const u32 FILM_RING = 0x70000, FILM_RING_END = 0x7C000;  // the movie library's PCM rings in sound RAM (X009, X049)
 
 scsp::Scsp *g_scsp;
@@ -221,13 +221,41 @@ u16 gain_q12(int v) { return (u16)(v <= 0 ? 0 : v >= 100 ? 4096 : v * v * 4096 /
 // change. (The streams' level poll, which does run, reads the slots' envelopes, which the gains don't touch.)
 u16 g_game_music = 4096;
 
+// (12 Dec 2026, the owner: menu sounds and battle sounds each their own slider) an effect's group by the game's own rule for
+// its sound rows (SF3Sync decomp/s3/1st.c s1st_sound_off; ENGINE_NOTES "Sound effects by context"): while a combat scene
+// runs (0x0601621C) BATTLE; the four interface effects 0x200-0x203 (cursor, choose / a message advanced, refused, a
+// window) MENU; in a battle (story flag 0x103) BATTLE; else EFFECTS. 1ST's pump starts an effect on its song player 2-7
+// and keeps the id in SND_CUR (0x06023850 + 4 x player): a player's group is taken when its id or the context changes
+int effect_group(u32 id, bool combat, bool battle)
+{
+    if (combat) return BATTLE;
+    if (id >= 0x200 && id <= 0x203) return MENU;
+    return battle ? BATTLE : EFFECTS;
+}
+u32 g_pl_id[8];
+u8 g_pl_grp[8] = {MUSIC, MUSIC, EFFECTS, EFFECTS, EFFECTS, EFFECTS, EFFECTS, EFFECTS};
+u8 g_pl_ctx = 0xFF;
+void players_classify()
+{
+    bool combat = rd32(0x0601621C) != 0, battle = (rd8(0x06030FA0 + (0x103 >> 3)) >> (0x103 & 7)) & 1;
+    u8 ctx = (u8)(combat | battle << 1);
+    for (int p = 2; p < 8; p++) {
+        u32 id = rd32(0x06023850 + 4 * p);
+        if (id == g_pl_id[p] && ctx == g_pl_ctx) continue;
+        g_pl_id[p] = id;
+        g_pl_grp[p] = (u8)effect_group(id, combat, battle);
+    }
+    g_pl_ctx = ctx;
+}
+
 // each slot's gain by its owner (the file's head says how they are told apart)
 void groups_apply()
 {
     bool want = g_vol[MUSIC] != 100 || g_vol[EFFECTS] != 100 || g_vol[VOICE] != 100 || g_vol[FILMS] != 100 ||
-                g_game_music != 4096;
+                g_vol[MENU] != 100 || g_vol[BATTLE] != 100 || g_game_music != 4096;
     if (!want && !g_gains_on) return;
     g_gains_on = want;
+    if (g_cpu == Cpu::driver) players_classify();
     for (int s = 0; s < 32; s++) {
         int grp = MUSIC;
         if (g_cpu == Cpu::driver) {
@@ -235,7 +263,10 @@ void groups_apply()
             if (rd8(rec + 0x34) & 0x80) {
                 u32 sa = (u32)(g_scsp->read16(s * 0x20) & 0xF) << 16 | g_scsp->read16(s * 0x20 + 2);
                 grp = sa >= FILM_RING && sa < FILM_RING_END ? FILMS : VOICE;
-            } else grp = (rd16(rec + 6) >> 9) <= 1 ? MUSIC : EFFECTS;
+            } else {
+                int pl = rd16(rec + 6) >> 9;
+                grp = pl <= 1 ? MUSIC : pl < 8 ? g_pl_grp[pl] : EFFECTS;
+            }
         }
         u32 q = gain_q12(g_vol[grp]);
         if (grp == MUSIC) q = q * g_game_music >> 12;
@@ -862,7 +893,7 @@ bool sound_option(int argc, char **argv, int *i)
         g_clog_from = f;
         g_clog_to = t;
     }
-    else if (!strcmp(o, "--vol") && more) {                 // master=N,music=N,sfx=N,voice=N,films=N (percent)
+    else if (!strcmp(o, "--vol") && more) {                 // master=N,music=N,sfx=N,voice=N,films=N,menu=N,battle=N (percent)
         std::string s = argv[++*i];
         size_t p = 0;
         while (p < s.size()) {
@@ -872,7 +903,7 @@ bool sound_option(int argc, char **argv, int *i)
             bool ok = false;
             for (int k = 0; k < VOLS && q != std::string::npos; k++)
                 if (kv.substr(0, q) == VOL_NAMES[k]) { g_vol[k] = atoi(kv.c_str() + q + 1); g_cl_vol[k] = ok = true; }
-            if (!ok) fatal("--vol: '%s' (want master=, music=, sfx=, voice=, films=)", kv.c_str());
+            if (!ok) fatal("--vol: '%s' (want master=, music=, sfx=, voice=, films=, menu=, battle=)", kv.c_str());
             if (e == std::string::npos) break;
             p = e + 1;
         }
