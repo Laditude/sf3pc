@@ -13,12 +13,25 @@ file sets the rest of the environment before the server starts:
 - BROWSER, when it is not set: Edge's or Chrome's app window (--app, the way setup's window opened), so the builder's own
   start (Python's webbrowser) opens the page there; with neither, the default browser.
 
+The platform: the page opens on the builder's saved one (its settings.json). The front door preselects PC only when none is
+saved yet (a first start from the PC setup). A saved platform is the player's choice and stays: one who last chose Saturn
+lands on Saturn. (The owner, 11 Dec 2026: the presets preselect and signpost, they don't oblige or force.) The preselection
+is the server's `--platform pc` (that start only; the page reads /api/state's start_platform) when the builder has it, else,
+for an older builder, a write of the `platform` key to its settings.
+
 The page address (server.py --open), unless --open is given:
-- an install the app can use exists (pcapp's own rule, pcapp.app.found_install: pcapp.json's install, else the portable
-  folder beside the setup, else the install pointer's): #build/build, the Launch step (the launcher's role). The builder's
-  saved platform is set to PC first (the builder's own app_paths.save_settings, the `platform` key only), so the page opens
-  on PC, where the Build step is Launch;
+- the platform this start opens on is PC (the saved one, else the preselection) and an install the app can use exists
+  (pcapp's own rule, pcapp.app.found_install: pcapp.json's install, else the portable folder beside the setup, else the
+  install pointer's): #build/build, the Build step, which on PC is Launch (the launcher's role). (With --platform nothing
+  is saved, so an install made at the first start finds no saved platform at the next one: the preselection is PC, and
+  the page opens ready to Launch.)
 - else #build/link: the builder's home, the edition cards with the Saturn and PC sections.
+
+The end: `--idle-exit 15` when the builder has it (the server ends 15 minutes after its page went away, never during a job:
+setup's own window ended so); an older builder runs until Quit (/api/pc/quit).
+
+Each server option (--open, --platform, --idle-exit) is passed only when the export's server.py has it, so an older export's
+server still starts.
 
 The port is fixed (8735, not the developer builder's 8730), so a second start finds the app running: the builder's own start
 then only opens its page. When the app on the port is another setup folder's (its /api/pc/state data.installer is not this
@@ -34,6 +47,7 @@ if HERE not in sys.path: sys.path.insert(0, HERE)        # (python -I leaves the
 PORT = 8735                                               # (the developer's builder.bat uses 8730, the editors 8723)
 HOME, LAUNCH = '#build/link', '#build/build'
 WINDOW = '1280,860'                                       # (the app window's first size: the builder's step pages fit it)
+IDLE_MINUTES = 15                                         # (setup's own window ended 15 minutes after it was closed)
 
 
 def say(*a):
@@ -52,6 +66,18 @@ def app_browser():
     b = find_app_browser()
     if not b or '"' in b or os.pathsep in b: return None
     return f'"{b}" --app=%s --window-size={WINDOW} &'
+
+
+def server_options(server):
+    """the options of ours the builder's server.py has: {'--open', '--platform', '--idle-exit'} or fewer (an older export's
+    server has fewer; c4854df3 has --open only). Read from its source: its argparse names each one quoted."""
+    src = open(server, encoding='utf-8', errors='replace').read()
+    return {o for o in ('--open', '--platform', '--idle-exit') if f"'{o}'" in src or f'"{o}"' in src}
+
+
+def given(rest, opt):
+    """True when the caller passed OPT itself (in server.py's options): then it is not added"""
+    return any(x == opt or x.startswith(opt + '=') for x in rest)
 
 
 def http(port, path, method='GET', token=None, timeout=3):
@@ -99,21 +125,37 @@ def replace_other(port):
     return 'quit' if ok else 'busy'
 
 
-def builder_settings_pc(root):
-    """the builder's saved platform set to PC (its own app_paths, the `platform` key only; the Saturn's selection is kept), so
-    the page opens on PC; True when it was already"""
+def builder_paths(root):
+    """the builder's own app_paths (its data folder is SF3SYNC_BUILDER_DATA's, set before this)"""
     bdir = os.path.join(root, 'tools', 'builder')
     if bdir not in sys.path: sys.path.insert(0, bdir)
     import app_paths
-    if app_paths.load_settings().get('platform') == 'pc': return True
-    app_paths.save_settings({'platform': 'pc'})
-    return False
+    return app_paths
+
+
+def saved_platform(root):
+    """the platform saved in the builder's settings file ('saturn' or 'pc'), None when none is saved yet. (The file itself is
+    read: the builder's load_settings fills in its default, Saturn, for a missing key.)"""
+    try:
+        with open(builder_paths(root).SETTINGS_FILE, encoding='utf-8') as f: s = json.load(f)
+    except (OSError, ValueError):
+        return None
+    p = s.get('platform') if isinstance(s, dict) else None
+    return p if p in ('saturn', 'pc') else None
+
+
+def preselect_pc_in_settings(root):
+    """the first start's preselection for a builder without --platform: its saved platform set to PC (its own
+    app_paths.save_settings, the `platform` key only). This is the only write the front door makes to the builder's
+    settings, and only when no platform is saved: a saved one is the player's and is never changed here. A builder with
+    --platform (the decomp's pgm5 and later) gets that instead, and this write is not made."""
+    builder_paths(root).save_settings({'platform': 'pc'})
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0], allow_abbrev=False)
     ap.add_argument('--port', type=int, default=PORT, help=f'the app\'s port (default {PORT})')
-    ap.add_argument('--open', metavar='ADDRESS', help=f'the page address to open (default: {LAUNCH} with an install, else {HOME})')
+    ap.add_argument('--open', metavar='ADDRESS', help=f'the page address to open (default: {LAUNCH} on PC with an install, else {HOME})')
     ap.add_argument('--no-browser', action='store_true', help='start the server only (the address is printed)')
     ap.add_argument('--data', help='the builder\'s data folder (default: SF3SYNC_BUILDER_DATA, else %%APPDATA%%\\SF3Sync\\SF3PC\\builder)')
     ap.add_argument('--dry-run', action='store_true', help='say what would start, start nothing')
@@ -129,23 +171,34 @@ def main():
     if not os.environ.get('BROWSER'):
         b = app_browser()
         if b: os.environ['BROWSER'] = b
+    has = server_options(server)
     from pcapp import app
     inst = app.found_install(data)
-    address = a.open if a.open is not None else (LAUNCH if inst else HOME)
-    if address and "'--open'" not in open(server, encoding='utf-8', errors='replace').read():
+    saved = saved_platform(root)
+    platform = saved or 'pc'                              # (what this start opens on: the saved one, else PC preselected)
+    address = a.open if a.open is not None else (LAUNCH if inst and platform == 'pc' else HOME)
+    if address and '--open' not in has:
         say('this builder has no --open (it is older than the decomp\'s c4854df3): its page opens where it starts')
         address = ''
+    argv = ['--port', str(a.port)] + (['--open', address] if address else [])
+    preselect = '' if saved or given(rest, '--platform') else ('option' if '--platform' in has else 'settings')
+    if preselect == 'option': argv += ['--platform', 'pc']          # (this start only; the saved settings are left as they are)
+    if '--idle-exit' in has and not given(rest, '--idle-exit'): argv += ['--idle-exit', str(IDLE_MINUTES)]
+    argv += (['--no-browser'] if a.no_browser else []) + rest
     say(f'SF3SYNC_ROOT={root}')
     say(f'SF3PC_INSTALLER={HERE}')
     say(f'SF3SYNC_BUILDER_DATA={data}')
     say(f'BROWSER={os.environ.get("BROWSER") or "(the default browser)"}')
+    say(f'server options: {" ".join(sorted(has)) or "none of ours"}')
+    say('saved platform: ' + (saved or {'option': 'none yet: PC preselected (--platform pc)',
+                                         'settings': "none yet: PC preselected (the builder's settings: it has no --platform)",
+                                         '': 'none yet'}[preselect]))
     say(f'install: {inst or "none yet"}; page: {address or "(as the builder opens it)"}; port {a.port}')
     if a.dry_run: return 0
-    if inst and a.open is None:
-        was = builder_settings_pc(root)
-        if not was: say("the builder's saved platform set to PC (the launcher's role)")
+    if preselect == 'settings':
+        preselect_pc_in_settings(root)
+        say("no saved platform yet: PC preselected in the builder's settings")
     replace_other(a.port)
-    argv = ['--port', str(a.port)] + (['--open', address] if address else []) + (['--no-browser'] if a.no_browser else []) + rest
     say('server:', server, *argv)
     sys.argv = [server] + argv
     runpy.run_path(server, run_name='__main__')

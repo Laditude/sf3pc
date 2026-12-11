@@ -73,7 +73,8 @@ def attach(ctx):
     runner = field(ctx, 'RUNNER')
     jm = sys.modules.get(type(runner).__module__)
     A.clear()
-    A.update(ctx=ctx, version=v, token=field(ctx, 'token') or None, shutdown=field(ctx, 'shutdown'), make_plan=field(ctx, 'make_plan'),
+    A.update(ctx=ctx, version=v, token=field(ctx, 'token') or None, shutdown=field(ctx, 'shutdown'), request_quit=field(ctx, 'request_quit'),
+             make_plan=field(ctx, 'make_plan'),
              data=os.path.abspath(field(ctx, 'app_paths').DATA_DIR), jobs=jm, runner=runner)
     B.clear()
     B.update(catalog=cat_mod, get_catalog=field(ctx, 'get_catalog'), wording=field(ctx, 'wording'), renames=field(ctx, 'renames'),
@@ -815,6 +816,9 @@ def r_log(m, b, q):
 def r_quit(m, b, q):
     not_busy()
     if installed_here() and not L.get('closed'): core.closing()
-    stop = A.get('shutdown') or _thread.interrupt_main
+    # the builder's own quit when its ctx has it (the decomp's pgm5, 11 Dec 2026: request_quit(force=False), refused while a job
+    # runs; the server run as a script holds it, so it is never imported), else its shutdown; after the answer has gone out
+    rq = A.get('request_quit')
+    stop = (lambda: rq(force=False)) if rq else (A.get('shutdown') or _thread.interrupt_main)
     threading.Timer(0.3, stop).start()
     return {}

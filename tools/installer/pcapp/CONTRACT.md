@@ -54,6 +54,7 @@ An object with attributes (e.g. `types.SimpleNamespace`) or a dict with the same
 | `app_paths` | the `app_paths` module | `DATA_DIR` (pcapp's own file there: section 7), `load_settings()` (`show_developer`: D5; `selection`) |
 | `token` | str, **optional** | The per-run token (D2): when set, pcapp refuses a POST without it (section 5) |
 | `shutdown` | callable, **optional** | `/api/pc/quit` calls it to end the server. Without it: `_thread.interrupt_main()`, so `serve_forever()` in the main thread ends with `KeyboardInterrupt` and `main()` returns as on Ctrl+C |
+| `request_quit` | callable, **optional** (the decomp's pgm5, 11 Dec 2026) | `request_quit(force=False)`: the server's own quit, which returns False and does nothing while a job runs. `/api/pc/quit` calls it when the ctx has it, else `shutdown`. It is the function of the server run as a script: pcapp never imports `server` (that would load a second copy) |
 
 ## 4. out (what `attach` returns): a dict with exactly these keys
 
@@ -227,7 +228,9 @@ Outside that scope both are the builder's own. So:
 
 - **The builder's `app_paths.DATA_DIR`:** the setup's front door (`front.py`) sets `SF3SYNC_BUILDER_DATA` to
   `%APPDATA%\SF3Sync\SF3PC\builder` (per user, beside SF3PC's own user data) unless it is set already. It holds:
-  - the builder's `settings.json` (the Saturn's discs, output folder, emulator; `show_developer`);
+  - the builder's `settings.json` (the Saturn's discs, output folder, emulator; `show_developer`; `platform`). The front door
+    writes only its `platform` key, only at a first start with none saved, and only for a builder without `--platform`
+    (it preselects PC; a saved platform is never changed);
   - `mods\` and `art\`;
   - pcapp's `pcapp.json`: `{format: 1, install, selection}`, which is:
     - the install the app uses;

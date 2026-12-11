@@ -1447,19 +1447,33 @@ app: the builder's own server and page, with pcapp attached ("The one app and pc
 - `--dry-run` prints what would start (the lines that begin `front door:`) and starts nothing. The same lines begin every
   start in `logs\launcher.log`.
 
+**The platform: preselected, never forced.** The owner's rule (11 Dec 2026): "The point of the presets is to preselect
+for people and signpost them, not obligate or force them."
+- The page opens on the platform saved in the builder's settings (`settings.json`, its `platform` key).
+- No saved platform yet (a first start from the PC setup): front.py preselects PC.
+  - A builder with `--platform` (the decomp's pgm5 and later) gets `--platform pc`, for that start only. Nothing is written;
+    the page reads it as `/api/state`'s `start_platform`, and a platform the page saves later is saved as usual.
+  - An older builder (c4854df3) has no such option. front.py then writes `platform: pc` with the builder's own
+    `app_paths.save_settings`. Only that key changes. This is the only write the front door makes to the builder's settings.
+- A saved platform is the player's choice and stays. A player who last chose Saturn lands on Saturn.
+
 **The first page.**
-- No install yet: `#build/link`, the builder's home. It is the Link step, with the edition cards in a Saturn section and a
-  PC section.
-- An install the app can use: `#build/build`, the Build step. On PC that step is "Launch the Game", with pcapp's Launch in
-  place of Build (`build.launch`). This is the launcher's role.
+- The start opens on PC (PC saved, or none saved and PC preselected) and an install the app can use exists:
+  `#build/build`, the Build step. On PC that step is "Launch the Game", with pcapp's Launch in place of Build
+  (`build.launch`). This is the launcher's role. With `--platform` nothing is saved, so an install made at the first start
+  finds no saved platform at the next one; PC is preselected again, and the page opens ready to Launch.
+- Otherwise (no install yet, or Saturn saved): `#build/link`, the builder's home. It is the Link step, with the edition
+  cards in a Saturn section and a PC section.
 - "An install the app can use" is pcapp's own rule (`pcapp.app.found_install`): `pcapp.json`'s install when its record is
   complete, else the portable folder beside the setup, else the install pointer's.
-- The page opens on the platform saved in the builder's settings. So before it opens `#build/build`, front.py sets that
-  saved platform to PC with the builder's own `app_paths.save_settings`. Only the `platform` key changes; the Saturn's
-  selection and discs stay. A player who last chose Saturn gets PC at the next start of the exe, one click from the cards.
-- `--open ADDRESS` opens another page (for example `#install`, `#profiles` or `#config`) and leaves the saved platform alone.
-- A builder older than the decomp's c4854df3 has no `--open`. front.py then leaves it out, and the page opens where that
-  builder starts it.
+- `--open ADDRESS` opens another page (for example `#install`, `#profiles` or `#config`).
+
+**The server's options.** front.py reads which of its options the export's `server.py` has (its source names each one) and
+passes only those, so an older export's server still starts. `--dry-run` and the log say which it found.
+- `--open`: since the decomp's c4854df3. Without it the page opens where that builder starts it.
+- `--platform`: since pgm5 (above).
+- `--idle-exit 15`: since pgm5. The server ends 15 minutes after its page went away, never during a job, as setup's own
+  window did. A caller's own `--idle-exit` is passed instead.
 
 **The window.** The builder's own start opens the page with Python's `webbrowser`, 0.8 s after the server starts. `BROWSER`
 steers that to an app window of Edge or Chrome: `"msedge.exe" --app=%s --window-size=1280,860 &`. The browser is found
@@ -1476,9 +1490,10 @@ setup's app.
 - Something else on the port: the builder's start says the port is taken.
 
 **How it ends.** pcapp's `/api/pc/quit` ends the server, and the exe with it, with exit code 0 (it writes `sf3pc.ini`
-first). Closing the window does not end the server: the builder has no idle end and the page no Quit. It stays, with no
-window, until a Quit or the end of the Windows session, and the next start reuses it. Setup's own window used to end 15
-minutes after its window closed. This is a request to the decomp (the fd1 handover in the SF3PC working files).
+first). With a pgm5 builder it asks through the attach ctx's `request_quit(force=False)`, which refuses while a job runs;
+before pgm5, through the ctx's `shutdown`. With a pgm5 builder, `--idle-exit 15` also ends it 15 minutes after its window closed, as setup's own window ended.
+With c4854df3 closing the window does not end the server: it stays, with no window, until a Quit or the end of the Windows
+session, and the next start reuses it.
 
 **What is retired.** `gui/server.py` (setup's own window) and `gui/launcher.py` (the launcher's) are no longer reached from
 the exe or the .cmd. They stay in the repository and still work when started by hand. What still uses them:
@@ -1500,27 +1515,33 @@ the exe or the .cmd. They stay in the repository and still work when started by 
 - Until this branch the smoke ran `sf3install.cmd` with the arguments setup's window gave it.
 
 **Checks:** test_installer.py finding 58, with `SF3PC_TEST_ONEAPP` naming an export whose server has `--open` (the
-decomp's c4854df3 or newer). It makes a bundle of this installer and that export the way release.py does (`bundle.py build
+decomp's c4854df3 or newer). It reads that server's options and expects what front.py does with them: c4854df3 (`--open`
+only) and the decomp's pgm5 commit 3fd72625 (`--platform`, `--idle-exit`) both pass. It makes a bundle of this installer and that export the way release.py does (`bundle.py build
 --whole-export`, with the release's embeddable Python and trace when they are on this machine), in a scratch APPDATA, and
 checks:
-- (a) the .cmd's `--dry-run` lines; the .cmd starting the builder's server with pcapp attached and the per-user data folder,
-  and Quit ending it with 0; the exe started as from a double click, whose builder start opened
-  `http://localhost:PORT#build/link` (a stand-in `BROWSER` writes the address down);
+- (a) the .cmd's `--dry-run` lines (no saved platform: PC would be preselected, nothing written); the .cmd's first start:
+  the builder's server with pcapp attached and the per-user data folder, PC preselected in its settings, Quit ending it
+  with 0; the exe started as from a double click, whose builder start opened `http://localhost:PORT#build/link` (a
+  stand-in `BROWSER` writes the address down);
+- a stub `server.py` naming `--platform` and `--idle-exit`: the first start gets `--platform pc` and `--idle-exit 15` and
+  nothing is written; with Saturn saved, no `--platform`, and a caller's own `--idle-exit 5` is the only one;
 - (b) that page in headless Brave (or Chrome or Edge; `SF3PC_TEST_BROWSER`) over the DevTools protocol: the Link step, the
-  Saturn cards and the PC card, pcapp attached;
+  Saturn cards and the PC card, pcapp attached, PC preselected;
 - (c) the PC Definitive card's Next opens the Install tab; `/api/pc/install` runs the bundle's sf3install (finding 53's
   stand-in, which copies a synthetic install) with `--portable --template definitive` as the app's job, which ends done;
   Quit ends the exe with 0;
-- (d) with the builder's saved platform made Saturn, the same exe opens `#build/build` and sets the saved platform back to
-  PC; the page is on PC at the Build step, with pcapp's Launch;
+- (d) with an install and Saturn saved, the same exe opens the home on Saturn and keeps Saturn saved; with PC saved, it
+  opens `#build/build`, and the page is on PC at the Build step, with pcapp's Launch; with an install and none saved, the
+  .cmd's dry run says PC preselected and `#build/build`;
 - another setup folder's front door on the same port: the bundle's app is asked to quit and the new one serves there;
 - (e) release.py's `app_install` on that bundle (synthetic): the job done, the install, Quit with 0, both logs kept.
 
 Finding 51 now builds its bundle with the front door and puts its stand-in in `installer\front.py`.
 
+`SF3PC_T58_SHOTS` names a folder for the page's pictures at those four points.
+
 **By hand (11 Dec 2026).** A bundle of this branch and the decomp's c4854df3 export, with the release's Python and trace:
 2,277 files, 58.7 MB. The same nine extension modules were left out as in the 3ef8f4eb release bundle, and nothing in the
 builder or pcapp imports them. A program was copied in but never started. Its exe was started as from a double click, with
-a scratch APPDATA. It showed the first screen, then the Install tab, then, after a synthetic install through the app, the
-app reopened at the Launch step. `logs\launcher.log` had no errors. The pictures are in the SF3PC working files' `fd1`
-folder (`flip.html`).
+a scratch APPDATA, and `logs\launcher.log` had no errors. The pictures (finding 58's, `SF3PC_T58_SHOTS`) are in the SF3PC
+working files' `fd1` folder (`flip.html`).
