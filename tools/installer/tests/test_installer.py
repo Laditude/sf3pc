@@ -3181,6 +3181,15 @@ def t53_child(inst, root, work, lplan_file):
         "state's update: nothing when the page's discs and translation folder are the install's; another image or folder: needed, naming them", (u0, u1))
     rf = os.path.join(F, 'sf3pc_install.json')
     rj = json.load(open(rf, encoding='utf-8'))
+    # R2 (11 Dec 2026): the page names the patcher's folder, the record its Patches folder (setup_core.patch_folder): the same
+    up = os.path.join(os.path.dirname(F), 'ia4_wizard')
+    os.makedirs(os.path.join(up, 'Patches'), exist_ok=True)
+    rj['sources']['translation']['path'] = os.path.join(up, 'Patches')
+    json.dump(rj, open(rf, 'w', encoding='utf-8'))
+    os.utime(rf, None)
+    u3 = o['state']({'settings': {'discs': dict(recd['discs']), 'patch_folder': up}})['update']
+    out(u3 == {'needed': False, 'discs': {}, 'translation': None},
+        "...the page naming the folder above the install's Patches folder: nothing (the same translation)", u3)
     rj['sources']['translation']['path'] = cues
     json.dump(rj, open(rf, 'w', encoding='utf-8'))
     os.utime(rf, (time.time() - 3600, time.time() - 3600))

@@ -245,7 +245,9 @@ def update_offer(st=None):
     tr = ((rec.get('sources') or {}).get('translation') or {}).get('path')
     page = s.get('patch_folder') if isinstance(s.get('patch_folder'), str) else ''
     translation = None
-    if page.strip() and norm(page) != norm(tr):
+    # (the install records the Patches folder itself, setup_core.patch_folder: a page naming the folder above it, as the
+    # patcher's own folder, is the same translation. Comparing the typed path offered Update at every start: R2, 11 Dec 2026)
+    if page.strip() and norm(setup_core.patch_folder(page)['path']) != norm(tr):
         translation = {'page': page, 'install': tr, 'why': 'path'}
     elif tr and os.path.isdir(tr):
         try: made = os.path.getmtime(os.path.join(L['install'], setup_core.RECORD))
