@@ -104,6 +104,8 @@ struct CmdLine {
     bool update_ini = false;                // --update-ini (launcher phase 3): sf3pc.ini's missing keys added with their defaults, then exit
     int text_font = -1;                     // --text-font 0|1|2 (over [text] font)
     std::string font_pack;                  // --font-pack DIR (default: the install's derived/fontpack)
+    u32 menu_at = 0;                        // TEST --menu-at FRAME[:KEYS]: the options menu opened at FRAME, KEYS pressed (up, down,
+    std::string menu_keys;                  // left, right, ok, back, comma-separated), one screenshot, then the program ends
 } g_cl;
 
 struct Settings {
@@ -1707,6 +1709,13 @@ int frontend_arg(int argc, char **argv, int i)
     if (a == "--scale" && v) { g_cl.scale = atoi(n); return 2; }
     if (a == "--text-font" && v) { g_cl.text_font = atoi(n); return 2; }
     if (a == "--font-pack" && v) { g_cl.font_pack = n; return 2; }
+    if (a == "--menu-at" && v) {
+        std::string m = n;
+        size_t c = m.find(':');
+        g_cl.menu_at = (u32)strtoul(m.substr(0, c).c_str(), nullptr, 10);
+        if (c != std::string::npos) g_cl.menu_keys = m.substr(c + 1);
+        return 2;
+    }
     if (a == "--vsync" && v) { g_cl.vsync = atoi(n); return 2; }
     if (a == "--pacing" && v) { g_cl.pacing = atoi(n); return 2; }
     if (a == "--mode" && v) { g_cl.mode = n; return 2; }
@@ -2110,6 +2119,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
             printf("sf3pc: options menu: %s: its rows are drawn without text\n", dirm.empty() ? "no install folder" : merr.c_str());
     }
     bool menu_dirty = false, menu_paused_before = false;
+    int menu_test = 0;                      // TEST --menu-at: 1 opened (a screenshot asked), 2 taken (the program ends)
     std::vector<uint32_t> menu_img;
     auto menu_open = [&] {
         if (mnu.is_open()) return;
@@ -2217,6 +2227,17 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         if (quit && mnu.is_open()) menu_close();        // (Quit from the menu: the game thread un-paused to end)
         if (mnu.is_open()) pad_set_live(0, 0);          // (the menu has the keys and the pads: the game sees nothing held)
         else input_frame(imp);
+        if (g_cl.menu_at && menu_test == 0 && cur && cur->frame >= g_cl.menu_at) {     // TEST --menu-at
+            menu_open();
+            std::stringstream ks(g_cl.menu_keys);
+            std::string kname;
+            static const char *AN[6] = {"up", "down", "left", "right", "ok", "back"};
+            while (std::getline(ks, kname, ','))
+                for (int k = 0; k < 6; k++) if (kname == AN[k] && mnu.is_open()) mnu.act((menu::Action)k);
+            printf("sf3pc: --menu-at: the menu at frame %u, keys %s\n", cur->frame, g_cl.menu_keys.c_str());
+            want_shot = true;
+            menu_test = 1;
+        }
         if (g_finish_why && !finishing) finishing = true;      // the run's end: draw what is left, then close
         // display lock: a present at every refresh; a new game frame is due at the first of each lock_k refreshes
         // (the game's thread was ticked after the last one and runs a V-blank in about a millisecond); when it is
@@ -2327,7 +2348,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         Uint64 t1 = SDL_GetPerformanceCounter();
         presents++;
         if (locked && presents % (u32)lock_k == 0) latch_tick();
-        if (!f && !sub_draw) {
+        if (!f && !sub_draw && !want_shot) {   // (F12 while the menu has the game paused: the shot is taken all the same)
             if (locked && due) repeats++;
             continue;
         }
@@ -2358,6 +2379,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
                                                  (int)(g_set.crt * 10 + 0.5f), g_set.mesh ? "_meshT" : "",
                                                  g_set.tex ? "_texf" : "", po.film ? "_film" : "");
             if (!save_target(dev, target, tw, th, path)) printf("sf3pc: screenshot failed: %s\n", path.c_str());
+            if (menu_test == 1) { menu_test = 2; quit = true; printf("sf3pc: --menu-at: %s\n", path.c_str()); }
         }
         Uint64 nowt = SDL_GetTicks();
         if (nowt - last_title > 250) {
