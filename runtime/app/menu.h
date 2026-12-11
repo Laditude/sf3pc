@@ -32,9 +32,15 @@ struct Menu {
     std::vector<Page> pages;                    // pages[0]: the first
     std::vector<int> stack;                     // the pages opened, the last on top; empty: closed
     std::string status;                         // a line at the foot over the notes (e.g. what a change did)
+    // (11 Dec 2026) a change that applies at the next load (class On load): leaving the menu says so once (reload_note), the
+    // next leave closes it
+    bool reload_needed = false, reload_told = false;
+    std::string reload_note = "Some changes apply after a reload: save in the game, then load that save. Back again to resume";
     bool is_open() const { return !stack.empty(); }
-    void open() { stack.assign(1, 0); status.clear(); for (auto &p : pages) p.sel = p.top = 0; }
+    void open() { stack.assign(1, 0); status.clear(); reload_told = false; for (auto &p : pages) p.sel = p.top = 0; }
     void close() { stack.clear(); }
+    // Resume / Back on the first page: false (the menu stays) when it first had to say a reload is needed
+    bool leave();
     // a key: false when it closed the menu
     bool act(Action a);
 };

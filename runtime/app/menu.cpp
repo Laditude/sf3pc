@@ -155,11 +155,19 @@ bool Menu::act(Action a)
         break;
     }
     case BACK:
-        stack.pop_back();
-        status.clear();
+        if (stack.size() == 1) leave();
+        else { stack.pop_back(); status.clear(); }
         break;
     }
     return !stack.empty();
+}
+
+bool Menu::leave()
+{
+    if (reload_needed && !reload_told) { reload_told = true; status = reload_note; return false; }
+    reload_needed = reload_told = false;
+    stack.clear();
+    return true;
 }
 
 void draw(Menu &m, std::vector<uint32_t> &out, int w, int h)

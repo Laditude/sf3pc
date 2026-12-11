@@ -45,6 +45,7 @@
 #include "sgltap.h"
 #include <memory>
 #include "app_defaults_gen.h"
+#include "menu_switches_gen.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <cmath>
@@ -1794,24 +1795,6 @@ extern "C" void sf3_opt_imply(void);
 
 namespace {
 
-// the player's switches of class Live and On load (m3/tools/rt_classes.json) by the names the Builder shows; the fixes and the
-// tests are left out (a fix is the install's, always on)
-const struct { const char *name, *label; } MENU_SWITCHES[] = {
-    {"FAST_AUTO_CURSOR", "Faster auto cursor"}, {"ENEMY_MOVE_SPEED", "Enemy movement speed"},
-    {"MAGIC_RANGE_DISPLAY", "Magic range display"}, {"TURN_ORDER_STRIP", "Turn order strip"},
-    {"FRIENDSHIP_COUNTER", "Friendship counter"}, {"COLOURED_FRIENDSHIPS", "Coloured friendships"},
-    {"RESISTANCE_ICONS", "Resistance icons"}, {"WEAPON_RANK", "Weapon rank"}, {"WEAPON_TEXT", "Weapon descriptions"},
-    {"WEAPON_XP", "Weapon experience"}, {"SPRITE_PORTRAITS", "Sprite portraits"}, {"LEADERS_SPEAK", "Leaders speak"},
-    {"HQ_BESTIARY", "HQ bestiary"}, {"S1_HQ_BOOKCASE", "Scenario 1 HQ bookcase"}, {"BOOKCASE_ORDERED", "Bookcase in order"},
-    {"RESERVES_IN_TOWN", "Reserves in town"}, {"CAMERA_MEMORY", "Camera memory"}, {"FIRST_PERSON", "First-person camera"},
-    {"BATTLE_TINTS", "Battle tints"}, {"PD_BATTLE_TINTS", "Premium Disc battle tints"}, {"PD_WATER_SHADOW", "Shadows on water"},
-    {"COLOUR_BLIND_PALETTE", "Colour-blind colours"}, {"UNBROKEN_MUSIC", "Unbroken music"},
-    {"UNBROKEN_MUSIC_BATTLE", "Unbroken battle music"}, {"QUIET_WALCURAY", "Quiet Walcuray"},
-    {"FILM_OPEN_S1", "Film: Scenario 1 opening"}, {"FILM_OPEN_S2", "Film: Scenario 2 opening"},
-    {"FILM_OPEN_S3", "Film: Scenario 3 opening"}, {"FILM_LOGO_S1", "Film: Scenario 1 logo"}, {"FILM_LOGO_S2", "Film: Scenario 2 logo"},
-    {"FILM_LOGO_S3", "Film: Scenario 3 logo"}, {"FILM_END_S1", "Film: Scenario 1 ending"}, {"FILM_END_S3", "Film: Scenario 3 ending"},
-};
-
 struct MenuCtx {
     SDL_Window *win = nullptr;
     SDL_GPUDevice *dev = nullptr;
@@ -1827,6 +1810,7 @@ void menu_build(menu::Menu &m, MenuCtx c)
 {
     using menu::Item;
     m.pages.assign(5, menu::Page());
+    m.pages.reserve(64);                       // (the Game folders are added below: the pages stay where they are)
     enum { P_MAIN, P_TEXT, P_DISPLAY, P_SOUND, P_GAME };
     m.pages[P_MAIN].title = "Options";
     m.pages[P_TEXT].title = "Text";
@@ -1835,7 +1819,7 @@ void menu_build(menu::Menu &m, MenuCtx c)
     m.pages[P_GAME].title = "Game";
     auto &M = m.pages[P_MAIN].items;
     menu::Menu *mp = &m;
-    M.push_back({"Resume", {}, [mp](int d) { if (d == 0) mp->close(); }, {}, "Back to the game"});
+    M.push_back({"Resume", {}, [mp](int d) { if (d == 0) mp->leave(); }, {}, "Back to the game"});
     M.push_back({"Text", {}, {}, {}, "The text font", P_TEXT});
     M.push_back({"Display", {}, {}, {}, "Window, resolution, filters", P_DISPLAY});
     M.push_back({"Sound", {}, {}, {}, "The mixer's volumes", P_SOUND});
@@ -1893,32 +1877,70 @@ void menu_build(menu::Menu &m, MenuCtx c)
                      [k](int d) { g_set.vol[k] = step(g_set.vol[k], d == 0 ? 5 : d * 5, 0, 100); sound_set_volume(k, g_set.vol[k]); },
                      {}, "\x83\x84: 5% a step"});
 
-    auto &G = m.pages[P_GAME].items;
-    for (auto &w : MENU_SWITCHES) {
-        int i = -1;
-        for (int k = 0; k < sf3_opt_count; k++) if (!strcmp(sf3_opt_table[k].name, w.name)) { i = k; break; }
-        if (i < 0 || sf3_opt_is_fixed(w.name)) continue;
-        std::string cls = sf3_opt_class[i] ? sf3_opt_class[i] : "";
-        if (cls != "Live" && cls != "On load") continue;
-        int *v = sf3_opt_table[i].v;
-        int hi = std::max({1, sf3_opt_table[i].def, *v});      // (the values seen: a switch's range is not in the program)
+    // (11 Dec 2026, the owner: "every active switch that can be adjusted within gameplay safely, ... prompting the player to save
+    // and reload if the changes require a reload") the Game page: one page per Builder folder (gen/menu_switches_gen.h, made by
+    // m3/build.py from rt_classes.json and the SF3Sync catalog), each switch of class Live or On load this build lets change
+    // (not one it keeps fixed; a film switch only where the install placed its film: the build's value on). Live changes apply
+    // at once; an On load change sets the menu's reload reminder. For this session only (the launcher's profile keeps its own)
+    struct Opt { int *v; int def; const char *cls; };
+    auto find_opt = [](const char *name, Opt &o) {
+        for (int k = 0; k < sf3_opt_count; k++)
+            if (!strcmp(sf3_opt_table[k].name, name)) { o = {sf3_opt_table[k].v, sf3_opt_table[k].def, sf3_opt_class[k]}; return true; }
+        return false;
+    };
+    std::vector<std::string> page_names;
+    std::vector<int> page_of;
+    for (int r = 0; r < MENU_SWITCH_COUNT; r++) {
+        const MenuSwitch &w = MENU_SWITCH_TABLE[r];
+        Opt o;
+        if (!find_opt(w.name, o) || sf3_opt_is_fixed(w.name)) continue;
+        if (!strncmp(w.name, "FILM_", 5) && !o.def) continue;
+        std::string pg = w.page;
+        auto it = std::find(page_names.begin(), page_names.end(), pg);
+        int pi;
+        if (it == page_names.end()) {
+            pi = (int)m.pages.size();
+            m.pages.emplace_back();
+            m.pages[pi].title = pg;
+            page_names.push_back(pg);
+            page_of.push_back(pi);
+        } else pi = page_of[it - page_names.begin()];
+        // the values: the catalog's names (0 is Off when the catalog names only the others), else Off / On, else 0..the most seen
+        std::vector<std::pair<int, std::string>> vals;
+        for (std::string rest = w.values; !rest.empty();) {
+            size_t bar = rest.find('|'), eq = rest.find('=');
+            std::string one = rest.substr(0, bar);
+            if (eq != std::string::npos && eq < one.size()) vals.push_back({atoi(one.substr(0, eq).c_str()), one.substr(eq + 1)});
+            rest = bar == std::string::npos ? "" : rest.substr(bar + 1);
+        }
+        if (!vals.empty() && std::none_of(vals.begin(), vals.end(), [](auto &q) { return q.first == 0; })) vals.insert(vals.begin(), {0, "Off"});
+        int hi = std::max({1, o.def, *o.v});
+        if (vals.empty()) {
+            if (hi == 1) vals = {{0, "Off"}, {1, "On"}};
+            else for (int k = 0; k <= hi; k++) vals.push_back({k, std::to_string(k)});
+        }
+        bool on_load = !strcmp(w.cls, "On load");
         std::string name = w.name;
-        // a valued switch's values by the Builder's names where the menu knows them (catalog weapon-rank: descriptions)
-        static const char *WEAPON_TEXT_NAMES[] = {"As is", "Curse icon", "Purple name"};
-        const char *const *vn = name == "WEAPON_TEXT" ? WEAPON_TEXT_NAMES : nullptr;
-        int vn_n = vn ? 3 : 0;
-        if (vn) hi = std::max(hi, vn_n - 1);
-        G.push_back({w.label, [v, hi, vn, vn_n] { return hi == 1 ? onoff(*v != 0) : vn && *v >= 0 && *v < vn_n ? std::string(vn[*v])
-                                                                                                    : std::to_string(*v); },
-                     [v, hi, name, mp, cls](int d) {
-                         *v = hi == 1 ? !*v : (d == 0 ? (*v + 1) % (hi + 1) : step(*v, d, 0, hi));
-                         sf3_opt_imply();
-                         printf("sf3pc: menu: %s = %d\n", name.c_str(), *v);
-                         if (cls == "On load") mp->status = "Takes effect at the next load (a map, a battle, a scene)";
-                     },
-                     {}, (cls == "Live" ? "Takes effect now" : "Takes effect at the next load") +
-                         std::string("; for this session (the launcher's profile keeps its own)")});
+        int *v = o.v;
+        m.pages[pi].items.push_back({w.label, [v, vals] {
+            for (auto &q : vals) if (q.first == *v) return q.second;
+            return std::to_string(*v);
+        }, [v, vals, name, mp, on_load](int d) {
+            int at = 0;
+            for (int k = 0; k < (int)vals.size(); k++) if (vals[k].first == *v) at = k;
+            int n = (int)vals.size();
+            at = d < 0 ? (at + n - 1) % n : (at + 1) % n;
+            *v = vals[at].first;
+            sf3_opt_imply();
+            printf("sf3pc: menu: %s = %d\n", name.c_str(), *v);
+            if (on_load) { mp->reload_needed = true; mp->status = "Applies after a reload: save in the game, then load that save"; }
+        }, {}, on_load ? "Applies after a reload: save, then load the save. For this session (the launcher's profile keeps its own)"
+                       : "Applies now. For this session (the launcher's profile keeps its own)"});
     }
+    auto &G = m.pages[P_GAME].items;
+    for (size_t k = 0; k < page_names.size(); k++)
+        G.push_back({page_names[k], [mp, pi = page_of[k]] { return std::to_string(mp->pages[pi].items.size()); }, {}, {},
+                     "The switches of the Builder's " + page_names[k] + " folder that can change during play", page_of[k]});
     if (G.empty()) G.push_back({"(none in this program)", {}, {}, [] { return false; }, ""});
 }
 

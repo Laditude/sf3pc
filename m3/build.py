@@ -587,6 +587,19 @@ def frontend_gen(out):
         body = '\n'.join('    "' + ln.replace('\\', '\\\\').replace('"', '\\"') + '\\n"' for ln in text.splitlines())
         lines.append(f'static const char def_{os.path.splitext(f)[0]}_ini[] =\n{body};')
     open(os.path.join(gen, 'app_defaults_gen.h'), 'w', newline='\n').write('\n'.join(lines) + '\n')
+    # (11 Dec 2026) the Escape menu's switches (Live and On load) with their names, pages and value names from the SF3Sync
+    # catalog (m3/tools/menu_switches.py); an export without the Builder's catalog gives an empty table (the menu's Game
+    # pages then list the switches by their own names)
+    sys.path.insert(0, os.path.join(HERE, 'tools'))
+    try:
+        import menu_switches
+        try:
+            menu_switches.write(p0.ROOT, os.path.join(gen, 'menu_switches_gen.h'))
+        except Exception as e:                       # (the catalog is the Builder's: a broken one must not stop a build)
+            print(f'menu switches: no names from the catalog ({e}); the menu shows the switch names')
+            open(os.path.join(gen, 'menu_switches_gen.h'), 'w', newline='\n').write(menu_switches.header([]))
+    finally:
+        sys.path.pop(0)
     return gen, gpub
 
 
