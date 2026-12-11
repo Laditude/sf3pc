@@ -1706,6 +1706,25 @@ int frontend_arg(int argc, char **argv, int i)
     return 0;
 }
 
+// (r2pc O1, 11 Dec 2026) the window to the front when it first shows, when the start asks for it: SF3PC_FRONT=1 in the
+// environment. pcapp's Launch sets it (tools/installer/pcapp/core.py launch): the app's Python starts the program after
+// a click that went to the app's page, so Windows' foreground lock leaves the new window behind the page (its taskbar
+// button flashing). Tests and other starts don't set it, so a test's window never takes the foreground from the person at
+// the machine; a start from a shortcut needs nothing (Explorer, the window in front, started it). SDL_RaiseWindow asks as
+// the system allows; a window still not in front is brought by the platform layer (p0/src/plat_win.cpp plat_window_front)
+static void window_to_front(SDL_Window *win)
+{
+    const char *v = getenv("SF3PC_FRONT");
+    if (!v || strcmp(v, "1") != 0) return;
+    SDL_RaiseWindow(win);
+    void *native = SDL_GetPointerProperty(SDL_GetWindowProperties(win), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
+    if (!native) { printf("sf3pc: the window to the front (SF3PC_FRONT): asked of the window manager\n"); return; }
+    int r = plat_window_front(native);
+    printf("sf3pc: the window to the front (SF3PC_FRONT): %s\n",
+           r == 0 ? "in front" : r > 0 ? "in front (Windows' foreground lock had refused it: taken through the foreground window's input)"
+                  : "refused by the system (the window stays behind)");
+}
+
 int frontend_run(const char *disc, void *(*start_game)(void))
 {
     (void)disc;
@@ -1739,6 +1758,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
     SDL_ShowWindow(win);
     if (g_set.mode != MODE_WINDOWED) apply_mode(win, g_set.mode);
     printf("sf3pc: GPU warm-up %.0f ms before the window showed\n", warm_ms);
+    window_to_front(win);
     float refresh = 0;
     int lock_k = 0;                                     // display lock: refreshes per game frame (0: own clock)
     auto relock = [&](const char *why) {
@@ -1905,11 +1925,15 @@ int frontend_run(const char *disc, void *(*start_game)(void))
             case SDL_EVENT_GAMEPAD_REMOVED: input_gamepad_removed(imp, e.gdevice.which); break;
             case SDL_EVENT_GAMEPAD_BUTTON_DOWN: input_pad_button_down(imp, e.gbutton.button); break;
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: case SDL_EVENT_WINDOW_EXPOSED: redraw = true; break;
-            // nothing to present to: the own clock paces the game until the window shows again
+            // nothing to present to: the own clock paces the game until the window shows again. (r2pc O2) Which event and
+            // when are logged: the program never minimizes or hides its window, so the line names what the system did
             case SDL_EVENT_WINDOW_MINIMIZED: case SDL_EVENT_WINDOW_HIDDEN: case SDL_EVENT_WINDOW_OCCLUDED:
+                if (!hidden)
+                    printf("sf3pc: the window %s at %.1f s (frame %u)\n", e.type == SDL_EVENT_WINDOW_MINIMIZED ? "minimized" :
+                           e.type == SDL_EVENT_WINDOW_HIDDEN ? "hidden" : "occluded", SDL_GetTicks() / 1000.0, g_handover.newest_frame());
                 hidden = true; g_ctl.display_lock = false; g_ctl.rate_ratio = 1.0f; break;
             case SDL_EVENT_WINDOW_RESTORED: case SDL_EVENT_WINDOW_SHOWN:
-                if (hidden) { hidden = false; relock("shown again"); }
+                if (hidden) { hidden = false; relock(e.type == SDL_EVENT_WINDOW_RESTORED ? "shown again: restored" : "shown again: shown"); }
                 redraw = true;
                 break;
             case SDL_EVENT_WINDOW_DISPLAY_CHANGED: relock("display changed"); break;

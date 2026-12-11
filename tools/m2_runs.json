@@ -660,6 +660,24 @@
    "timeout_s": 900
   },
   {
+   "name": "soft_reset_held",
+   "what": "(r2pc O3) the soft reset in the Destonia church with all four buttons held 300 frames: it fires again soon after each restart, through the BIOS's 0x0600026C (the reset function is cleared by then), before 1ST's sound set-up, so the channel stops' slot search (sl_slot_find 0x060191F8) reads and writes the BIOS's area through the queue pointer not set yet, as on the Saturn; the PC notes it once as the game's own access (io.cpp sound_slot_before_setup), not as an unmapped access (a fault here); the title after",
+   "story": [
+    "--save",
+    "{work}/incoming/saves_2026-11-02/ExternalBackupRAM-Sc3-Ch1.bin",
+    "--record",
+    "SFORCE33_06",
+    "--plan",
+    "wait 300; hold A+B+C 10; hold A+B+C+START 300; wait 1500; peek resetfn 060214C8 4; peek after_reset 060214D0 1"
+   ],
+   "expect_log": [
+    "soft resets: \\d+ to 1ST's entry, [1-9]\\d* through the BIOS",
+    "the sound library's slot search before its set-up"
+   ],
+   "quick": true,
+   "timeout_s": 900
+  },
+  {
    "name": "cmp_story_ch2",
    "what": "against Beetle: chapter 2's start (Destonia HQ) to its first battle, the same story rules on both",
    "story": [

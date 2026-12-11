@@ -1536,7 +1536,7 @@ def synth_launcher_install(d, switches):
     open(os.path.join(d, 'banks', 'layout.txt'), 'w', newline='\n').write('SF3PC-DISC 2\nOPTS switches.txt\n')
     open(os.path.join(d, 'banks', 'switches.txt'), 'w', newline='\n').write('# test\n' + '\n'.join(switches) + '\n')
     stub = os.path.join(d, 'stub.cmd')
-    open(stub, 'w', newline='\r\n').write('@echo stub program: %*\n@exit /b 0\n')
+    open(stub, 'w', newline='\r\n').write('@echo stub program: %*\n@echo stub front: [%SF3PC_FRONT%]\n@exit /b 0\n')    # (r2pc O1)
     return stub
 
 
@@ -1661,6 +1661,8 @@ def t37_launcher(inst):
         check(40, 'Launch (the builder\'s Build call) starts the install\'s program with the profile\'s switches file and saves folder',
               r.get('ok') and job.get('status') == 'done' and f'--opts {r["switches"]}' in log and f'--saves {os.path.join(F, "saves-test-two")}' in log
               and 'stub program:' in log, f'{str(r)[:200]} {log[-300:]}')
+        check(40, 'Launch asks the program to bring its window to the front when it first shows: SF3PC_FRONT=1 in its environment (r2pc O1)',
+              'stub front: [1]' in log, log[-300:])
         check(40, 'the file: the plan\'s switches, not the fixed one (CONFIG_PAGE) nor the install\'s layout switch (SCENARIO_BANKS)',
               bool(lines) and all(x.split('=')[0] not in ('CONFIG_PAGE', 'SCENARIO_BANKS') for x in lines)
               and {x.split('=')[0] for x in lp.get('switches') or []} - {'CONFIG_PAGE'} <= {x.split('=')[0] for x in lines}, str(lines[:5]))

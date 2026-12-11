@@ -353,6 +353,30 @@ static void unmapped_log(const char *what, u32 a)
     trace_last(12);
 }
 
+// (r2pc O3, 11 Dec 2026) the sound library's command slot through its queue pointer before the sound set-up. When the soft
+// reset fires, 1ST's frame interrupt stops the 8 channels (s1st_frame_irq 0x06010EDC: sl_seq_stop 0x06017CA8, each through
+// sl_slot_find 0x060191F8), and 1ST's restart sends the sound reset (s1st_restart 0x06011684: sl_cmd10_b 0x06017AF8). With
+// all four buttons still held, the reset fires again soon after the restart (13 frames at the play budget 4, 30 at
+// --cpu-budget 1; Beetle 95), before s1st_sound_init has set the queue (SL_QUEUE 0x060239C4 and SL_CUR 0x060239E0, 0 after
+// main's BSS clear; Beetle 149 frames after the reset): the slot search reads bytes 0x00-0x60 and the command goes to
+// 0x00-0x06. The Saturn runs the same code: its reads get the BIOS ROM's bytes, its writes are ignored. The PC has no BIOS:
+// the reads get 0 (slot 0 free) and the writes are dropped. Either way the restart that follows clears SL_CUR and
+// SL_QUEUE again (the BSS) before anything reads them, so no value survives. The access is noted once as the game's own,
+// not as an unmapped access (tools/m2_runs.py counts those as faults). Any other access of the BIOS's area keeps the
+// unmapped line: a null pointer elsewhere can change what the game does (X012's AI, docs/PC_NATIVE.md 28)
+static bool sound_slot_before_setup(u32 a, u32 m, bool wr)
+{
+    if (m >= 0x80 || sched_ring(0) != 0x060191F8 || rd32(0x060239C4) != 0) return false;
+    static bool noted = false;
+    if (!noted) {
+        noted = true;
+        printf("sf3pc: the sound library's slot search before its set-up (a soft reset fired again while the four buttons "
+               "were held): %s of 0x%08X at frame %u, the Saturn's BIOS ROM (reads answered 0, writes dropped; noted once)\n",
+               wr ? "write" : "read", a, g_frames);
+    }
+    return true;
+}
+
 static u32 io_read(u32 a, int size)
 {
     if (g_test_io_rd) return g_test_io_rd(a, size);    // TEST HOOK
@@ -404,6 +428,7 @@ static u32 io_read(u32 a, int size)
     u32 lv;
     low_note(a, m, size, false);                          // TEST HOOK (--low-log)
     if (low_read(m, size, &lv)) return lv;                // TEST HOOK
+    if (sound_slot_before_setup(a, m, false)) return 0;   // (r2pc O3: the held soft reset's channel stops; above)
     if (m >= 0x01000000 && m < 0x02000000) {          // MINIT / SINIT take writes only: a Saturn read gets the open bus (the
         // data-bus latch). The original game reads here: X012's spell-target list with area 0 (its guard rejects only areas
         // above 4) indexes the 8 bytes before the area table, the pointer 0x012C0002 (docs/PC_NATIVE.md 28). The PC answers 0
@@ -472,6 +497,7 @@ static void io_write(u32 a, u32 v, int size)
     }
     if (m >= 0x02000000 && m < 0x05000000) return;    // no cartridge
     low_note(a, m, size, true);                       // TEST HOOK (--low-log)
+    if (sound_slot_before_setup(a, m, true)) return;   // (r2pc O3: the held soft reset's channel stops)
     if (!g_unknown_logged[a >> 20]++) unmapped_log("write", a);
 }
 

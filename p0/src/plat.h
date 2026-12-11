@@ -51,6 +51,16 @@ bool plat_priority_mmcss(void);             // Windows' Multimedia Class Schedul
 bool plat_priority_below_normal(void);      // the calling thread below normal (the disc copier)
 void plat_sleep_ms(unsigned ms);
 
+// ---- the window ----
+// (r2pc, 11 Dec 2026) a shown top-level window to the front with the keyboard focus; WINDOW is the system's handle (an
+// HWND on Windows, from SDL's window properties). Windows gives the foreground only to the process that had the last
+// input, or one that process started: a program started in the background by another program (the app's Python, after
+// a click in the app's page) gets its window shown behind, its taskbar button flashing. Windows: the window is brought
+// through the foreground window's input queue (AttachThreadInput, then BringWindowToTop, SetForegroundWindow and
+// SetFocus, then detached). Returns 0 when it was in front already, 1 when it is in front now, -1 when it is still not
+// (refused, or no window). Elsewhere: 0 (the window manager's own rule; the window asked with SDL_RaiseWindow)
+int plat_window_front(void *window);
+
 // ---- C runtime names that differ ----
 #ifdef _WIN32
 static inline void plat_localtime(const time_t *t, struct tm *out) { localtime_s(out, t); }

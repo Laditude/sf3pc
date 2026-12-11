@@ -2803,7 +2803,10 @@ a Definitive install crashed ("a call to 0x01010101, which has no host function"
 main's BSS clear do not reach it; the decomp's only writer is `s1st_frame_irq` itself. The runs show it: armed (1) through
 the reset until the frame interrupt reads the pad again and disarms it (PC 1,730 to 1,760; Beetle to 2,292). (The decomp's
 RESET_LOAD_GUARD, a 300-frame guard in the same word's high half, was dropped by the owner on 10 Dec 2026: "we just need
-soft reset to work". Holding the four buttons resets every 30 frames while held, then the title; no fault.)
+soft reset to work". Holding the four buttons resets every 30 frames while held at `--cpu-budget 1` (the headless tests'
+default), every 13 at the play budget 4 (the window's default; R1's acceptance check saw frames 17,028, 17,041, 17,054),
+then the title; no fault. The restart's boot does more work per frame at budget 4, so the frame interrupt reads the pad
+sooner. The Saturn's second fire comes 95 frames after the reset (Beetle, below) and goes to the system menu.)
 
 **The held continue.** X002's continue (decomp `x002.c` line 1928) calls X032's export 25 without the file name; the
 original passes it. With the C the continue finds no save and the title comes up; main's program ran the original code in
@@ -2815,7 +2818,24 @@ access violation below 1 MB; it reads over the bus now (`bus_rd8`), as the BIOS'
 **The read of address 0.** All four held through the reset fire it again before the sound driver is set up; the stop of
 the 8 channels (0x06017CA8, `sl_slot_find`) then reads byte 0 sixteen times and writes words at 0 and 2 (SL_CUR/SL_QUEUE
 are 0 after main's BSS clear). It is the game's own code (Beetle shows SL_QUEUE 0 until 149 frames after the reset); on
-the Saturn those reads hit the BIOS ROM and the writes are ignored, so the PC's warning is left as it is.
+the Saturn those reads hit the BIOS ROM and the writes are ignored. 1ST's restart then sends the sound reset
+(`s1st_restart` 0x06011684 calls `sl_cmd10_b` 0x06017AF8), which writes bytes 2-6 and the word at 0 the same way.
+
+(r2pc, 11 Dec 2026, R1's acceptance check: "read of 0x00000000 (unmapped) at frame 17041", last calls 060041A6 ...
+060191F8.) The PC can't give the Saturn's bytes there (it has no BIOS), and it doesn't need to: whatever the slot search
+reads, the restart that follows clears SL_CUR and SL_QUEUE again (main's BSS) before anything reads them, and the writes
+go nowhere on both machines. So the PC answers 0 (slot 0 is free; `--low-read` can still set bytes for a test), drops
+the writes, and no longer reports the access as unmapped (`tools/m2_runs.py` counts those as faults): `p0/src/io.cpp`
+`sound_slot_before_setup` takes an access of 0x00000000-0x0000007F made while `sl_slot_find` (0x060191F8) is the last
+function entered and SL_QUEUE (0x060239C4) is still 0, and prints once `sf3pc: the sound library's slot search before
+its set-up (a soft reset fired again while the four buttons were held): read of 0x00000000 at frame N, the Saturn's BIOS
+ROM (reads answered 0, writes dropped; noted once)`. Every other access of the BIOS's area keeps the unmapped line: a
+null pointer elsewhere can change what the game does (X012's AI, section 28). Measured (S3 disc, all four held 600
+frames at budget 4, `--low-log`): on the title, resets at 341, 354, 367, ...; before, `read of 0x00000000 (unmapped) at
+frame 354`, after, the note at frame 354 and no fault; the 7 distinct accesses `--low-log` lists (the read of byte 0,
+the writes at 0, 2, 3-6, all in 060191F8) are the same before and after. In the Destonia church: the reset at 2,480
+(1ST's entry), then through the BIOS every 13 frames (2,493, 2,506, ...); before, the unmapped read at 2,493, after,
+the note and no fault. Test: `tools/m2_runs.json` `soft_reset_held`.
 
 **A PC-only load guard** (not built, and not wanted: the owner dropped the guard on 10 Dec 2026) would be a host wrapper for
 `s1st_frame_irq` 0x06010EDC registered with `disp_hle` in `bios.cpp`, as 0x06004000 is, keeping 0x0602152C clear for 300

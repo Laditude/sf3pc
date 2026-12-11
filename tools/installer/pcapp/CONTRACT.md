@@ -182,6 +182,11 @@ return self.send(status, answer)
 | `/api/pc/log` | GET | `?file=&lines=` | `{folder, files [{name, bytes, modified}], job_log_file, file? {name, lines}}` |
 | `/api/pc/quit` | POST | | `{}`. Refused while a job runs. It writes the direct start (sf3pc.ini), then ends the server |
 
+**`/api/pc/launch`'s program** runs with `SF3PC_FRONT=1` added to its environment (r2pc, 11 Dec 2026): the program brings
+its window to the front when it first shows (`runtime/app/README.md` "The window in front at Launch"). Without it Windows'
+foreground lock left the window behind the page that got the click. A variable, not an option: an older program (a
+portable install's own) ignores it.
+
 **`/api/pc/config` (phase 2).** The rows are the builder's `data/config_rows.json` (its `catalog.CONFIG_FILE`): the rows
 with `pc_only`, in the file's order. pcapp keeps no list of its own; a builder without the file has no PC rows (`rows: []`,
 every key refused). `sf3pc.ini` beside the program is the source of truth for them: machine settings, not a profile's.

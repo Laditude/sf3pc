@@ -86,4 +86,23 @@ bool plat_priority_mmcss(void)
     DWORD idx = 0;
     return set && set(L"Games", &idx) != nullptr;
 }
+
+// (r2pc) the window to the front: the calling thread (the window's own) shares the foreground window's input state
+// while it asks, so Windows takes the request as one from the window in front (plat.h)
+int plat_window_front(void *window)
+{
+    HWND h = (HWND)window;
+    if (!h || !IsWindow(h)) return -1;
+    HWND fg = GetForegroundWindow();
+    if (fg == h) return 0;
+    if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
+    DWORD me = GetCurrentThreadId();
+    DWORD other = fg ? GetWindowThreadProcessId(fg, NULL) : 0;
+    BOOL joined = other && other != me && AttachThreadInput(me, other, TRUE);
+    BringWindowToTop(h);
+    SetForegroundWindow(h);
+    SetFocus(h);
+    if (joined) AttachThreadInput(me, other, FALSE);
+    return GetForegroundWindow() == h ? 1 : -1;
+}
 #endif

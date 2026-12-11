@@ -52,6 +52,24 @@ renderer's passes at the set resolution, the output pass, SDL's blit into the sw
 first use) and only then does it show, so the driver's pipeline work (6.6 s once under load in M1) happens while no
 window waits for its events. The log prints the warm-up's time.
 
+**The window in front at Launch** (r2pc, 11 Dec 2026). Windows gives the foreground only to the process that had the last
+input, or one that process started; the app's Launch starts the program from the app's Python after a click that went to
+the app's page, so the window showed behind the page, its taskbar button flashing (R1's acceptance check). With
+`SF3PC_FRONT=1` in its environment (pcapp's Launch sets it: `tools/installer/pcapp/core.py` `launch`) the program, once
+its window shows, asks SDL to raise it (`SDL_RaiseWindow`), and when it is still not in front the platform layer brings
+it through the foreground window's input queue (`p0/src/plat_win.cpp` `plat_window_front`: `AttachThreadInput`,
+`BringWindowToTop`, `SetForegroundWindow`, `SetFocus`, then detached). One line says what happened:
+`sf3pc: the window to the front (SF3PC_FRONT): in front`, `... in front (Windows' foreground lock had refused it: taken
+through the foreground window's input)` or `... refused by the system (the window stays behind)`. Other starts don't set
+it: a shortcut's start comes from Explorer, the window in front, and a test's window (`--window`) never takes the
+foreground from the person at the machine.
+
+**Minimized, hidden or covered** (r2pc). The program never minimizes or hides its own window (there is no such call in
+it; `SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS` only concerns exclusive full screen). When the system does, the log says
+which and when (seconds since SDL started, and the game's frame), once until the window is back: `sf3pc: the window
+minimized at 33.1 s (frame 1980)` (or `hidden`, `occluded`); the game then runs on its own clock, and `sf3pc: presentation (shown again: restored)` (or `shown`) when the
+window shows again.
+
 **The film scaler** (`[video] film_scaler = off|on`, `--film-scaler 0|1`, Shift+F4; default off, the faithful look; the
 owner's choice, `docs/DECISIONS.md` "The films' look"). While one of S3's films plays, the film's picture is scaled
 with a bicubic instead of the output filter, and nothing else on the screen changes. *When:* 1ST's byte 0x06024600 (its

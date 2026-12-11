@@ -29,6 +29,10 @@ SATURN_TEXT = ('msg.plan.films_compacted', 'msg.plan.films_still_over', 'msg.pla
 OVER_LIMIT = 'msg.plan.label_v_is_more_than_the'    # (a limit over its maximum: the Saturn's when its label is a Saturn limit's)
 PC_TARGET = 'emulator'             # what the PC is to the plan: the 4 MB RAM cartridge and the backup cartridge at once
 TEST_ARGS = 'SF3PC_LAUNCH_TEST_ARGS'   # (tests only, never set in real use) extra program arguments, e.g. "--headless --frames 300"
+# (r2pc O1, 11 Dec 2026) Launch's program brings its window to the front when it first shows (runtime/app/frontend.cpp
+# window_to_front): this process starts it after a click that went to the app's page, so Windows' foreground lock would
+# leave it behind the page. An environment variable, not an option: a portable install's own older program ignores it
+FRONT = 'SF3PC_FRONT'
 NEW_GAME = 'New game'              # --list-switches' class of a switch that takes full effect only from a new game
 LAST = '.last.txt'                 # DATA/launch/<profile>.last.txt: the switches the profile's last launch ran with
 
@@ -1370,7 +1374,7 @@ def launch(body):
         job.say(' '.join(f'"{a}"' if ' ' in a else a for a in args), 'out')
         job.result = {'profile': prof['id'], 'switches': path, 'folder': saves}     # (folder: the log's Show button opens it)
         record_launch(prof, on, off)               # (the profile's last launch: the New game warning compares with it)
-        rc = job.run(args, cwd=cwd)
+        rc = job.run(args, cwd=cwd, env={FRONT: '1'})           # (its window in front when it shows: FRONT above)
         if rc: raise B['Failed'](t('launcher.log.ended_with', rc=rc))
         job.say(t('launcher.log.ended'), 'ok')
     job = B['RUNNER'].start(t('launcher.log.title', name=prof.get('name')), run)
