@@ -73,7 +73,8 @@ def attach(ctx):
     runner = field(ctx, 'RUNNER')
     jm = sys.modules.get(type(runner).__module__)
     A.clear()
-    A.update(ctx=ctx, version=v, token=field(ctx, 'token') or None, shutdown=field(ctx, 'shutdown'), make_plan=field(ctx, 'make_plan'),
+    A.update(ctx=ctx, version=v, token=field(ctx, 'token') or None, shutdown=field(ctx, 'shutdown'), request_quit=field(ctx, 'request_quit'),
+             make_plan=field(ctx, 'make_plan'),
              data=os.path.abspath(field(ctx, 'app_paths').DATA_DIR), jobs=jm, runner=runner)
     B.clear()
     B.update(catalog=cat_mod, get_catalog=field(ctx, 'get_catalog'), wording=field(ctx, 'wording'), renames=field(ctx, 'renames'),
@@ -94,8 +95,9 @@ def attach(ctx):
 
 # ------------------------------------------------------------------ the app's own file and its install (D4)
 
-def app_state():
-    try: st = json.load(open(os.path.join(A['data'], STATE_FILE), encoding='utf-8'))
+def app_state(data=None):
+    """pcapp.json of the builder's data folder (DATA: that folder before attach, the front door's question)"""
+    try: st = json.load(open(os.path.join(data or A['data'], STATE_FILE), encoding='utf-8'))
     except (OSError, ValueError): st = {}
     return st if isinstance(st, dict) else {}
 
@@ -109,10 +111,11 @@ def complete(folder):
     return bool(e.get('found') and e.get('readable') and not e.get('unfinished') and not e.get('running'))
 
 
-def found_install():
+def found_install(data=None):
     """the app's install: pcapp.json's when it is complete, else setup's default (the portable folder beside the bundle, else
-    the install pointer's), else None"""
-    f = app_state().get('install')
+    the install pointer's), else None. DATA: the builder's data folder, before attach (front.py: the page opens at Launch
+    when there is one)"""
+    f = app_state(data).get('install')
     if f and complete(f): return os.path.abspath(f)
     return setup_core.installed_folder(None, os.environ.get('SF3PC_INSTALL_POINTER'))
 
@@ -424,7 +427,9 @@ def r_state(m, b, q):
     return {'available': True, 'version': CONTRACT_VERSION, 'install': inst, 'profile': p, 'profiles': core.profiles() if inst else [],
             'usual_saves': core.usual_saves() if inst else None, 'discs': core.disc_report() if inst else {},
             'patch': core.patch_report() if inst else None, 'install_time': install_time(), 'target': this_pc(),
-            'data': {'app': A['data'], 'profiles': L.get('data')}, 'selection': None if inst else app_state().get('selection'),
+            # (front door, 11 Dec 2026: installer, the folder this pcapp is in; a setup's front.py asks another setup's app on its port to quit)
+            'data': {'app': A['data'], 'profiles': L.get('data'), 'installer': setup_core.INSTALLER},
+            'selection': None if inst else app_state().get('selection'),
             'installed': bool(inst), 'update': update_offer(),
             # (phase 2: the Install tab's suggestions and the scenarios it installs: S3 alone, or S1, S2 and S3 with the banks)
             'defaults': {'portable': setup_core.default_portable(), 'per_user': setup_core.default_install()},
@@ -811,6 +816,9 @@ def r_log(m, b, q):
 def r_quit(m, b, q):
     not_busy()
     if installed_here() and not L.get('closed'): core.closing()
-    stop = A.get('shutdown') or _thread.interrupt_main
+    # the builder's own quit when its ctx has it (the decomp's pgm5, 11 Dec 2026: request_quit(force=False), refused while a job
+    # runs; the server run as a script holds it, so it is never imported), else its shutdown; after the answer has gone out
+    rq = A.get('request_quit')
+    stop = (lambda: rq(force=False)) if rq else (A.get('shutdown') or _thread.interrupt_main)
     threading.Timer(0.3, stop).start()
     return {}

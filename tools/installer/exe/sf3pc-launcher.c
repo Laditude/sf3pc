@@ -1,17 +1,19 @@
-/* sf3pc-launcher.exe: the setup folder's window with no console (docs/INSTALL.md "The launcher exe").
+/* sf3pc-launcher.exe: the setup folder's front door with no console (docs/INSTALL.md "The front door", "The launcher exe").
 
    It does what sf3pc-setup.cmd beside it does, as a Windows GUI program, so no console window opens:
 
        set SF3SYNC_ROOT=<this folder>\sf3sync_src\<SF3SYNC_EXPORT>
-       <this folder>\python\python.exe -I -B <this folder>\installer\gui\server.py <this program's arguments, as given>
+       <this folder>\python\python.exe -I -B <this folder>\installer\front.py <this program's arguments, as given>
 
-   With no arguments server.py opens setup, or the launcher of a complete install, in its own browser window.
+   front.py runs the builder's own server (the export's tools\builder\server.py) with SF3PC's pcapp attached: the one app
+   (setup, builder and launcher), in its own window. With no install yet it opens on the builder's home (the edition
+   cards); once an install exists, at Launch. (Until 11 Dec 2026 this started installer\gui\server.py, SF3PC's own setup
+   window and launcher, which are retired.)
 
    - SF3SYNC_EXPORT, the export's folder name, is built in: bundle.py passes it, as it writes it into the .cmd.
    - Python is python.exe started with CREATE_NO_WINDOW, not pythonw.exe: it gets a console that has no window, and what it
-     starts with no flags of its own (the game from Play, the launcher's own server from setup's last page) shares that
-     console, so they open no window either. pythonw.exe has no console at all: a console program it starts would get a new
-     console window.
+     starts with no flags of its own (the game from Launch, sf3install's runs) shares that console, so they open no window
+     either. pythonw.exe has no console at all: a console program it starts would get a new console window.
    - Python's output (stdout and stderr) is appended to logs\launcher.log in this folder, or to %TEMP%\sf3pc-launcher.log
      when this folder can't be written. A log over 1 MiB is first renamed launcher.old.log.
    - A plain message box when a file is missing, Python can't be started, or Python ends with an error (exit code not 0):
@@ -208,10 +210,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
 
     /* 3. what sf3pc-setup.cmd names */
     fmt(python, PATH_CHARS, L"%ls\\python\\python.exe", here);
-    fmt(server, PATH_CHARS, L"%ls\\installer\\gui\\server.py", here);
+    fmt(server, PATH_CHARS, L"%ls\\installer\\front.py", here);
     fmt(root, PATH_CHARS, L"%ls\\sf3sync_src\\%ls", here, WIDEN(SF3SYNC_EXPORT));
     if (!is_file(python)) return missing(L"Python", python);
-    if (!is_file(server)) return missing(L"setup window (installer\\gui\\server.py)", server);
+    if (!is_file(server)) return missing(L"app start file (installer\\front.py)", server);
     if (!is_dir(root)) return missing(L"pipeline folder", root);
     SetEnvironmentVariableW(L"SF3SYNC_ROOT", root);         /* (Python and what it starts inherit it) */
 

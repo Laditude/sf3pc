@@ -7,6 +7,25 @@ fallback, D3) takes its first path.
 import os, base64, shutil, threading, subprocess
 from .words import t
 
+
+def find_app_browser():
+    """Edge's (or Chrome's) program, for an app window (--app=URL): Edge's newer layout (EdgeCore\\<version>\\msedge.exe, the
+    newest), else Program Files' or the user's Edge or Chrome; None when there is none. (Moved here from gui/server.py, 11 Dec
+    2026: setup's window and the one app's front door, front.py, open their window the same way)"""
+    import glob
+    for env in ('PROGRAMFILES(X86)', 'PROGRAMFILES'):
+        base = os.environ.get(env)
+        found = sorted(glob.glob(os.path.join(base or '', 'Microsoft', 'EdgeCore', '*', 'msedge.exe')))
+        if base and found: return found[-1]
+    for env in ('PROGRAMFILES(X86)', 'PROGRAMFILES', 'LOCALAPPDATA'):
+        base = os.environ.get(env)
+        if not base: continue
+        for rel in ('Microsoft\\Edge\\Application\\msedge.exe', 'Google\\Chrome\\Application\\chrome.exe'):
+            p = os.path.join(base, rel)
+            if os.path.isfile(p): return p
+    return None
+
+
 PICK_LOCK = threading.Lock()       # (a folder dialog is open for as long as the player takes: one at a time, never holding a job's lock)
 
 PICK_PS = r'''

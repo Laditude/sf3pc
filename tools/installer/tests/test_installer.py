@@ -22,6 +22,12 @@ Finding 57 (10 Dec 2026, pcapp phase 3: OS1R (a), ED1 (a)): the small Launch on 
 flow (launch.js launchFlow), each edition's profiles on each edition's install, the Install tab's --template, setup's
 edition check, the plan's switch_classes; with SF3PC_TEST_ONEAPP, that export's server with synthetic installs, and its
 page in a headless Brave, Chrome or Edge (SF3PC_TEST_BROWSER) over the DevTools protocol when one is found.
+Finding 58 (11 Dec 2026, fd1: the front door): with SF3PC_TEST_ONEAPP (an export whose server has --open), a bundle of this
+installer and that export (bundle.py build --whole-export; the release's Python and trace when they are on this machine), its
+sf3pc-setup.cmd and sf3pc-launcher.exe started as the owner starts them, in a scratch APPDATA: the one app (front.py), its first
+screen the edition cards with PC preselected, the Install tab and a synthetic install through the app's API, the exe again on
+the saved platform (Saturn: the home; PC: ready to Launch), a stub server's --platform and --idle-exit, another setup's app on
+the port giving way, and release.py's smoke install through the app. SF3PC_T58_SHOTS: a folder for the page's pictures.
 Exit code: the number of FAILs.
 """
 import os, sys, io, json, shutil, errno, struct, tempfile, argparse, threading, subprocess, contextlib, importlib, time
@@ -2512,7 +2518,7 @@ def pe_header(path):
     return struct.unpack_from('<H', b, pe + 4)[0], struct.unpack_from('<H', b, pe + 24 + 68)[0]   # (Subsystem: offset 68 in both forms)
 
 
-# the launcher exe check's stand-in server.py: what it was given, its console, and a child started as /api/play starts the game
+# the launcher exe check's stand-in front.py: what it was given, its console, and a child started as Launch starts the game
 LEXE_STUB = r'''import os, sys, json, subprocess
 def console():
     try:
@@ -2536,7 +2542,7 @@ sys.exit(int(os.environ.get('LEXE_EXIT') or 0))
 
 
 def t51_launcher_exe(inst):
-    """sf3pc-launcher.exe (exe/sf3pc-launcher.c): every bundle with the window has it, a Windows GUI program, which starts server.py as sf3pc-setup.cmd does"""
+    """sf3pc-launcher.exe (exe/sf3pc-launcher.c): every bundle with the front door has it, a Windows GUI program, which starts front.py as sf3pc-setup.cmd does"""
     inst = os.path.abspath(inst)
     F = fresh('t51')
     emb, exp, trace, out = (os.path.join(F, n) for n in ('embed', 'export', 'trace', 'SF3PC-setup'))
@@ -2547,20 +2553,22 @@ def t51_launcher_exe(inst):
     open(os.path.join(emb, 'python.exe'), 'wb').close()
     css = os.path.join(root, 'tools', 'builder', 'static', 'css', 'builder.css')
     os.makedirs(os.path.dirname(css)); open(css, 'w').close()
-    with open(os.path.join(trace, '1.txt'), 'w', encoding='utf-8') as f:     # (a trace: the window's server ran)
-        for p in (os.path.join(inst, 'sf3install.py'), os.path.join(inst, 'gui', 'server.py'), css): f.write('O\t' + p + '\n')
+    bsrv = os.path.join(root, 'tools', 'builder', 'server.py')            # (fd1, 11 Dec 2026: the front door runs the builder's server)
+    open(bsrv, 'w').close()
+    with open(os.path.join(trace, '1.txt'), 'w', encoding='utf-8') as f:     # (a trace: the front door and the builder's server ran)
+        for p in (os.path.join(inst, 'sf3install.py'), os.path.join(inst, 'front.py'), bsrv, css): f.write('O\t' + p + '\n')
         f.write('X\tsys\n')
     r = subprocess.run([sys.executable, '-I', '-B', os.path.join(inst, 'bundle.py'), 'build', out, '--embed', emb, '--export', root,
                         '--trace', trace], capture_output=True, text=True, errors='replace')
     exe = os.path.join(out, 'sf3pc-launcher.exe')
-    check(51, 'a bundle with the window gets sf3pc-launcher.exe beside sf3pc-setup.cmd (bundle.py build)',
+    check(51, 'a bundle with the front door gets sf3pc-launcher.exe beside sf3pc-setup.cmd (bundle.py build)',
           r.returncode == 0 and os.path.isfile(exe) and os.path.isfile(os.path.join(out, 'sf3pc-setup.cmd')),
           (r.stdout + r.stderr)[-300:] + ' (the compiler: SF3PC_LLVM, or SF3_PROJECT\'s Toolchain)')
     if not os.path.isfile(exe): return
     check(51, 'it is a 64-bit Windows GUI program (PE header: machine x64, subsystem 2), not a console one', pe_header(exe) == (0x8664, 2), str(pe_header(exe)))
     man = open(os.path.join(out, 'MANIFEST.txt'), encoding='utf-8').read()
     check(51, 'MANIFEST.txt lists it', any(ln.endswith('  sf3pc-launcher.exe') for ln in man.splitlines()))
-    # a run on the bundle with this Python as its python (its stdlib named by a ._pth) and a stand-in server.py
+    # a run on the bundle with this Python as its python (its stdlib named by a ._pth) and a stand-in front.py
     py = os.path.join(out, 'python')
     shutil.rmtree(py); os.makedirs(py)
     base, v = sys.base_prefix, f'{sys.version_info[0]}{sys.version_info[1]}'
@@ -2569,26 +2577,26 @@ def t51_launcher_exe(inst):
             shutil.copyfile(os.path.join(base, n), os.path.join(py, n))
     with open(os.path.join(py, f'python{v}._pth'), 'w') as f:
         f.write(''.join(p + '\n' for p in (os.path.join(base, f'python{v}.zip'), os.path.join(base, 'DLLs'), os.path.join(base, 'Lib'), base) if os.path.exists(p)))
-    open(os.path.join(out, 'installer', 'gui', 'server.py'), 'w', encoding='utf-8').write(LEXE_STUB)
+    open(os.path.join(out, 'installer', 'front.py'), 'w', encoding='utf-8').write(LEXE_STUB)
     res, log = os.path.join(F, 'stub.json'), os.path.join(out, 'logs', 'launcher.log')
     env = dict(os.environ, SF3PC_LAUNCHER_QUIET='1', LEXE_OUT=res)
     env.pop('SF3SYNC_ROOT', None)
     args = ['--install', os.path.join(F, 'a folder'), 'q"uote', 'end\\', '']
     r = subprocess.run([exe] + args, env=env, cwd=F, timeout=120)
     got = json.load(open(res)) if os.path.isfile(res) else {}
-    check(51, "the run: server.py gets the exe's arguments unchanged, SF3SYNC_ROOT = sf3sync_src\\<export>, the caller's folder, exit 0",
+    check(51, "the run: front.py gets the exe's arguments unchanged, SF3SYNC_ROOT = sf3sync_src\\<export>, the caller's folder, exit 0",
           r.returncode == 0 and got.get('argv') == args and got.get('root') == os.path.join(out, 'sf3sync_src', name) and got.get('cwd') == F,
           f'exit {r.returncode}, {got}')
     text = open(log, encoding='mbcs', errors='replace').read() if os.path.isfile(log) else ''
     check(51, "Python's stdout and stderr, and a child's (started as Play starts the game), go to logs\\launcher.log",
           all(s in text for s in ('lexe stub: on stdout', 'lexe stub: on stderr', 'lexe child:', '-I -B')), text[-300:])
     shown = [got.get('shown'), 'lexe child: console window shown False' in text]
-    check(51, 'no console window is shown, for server.py or the child' + (' (not checked: no ctypes in this Python)' if got.get('shown') is None else ''),
+    check(51, 'no console window is shown, for front.py or the child' + (' (not checked: no ctypes in this Python)' if got.get('shown') is None else ''),
           got.get('shown') is None or (shown == [False, True]), str(shown))
     env['LEXE_EXIT'] = '3'
     r = subprocess.run([exe], env=env, cwd=F, timeout=120)
     text = open(log, encoding='mbcs', errors='replace').read()
-    check(51, "server.py's error exit is the exe's exit code, and the log says it (the box: SF3PC_LAUNCHER_QUIET keeps it off)",
+    check(51, "front.py's error exit is the exe's exit code, and the log says it (the box: SF3PC_LAUNCHER_QUIET keeps it off)",
           r.returncode == 3 and 'Python ended with exit code 3' in text, f'exit {r.returncode}')
     shutil.rmtree(py)
     r = subprocess.run([exe], env=env, cwd=F, timeout=120)
@@ -4217,6 +4225,386 @@ def t57_launch_editions(inst):
         if p.poll() is None: p.kill(); p.wait()
 
 
+# ---- (fd1, 11 Dec 2026) the front door: the bundle's exe and .cmd start the one app (front.py), not setup's own window ------
+# the bundle's sf3install.py for a synthetic install: run as a program, finding 53's stand-in (sf3install_t53.py beside it); imported
+# (pcapp's setup_core.installed_folder reads where the install pointer is), pointer_path as sf3install.py has it
+T58_STANDIN = '''"""a stand-in for the bundle's sf3install.py (finding 58, a synthetic install): run as a program it runs finding 53's
+stand-in (sf3install_t53.py beside it); imported, it has pointer_path only"""
+import os, sys, runpy
+def pointer_path(arg=None):
+    if arg: return os.path.abspath(arg)
+    if os.environ.get('SF3PC_INSTALL_POINTER'): return os.path.abspath(os.environ['SF3PC_INSTALL_POINTER'])
+    return os.path.join(os.environ.get('APPDATA') or os.path.expanduser('~'), 'SF3Sync', 'SF3PC', 'install.json')
+if __name__ == '__main__':
+    runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sf3install_t53.py'), run_name='__main__')
+'''
+T58_REC = "import sys\nopen(sys.argv[1], 'a', encoding='utf-8').write(sys.argv[2] + chr(10))\n"     # (BROWSER's stand-in: the address it was asked to open)
+# a builder server.py with the decomp's pgm5 options (the front door reads them from its source), which prints what it was given
+T58_STUB_SERVER = '''"""a stand-in builder server (finding 58): its options as the decomp's pgm5 server names them"""
+import sys, json
+OPTIONS = ('--port', '--no-browser', '--open', '--platform', '--idle-exit')
+print('STUB ARGV ' + json.dumps(sys.argv[1:]), flush=True)
+'''
+T58_STUB_PATHS = '''"""a stand-in for the builder's app_paths (finding 58): the settings file, save_settings merging keys"""
+import os, json
+DATA_DIR = os.environ['SF3SYNC_BUILDER_DATA']
+SETTINGS_FILE = os.path.join(DATA_DIR, 'settings.json')
+def save_settings(changes):
+    try: s = json.load(open(SETTINGS_FILE, encoding='utf-8'))
+    except (OSError, ValueError): s = {}
+    s.update(changes)
+    os.makedirs(DATA_DIR, exist_ok=True)
+    json.dump(s, open(SETTINGS_FILE, 'w', encoding='utf-8'))
+    return s
+'''
+
+
+def free_port():
+    import socket
+    with socket.socket() as k:
+        k.bind(('127.0.0.1', 0))
+        return k.getsockname()[1]
+
+
+def t58_bundle(inst, one, F):
+    """a bundle of this installer and the export ONE as release.py makes it (bundle.py build --whole-export; the trace: the
+    release's own when it is on this machine, with a log naming every file of this installer), with the Python the release
+    uses (release.py EMBED) when it is here, else this test's own Python (finding 51's way). -> (bundle, how, bundle.py's output)"""
+    sys.path.insert(0, inst)
+    try: import release
+    finally: sys.path.remove(inst)
+    tr, out = os.path.join(F, 'trace'), os.path.join(F, 'SF3PC-setup')
+    real = os.path.isdir(release.EMBED) and os.path.isdir(release.TRACE)
+    if real: shutil.copytree(release.TRACE, tr)
+    else: os.makedirs(tr)
+    emb = release.EMBED if real else os.path.join(F, 'embed')
+    if not real:
+        os.makedirs(emb)
+        open(os.path.join(emb, 'LICENSE.txt'), 'w').write('stand-in licence\n')
+        open(os.path.join(emb, 'python.exe'), 'wb').close()
+    with open(os.path.join(tr, 'zz_t58_installer.txt'), 'w', encoding='utf-8') as f:
+        for dp, dn, fn in os.walk(inst):
+            dn[:] = [d for d in dn if d not in ('__pycache__', 'tests')]
+            for n in fn:
+                if not n.endswith('.pyc'): f.write('O\t' + os.path.join(dp, n) + '\n')
+    r = subprocess.run([sys.executable, '-I', '-B', os.path.join(inst, 'bundle.py'), 'build', out, '--embed', emb, '--export', one, '--trace', tr,
+                        '--whole-export'], capture_output=True, text=True, errors='replace')
+    if r.returncode == 0 and not real:          # (this test's Python, its stdlib named by a ._pth: finding 51's way)
+        py = os.path.join(out, 'python')
+        shutil.rmtree(py); os.makedirs(py)
+        base, v = sys.base_prefix, f'{sys.version_info[0]}{sys.version_info[1]}'
+        for n in os.listdir(base):
+            if n.lower() == 'python.exe' or (n.lower().endswith('.dll') and n.lower().startswith(('python', 'vcruntime'))):
+                shutil.copyfile(os.path.join(base, n), os.path.join(py, n))
+        with open(os.path.join(py, f'python{v}._pth'), 'w') as f:
+            f.write(''.join(p + '\n' for p in (os.path.join(base, f'python{v}.zip'), os.path.join(base, 'DLLs'), os.path.join(base, 'Lib'), base,
+                                               os.path.join(out, 'installer')) if os.path.exists(p)))
+    return out, ('the release\'s embeddable Python and trace' if real else 'this test\'s own Python (no release Python here)'), (r.stdout + r.stderr)[-400:]
+
+
+def t58_front_door(inst):
+    """the front door (fd1, 11 Dec 2026): the bundle's sf3pc-launcher.exe and sf3pc-setup.cmd start the one app (installer/front.py: the builder's server with pcapp attached), whose first screen is the edition cards with PC preselected; the Install tab and the install API in that app; after an install the same exe opens the app ready to Launch when the saved platform is PC, and the home on Saturn when it is Saturn; a newer builder's --platform and --idle-exit; another setup's app on the port gives way; release.py's smoke installs through the app"""
+    import re, urllib.request, urllib.error
+    inst = os.path.abspath(inst)
+    one = os.environ.get('SF3PC_TEST_ONEAPP')
+    if not one or not os.path.isfile(os.path.join(one, 'tools', 'builder', 'server.py')):
+        check(58, 'the front door (not checked: SF3PC_TEST_ONEAPP names no builder export)', True)
+        return
+    srv = open(os.path.join(one, 'tools', 'builder', 'server.py'), encoding='utf-8').read()
+    if "'--open'" not in srv:
+        check(58, "the front door (not checked: SF3PC_TEST_ONEAPP's server has no --open, the decomp's c4854df3)", True)
+        return
+    # the export's own server options (front.py passes only those): c4854df3 has --open; the decomp's pgm5 (3fd72625) --platform
+    # and --idle-exit too. The first start's preselection is --platform pc with pgm5, a write of the builder's settings before it.
+    pgm5 = all(f"'{o}'" in srv for o in ('--platform', '--idle-exit'))
+    xfirst, xsaved = (' --platform pc --idle-exit 15', ' --idle-exit 15') if pgm5 else ('', '')
+    opts_line = 'server options: --idle-exit --open --platform\n' if pgm5 else 'server options: --open\n'
+    pre_line = 'saved platform: none yet: PC preselected (--platform pc)' if pgm5 else "saved platform: none yet: PC preselected (the builder's settings: it has no --platform)"
+    F = fresh('t58')
+    os.makedirs(F)
+    out, how, blog = t58_bundle(inst, one, F)
+    exe, cmd = os.path.join(out, 'sf3pc-launcher.exe'), os.path.join(out, 'sf3pc-setup.cmd')
+    cmd_text = open(cmd, encoding='utf-8', errors='replace').read() if os.path.isfile(cmd) else ''
+    name = os.path.basename(os.path.abspath(one))
+    check(58, f'the bundle ({how}): sf3pc-setup.cmd and sf3pc-launcher.exe start installer\\front.py with SF3SYNC_ROOT = its export, never setup\'s own window (gui\\server.py)',
+          os.path.isfile(exe) and os.path.isfile(os.path.join(out, 'installer', 'front.py')) and '"%~dp0installer\\front.py" %*' in cmd_text
+          and f'sf3sync_src\\{name}"' in cmd_text and 'gui\\server.py' not in cmd_text and os.path.isfile(os.path.join(out, 'sf3sync_src', name, 'tools', 'builder', 'server.py')),
+          cmd_text[-300:] + ' ' + blog)
+    if not os.path.isfile(exe): return
+    # the synthetic install: the bundle's sf3install.py is a stand-in (T58_STANDIN, finding 53's), its template a launcher install
+    T = os.path.join(F, 'template')
+    t53_install(T)
+    open(os.path.join(out, 'installer', 'sf3install_t53.py'), 'w', encoding='utf-8', newline='\n').write(T53_STANDIN)
+    open(os.path.join(out, 'installer', 'sf3install.py'), 'w', encoding='utf-8', newline='\n').write(T58_STANDIN)
+    os.makedirs(os.path.join(F, 'prog'))
+    prog = os.path.join(F, 'prog', 'stub.cmd')
+    open(prog, 'w', newline='\r\n').write('@echo stub program: %*\n@exit /b 0\n')
+    rec, recpy, argf = os.path.join(F, 'opened.txt'), os.path.join(F, 'rec.py'), os.path.join(F, 'args.txt')
+    open(recpy, 'w', encoding='utf-8').write(T58_REC)
+    appdata = os.path.join(F, 'appdata')
+    data = os.path.join(appdata, 'SF3Sync', 'SF3PC', 'builder')
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('PYTHON', 'SF3'))}
+    env.update(APPDATA=appdata, LOCALAPPDATA=os.path.join(F, 'localappdata'), SF3PC_LAUNCHER_QUIET='1', SF3PC_PROGRAM=prog,
+               BROWSER=f'"{sys.executable}" -I -B "{recpy}" "{rec}" %s &', SF3PC_T53_TEMPLATE=T, SF3PC_T53_ARGS=argf)
+    for d in ('appdata', 'localappdata'): os.makedirs(os.path.join(F, d), exist_ok=True)
+
+    def opened(n, secs=60):
+        """the Nth address the builder's start opened (http://localhost:PORT#... is the browser's http://localhost:PORT/#...)"""
+        for _ in range(secs * 10):
+            got = open(rec, encoding='utf-8').read().split() if os.path.isfile(rec) else []
+            if len(got) >= n: return re.sub(r'^(http://[^/#]+)#', r'\1/#', got[n - 1])
+            time.sleep(0.1)
+        return None
+
+    def call(port, path, method='GET', tok=None, body=None, timeout=60):
+        rq = urllib.request.Request(f'http://127.0.0.1:{port}{path}', method=method, data=json.dumps(body or {}).encode() if method == 'POST' else None)
+        if method == 'POST': rq.add_header('Content-Type', 'application/json')
+        if tok: rq.add_header('X-SF3-Token', tok)
+        try:
+            with urllib.request.urlopen(rq, timeout=timeout) as r: st, b = r.status, r.read()
+        except urllib.error.HTTPError as ex: st, b = ex.code, ex.read()
+        except OSError: return 0, None
+        try: return st, json.loads(b)
+        except ValueError: return st, b
+
+    def up(port, secs=60):
+        for _ in range(secs * 10):
+            st, page = call(port, '/', timeout=5)
+            if st == 200: return re.search(rb'<meta name="sf3-token" content="([^"]+)">', page).group(1).decode()
+            time.sleep(0.1)
+        return None
+
+    def quit_(port, p, tok):
+        st, _ = call(port, '/api/pc/quit', 'POST', tok)
+        try: return st, p.wait(timeout=60)
+        except subprocess.TimeoutExpired: return st, None
+
+    def log_text():
+        f = os.path.join(out, 'logs', 'launcher.log')
+        return open(f, encoding='mbcs', errors='replace').read() if os.path.isfile(f) else ''
+
+    # (a) the .cmd: what it would start (--dry-run), then a whole start and its end
+    r = subprocess.run([cmd, '--dry-run'], capture_output=True, text=True, errors='replace', env=env, cwd=F, timeout=120)
+    o = r.stdout
+    check(58, "(a) sf3pc-setup.cmd --dry-run: SF3SYNC_ROOT the bundle's export, SF3PC_INSTALLER its installer folder, the builder's data folder per user (APPDATA\\SF3Sync\\SF3PC\\builder), no install yet: the page #build/link",
+          r.returncode == 0 and f'SF3SYNC_ROOT={os.path.join(out, "sf3sync_src", name)}' in o and f'SF3PC_INSTALLER={os.path.join(out, "installer")}' in o
+          and f'SF3SYNC_BUILDER_DATA={data}' in o and 'page: #build/link' in o and 'install: none yet' in o, (r.returncode, o[-500:], r.stderr[-300:]))
+    sf = os.path.join(data, 'settings.json')
+    check(58, "(a) ...no saved platform yet: the dry run says PC is preselected (%s) and writes nothing" % ('--platform pc: this server has --platform and --idle-exit' if pgm5 else "through the builder's settings: this server has --open only"),
+          opts_line in o and pre_line in o and not os.path.exists(data), o[-500:])
+    # the server options a newer builder has (the decomp's pgm5: --platform for one start, --idle-exit): a stub server.py
+    S = os.path.join(F, 'stub root')
+    os.makedirs(os.path.join(S, 'tools', 'builder'))
+    open(os.path.join(S, 'tools', 'builder', 'server.py'), 'w', encoding='utf-8').write(T58_STUB_SERVER)
+    open(os.path.join(S, 'tools', 'builder', 'app_paths.py'), 'w', encoding='utf-8').write(T58_STUB_PATHS)
+    sdata = os.path.join(F, 'stub data')
+    def stub(*extra):
+        r = subprocess.run([sys.executable, '-I', '-B', os.path.join(out, 'installer', 'front.py'), '--port', str(free_port()), '--no-browser', *extra],
+                           capture_output=True, text=True, errors='replace', env=dict(env, SF3SYNC_ROOT=S, SF3SYNC_BUILDER_DATA=sdata), cwd=F, timeout=120)
+        m = re.search(r'^STUB ARGV (.*)$', r.stdout, re.M)
+        return (json.loads(m.group(1)) if m else None), r.stdout + r.stderr
+    def opt(argv, k):
+        return [argv[i + 1] for i, x in enumerate(argv or []) if x == k]
+    a1, o1 = stub()
+    w1 = os.path.exists(os.path.join(sdata, 'settings.json'))
+    os.makedirs(sdata, exist_ok=True)
+    json.dump({'platform': 'saturn'}, open(os.path.join(sdata, 'settings.json'), 'w', encoding='utf-8'))
+    a2, o2 = stub('--idle-exit', '5')
+    sp = json.load(open(os.path.join(sdata, 'settings.json'), encoding='utf-8')).get('platform')
+    check(58, "a builder with --platform and --idle-exit (a stub server.py naming them): the first start preselects PC with --platform pc (that start only, settings.json not written) and always passes --idle-exit 15",
+          a1 is not None and opt(a1, '--platform') == ['pc'] and opt(a1, '--idle-exit') == ['15'] and opt(a1, '--open') == ['#build/link'] and not w1
+          and 'server options: --idle-exit --open --platform' in o1, (a1, w1, o1[-400:]))
+    check(58, "...with a saved platform (Saturn) no --platform: the saved choice stays; the caller's own --idle-exit 5 is the only one",
+          a2 is not None and opt(a2, '--platform') == [] and opt(a2, '--idle-exit') == ['5'] and opt(a2, '--open') == ['#build/link'] and sp == 'saturn', (a2, sp, o2[-400:]))
+    port = free_port()
+    p = subprocess.Popen([cmd, '--port', str(port), '--no-browser'], env=env, cwd=F, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
+    tok = up(port)
+    st, s = call(port, '/api/state')
+    pc = ((s or {}).get('platforms') or {}).get('pc') if st == 200 else {}
+    q = quit_(port, p, tok) if tok else (0, None)
+    text = p.stdout.read() if p.stdout and q[1] is not None else ''
+    if p.poll() is None: subprocess.run(['taskkill', '/PID', str(p.pid), '/T', '/F'], capture_output=True)
+    sj = json.load(open(sf, encoding='utf-8')) if os.path.isfile(sf) else {}
+    check(58, "(a) sf3pc-setup.cmd starts the builder's own server with pcapp attached (platforms.pc available, nothing installed), its data folder the per-user one; Quit ends it with exit 0",
+          bool(tok) and (pc or {}).get('available') is True and pc.get('installed') is False and (s.get('data_dir') or '') == data and q == (200, 0)
+          and 'server: ' + os.path.join(out, 'sf3sync_src', name, 'tools', 'builder', 'server.py') in text, (tok, str(pc)[:200], (s or {}).get('data_dir'), q, text[-400:]))
+    srvline = text.split('front door: server: ')[-1].split('\n')[0]
+    if pgm5:
+        check(58, "(a) the first start (no saved platform): PC preselected with --platform pc (the server's start_platform), --idle-exit 15; the builder's settings not written",
+              'platform' not in sj and srvline.endswith(f'--port {port} --open #build/link --platform pc --idle-exit 15 --no-browser') and (s or {}).get('start_platform') == 'pc'
+              and 'preselected in the builder' not in text, (sj, srvline, (s or {}).get('start_platform'), text[-400:]))
+    else:
+        check(58, "(a) the first start (no saved platform): PC preselected, written to the builder's settings as its `platform` (this server has no --platform); no --platform or --idle-exit passed to it",
+              sj.get('platform') == 'pc' and "no saved platform yet: PC preselected in the builder's settings" in text
+              and srvline.endswith(f'--port {port} --open #build/link --no-browser'), (sj.get('platform'), srvline, text[-400:]))
+    # (a) the exe, as the owner starts it (a double click: no arguments but the test's own port): the builder's own start opens the page
+    port = free_port()
+    p = subprocess.Popen([exe, '--port', str(port)], env=env, cwd=F)
+    b, p2, p4 = None, None, None
+    shots = os.environ.get('SF3PC_T58_SHOTS')          # (a folder: the pictures of the first screen, the Install tab and the two reopenings)
+    def shot(n):
+        if b and shots:
+            os.makedirs(shots, exist_ok=True)
+            b.shot(os.path.join(shots, n))
+    try:
+        u1 = opened(1)
+        tok = up(port)
+        lg = log_text()
+        check(58, "(a) sf3pc-launcher.exe starts the one app: the builder's server.py with --open #build/link (saved platform PC, no install), the app window opened at http://localhost:PORT/#build/link (the builder's own start, Python's webbrowser: BROWSER)",
+              u1 == f'http://localhost:{port}/#build/link' and bool(tok) and f'--port {port} --open #build/link{xfirst if pgm5 else ""}\n' in lg
+              and 'front door: install: none yet' in lg and ('front door: ' + pre_line if pgm5 else 'front door: saved platform: pc') in lg, (u1, tok, lg[-500:]))
+        br = t57_browser()
+        if br:
+            b = Cdp(br, os.path.join(F, 'browser profile'), 1280, 860)
+            b.goto(u1)
+            ok = b.wait(T57_ED_JS, 60)
+            time.sleep(1.0)
+            first = b.js('''(() => ({hash: location.hash, step: document.querySelector('.wiz-step[aria-current=step]') && document.querySelector('.wiz-step[aria-current=step]').dataset.step,
+              saturn: [...document.querySelectorAll('.tpl-sec[data-platform=saturn] .tile')].map(x => x.dataset.k),
+              pc: [...document.querySelectorAll('.tpl-sec[data-platform=pc] .tile')].map(x => x.dataset.k), body: document.body.className}))()''') or {}
+            plat = b.js("(async () => { const { store } = await import('/static/js/store.js'); return store.platform; })()")
+            check(58, "(b) the first screen is the builder's home: the Link step's edition cards, a Saturn section (Base, Definitive, Enhanced) and a PC section (its Definitive card), pcapp attached; PC preselected",
+                  bool(ok) and first.get('hash') == '#build/link' and first.get('step') == 'link'
+                  and {'t:saturn:definitive', 't:saturn:enhanced'} <= set(first.get('saturn') or []) and 't:pc:definitive' in (first.get('pc') or [])
+                  and 'pc-available' in (first.get('body') or '') and plat == 'pc', (first, plat))
+            shot('1_first_screen.png')
+            # (c) PC Definitive, Next: the Install tab (pcapp's tab.install)
+            b.js("document.querySelector('[data-k=\"t:pc:definitive\"]').click()")
+            b.wait("(async () => { const { store } = await import('/static/js/store.js'); return store.platform === 'pc'; })()", 20)
+            time.sleep(0.5)
+            b.js("document.querySelector('.wiz-foot-right .btn-primary').click()")
+            got = b.wait("location.hash === '#install' && !!document.querySelector('[data-mp=\"tab.install\"] [data-pc=install]') && location.hash", 30)
+            check(58, "(c) the PC card's Next opens the Install tab (nothing installed), drawn by pcapp (tab.install: the Install button)", got == '#install', got)
+            time.sleep(1.0)
+            shot('2_install_tab.png')
+        else:
+            check(58, '(b), (c) the page (not checked: no Brave, Chrome or Edge here; SF3PC_TEST_BROWSER)', True)
+        # (c) the install through the app's own call (synthetic: the stand-in copies the template install)
+        folder = os.path.join(F, 'Shining Force III Definitive Edition')
+        st, r = call(port, '/api/pc/install', 'POST', tok, {'folder': folder, 'kind': 'portable', 'discs': {'S3': os.path.join(F, 'S3.cue')},
+                                                         'template': 'definitive', 'shortcuts': []})
+        j = {}
+        for _ in range(600):
+            _, j = call(port, '/api/job')
+            if isinstance(j, dict) and j.get('status') != 'running': break
+            time.sleep(0.1)
+        args = [json.loads(x) for x in open(argf, encoding='utf-8')] if os.path.isfile(argf) else []
+        a1 = next((x for x in args if x[:1] == ['install']), [])
+        st2, s2 = call(port, '/api/pc/state')
+        pj = json.load(open(os.path.join(data, 'pcapp.json'), encoding='utf-8')) if os.path.isfile(os.path.join(data, 'pcapp.json')) else {}
+        check(58, "(c) the install API in that app (synthetic): /api/pc/install runs the bundle's sf3install install FOLDER --portable --template definitive as the app's job; it ends done, the app's install and pcapp.json's",
+              st == 200 and j.get('status') == 'done' and (j.get('result') or {}).get('install') == folder and a1[1:2] == [folder] and '--portable' in a1
+              and a1[a1.index('--template') + 1:][:1] == ['definitive'] and (s2.get('install') or {}).get('folder') == folder and pj.get('install') == folder,
+              (st, str(r)[:200], j.get('status'), a1, pj))
+        def leave():
+            """the browser off the page before its app quits: a page left open would save its own platform to the next start's app"""
+            if b:
+                b.goto('about:blank')
+                time.sleep(0.5)
+        leave()
+        q = quit_(port, p, tok)
+        check(58, '(c) Quit ends the app and the exe with exit 0', q == (200, 0), q)
+
+        def saved_as(platform):
+            sj = json.load(open(sf, encoding='utf-8')) if os.path.isfile(sf) else {}
+            json.dump(dict(sj, platform=platform), open(sf, 'w', encoding='utf-8'))
+
+        def page_now():
+            return b.js('''(async () => { const { store } = await import('/static/js/store.js'); const l = document.querySelector('[data-mp="build.launch"] [data-pc=launch]');
+              return {hash: location.hash, platform: store.platform, launch: l ? l.textContent.trim() : null, installed: store.pcInstalled(),
+                step: document.querySelector('.wiz-step[aria-current=step]') && document.querySelector('.wiz-step[aria-current=step]').dataset.step}; })()''') or {}
+        # (d) an install, the saved platform Saturn (the player's last choice): the same exe opens on Saturn at the home, and keeps it
+        saved_as('saturn')
+        p2 = subprocess.Popen([exe, '--port', str(port)], env=env, cwd=F)
+        u2 = opened(2)
+        tok = up(port)
+        lg = log_text().split('--- sf3pc-launcher')[-1]
+        sj = json.load(open(sf, encoding='utf-8')) if os.path.isfile(sf) else {}
+        check(58, "(d) an install and the saved platform Saturn: the same exe opens the home (#build/link), the saved platform kept (Saturn)",
+              u2 == f'http://localhost:{port}/#build/link' and f'front door: install: {folder}; page: #build/link' in lg and 'front door: saved platform: saturn' in lg
+              and sj.get('platform') == 'saturn' and 'preselected' not in lg and f'--port {port} --open #build/link{xsaved}\n' in lg, (u2, sj.get('platform'), lg[-600:]))
+        if b:
+            b.goto(u2)
+            b.wait(T57_ED_JS, 60)
+            time.sleep(1.5)
+            pg = page_now()
+            check(58, "(d) ...and the page is on Saturn at the Link step", pg.get('hash') == '#build/link' and pg.get('platform') == 'saturn' and pg.get('step') == 'link', pg)
+            shot('3_saved_saturn_home.png')
+        leave()
+        q = quit_(port, p2, tok)
+        # (d) an install, the saved platform PC: the same exe opens the app ready to Launch
+        saved_as('pc')
+        p4 = subprocess.Popen([exe, '--port', str(port)], env=env, cwd=F)
+        u3 = opened(3)
+        tok = up(port)
+        lg = log_text().split('--- sf3pc-launcher')[-1]
+        check(58, "(d) an install and the saved platform PC: the same exe opens the app at #build/build (the Launch step); Quit ended the Saturn start with 0",
+              q == (200, 0) and u3 == f'http://localhost:{port}/#build/build' and f'front door: install: {folder}; page: #build/build' in lg
+              and 'front door: saved platform: pc' in lg and f'--port {port} --open #build/build{xsaved}\n' in lg, (q, u3, lg[-600:]))
+        if b:
+            b.goto(u3)
+            b.wait(T57_ED_JS, 60)
+            b.wait("!!document.querySelector('[data-mp=\"build.launch\"] [data-pc=launch]')", 60)
+            time.sleep(1.5)
+            ready = page_now()
+            check(58, "(d) the page opened there is on PC at the Build step, with pcapp's Launch in place of Build (build.launch) for the install",
+                  ready.get('hash') == '#build/build' and ready.get('platform') == 'pc' and ready.get('step') == 'build' and ready.get('installed') is True
+                  and bool(ready.get('launch')), ready)
+            shot('4_saved_pc_launch.png')
+        # an install and no saved platform (an install made at the first start: with --platform nothing is saved): PC is
+        # preselected, so the start opens ready to Launch (the .cmd's dry run: nothing starts, nothing is written)
+        sj = json.load(open(sf, encoding='utf-8')) if os.path.isfile(sf) else {}
+        sj.pop('platform', None)
+        json.dump(sj, open(sf, 'w', encoding='utf-8'))
+        r = subprocess.run([cmd, '--dry-run'], capture_output=True, text=True, errors='replace', env=env, cwd=F, timeout=120)
+        sj2 = json.load(open(sf, encoding='utf-8')) if os.path.isfile(sf) else {}
+        check(58, "an install and no saved platform: PC is preselected and the start opens ready to Launch (#build/build); the dry run writes nothing",
+              r.returncode == 0 and pre_line in r.stdout and f'install: {folder}; page: #build/build' in r.stdout and 'platform' not in sj2, (r.stdout[-400:], sj2.get('platform')))
+        # another setup folder's front door on this port (this checkout's front.py, with this test's Python): the bundle's app,
+        # idle, is asked to quit, and the new one takes the port
+        e3 = dict(env, SF3SYNC_ROOT=one)
+        p3 = subprocess.Popen([sys.executable, '-I', '-B', os.path.join(inst, 'front.py'), '--port', str(port), '--no-browser'], env=e3, cwd=F,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
+        try:
+            ended = p4.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            ended = None
+        tok3, s3 = None, {}
+        for _ in range(600):
+            st3, s3 = call(port, '/api/pc/state', timeout=5)
+            if st3 == 200 and ((s3 or {}).get('data') or {}).get('installer') == inst: break
+            time.sleep(0.1)
+        tok3 = up(port)
+        q3 = quit_(port, p3, tok3) if tok3 else (0, None)
+        t3 = p3.stdout.read() if q3[1] is not None else ''
+        check(58, "another setup folder's front door on the port: the running app (idle) is asked to quit (its exe ends 0) and the new one serves there (/api/pc/state data.installer)",
+              ended == 0 and ((s3 or {}).get('data') or {}).get('installer') == inst and 'it quit' in t3 and q3 == (200, 0), (ended, ((s3 or {}).get('data') or {}).get('installer'), q3, t3[-400:]))
+        if p3.poll() is None: subprocess.run(['taskkill', '/PID', str(p3.pid), '/T', '/F'], capture_output=True)
+    finally:
+        if b: b.close()
+        for x in (p, p2, p4):
+            if x and x.poll() is None: subprocess.run(['taskkill', '/PID', str(x.pid), '/T', '/F'], capture_output=True)
+    # (e) release.py's smoke, its install through the app (app_install: the exe, /api/pc/install, /api/job, /api/pc/quit), synthetic
+    sys.path.insert(0, inst)
+    try: import release
+    finally: sys.path.remove(inst)
+    work = os.path.join(F, 'smoke')
+    os.makedirs(work)
+    keep = {k: os.environ.get(k) for k in ('SF3PC_T53_TEMPLATE', 'SF3PC_T53_ARGS')}
+    os.environ.update(SF3PC_T53_TEMPLATE=T, SF3PC_T53_ARGS=argf)
+    try:
+        folder2 = os.path.join(work, 'install')
+        ok, facts = release.app_install(out, work, folder2, {'S3': (os.path.join(F, 'S3.cue'), None)}, None, 'definitive', log=lambda *a: None)
+    finally:
+        for k, v in keep.items():
+            if v is None: os.environ.pop(k, None)
+            else: os.environ[k] = v
+    a2 = [json.loads(x) for x in open(argf, encoding='utf-8')][-1]
+    check(58, "(e) release.py's smoke installs through the app: the exe with no window, pcapp's /api/pc/install, the job done, the app's install, Quit with exit 0, the app's log kept",
+          ok and facts.get('status') == 'done' and facts.get('install') == folder2 and facts.get('exe_exit') == 0 and a2[:2] == ['install', folder2]
+          and os.path.isfile(os.path.join(work, 'launcher.log')) and os.path.isfile(os.path.join(work, 'install.log')), (ok, facts, a2))
+
+
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
@@ -4224,7 +4612,7 @@ TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped
          30: t30_relink_back, 31: t31_patch_folder, 32: t32_patch_plan, 33: t33_files_from_folder, 34: t34_trv_patch, 35: t35_patch_env, 36: t36_trv_english,
          37: t37_launcher, 41: t41_launcher_direct, 47: t47_profile_data, 48: t48_renames, 49: t49_new_game, 50: t50_review_fixes,
          51: t51_launcher_exe, 52: t52_moved_install, 53: t53_pcapp, 54: t54_translation_update, 55: t55_page_modules, 56: t56_preset_template,
-         57: t57_launch_editions, 99: t25_leftovers}
+         57: t57_launch_editions, 58: t58_front_door, 99: t25_leftovers}
 
 
 def main():

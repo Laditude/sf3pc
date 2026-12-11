@@ -22,9 +22,9 @@ export function launchState(st, plan, running) {
            reason: ok ? '' : ((plan && plan.reasons) || [])[0] || '' };
 }
 
-// The one Launch flow (build.launch's button and step.launch's). CTX: the point's ctx; build.launch's carries the page's
-// clearToBuild and confirmBuild, step.launch's doesn't, so the page's own (the same modules) are used: the same pause and the
-// same pop-up either way. -> how it ended: 'busy' (a Launch already going), 'paused' (the warnings pause did not go on),
+// The one Launch flow (build.launch's button and step.launch's). CTX: the point's ctx; it carries the page's clearToBuild and
+// confirmBuild (step.launch's too since the decomp's c4854df3, R2); without them (an older page's step.launch) the page's own
+// modules are used, imported by common.js: the same pause and the same pop-up either way. -> how it ended: 'busy' (a Launch already going), 'paused' (the warnings pause did not go on),
 // 'cancelled' (Back in the pop-up), 'update_failed', 'refused' (pcapp's reasons, the first one in a toast), 'started' (the game
 // runs as the page's job), 'error' (the message in a toast)
 export async function launchFlow(ctx = {}) {

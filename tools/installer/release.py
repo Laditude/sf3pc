@@ -2,7 +2,7 @@
 
     python -I tools/installer/release.py EXPORT OUT [--layout RECORD | --disc S3=IMG --disc S1=IMG --disc S2=IMG]
                                          [--jobs 4] [--embed DIR] [--trace LOGDIR] [--expat COPYING] [--no-gate]
-                                         [--setup BUNDLE] [--smoke --discs owner-us|owner-linked|owner-originals [--carry-on FOLDER] [--runs FILE] [--runs-jobs 2]]
+                                         [--setup BUNDLE] [--smoke --discs owner-us|owner-linked|owner-originals [--carry-on FOLDER] [--runs FILE] [--runs-jobs 2] [--no-play]]
 
 EXPORT is SF3Sync's tree (a checkout or a read-only export; only read). OUT gets:
     build/ units/        m3/build.py --out OUT/build --units-dir OUT/units --jobs N (SF3SYNC_ROOT = EXPORT)
@@ -18,11 +18,17 @@ when it was recorded, and bundle.py takes only those under ITS OWN tools/install
 log is added that lists every file of this tools/installer; the bundle then holds this checkout's installer whichever worktree
 the trace came from, and the script can run from any worktree.
 
-Smoke test: an install from the bundle with the arguments the window's server passes (gui/server.py /api/install), into a fresh
-folder (or a copy of --carry-on), then tools/m2_runs.py on the run file (default the release_test one) with its install path
-rewritten. Prints PASS or FAIL per step. Heavy steps wait for the CPU gate (bdata/gate.ps1) unless --no-gate.
+Smoke test (since 11 Dec 2026: the way the owner installs): the bundle's sf3pc-launcher.exe starts the one app (front.py: the
+builder's server with pcapp attached) with no window, on a free port, with a builder data folder and an APPDATA of the smoke's
+own (nothing of this user's is read or written); the install is the app's own call, pcapp's POST /api/pc/install, as the
+Install tab sends it (the disc set, the translation's Patches folder, the Definitive edition), into a fresh folder (or a copy
+of --carry-on), followed on the app's /api/job; then /api/pc/quit ends the app (it writes the install's direct start,
+sf3pc.ini, as the owner's app does when it closes). Then tools/m2_runs.py on the run file (default the release_test one)
+with its install path rewritten (--no-play: not run). Prints PASS or FAIL per step. Heavy steps wait for the CPU gate
+(bdata/gate.ps1) unless --no-gate. (Until 11 Dec 2026 the smoke ran sf3install.cmd with the arguments of setup's own window,
+gui/server.py /api/install, which the bundle no longer starts.)
 """
-import os, sys, re, json, glob, time, shutil, argparse, subprocess
+import os, sys, re, json, glob, time, shutil, socket, argparse, subprocess, urllib.error, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -131,12 +137,129 @@ def step_bundle(a, out, env):
             raise SystemExit(f'the bundle holds another installer than this checkout ({n})')
     for n in ('sf3pc-setup.cmd', 'sf3pc-launcher.exe'):
         if not os.path.isfile(os.path.join(setup, n)): raise SystemExit(f'the bundle has no {n}')
+    # (11 Dec 2026) the front door: both start the one app (installer/front.py), not setup's own window
+    if 'installer\\front.py' not in open(os.path.join(setup, 'sf3pc-setup.cmd'), encoding='utf-8', errors='replace').read():
+        raise SystemExit('the bundle\'s sf3pc-setup.cmd does not start the one app (installer\\front.py)')
     say(f'bundle: {setup}')
     return setup
 
 
+def free_port():
+    with socket.socket() as k:
+        k.bind(('127.0.0.1', 0))
+        return k.getsockname()[1]
+
+
+def app_call(url, path, method='GET', token=None, body=None, timeout=30):
+    """(status, answer) of the one app's PATH; (None, error text) when it doesn't answer"""
+    rq = urllib.request.Request(url + path, method=method, data=json.dumps(body or {}).encode() if method == 'POST' else None)
+    if method == 'POST': rq.add_header('Content-Type', 'application/json')
+    if token: rq.add_header('X-SF3-Token', token)
+    try:
+        with urllib.request.urlopen(rq, timeout=timeout) as r: st, data = r.status, r.read()
+    except urllib.error.HTTPError as ex: st, data = ex.code, ex.read()
+    except OSError as ex: return None, str(ex)
+    try: return st, json.loads(data)
+    except ValueError: return st, data
+
+
+def app_up(setup, work, log=say):
+    """the bundle's front door as the owner starts it (sf3pc-launcher.exe), with no window, on a free port, its builder data
+    folder and APPDATA in WORK (the owner's are never read or written) -> (process, url, token, env), or (None, why, None, None)"""
+    port = free_port()
+    env = dict(os.environ, SF3SYNC_BUILDER_DATA=os.path.join(work, 'app data'), APPDATA=os.path.join(work, 'appdata'),
+               LOCALAPPDATA=os.path.join(work, 'localappdata'), SF3PC_LAUNCHER_QUIET='1')
+    # (the bundle's own export, installer and program; no pointer, browser or developer's folders of this machine)
+    for k in ('SF3SYNC_ROOT', 'SF3PC_INSTALLER', 'SF3PC_INSTALL_POINTER', 'SF3PC_PROGRAM', 'BROWSER', 'SF3_WORK', 'SF3_PATCH_FOLDER'): env.pop(k, None)
+    for d in ('appdata', 'localappdata'): os.makedirs(os.path.join(work, d), exist_ok=True)
+    exe = os.path.join(setup, 'sf3pc-launcher.exe')
+    p = subprocess.Popen([exe, '--no-browser', '--port', str(port)], env=env, cwd=work)
+    url = f'http://127.0.0.1:{port}'
+    for _ in range(600):
+        st, page = app_call(url, '/', timeout=5)
+        if st == 200: break
+        if p.poll() is not None: return None, f'the app ended at its start (exit {p.returncode}; {setup}\\logs\\launcher.log)', None, None
+        time.sleep(0.1)
+    else:
+        p.kill(); p.wait()
+        return None, 'the app did not answer in 60 s', None, None
+    m = re.search(rb'<meta name="sf3-token" content="([^"]+)">', page if isinstance(page, bytes) else b'')
+    st, state = app_call(url, '/api/state')
+    pc = ((state or {}).get('platforms') or {}).get('pc') if st == 200 else None
+    if not m or not (pc or {}).get('available'):
+        app_down(p, url, m.group(1).decode() if m else None)
+        return None, f"the app has no PC side (pcapp): {(pc or {}).get('error') or st}", None, None
+    log(f'app: {url} (sf3pc-launcher.exe, pid {p.pid}), pcapp attached (contract {pc.get("version")})')
+    return p, url, m.group(1).decode(), env
+
+
+def app_down(p, url, token):
+    """/api/pc/quit, then the exe's own end -> its exit code (None: it had to be stopped)"""
+    if token: app_call(url, '/api/pc/quit', 'POST', token, timeout=60)
+    try: return p.wait(timeout=60)
+    except subprocess.TimeoutExpired:
+        subprocess.run(['taskkill', '/PID', str(p.pid), '/T', '/F'], capture_output=True)
+        p.wait()
+        return None
+
+
+def app_install(setup, work, folder, discs, translation=None, template='definitive', log=say):
+    """an install through the one app, as the Install tab makes it: the app up (app_up), pcapp's POST /api/pc/install {folder,
+    kind portable, discs, linked, translation, template, no shortcuts}, its job followed on /api/job (its lines into
+    WORK/install.log), the app's /api/pc/quit. DISCS: {slot: (image, linked image or None)}. -> (ok, facts): ok when the job
+    ended done, the app took the folder as its install, and the app and the exe ended cleanly"""
+    facts = {}
+    logs_new = not os.path.isdir(os.path.join(setup, 'logs'))
+    p, url, tok, env = app_up(setup, work, log)
+    if p is None:
+        facts['why'] = url
+        return False, facts
+    body = {'folder': folder, 'kind': 'portable', 'discs': {s: d for s, (d, l) in discs.items()},
+            'linked': {s: l for s, (d, l) in discs.items() if l}, 'shortcuts': [], 'template': template}
+    if translation: body['translation'] = translation
+    ok = False
+    try:
+        st, r = app_call(url, '/api/pc/install', 'POST', tok, body, timeout=120)
+        if st != 200 or not isinstance(r, dict) or 'job' not in r:
+            facts['why'] = f'/api/pc/install answered {st}: {r if not isinstance(r, dict) else r.get("error") or r}'
+            return False, facts
+        n, job, seen, t0 = 0, r['job'], None, time.time()
+        with open(os.path.join(work, 'install.log'), 'w', encoding='utf-8') as f:
+            while True:
+                st, j = app_call(url, f'/api/job?since={n}', timeout=60)
+                if st != 200 or not isinstance(j, dict) or j.get('id') != job.get('id'):
+                    facts['why'] = f'/api/job answered {st}'
+                    break
+                for ln in j.get('lines') or []: f.write((str(ln[-1]) if isinstance(ln, list) and ln else str(ln)) + '\n')     # ([time, kind, text])
+                f.flush()
+                n = j.get('n', n)
+                res = j.get('result') or {}
+                step = res.get('step')
+                if step != seen:
+                    seen = step
+                    log(f'install: {step or "starting"} ({(time.time() - t0) / 60:.1f} min)')
+                if j.get('status') != 'running':
+                    facts.update(status=j.get('status'), rc=res.get('rc'), install=res.get('install'), profile=res.get('profile'),
+                                 problems=res.get('problems'), minutes=round((time.time() - t0) / 60, 1))
+                    break
+                time.sleep(2)
+        st, ps = app_call(url, '/api/pc/state')
+        facts['app_install'] = ((ps or {}).get('install') or {}).get('folder') if st == 200 else None
+        same = lambda x: bool(x) and os.path.normcase(os.path.abspath(x)) == os.path.normcase(os.path.abspath(folder))
+        ok = facts.get('status') == 'done' and same(facts.get('install')) and same(facts.get('app_install'))
+    finally:
+        code = app_down(p, url, tok)
+        facts['exe_exit'] = code
+        if code != 0: ok = False
+        lg = os.path.join(setup, 'logs')
+        if os.path.isfile(os.path.join(lg, 'launcher.log')):
+            shutil.copyfile(os.path.join(lg, 'launcher.log'), os.path.join(work, 'launcher.log'))
+            if logs_new: shutil.rmtree(lg, ignore_errors=True)        # (the bundle is left as it was built)
+    return ok, facts
+
+
 def smoke(a, out, setup):
-    """-> (installed ok, runs ok)"""
+    """-> (installed ok, runs ok or None when not run)"""
     sm = os.path.join(out, 'smoke')
     os.makedirs(sm, exist_ok=True)
     folder = os.path.join(sm, 'install')
@@ -147,18 +270,13 @@ def smoke(a, out, setup):
     discs = DISC_SETS[a.discs]
     miss = [p for s, (d, l) in discs.items() for p in (d, l) if p and not os.path.isfile(p)]
     if miss: raise SystemExit(f'the disc set {a.discs}: not there: {miss}')
-    # the window's server /api/install: install FOLDER --progress --portable --program EXE --disc S=P ... --linked S=P ... --translation DIR --pipeline
-    args = ['install', folder, '--progress', '--portable', '--program', os.path.join(setup, 'sf3pc64.exe')]
-    args += [x for s, (d, l) in discs.items() for x in ('--disc', f'{s}={d}')]
-    args += [x for s, (d, l) in discs.items() if l for x in ('--linked', f'{s}={l}')]
-    if os.path.isdir(PATCHES): args += ['--translation', PATCHES]
-    args += ['--pipeline']
     gate(4, a)
-    t0 = time.time()
-    r = run([os.path.join(setup, 'sf3install.cmd')] + args, os.path.join(sm, 'install.log'))
-    say(f'install exit {r} in {(time.time() - t0) / 60:.1f} min')
-    inst_ok = r == 0 and os.path.isfile(os.path.join(folder, 'banks', 'layout.txt'))
+    ok, facts = app_install(setup, sm, folder, discs, PATCHES if os.path.isdir(PATCHES) else None)
+    say(f'install through the app: {facts}')
+    banks = any(s in discs for s in ('S1', 'S2'))
+    inst_ok = ok and (not banks or os.path.isfile(os.path.join(folder, 'banks', 'layout.txt')))
     if not inst_ok: return False, False
+    if a.no_play: return True, None
     runs = json.load(open(a.runs, encoding='utf-8'))
     fwd = folder.replace('\\', '/')
     def rew(v):
@@ -190,6 +308,7 @@ def main():
     ap.add_argument('--carry-on', metavar='FOLDER', help='smoke: install into a copy of this install instead of a fresh folder')
     ap.add_argument('--runs', default=RUNS, help='smoke: the run file (its install path is rewritten)')
     ap.add_argument('--runs-jobs', type=int, default=2)
+    ap.add_argument('--no-play', action='store_true', help='smoke: the install through the app only, not the play checks')
     a = ARGS = ap.parse_args()
     a.export, out = os.path.abspath(a.export), os.path.abspath(a.out)
     if not os.path.isfile(os.path.join(a.export, 'tools', 'builder', 'static', 'css', 'builder.css')): raise SystemExit(f'{a.export}: not an SF3Sync tree')
@@ -205,8 +324,8 @@ def main():
         say(f'release built in {(time.time() - t0) / 60:.1f} min')
     if a.smoke:
         i, r = smoke(a, out, setup)
-        print(f'SMOKE install: {"PASS" if i else "FAIL"}   play checks: {"PASS" if r else ("FAIL" if i else "not run")}   (details: {out}\\smoke)')
-        if not (i and r): sys.exit(1)
+        print(f'SMOKE install: {"PASS" if i else "FAIL"}   play checks: {"PASS" if r else ("FAIL" if i and r is not None else "not run")}   (details: {out}\\smoke)')
+        if not i or r is False: sys.exit(1)
 
 
 if __name__ == '__main__':
