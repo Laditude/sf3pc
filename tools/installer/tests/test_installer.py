@@ -3921,8 +3921,8 @@ def t57_page(b, url, w, items, has_base, reason, http):
         b.js("location.hash = '#build/link'")
         s3 = b.wait("(() => { const x = %s; return x && x.disabled ? x : null; })()" % T57_STEP_JS.strip(), 20)
         skips = b.js("(async () => { const { store } = await import('/static/js/store.js'); return typeof store.skipsStep === 'function' ? store.skipsStep('mods') : null; })()")
-        check(57, "page: the Base card on a Definitive install: step.launch can't start, its tip pcapp's reason (install again for the Base Edition); Base skips the Mods step",
-              s3 and s3['title'] == reason('base-edition', 'definitive') and skips is True,
+        check(57, "page: the Base card on a Definitive install: step.launch can't start, its tip pcapp's reason (install again for the Base Edition); Base keeps the Mods step (presets preselect, never hide a step: the owner, 11 Dec)",
+              s3 and s3['title'] == reason('base-edition', 'definitive') and skips is not True,
               (s3, skips, b.js("(async () => { const { store } = await import('/static/js/store.js'); return [store.job, Date.now()]; })()"), http('/api/job')[1]))
     b.js("location.hash = '#install'")
     ins = b.wait('''(() => { const c = document.querySelector('[data-pc=edition-other]'), a = document.querySelector('[data-pc=install-again]');
@@ -4163,9 +4163,9 @@ def t57_launch_editions(inst):
             onB = launches(Bi)
             ok_b = st == 200 and onB['base-edition'][0] and onB['base-edition'][3] and all(
                 onB[x][0] is False and onB[x][3] is False and reason(x, 'base-edition') in onB[x][1] for x in eds if x != 'base-edition')
-            check(57, "a synthetic Base install: the Base profile (skip_steps %s: its defaults, no Mods step) plans and launches; Definitive%s refused, each with the reason naming the Definitive Edition"
+            check(57, "a synthetic Base install: the Base profile (its defaults; the template hides no step: skip_steps %s) plans and launches; Definitive%s refused, each with the reason naming the Definitive Edition"
                   % (items['base-edition'].get('skip_steps'), ' and Enhanced' if 'enhanced' in onB else ''),
-                  ok_b and items['base-edition'].get('skip_steps') == ['mods'], {k: (v[0], v[3], v[1][:1]) for k, v in onB.items()})
+                  ok_b and not items['base-edition'].get('skip_steps'), {k: (v[0], v[3], v[1][:1]) for k, v in onB.items()})
             http('/api/pc/open-install', 'POST', {'folder': D}, tok)
         else:
             check(57, 'Base on PC (not checked: this export has no base-edition template)', True)

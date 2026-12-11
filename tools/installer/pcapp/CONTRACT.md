@@ -98,7 +98,8 @@ An object with attributes (e.g. `types.SimpleNamespace`) or a dict with the same
 - **Editions on PC (ED1, phase 3).** A profile's template may be the Base Edition, the Definitive Edition or a preset of one
   (Enhanced is the Definitive's: `preset_of`). Its edition is the template's base. An install is made for one edition (its
   banks' template, `install.banks_template`); a profile of the other edition can't launch there (`launch.reasons`: install
-  again for that edition on the Install tab). Base's `skip_steps: ["mods"]` changes nothing here: its plan has no mods.
+  again for that edition on the Install tab). Every edition keeps every step (the owner, 11 Dec 2026: presets preselect and
+  signpost, never hide a step or lock a choice): Base starts with no mods chosen, and a Base profile may turn mods on.
 
 **state(st)** returns:
 
