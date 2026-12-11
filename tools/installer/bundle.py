@@ -2,8 +2,8 @@
 
     python -I tools/installer/bundle.py tracer  OUT_DIR  --embed UNPACKED
     python -I tools/installer/bundle.py build   OUT_DIR  --embed UNPACKED --export SF3SYNC_ROOT --trace LOG_DIR [--zip FILE] [--no-decomp | --whole-export]
-                                                [--record-layout --disc S3=IMAGE --disc S1=IMAGE --disc S2=IMAGE [--layout-work DIR]]
-                                                [--layout RECORD ...]
+                                                [--record-layout --disc S3=IMAGE --disc S1=IMAGE --disc S2=IMAGE [--layout-work DIR] [--edition ID ...]]
+                                                [--layout [TEMPLATE=]RECORD ...]
     python -I tools/installer/bundle.py exe     OUT_EXE --export-name NAME     (sf3pc-launcher.exe alone, as `build` makes it)
 
 UNPACKED is python.org's embeddable package (python-3.x.y-embed-amd64.zip) unpacked; it is only read. SF3SYNC_ROOT is the
@@ -35,10 +35,15 @@ Nothing is listed by hand. What goes in is what a real install opened:
 The layout records (28 Nov 2026, SF3Sync request 37; docs/INSTALL.md "The banks"): the installer's banks step runs the
 builder's data-only build, which needs no SH-2 compiler, when the bundle carries a layout record for the template's switch
 list and the export's decomp/ (where a normal build laid the code out: link maps of SF3Sync's own code, no game data).
-`--record-layout` makes it here, on the build machine: one normal build of the `definitive` template with the compiler
-(the builder's own `--record-layout`), from the --disc images, in --layout-work (default OUT_DIR.layout_work; its own
-builder data folder, so no install or setting is touched). `--layout RECORD` ships a record made before (a normal banks
-step writes one beside its image: FOLDER/pipeline/banks/layout-*.json.gz). Each is checked against the export: the record's
+`--record-layout` makes them here, on the build machine: one normal build with the compiler (the builder's own
+`--record-layout`) for each edition an install can be made for on the PC, from the --disc images, each in
+--layout-work/<template> (default OUT_DIR.layout_work; its own builder data folder, so no install or setting is touched).
+The editions (11 Dec 2026, pin 4): the export's templates whose base (`preset_of`, else the id) is in EDITIONS_PC, the
+Definitive first (`pc_editions`: today the Definitive, whose banks Enhanced's install uses too, and the Base edition,
+`base-edition`; an export without the Base edition gives the Definitive alone); `--edition ID` names them instead.
+`--layout [TEMPLATE=]RECORD` ships a record made before (a normal banks step writes one beside its image:
+FOLDER/pipeline/banks/layout-<template>-*.json.gz, the template read from that name; else the Definitive's, unless
+TEMPLATE= says). Each is checked against the export: the record's
 own decomp_sha1 is the builder's copy's decomp/ (the export's with the layer's generated include/banks_map.h, which the record
 holds), worked out again with SF3Sync's own recipes._tree_sig; it goes in as
 sf3sync_src/layouts/layout-<template>-<switches' SHA-1>-<the export's decomp SHA-1>.json.gz, the name the installer looks for.
@@ -141,9 +146,33 @@ def export_decomp_sha1(export):
     return sf3install.decomp_sha1(export, discid.sf3sync_import('recipes')[0])
 
 
-def make_layout(a, export):
-    """--record-layout: one normal build of the template with the SH-2 compiler, its layout record written by the builder
-    (build.py --record-layout) -> the record's path"""
+# the editions an install can be made for on the PC (ED1, 10 Dec 2026): the export's builder page offers on the PC the
+# templates whose base is one of these (store.js pcOffered); Enhanced is a preset of the Definitive ("preset_of"), so its
+# install is the Definitive's and needs no record of its own. Each edition's banks need a layout record of their own switch list
+EDITIONS_PC = ('definitive', 'base-edition')
+
+
+def pc_editions(export):
+    """the editions of EXPORT's catalog an install can be made for on the PC, the Definitive first: the bases (`preset_of`, else
+    the id) of its templates (tools/builder/catalog/templates/**.json, kind template) that are in EDITIONS_PC"""
+    if HERE not in sys.path: sys.path.insert(0, HERE)
+    import banks
+    bases = set()
+    for d, _dirs, fn in os.walk(os.path.join(export, 'tools', 'builder', 'catalog', 'templates')):
+        for f in fn:
+            if not f.endswith('.json'): continue
+            try:
+                with open(os.path.join(d, f), encoding='utf-8') as fh: t = json.load(fh)
+            except (OSError, ValueError):
+                continue
+            if isinstance(t, dict) and t.get('kind') == 'template' and t.get('id'): bases.add(t.get('preset_of') or t['id'])
+    return sorted((e for e in EDITIONS_PC if e in bases), key=lambda e: e != banks.TEMPLATE)
+
+
+def make_layout(a, export, template):
+    """--record-layout: one normal build of TEMPLATE with the SH-2 compiler, its layout record written by the builder
+    (build.py --record-layout) -> the record's path. Each template in its own folder under --layout-work (its own builder data,
+    as an install's banks step has: one template, a fresh folder)"""
     if HERE not in sys.path: sys.path.insert(0, HERE)
     import banks
     tc = banks.toolchain(export)
@@ -152,17 +181,17 @@ def make_layout(a, export):
     discs = dict(d.split('=', 1) for d in a.disc)
     miss = [s for s in ('S3', 'S1', 'S2') if s not in discs]
     if miss: raise SystemExit(f'--record-layout needs --disc for {", ".join(miss)} (the all-in-one is built from S3, S1 and S2)')
-    work = os.path.abspath(a.layout_work or a.out.rstrip('\\/') + '.layout_work')
+    work = os.path.join(os.path.abspath(a.layout_work or a.out.rstrip('\\/') + '.layout_work'), template)
     data, tmp, img = (os.path.join(work, n) for n in ('builder_data', 'tmp', 'image'))
     for d in (data, tmp, img): os.makedirs(d, exist_ok=True)
     rec = os.path.join(work, banks.LAYOUT_TMP)
     if os.path.isfile(rec): os.remove(rec)
     env = banks.builder_env(data, tmp)          # (the install's: only the --disc images, no developer's disc list)
-    cmd = [sys.executable, '-I', '-B', os.path.join(export, 'tools', 'builder', 'build.py'), banks.TEMPLATE, '--out', img,
+    cmd = [sys.executable, '-I', '-B', os.path.join(export, 'tools', 'builder', 'build.py'), template, '--out', img,
            '--replace', '--force'] + [f'--disc={s}={os.path.abspath(p)}' for s, p in sorted(discs.items())] + banks.setting_args(export) \
         + ['--record-layout', rec]
     log_path = os.path.join(work, 'build.log')
-    print(f'layout record: a normal {banks.TEMPLATE} build with the compiler at {tc} (log: {log_path})', flush=True)
+    print(f'layout record: a normal {template} build with the compiler at {tc} (log: {log_path})', flush=True)
     t = time.time()
     with open(log_path, 'w', encoding='utf-8') as log, \
             subprocess.Popen(cmd, cwd=export, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -170,26 +199,28 @@ def make_layout(a, export):
         for ln in p.stdout:
             log.write(ln); log.flush()
             if ' STE ' in ln or ' BAD ' in ln or ln.startswith(('done', 'failed', 'template', 'layout record')): print('  ' + ln.rstrip(), flush=True)
-    if p.returncode or not os.path.isfile(rec): raise SystemExit(f'--record-layout: the build stopped (exit {p.returncode}; {log_path})')
-    print(f'layout record: {rec} ({round(time.time() - t)} s)')
-    check_layout_plan(export, rec, discs, env)
+    if p.returncode or not os.path.isfile(rec): raise SystemExit(f'--record-layout: the {template} build stopped (exit {p.returncode}; {log_path})')
+    print(f'layout record ({template}): {rec} ({round(time.time() - t)} s)')
+    check_layout_plan(export, rec, discs, env, template)
     return rec
 
 
-def check_layout_plan(export, rec, discs, env):
-    """a record the banks step can find: its switch list is the one an install with these discs plans (banks.plan_switches,
-    the install's environment), else the bundle stops here rather than ship a record no install matches"""
+def check_layout_plan(export, rec, discs, env, template=None):
+    """a record the banks step can find: its switch list is the one an install of TEMPLATE (the Definitive when None) with
+    these discs plans (banks.plan_switches, the install's environment), else the bundle stops here rather than ship a record
+    no install matches"""
     if HERE not in sys.path: sys.path.insert(0, HERE)
     import banks
+    template = template or banks.TEMPLATE
     info = banks.layout_info(rec)
     if not info: raise SystemExit(f'--record-layout: the record {rec} does not read as a layout record')
-    plan, why = banks.plan_switches(export, env, {s: os.path.abspath(p) for s, p in discs.items()})
-    if plan is None: raise SystemExit(f"--record-layout: the install's plan for these discs was not read ({why})")
+    plan, why = banks.plan_switches(export, env, {s: os.path.abspath(p) for s, p in discs.items()}, template)
+    if plan is None: raise SystemExit(f"--record-layout: the install's plan of {template} for these discs was not read ({why})")
     if sorted(plan) != sorted(info['switches']):
         extra, miss = sorted(set(info['switches']) - set(plan)), sorted(set(plan) - set(info['switches']))
         raise SystemExit(f"--record-layout: the record's switches ({banks.switch_sig(info['switches'])}) are not the ones an install "
-                         f"with these discs plans ({banks.switch_sig(plan)}): only in the record {extra}, only in the plan {miss}")
-    print(f"layout record: its {len(plan)} switches ({banks.switch_sig(plan)}) are the install's plan for these discs")
+                         f"of {template} with these discs plans ({banks.switch_sig(plan)}): only in the record {extra}, only in the plan {miss}")
+    print(f"layout record: its {len(plan)} switches ({banks.switch_sig(plan)}) are the install's plan of {template} for these discs")
 
 
 def record_decomp_sha1(export, path, tmp):
@@ -210,23 +241,42 @@ def record_decomp_sha1(export, path, tmp):
     return sig
 
 
-def layouts_in(a, export, dsha):
-    """{bundle path: source} of the layout records: --record-layout's and --layout's, each checked against the export"""
+def layout_arg(spec):
+    """--layout's [TEMPLATE=]RECORD -> (template, path): TEMPLATE= when given; else the template a banks step's record is named
+    for (layout-<template>-<switches 12>-<decomp 12>.json[.gz]); else the Definitive's (bundle.py's own layout_record.json.gz)"""
     if HERE not in sys.path: sys.path.insert(0, HERE)
     import banks
-    srcs = ([make_layout(a, export)] if a.record_layout else []) + [os.path.abspath(p) for p in a.layout]
+    m = re.match(r'([a-z0-9][a-z0-9-]*)=(.+)$', spec)
+    if m: return m.group(1), os.path.abspath(m.group(2))
+    n = re.match(r'layout-(.+)-[0-9a-f]{12}-[0-9a-z]{7,12}\.json(\.gz)?$', os.path.basename(spec))
+    return (n.group(1) if n else banks.TEMPLATE), os.path.abspath(spec)
+
+
+def layouts_in(a, export, dsha):
+    """{bundle path: source} of the layout records: --record-layout's (one per edition: a.edition, else pc_editions) and
+    --layout's, each checked against the export and named for its template"""
+    if HERE not in sys.path: sys.path.insert(0, HERE)
+    import banks
+    eds = []
+    if a.record_layout:
+        eds = list(dict.fromkeys(a.edition)) or pc_editions(export)
+        if not eds: raise SystemExit(f'--record-layout: the export has no edition the PC offers ({", ".join(EDITIONS_PC)})')
+        print(f'layout records to make: {", ".join(eds)} (the editions an install can be made for on the PC)', flush=True)
+    srcs = [(t, make_layout(a, export, t)) for t in eds] + [layout_arg(p) for p in a.layout]
     out = {}
     tmp = os.path.abspath(a.layout_work or a.out.rstrip('\\/') + '.layout_work')
     os.makedirs(tmp, exist_ok=True)
-    for p in srcs:
+    for template, p in srcs:
         info = banks.layout_info(p)
         if not info: raise SystemExit(f'{p}: not a layout record (SF3Sync tools/decomp/dataonly.py)')
         mine = record_decomp_sha1(export, p, tmp)
         if mine != info['decomp_sha1']:
             raise SystemExit(f"{p}: made from another decomp/ than this export's (the record says {str(info['decomp_sha1'])[:12]}, this "
                              f"export with the record's banks_map.h gives {str(mine)[:12]}): make it again from this export")
-        name = banks.layout_name(banks.TEMPLATE, info['switches'], dsha)
-        out['sf3sync_src/' + banks.LAYOUTS + '/' + name] = p
+        name = banks.layout_name(template, info['switches'], dsha)
+        key = 'sf3sync_src/' + banks.LAYOUTS + '/' + name
+        if key in out: raise SystemExit(f'two layout records for {name}: {out[key]} and {p}')
+        out[key] = p
         print(f'layout record {name}: {len(info["switches"])} switches, {info["files"]} files, {os.path.getsize(p):,} bytes')
     return out
 
@@ -377,9 +427,11 @@ def main():
     b.add_argument('--record-layout', action='store_true', help="make the banks step's layout record: one normal build with the "
                    'SH-2 compiler from the --disc images (the installer then needs no compiler)')
     b.add_argument('--disc', action='append', default=[], metavar='SLOT=IMAGE', help="with --record-layout: S3, S1, S2 (as an install's pipeline gets them)")
-    b.add_argument('--layout-work', help="with --record-layout: the build's folder (default OUT_DIR.layout_work)")
-    b.add_argument('--layout', action='append', default=[], metavar='RECORD', help="a layout record made before (a normal banks step's "
-                   'FOLDER/pipeline/banks/layout-*.json.gz), shipped as it is')
+    b.add_argument('--layout-work', help="with --record-layout: the builds' folder (default OUT_DIR.layout_work; one folder per template)")
+    b.add_argument('--edition', action='append', default=[], metavar='ID', help='with --record-layout: the edition templates to record '
+                   f'(default: each one the export offers on the PC, of {", ".join(EDITIONS_PC)})')
+    b.add_argument('--layout', action='append', default=[], metavar='[TEMPLATE=]RECORD', help="a layout record made before (a normal banks step's "
+                   'FOLDER/pipeline/banks/layout-<template>-*.json.gz; the template from that name, else TEMPLATE=, else the Definitive), shipped as it is')
     b.set_defaults(fn=build)
     e = sub.add_parser('exe', help='sf3pc-launcher.exe alone (build makes it in every bundle with the front door)')
     e.add_argument('out'); e.add_argument('--export-name', required=True, help="the export's folder name in sf3sync_src")

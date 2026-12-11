@@ -682,7 +682,7 @@ Authenticode-signed by the Python Software Foundation), copied and never run fro
     (a full install with TRACE_DIR/python/python.exe: the same arguments the proof below uses)
     python -I tools/installer/bundle.py build OUT --embed UNPACKED --export SF3SYNC_ROOT --trace TRACE_DIR/log [--zip FILE]
                  [--whole-export] [--record-layout --disc S3=IMAGE --disc S1=IMAGE --disc S2=IMAGE [--layout-work DIR]]
-                 [--layout RECORD ...]
+                 [--edition ID ...] [--layout [TEMPLATE=]RECORD ...]
 
 Nothing is listed by hand: the tracer's `sitecustomize.py` records, for every process of the install (the pipeline's child
 processes too), the files opened and the modules imported; `build` copies exactly those. A module the run imported from
@@ -878,10 +878,12 @@ ones; the Python's extension modules still come from the trace, which was a full
 sources out, so it can't run the banks step; it stays for the S3-only install. Not in the bundle and not in the export: the
 SH-2 compiler (`Toolchain/sh-gcc-14.2.0`, a fixed path in SF3Sync's `tools/decomp/hybrid.py`). Since `bdata` (28 Nov 2026)
 it isn't needed: the bundle carries the banks step's **layout records** in `sf3sync_src/layouts/` and the step runs the
-builder's data-only build ("The banks", "Without the SH-2 compiler"). `build --record-layout` makes a record on the build
-machine: one normal build of the `definitive` template with the compiler, from the `--disc` images (the pipeline's: the
-translation images when the install links them), in `--layout-work` (default `OUT.layout_work`, its own builder data
-folder); `--layout RECORD` ships one made before (a normal banks step leaves one in `FOLDER/pipeline/banks`). Each is
+builder's data-only build ("The banks", "Without the SH-2 compiler"). `build --record-layout` makes the records on the build
+machine: one normal build with the compiler per edition the PC offers (since 11 Dec 2026: each template of the export's
+catalog whose base, `preset_of` or else its id, is `definitive` or `base-edition`, the page's `pcOffered`; Enhanced is a
+preset of the Definitive and installs its banks; `--edition ID` names them instead), from the `--disc` images (the
+pipeline's: the translation images when the install links them), in `--layout-work/<template>` (default `OUT.layout_work`,
+each its own builder data folder); `--layout [TEMPLATE=]RECORD` ships one made before (a normal banks step leaves one in `FOLDER/pipeline/banks`). Each is
 checked against the export's decomp/ SHA-1 (the installer's own `decomp_sha1`) and named for the template, its switch list
 and that SHA-1; a record is a few dozen text files of link maps, no game data. A record is needed per switch list the
 bundle is for (one covers the original and the translated discs alike: "The banks").
@@ -1412,8 +1414,10 @@ inputs and that the work folders go.
   - A profile of the other edition can't launch: its reason says to install again for that edition on the Install tab.
     The Install tab says the install is another edition and offers Install again, over it or into another folder.
   - **What a Base install needs.** Today's setups can't make one: the SF3Sync version a setup installs from must have the
-    `base-edition` template (the pin, 3ef8f4eb, has none), and the banks' data-only build needs a layout record of its
-    switch list, which `bundle.py --record-layout` makes only for `banks.TEMPLATE`. The Install tab says so before Install.
+    `base-edition` template (pin 3, 3ef8f4eb, had none; pin 4, c4854df3, has it), and the banks' data-only build needs a
+    layout record of its switch list: `bundle.py --record-layout` made one only for `banks.TEMPLATE` until 11 Dec 2026, and
+    makes one per edition the export offers on the PC since ("The bundle"). The Install tab says so before Install when
+    the setup has no record of the edition.
 - The PC plan also carries `switch_classes` (the same map as `classes.switches`): the name the page's Config reads for its
   in-game flag on PC.
 

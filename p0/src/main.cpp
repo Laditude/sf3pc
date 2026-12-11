@@ -52,6 +52,7 @@
 // of this build as JSON (name, default, fixed or runtime, class), no disc needed (switches.cpp).
 // The translation's engine values (transl_values.cpp): --trv-dir DIR (trv_<S3|S1|S2|PD>.json; default: translation/ beside the install's
 // disc folder), --no-trv (the originals' values).
+#include "sgltap.h"
 #include "sat.h"
 #include "frontend.h"
 #include "saves.h"
@@ -272,6 +273,7 @@ void restart_from_bios(void)
     void sched_restart(void), kept_restart(void);
     sched_restart();                      // no interrupt in service: the handlers left behind never return
     kept_restart();                       // no kept code running: its interpreted frames are left behind too
+    sgltap_restart();                     // no scene list holds: the old game's lists are not what VDP1 will draw
     pc_ssp = g_entry_ssp;                 // the C's escaping slots of the frames left behind
     __builtin_longjmp(g_entry_jb, 1);
 }

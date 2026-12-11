@@ -2296,8 +2296,18 @@ def t48_renames(inst):
         check(48, "a plan with names needs the profile's own data: a warning on Rename characters with its time and room (no pause: Launch makes it)",
               pl.get('can_build') is True and (pl.get('profile_data') or {}).get('need') == {'names': names} and len(warn) == 1
               and warn[0].get('item') == 'rename-characters' and warn[0]['level'] == 'warn' and warn[0].get('pause') is False, f'{pl.get("reasons")} {warn}')
-        off = J(lhttp(url, '/api/plan', 'POST', ck, dict(selection=dict(with_names, enabled=defaults))))
-        check(48, 'the item off: its names are kept but need nothing', off.get('profile_data') is None)
+        if (cat.get('rename-characters') or {}).get('hidden'):
+            # (SF3 Decomp c4854df3, pin 4: the builder's Characters tab; the item is hidden and "the plan switches it on by itself
+            # once a name is set", its x-decided, the owner's play notes of 10 Dec, row 6) the item off is a selection with no names
+            off = J(lhttp(url, '/api/plan', 'POST', ck, dict(selection=dict(sel, enabled=defaults, settings={}))))
+            by_names = J(lhttp(url, '/api/plan', 'POST', ck, dict(selection=dict(with_names, enabled=defaults))))
+            check(48, 'the item off (the Characters tab: no names) needs nothing; names set, not ticked, still need the profile\'s data '
+                      '(the builder turns the hidden item on by itself)',
+                  off.get('profile_data') is None and (by_names.get('profile_data') or {}).get('need') == {'names': names},
+                  f"{off.get('profile_data')} {by_names.get('profile_data')}")
+        else:
+            off = J(lhttp(url, '/api/plan', 'POST', ck, dict(selection=dict(with_names, enabled=defaults))))
+            check(48, 'the item off: its names are kept but need nothing', off.get('profile_data') is None)
         # (the made-up font draws no half-width katakana, which the discs' fonts do: the check is the install's room text's)
         kana = J(lhttp(url, '/api/plan', 'POST', ck, dict(selection=dict(sel, settings={'rename-characters': {'names': {'1': 'Abｱ'}}}))))
         no_glyph = (w.get('msg.rename.no_glyph') or '?').split('{')[0]
