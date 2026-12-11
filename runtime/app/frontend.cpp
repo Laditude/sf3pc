@@ -1937,14 +1937,13 @@ void menu_build(menu::Menu &m, MenuCtx c)
             *v = vals[at].first;
             sf3_opt_imply();
             printf("sf3pc: menu: %s = %d\n", name.c_str(), *v);
-            if (on_load) { mp->reload_needed = true; mp->status = "Applies after a reload: save in the game, then load that save"; }
-        }, {}, on_load ? "Applies after a reload: save, then load the save. For this session (the launcher's profile keeps its own)"
-                       : "Applies now. For this session (the launcher's profile keeps its own)"});
+            if (on_load) { mp->reload_needed = true; mp->status = "Applies after a reload: save, then load the save"; }
+        }, {}, on_load ? "Applies after a reload: save, then load the save. This session only" : "Applies at once. This session only"});
     }
     auto &G = m.pages[P_GAME].items;
     for (size_t k = 0; k < page_names.size(); k++)
         G.push_back({page_names[k], [mp, pi = page_of[k]] { return std::to_string(mp->pages[pi].items.size()); }, {}, {},
-                     "The switches of the Builder's " + page_names[k] + " folder that can change during play", page_of[k]});
+                     "The Builder's " + page_names[k] + " switches that can change in play (this session only; the launcher's profile keeps its own)", page_of[k]});
     if (G.empty()) G.push_back({"(none in this program)", {}, {}, [] { return false; }, ""});
 }
 

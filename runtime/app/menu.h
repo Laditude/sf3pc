@@ -35,7 +35,7 @@ struct Menu {
     // (11 Dec 2026) a change that applies at the next load (class On load): leaving the menu says so once (reload_note), the
     // next leave closes it
     bool reload_needed = false, reload_told = false;
-    std::string reload_note = "Some changes apply after a reload: save in the game, then load that save. Back again to resume";
+    std::string reload_note = "Some changes need a reload: save, then load that save. Back again to resume";
     bool is_open() const { return !stack.empty(); }
     void open() { stack.assign(1, 0); status.clear(); reload_told = false; for (auto &p : pages) p.sel = p.top = 0; }
     void close() { stack.clear(); }
