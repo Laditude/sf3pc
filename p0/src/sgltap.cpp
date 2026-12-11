@@ -668,6 +668,16 @@ void sgltap_vblank_in(u32 frame)
 
 std::shared_ptr<const scene::SceneFrame> sgltap_vram_frame(void) { return g_vram; }
 
+void sgltap_restart(void)
+{
+    if (!g_sgltap_on) return;
+    g_cmd.on = false;                       // a command the reset cut off
+    g_closed.reset();                       // its lists: none may be matched to a DMA, or drawn, after the reset
+    g_vram.reset();                         // (the next drawing start counts as without a scene list, as at boot)
+    g_cur = fresh();
+    g_e_last_serial = 0;
+}
+
 void sgltap_report(void) { if (g_sgltap_on) at_exit(); }
 
 // ---- the native slave (SG5, p0/src/sglnative.cpp): commands and records arrive by calls, not by watches ----
