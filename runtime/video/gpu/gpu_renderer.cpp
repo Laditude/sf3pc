@@ -766,7 +766,7 @@ void GpuRenderer::present(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *target, uin
     if (p.film) {      // the rectangle, clipped to the frame; an empty one is no film scaler
         pp.film_x0 = std::clamp(p.film_rect[0], 0.0f, (float)base_w); pp.film_x1 = std::clamp(p.film_rect[2], 0.0f, (float)base_w);
         pp.film_y0 = std::clamp(p.film_rect[1], 0.0f, (float)base_h); pp.film_y1 = std::clamp(p.film_rect[3], 0.0f, (float)base_h);
-        pp.film = pp.film_x1 > pp.film_x0 && pp.film_y1 > pp.film_y0 ? 1 : 0;
+        pp.film = pp.film_x1 > pp.film_x0 && pp.film_y1 > pp.film_y0 ? (uint32_t)std::clamp(p.film_mode, 1, 2) : 0;
     }
     SDL_PushGPUFragmentUniformData(cmd, 0, &pp, sizeof pp);
     SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0);

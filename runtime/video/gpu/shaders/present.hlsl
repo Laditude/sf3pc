@@ -33,7 +33,7 @@ VSOut vs_main(uint vid : SV_VertexID)
     float crt;              // CRT strength 0..1
     float blend;            // 1: average with tex_b (mesh as transparency)
     uint filter;            // 0 sharp pixels, 1 sharp bilinear, 2 smooth
-    uint film;              // 1: the film scaler over the rectangle below (1x dots), else the filter above everywhere
+    uint film;              // 1: the bicubic film scaler over the rectangle below (1x dots), 2: the edge-directed one, else the filter above everywhere
     uint ui, pad2;          // ui 1: tex_ui (premultiplied) over the picture
     float film_x0, film_y0, film_x1, film_y1;   // the film's picture, in dots of the 1x frame (x1, y1 exclusive)
 };
@@ -105,12 +105,71 @@ float3 film_sample(float2 p1)
     return lerp(acc, clamp(acc, mn, mx), 0.8);
 }
 
+// (11 Dec 2026, the owner: upscaled intro films; film == 2) The edge-directed upscale, after AMD FSR 1's EASU idea: the 4 x 4
+// dots around the sample, each weighted by a Lanczos-2-like kernel (the polynomial EASU uses: no sin, no division) whose shape
+// follows the local edge: the luma gradient of the middle 2 x 2 (central differences, blended as the bilinear weights would)
+// gives the edge's direction and strength; on an edge the kernel is narrowed across it (crisp) and stretched along it (no
+// stair-steps), in flat areas it stays round and soft (Cinepak's blocks are not sharpened). The result is held within the
+// middle 2 x 2's range (no ringing), as the bicubic's is. Taps stay inside the film's rectangle.
+float film_luma(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }
+
+float3 film_sample_edge(float2 p1)
+{
+    float2 q = p1 - 0.5;
+    float2 i0 = floor(q);
+    float2 f = q - i0;
+    float2 lo = float2(film_x0, film_y0), hi = float2(film_x1, film_y1) - 1.0;
+    float2 inv = 1.0 / float2(base_w, base_h);
+    float3 c[4][4];
+    float l[4][4];
+    [unroll] for (int y = 0; y < 4; y++) {
+        float ty = clamp(i0.y + (float)(y - 1), lo.y, hi.y);
+        [unroll] for (int x = 0; x < 4; x++) {
+            float tx = clamp(i0.x + (float)(x - 1), lo.x, hi.x);
+            c[y][x] = fetch((float2(tx, ty) + 0.5) * inv).rgb;
+            l[y][x] = film_luma(c[y][x]);
+        }
+    }
+    // the gradient at the middle four dots (central differences), blended with the bilinear weights
+    float2 g = 0;
+    float wb[4] = {(1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y};
+    [unroll] for (int k = 0; k < 4; k++) {
+        int x = 1 + (k & 1), y = 1 + (k >> 1);
+        g += wb[k] * float2(l[y][x + 1] - l[y][x - 1], l[y + 1][x] - l[y - 1][x]);
+    }
+    float mag = length(g);
+    float2 dir = mag > 1e-5 ? g / mag : float2(1, 0);
+    float len = smoothstep(0.02, 0.16, mag);                     // 0 flat .. 1 a clear edge (luma per two dots)
+    // EASU's shaping: the stretch of a diagonal (1 .. sqrt 2), the kernel narrowed across the edge and stretched along it,
+    // and the lobe: 0.5 (soft, no negative part) on flat areas, 0.21 (Lanczos-2's sharpness) on edges
+    float stretch = dot(dir, dir) / max(abs(dir.x), abs(dir.y));
+    float2 len2 = float2(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len);
+    float lob = 0.5 + ((1.0 / 4.0 - 0.04) - 0.5) * len;
+    float clp = 1.0 / lob;
+    float3 acc = 0, mn = 1e3, mx = -1e3;
+    float wsum = 0;
+    [unroll] for (int y2 = 0; y2 < 4; y2++) {
+        [unroll] for (int x2 = 0; x2 < 4; x2++) {
+            float2 off = float2((float)(x2 - 1), (float)(y2 - 1)) - f;           // the tap from the sample, in dots
+            float2 v = float2(off.x * dir.x + off.y * dir.y, -off.x * dir.y + off.y * dir.x) * len2;
+            float d2 = min(dot(v, v), clp);
+            float wa = 0.4 * d2 - 1.0, wl = lob * d2 - 1.0;
+            float w = (25.0 / 16.0 * wa * wa - (25.0 / 16.0 - 1.0)) * (wl * wl);
+            acc += c[y2][x2] * w;
+            wsum += w;
+            if (x2 >= 1 && x2 <= 2 && y2 >= 1 && y2 <= 2) { mn = min(mn, c[y2][x2]); mx = max(mx, c[y2][x2]); }
+        }
+    }
+    acc /= max(wsum, 1e-4);
+    return clamp(acc, mn, mx);
+}
+
 float4 ps_main(VSOut i) : SV_Target0
 {
     if (film != 0) {
         float2 p1 = i.uv * float2(base_w, base_h);
         if (p1.x >= film_x0 && p1.x < film_x1 && p1.y >= film_y0 && p1.y < film_y1) {
-            float3 c = saturate(film_sample(p1));
+            float3 c = saturate(film == 2 ? film_sample_edge(p1) : film_sample(p1));
             if (crt > 0) c = crt_look(i, c);
             if (ui != 0) { float4 u = tex_ui.SampleLevel(smp_ui, i.uv, 0); c = c * (1.0 - u.a) + u.rgb; }
             return float4(c, 1);

@@ -94,6 +94,7 @@ struct PresentOptions {
     // the film scaler: a bicubic over the film's picture (rectangle in dots of the 1x frame) instead of the filter;
     // nothing outside the rectangle changes. Off: the pass is exactly as without it
     bool film = false;
+    int film_mode = 1;                   // (11 Dec 2026) 1 the bicubic, 2 the edge-directed upscale (present.hlsl film_sample_edge)
     float film_rect[4] = {0, 0, 0, 0};   // x0, y0, x1, y1 (x1, y1 exclusive)
     bool overlay = false;           // the PC's own menu (set_overlay's image) over the picture, after the filter and the CRT look
 };

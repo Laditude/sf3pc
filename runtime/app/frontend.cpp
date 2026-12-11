@@ -113,7 +113,9 @@ struct Settings {
     int scale = 2, scaling = SCALE_FIT, filter = FILTER_SHARP_BILINEAR, mode = MODE_WINDOWED, w = 1280, h = 960;
     float crt = 0, crt_level = 0.6f;
     bool mesh = false, tex = false, vsync = true, pacing = true, save = true;
-    bool film_scaler = false;       // a bicubic over the film's picture while a film plays (default off: the faithful look)
+    // (11 Dec 2026, the owner: upscaled intro films) the films' picture while one plays: 0 as the filter draws it, 1 a bicubic,
+    // 2 the edge-directed upscale (default: sharp across edges, smooth along them; present.hlsl film_sample_edge)
+    int film_scaler = 2;
     bool scene_list = false;        // the 3D from the SGL-level scene list (the exact back end); off: VDP1's memory
     bool sgl_limits = false;        // SG6: the PC-raised drawing limits (the scene list's frame is trusted over VDP1's list)
     bool sgl_enhanced = false;      // SG4b: the 3D drawn from the float front end's polygons (needs the scene list; default off)
@@ -412,9 +414,10 @@ void load_settings(const std::string &path)
     s.sgl_limits = ini.geti("video.sgl_limits", 0) != 0;
     s.hd_pack = ini.get("video.hd_pack", "");
     s.text_font = std::clamp(ini.geti("text.font", 1), 0, 2);
-    {   // film_scaler = off | on (0 | 1 too)
-        std::string v = ini.get("video.film_scaler", "off");
-        s.film_scaler = v == "on" || v == "1" || v == "true" || v == "yes";
+    {   // film_upscale = off | bicubic | sharp (0 | 1 | 2 too). The old key film_scaler (off | on, written "off" by every save
+        // before 11 Dec 2026, so not a choice) is not read: an install updated to this program has the films upscaled
+        std::string v = ini.get("video.film_upscale", "sharp");
+        s.film_scaler = v == "off" || v == "0" ? 0 : v == "bicubic" || v == "1" ? 1 : 2;
     }
     s.mode = index_of(MODE_NAMES, 3, ini.get("window.mode", "windowed"), MODE_WINDOWED);
     s.w = std::max(320, ini.geti("window.width", 1280));
@@ -447,7 +450,7 @@ void load_settings(const std::string &path)
     if (g_cl.hd_preload >= 0) s.hd_preload = g_cl.hd_preload;
     if (g_cl.hd_mipmaps >= 0) s.hd_mipmaps = g_cl.hd_mipmaps;
     if (g_cl.frame_rate >= 0) s.frame_rate = norm_rate(g_cl.frame_rate);
-    if (g_cl.film_scaler >= 0) s.film_scaler = g_cl.film_scaler != 0;
+    if (g_cl.film_scaler >= 0) s.film_scaler = std::clamp(g_cl.film_scaler, 0, 2);
 }
 
 void save_settings(const std::string &path, SDL_Window *win)
@@ -461,7 +464,7 @@ void save_settings(const std::string &path, SDL_Window *win)
     v["video.crt_level"] = fmt("%.1f", s.crt_level);
     v["video.mesh"] = s.mesh ? "transparency" : "dots";
     v["video.texture_filter"] = s.tex ? "1" : "0";
-    v["video.film_scaler"] = s.film_scaler ? "on" : "off";
+    v["video.film_upscale"] = s.film_scaler == 0 ? "off" : s.film_scaler == 1 ? "bicubic" : "sharp";
     v["video.vsync"] = s.vsync ? "1" : "0";
     v["text.font"] = std::to_string(s.text_font);
     {
@@ -503,7 +506,7 @@ void apply_vsync(SDL_GPUDevice *dev, SDL_Window *win, bool vsync)
 
 const char *HOTKEYS =
     "sf3pc hotkeys: F2 / Shift+F2 internal resolution up / down, Ctrl+1..8 that resolution; F3 scaling; F4 filter,\n"
-    "  Shift+F4 the film scaler (a bicubic over the films' picture while one plays);\n"
+    "  Shift+F4 the films' upscaling (sharp, off, bicubic) while one plays;\n"
     "  F5 CRT on/off, F6 / F7 CRT weaker / stronger; F8 mesh as transparency; F9 texture filtering; F10 vsync;\n"
     "  F11 or Alt+Enter window / borderless / fullscreen; Esc (or the pad's Back) the options menu; F12 screenshot; Tab (held) fast\n"
     "  forward; Pause or Ctrl+P pause. The pad: input.ini (keyboard: arrows, Z X C = A B C, A S D = X Y Z, Q W = L R,\n"
@@ -1867,8 +1870,9 @@ void menu_build(menu::Menu &m, MenuCtx c)
                  "Bilinear filtering of the 3D and the backgrounds (F9)"});
     D.push_back({"Vsync", [] { return onoff(g_set.vsync); },
                  [win, dev, rel](int) { g_set.vsync = !g_set.vsync; apply_vsync(dev, win, g_set.vsync); rel("vsync"); }, {}, "F10"});
-    D.push_back({"Film scaler", [] { return onoff(g_set.film_scaler); }, [](int) { g_set.film_scaler = !g_set.film_scaler; }, {},
-                 "A bicubic over the films' picture while one plays (Shift+F4)"});
+    D.push_back({"Film upscaling", [] { static const char *n[3] = {"Off", "Bicubic", "Sharp"}; return std::string(n[std::clamp(g_set.film_scaler, 0, 2)]); },
+                 [](int d) { g_set.film_scaler = cycle(g_set.film_scaler, d, 3); }, {},
+                 "The films' picture while one plays: Sharp keeps edges crisp, Bicubic is softer (Shift+F4)"});
 
     auto &S = m.pages[P_SOUND].items;
     static const char *vn[5] = {"Master volume", "Music", "Sound effects", "Voices", "Films"};
@@ -2222,7 +2226,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
                 else if (k == SDLK_F2) g_set.scale = std::clamp(g_set.scale + (shift ? -1 : 1), 1, 8);
                 else if (ctrl && k >= SDLK_1 && k <= SDLK_8) g_set.scale = (int)(k - SDLK_1) + 1;
                 else if (k == SDLK_F3) g_set.scaling = (g_set.scaling + 1) % 3;
-                else if (k == SDLK_F4 && shift) g_set.film_scaler = !g_set.film_scaler;
+                else if (k == SDLK_F4 && shift) g_set.film_scaler = (g_set.film_scaler + 1) % 3;
                 else if (k == SDLK_F4) g_set.filter = (g_set.filter + 1) % 3;
                 else if (k == SDLK_F5) g_set.crt = g_set.crt > 0 ? 0 : g_set.crt_level;
                 else if (k == SDLK_F6 || k == SDLK_F7) {
@@ -2241,7 +2245,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
                 if (changed) printf("sf3pc: key %s: %dx %s %s CRT %.1f%s%s%s%s %s\n", SDL_GetKeyName(k), g_set.scale,
                                     SCALING_NAMES[g_set.scaling], FILTER_NAMES[g_set.filter], g_set.crt,
                                     g_set.mesh ? " mesh=transparency" : "", g_set.tex ? " texture-filter" : "",
-                                    g_set.vsync ? "" : " no-vsync", g_set.film_scaler ? " film-scaler" : "", MODE_NAMES[g_set.mode]);
+                                    g_set.vsync ? "" : " no-vsync", g_set.film_scaler == 2 ? " film-sharp" : g_set.film_scaler ? " film-bicubic" : "", MODE_NAMES[g_set.mode]);
                 break;
             }
             default: break;
@@ -2326,6 +2330,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         po.overlay = mnu.is_open();
         if (g_set.film_scaler && cur->film) {       // the film scaler: only while a film plays, only over its picture
             po.film = true;
+            po.film_mode = g_set.film_scaler;
             for (int k = 0; k < 4; k++) po.film_rect[k] = cur->film_rect[k];
         }
         if (f && g_scene.chk) scene_check(g, cur);              // TEST: the scene list against the VDP1 path
