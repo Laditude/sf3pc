@@ -1056,6 +1056,43 @@ def step_wcdata(folder, rec):
     say(f'  weapon colours: {d["models"]} models, {len(d["wc_items"])} item bytes, {len(d["wc_roles"])} role bytes -> {WC_DIR}/weapon_colours.bin')
 
 
+FONT_DIR = 'derived/fontpack'          # FT2: the smooth text fonts (runtime/app/fontpack.cpp reads it; tools/installer/fontpack.py)
+
+
+def font_tools_sha():
+    """what the smooth fonts are made with: SF3Sync's fontlib (the pipeline's tree) and the packer"""
+    h = hashlib.sha1()
+    p = os.path.join(discid.sf3sync_root(), 'tools', 'builder', 'fontlib.py')
+    h.update(sha1_file(p).encode() if os.path.isfile(p) else b'-')
+    h.update(sha1_file(os.path.join(HERE, 'fontpack.py')).encode())
+    return h.hexdigest()
+
+
+def step_fontpack(folder, rec):
+    """the smooth text fonts (FT1 / FT2, sf3pc.ini [text] font): the install's own X5 font (its bank files' font, the translation's
+    when it has one) traced by SF3Sync's fontlib into FOLDER/derived/fontpack (index.txt, font_d.png, font_b.png). Made from the
+    player's files, so only into the install, never the program. A font that cannot be made leaves the original font (the step is
+    done, no pack, the reason in the record): the install is not failed for it"""
+    import fontpack
+    out = os.path.join(folder, *FONT_DIR.split('/'))
+    rec.pop('fontpack', None)
+    try:
+        r = fontpack.make(folder, out=out, say=lambda m: say('  ' + m))
+    except Exception as ex:                  # (an option: never the install's failure)
+        shutil.rmtree(out, ignore_errors=True)
+        rec['fontpack'] = dict(state='unavailable', why=f'{type(ex).__name__}: {ex}'[:300])
+        say(f'  smooth fonts: unavailable ({ex})')
+        return
+    if not r.get('glyphs'):
+        shutil.rmtree(out, ignore_errors=True)
+        rec['fontpack'] = dict(state='none', why='no X5 font found in the install')
+        say('  smooth fonts: no X5 font in the install: none')
+        return
+    rec['fontpack'] = dict(state='done', dir=FONT_DIR, fonts=r['fonts'], glyphs=r['glyphs'], font_sha1=r['font_sha1'],
+                           fontlib_sha1=r['fontlib_sha1'], tools_sha1=font_tools_sha())
+    say(f'  smooth fonts: {r["glyphs"]} glyph textures from {r["fonts"]} font(s) -> {FONT_DIR}')
+
+
 def step_banks(folder, rec, discs):
     """the scenario banks (tools/installer/banks.py): the bank tools' all-in-one from the install's discs, laid out as
     FOLDER/banks"""
@@ -1189,6 +1226,8 @@ def step_sig(rec, name):
         return dict(disc('S3', 'S1', 'S2', 'PD'), **tools, **ed)
     if name == 'wcdata':
         return dict({s: sha for s, _, sha in wc_images(rec)}, wc_tools=wc_tools_sha())
+    if name == 'fontpack':      # (the X5 fonts the install's files hold: the discs' and the translation's)
+        return dict(disc('S1', 'S2', 'S3'), **({'translation': tr} if tr else {}), font_tools=font_tools_sha())
     if name == 'trv':           # (a scenario whose text comes from the Patches folder: its key only with one, so nothing else redoes it)
         return dict({'translation image ' + s: sha for s, (_, sha) in trv_sources(rec).items()},
                     **{'patch folder ' + s: sig for s, sig in trv_patch(rec).items()},
@@ -1651,6 +1690,8 @@ def install_run(a):
         elif steps.get('banks', {}).get('state') != 'done':
             steps['banks'] = dict(state='waiting', why=BANKS_NOT + (' (--no-banks)' if getattr(a, 'no_banks', False) else ''))
             say(f'banks: not run: {steps["banks"]["why"]}')
+        if any(s in discs_all or s in linked_all for s in ('S1', 'S2', 'S3')):     # (FT2: the smooth fonts, after the files they read)
+            run('fontpack', lambda: step_fontpack(folder, rec), FONT_DIR + '/')
         say('record:')
         pipe = rec['pipeline']
         for sc in rec.get('scenarios', {}).values():       # (the pipeline's identity the scenario's build names: metadata)

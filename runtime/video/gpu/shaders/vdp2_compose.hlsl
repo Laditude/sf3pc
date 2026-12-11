@@ -169,6 +169,7 @@ void main(uint3 id : SV_DispatchThreadID)
     }
 
     // sprites
+    uint spr_t7 = 0;        // the sprite dot's transparency from the plane (an HDT_ALPHA image: the smooth fonts), 0 opaque .. 127 clear
     if (have_fb && sptype < 8) {
         Dot d = no_dot();
         bool ok = true, msb = false;
@@ -191,7 +192,11 @@ void main(uint3 id : SV_DispatchThreadID)
             ok = d.prio != 0;
             // the 24-bit plane: the dot's colour from the plane where it has one (priority, colour calculation and shadow
             // came from the 16-bit word above)
-            if (ok && q_plane != 0) { uint pl = sfb24[id.y * q_fb_w + id.x]; if (pl != 0) d.rgb = pl & 0xFFFFFF; }
+            if (ok && q_plane != 0) {
+                uint pl = sfb24[id.y * q_fb_w + id.x];
+                if (pl != 0) { d.rgb = pl & 0xFFFFFF; spr_t7 = (pl >> 24) & 127u; }
+                if (spr_t7 == 127u) ok = false;     // a clear dot of a smooth glyph: the layers below show as if no sprite were here
+            }
         }
         if (ok) {
             d.ratio = fc[FC_SRATIO + cc_i];
@@ -233,6 +238,26 @@ void main(uint3 id : SV_DispatchThreadID)
     if (shadow_here && topl != L_SPR) {
         int bit = topl == L_BACK ? 5 : topl;
         if (((fc[FC_SDCTL] >> bit) & 1) != 0) tc = (tc >> 1) & 0x7F7F7F;
+    }
+    // a partly clear dot of a smooth glyph (spr_t7 1-126) on top: mixed with what shows below it (the second layer as it would show
+    // on top: with its own colour calculation with the third, as below)
+    if (topl == L_SPR && spr_t7 != 0) {
+        uint under = sc;
+        if (secl != L_BACK && sel(layer, secl).cc) {
+            uint ur = sel(layer, secl).ratio, u2 = 0;
+            bool add = (fc[FC_CCCTL] & 0x100) != 0;
+            [unroll] for (uint sh2 = 0; sh2 < 24; sh2 += 8) {
+                uint a = (sc >> sh2) & 0xFF, b = (thc >> sh2) & 0xFF;
+                u2 |= (add ? min(a + b, 255u) : (a * (31 - ur) + b * (ur + 1)) >> 5) << sh2;
+            }
+            under = u2;
+        }
+        uint mixed = 0;
+        [unroll] for (uint sh3 = 0; sh3 < 24; sh3 += 8) {
+            uint a = (tc >> sh3) & 0xFF, b = (under >> sh3) & 0xFF;
+            mixed |= ((a * (127 - spr_t7) + b * spr_t7 + 63) / 127) << sh3;
+        }
+        tc = mixed;
     }
     uint res = tc;
     bool cc = topl == L_BACK ? false : sel(layer, topl).cc;

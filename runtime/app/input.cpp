@@ -121,6 +121,7 @@ void input_gamepad_removed(InputMap *m, uint32_t id)
 }
 
 bool input_owns_scancode(InputMap *m, int sc) { return sc >= 0 && sc < SDL_SCANCODE_COUNT && m->key_bits[sc]; }
+bool input_owns_button(InputMap *m, int b) { return b >= 0 && b < SDL_GAMEPAD_BUTTON_COUNT && m->button_bits[b]; }
 
 void input_key_down(InputMap *m, int sc)
 {

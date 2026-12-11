@@ -22,6 +22,8 @@ VSOut vs_main(uint vid : SV_VertexID)
 [[vk::combinedImageSampler]] [[vk::binding(0, 2)]] SamplerState smp_a : register(s0, space2);
 [[vk::combinedImageSampler]] [[vk::binding(1, 2)]] Texture2D<float4> tex_b : register(t1, space2);
 [[vk::combinedImageSampler]] [[vk::binding(1, 2)]] SamplerState smp_b : register(s1, space2);
+[[vk::combinedImageSampler]] [[vk::binding(2, 2)]] Texture2D<float4> tex_ui : register(t2, space2);    // the PC's own menu
+[[vk::combinedImageSampler]] [[vk::binding(2, 2)]] SamplerState smp_ui : register(s2, space2);
 
 [[vk::binding(0, 3)]] cbuffer PresentParams : register(b0, space3)
 {
@@ -32,7 +34,7 @@ VSOut vs_main(uint vid : SV_VertexID)
     float blend;            // 1: average with tex_b (mesh as transparency)
     uint filter;            // 0 sharp pixels, 1 sharp bilinear, 2 smooth
     uint film;              // 1: the film scaler over the rectangle below (1x dots), else the filter above everywhere
-    uint pad1, pad2;
+    uint ui, pad2;          // ui 1: tex_ui (premultiplied) over the picture
     float film_x0, film_y0, film_x1, film_y1;   // the film's picture, in dots of the 1x frame (x1, y1 exclusive)
 };
 
@@ -110,6 +112,7 @@ float4 ps_main(VSOut i) : SV_Target0
         if (p1.x >= film_x0 && p1.x < film_x1 && p1.y >= film_y0 && p1.y < film_y1) {
             float3 c = saturate(film_sample(p1));
             if (crt > 0) c = crt_look(i, c);
+            if (ui != 0) { float4 u = tex_ui.SampleLevel(smp_ui, i.uv, 0); c = c * (1.0 - u.a) + u.rgb; }
             return float4(c, 1);
         }
     }
@@ -129,5 +132,6 @@ float4 ps_main(VSOut i) : SV_Target0
     }
     float3 c = fetch(uv).rgb;
     if (crt > 0) c = crt_look(i, c);
+    if (ui != 0) { float4 u = tex_ui.SampleLevel(smp_ui, i.uv, 0); c = c * (1.0 - u.a) + u.rgb; }
     return float4(c, 1);
 }

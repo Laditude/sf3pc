@@ -23,7 +23,7 @@ struct Vdp2Params {
 };
 struct PresentParams {
     float src_w, src_h, base_w, base_h, dst_w, dst_h, crt, blend;
-    uint32_t filter, film, pad1, pad2;
+    uint32_t filter, film, ui, pad2;
     float film_x0, film_y0, film_x1, film_y1;
 };
 const SDL_GPUBufferUsageFlags RO = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ;
@@ -434,7 +434,7 @@ uint32_t GpuRenderer::hd_acquire(uint32_t id, const RenderOptions &o)
     uint32_t first = 0;
     if (!hd_alloc((uint32_t)words, first)) { hd_free_slots.push_back(slot); hd_stats.pool_full++; return 0; }
     uint32_t *e = &hd_tab[(slot - 1) * HD_TAB_WORDS];
-    e[0] = first; e[1] = t.w; e[2] = t.h; e[3] = std::min(255u, std::max(1u, t.scale)) | (std::min(255u, levels) << 8);     // the scale, and (hdmip) the levels held
+    e[0] = first; e[1] = t.w; e[2] = t.h; e[3] = std::min(255u, std::max(1u, t.scale)) | (std::min(255u, levels) << 8) | ((t.flags & HDT_ALPHA) ? 1u << 24 : 0u);     // the scale, and (hdmip) the levels held
     hd_frame_words += words;
     if (hd_upload_budget_mb && hd_frame_words >= (uint64_t)hd_upload_budget_mb * (0x100000u / 4)) hd_stats.budget_frames++;
     hd_pending.push_back({first, (uint32_t)hd_stage.size(), (uint32_t)words});
@@ -641,6 +641,47 @@ bool GpuRenderer::read_plane(std::vector<uint32_t> &pl)
     return true;
 }
 
+bool GpuRenderer::set_overlay(const uint32_t *rgba, uint32_t w, uint32_t h)
+{
+    if (!dev || !rgba || !w || !h) return false;
+    if (!ui_tex || ui_w != w || ui_h != h) {
+        if (ui_tex) SDL_ReleaseGPUTexture(dev, ui_tex);
+        SDL_GPUTextureCreateInfo ti;
+        SDL_zero(ti);
+        ti.type = SDL_GPU_TEXTURETYPE_2D;
+        ti.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        ti.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        ti.width = w; ti.height = h; ti.layer_count_or_depth = 1; ti.num_levels = 1;
+        ui_tex = SDL_CreateGPUTexture(dev, &ti);
+        ui_w = ui_tex ? w : 0; ui_h = ui_tex ? h : 0;
+        if (!ui_tex) return false;
+    }
+    SDL_GPUTransferBufferCreateInfo tc;
+    SDL_zero(tc);
+    tc.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    tc.size = w * h * 4;
+    SDL_GPUTransferBuffer *tb = SDL_CreateGPUTransferBuffer(dev, &tc);
+    if (!tb) return false;
+    void *m = SDL_MapGPUTransferBuffer(dev, tb, false);
+    if (!m) { SDL_ReleaseGPUTransferBuffer(dev, tb); return false; }
+    memcpy(m, rgba, (size_t)w * h * 4);
+    SDL_UnmapGPUTransferBuffer(dev, tb);
+    SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+    SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTextureTransferInfo src;
+    SDL_zero(src);
+    src.transfer_buffer = tb; src.pixels_per_row = w; src.rows_per_layer = h;
+    SDL_GPUTextureRegion dst;
+    SDL_zero(dst);
+    dst.texture = ui_tex; dst.w = w; dst.h = h; dst.d = 1;
+    SDL_UploadToGPUTexture(cp, &src, &dst, false);
+    SDL_EndGPUCopyPass(cp);
+    SDL_GPUFence *f = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    if (f) { SDL_WaitForGPUFences(dev, true, &f, 1); SDL_ReleaseGPUFence(dev, f); }
+    SDL_ReleaseGPUTransferBuffer(dev, tb);
+    return true;
+}
+
 bool GpuRenderer::init_present(SDL_GPUTextureFormat target_format)
 {
     SDL_GPUShaderCreateInfo vi, fi;
@@ -657,7 +698,7 @@ bool GpuRenderer::init_present(SDL_GPUTextureFormat target_format)
     fi.entrypoint = "ps_main";
     fi.format = vi.format;
     fi.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-    fi.num_samplers = 2;
+    fi.num_samplers = 3;
     fi.num_uniform_buffers = 1;
     SDL_GPUShader *vs = SDL_CreateGPUShader(dev, &vi), *ps = SDL_CreateGPUShader(dev, &fi);
     if (!vs || !ps) {
@@ -712,13 +753,16 @@ void GpuRenderer::present(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *target, uin
     SDL_GPUViewport v = {vp[0], vp[1], vp[2], vp[3], 0, 1};
     SDL_SetGPUViewport(rp, &v);
     SDL_BindGPUGraphicsPipeline(rp, p_present);
-    SDL_GPUTextureSamplerBinding tb[2] = {{out_tex[0], sampler}, {last_mesh_blend ? out_tex[1] : out_tex[0], sampler}};
-    SDL_BindGPUFragmentSamplers(rp, 0, tb, 2);
+    bool ui = p.overlay && ui_tex;
+    SDL_GPUTextureSamplerBinding tb[3] = {{out_tex[0], sampler}, {last_mesh_blend ? out_tex[1] : out_tex[0], sampler},
+                                          {ui ? ui_tex : out_tex[0], sampler}};
+    SDL_BindGPUFragmentSamplers(rp, 0, tb, 3);
     PresentParams pp;
     SDL_zero(pp);
     pp.src_w = (float)out_w; pp.src_h = (float)out_h; pp.base_w = (float)base_w; pp.base_h = (float)base_h;
     pp.dst_w = vp[2]; pp.dst_h = vp[3]; pp.crt = p.crt; pp.blend = last_mesh_blend ? 1.0f : 0.0f;
     pp.filter = (uint32_t)p.filter;
+    pp.ui = ui ? 1 : 0;
     if (p.film) {      // the rectangle, clipped to the frame; an empty one is no film scaler
         pp.film_x0 = std::clamp(p.film_rect[0], 0.0f, (float)base_w); pp.film_x1 = std::clamp(p.film_rect[2], 0.0f, (float)base_w);
         pp.film_y0 = std::clamp(p.film_rect[1], 0.0f, (float)base_h); pp.film_y1 = std::clamp(p.film_rect[3], 0.0f, (float)base_h);

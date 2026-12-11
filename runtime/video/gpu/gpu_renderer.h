@@ -23,7 +23,11 @@ struct HdTexture {
     uint32_t w = 0, h = 0, scale = 1;
     uint32_t levels = 1;            // hdmip: mip levels after level 0 in rgba: level k is ceil(prev / 2) a side, down to 1 x 1 (hd::mip_dim)
     const uint32_t *rgba = nullptr; // w * h pixels of level 0, then the other levels (levels > 1)
+    uint32_t flags = 0;             // HDT_ALPHA: the image's alpha is drawn as coverage (the smooth fonts, app/fontpack.h)
 };
+// an HD image whose alpha is coverage: its dots blend with the VDP2 layer below (vdp2_compose.hlsl); the others use alpha 0 only for
+// "keep the original's colour"
+#define HDT_ALPHA 1u
 // returns 1: `out` is the image; 0: the pack has none (the renderer remembers that); -1: not ready yet (still being decoded: the draw uses the
 // original now and the renderer asks again in a later frame)
 typedef int (*HdFetch)(void *ctx, uint32_t host_id, HdTexture &out);
@@ -91,6 +95,7 @@ struct PresentOptions {
     // nothing outside the rectangle changes. Off: the pass is exactly as without it
     bool film = false;
     float film_rect[4] = {0, 0, 0, 0};   // x0, y0, x1, y1 (x1, y1 exclusive)
+    bool overlay = false;           // the PC's own menu (set_overlay's image) over the picture, after the filter and the CRT look
 };
 
 class GpuRenderer {
@@ -123,12 +128,17 @@ public:
     bool init_present(SDL_GPUTextureFormat target_format);
     void present(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *target, uint32_t tw, uint32_t th, const PresentOptions &p);
     static void viewport_for(int mode, int base_w, int base_h, uint32_t tw, uint32_t th, float vp[4]);
+    // the overlay (the Escape menu, runtime/app/menu.cpp): W x H pixels 0xAABBGGRR, premultiplied, stretched over the picture's
+    // viewport when PresentOptions::overlay is set; uploaded now (its own command buffer). false: no device or no memory
+    bool set_overlay(const uint32_t *rgba, uint32_t w, uint32_t h);
 
 private:
     SDL_GPUDevice *dev = nullptr;
     SDL_GPUShaderFormat fmt = 0;
     SDL_GPUComputePipeline *p_lines = nullptr, *p_ec = nullptr, *p_raster = nullptr, *p_fill = nullptr, *p_compose = nullptr, *p_prep = nullptr;
     SDL_GPUGraphicsPipeline *p_present = nullptr;
+    SDL_GPUTexture *ui_tex = nullptr;   // the overlay's image (set_overlay)
+    uint32_t ui_w = 0, ui_h = 0;
     SDL_GPUSampler *sampler = nullptr;
     struct Buf { SDL_GPUBuffer *b = nullptr; uint32_t size = 0; bool fresh = false; };
     std::vector<uint8_t> shadow[3];     // VDP1 VRAM, VDP2 VRAM, colour RAM as last uploaded (partial uploads)

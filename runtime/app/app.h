@@ -100,6 +100,7 @@ void input_pad_button_down(InputMap *m, int button);
 void input_gamepad_added(InputMap *m, uint32_t id, std::string &log);
 void input_gamepad_removed(InputMap *m, uint32_t id);
 bool input_owns_scancode(InputMap *m, int scancode);    // the key is mapped to a Saturn button
+bool input_owns_button(InputMap *m, int button);        // the gamepad button is mapped to a Saturn button
 int input_button_from_name(const char *name);           // SDL's gamepad button names; south/east/west/north too
 
 // ---- the configuration files (ini.cpp): "key = value" lines under [section]s, # comments ----
