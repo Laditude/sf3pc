@@ -236,7 +236,9 @@ Outside that scope both are the builder's own. So:
   - the builder's `settings.json` (the Saturn's discs, output folder, emulator; `show_developer`; `platform`). The front door
     writes only its `platform` key, only at a first start with none saved, and only for a builder without `--platform`
     (it preselects PC; a saved platform is never changed);
-  - `mods\` and `art\`;
+  - `mods\` and `art\`. At each start the front door copies the setup's own `art\` (a bundle made with the owner's art,
+    `bundle.py --art`) into this `art\`: each file missing or differing; the folder's other files are never changed or
+    deleted (SF3PC docs/INSTALL.md, "The art", 11 Dec 2026);
   - pcapp's `pcapp.json`: `{format: 1, install, selection}`, which is:
     - the install the app uses;
     - the PC selection kept before the first install.

@@ -33,12 +33,18 @@ setup's own window ended so); an older builder runs until Quit (/api/pc/quit).
 Each server option (--open, --platform, --idle-exit) is passed only when the export's server.py has it, so an older export's
 server still starts.
 
+The art (11 Dec 2026, art1): a setup made with the owner's art (bundle.py --art) has it in its art folder, beside installer.
+The builder serves /art/<name> only from its data folder's art folder, so each start copies into SF3SYNC_BUILDER_DATA's art
+folder each file of the setup's that is missing there or differs (another size; the same size, another time and another SHA-1). The folder's
+other files (the player's own) are never changed or deleted; a file that can't be written is named in the line and the start
+goes on. One line says what was done (--dry-run: what would be; nothing is written).
+
 The port is fixed (8735, not the developer builder's 8730), so a second start finds the app running: the builder's own start
 then only opens its page. When the app on the port is another setup folder's (its /api/pc/state data.installer is not this
 folder), it is asked to quit (/api/pc/quit, refused while it runs a job) and this one starts in its place; a newer setup
 never opens an older one's page.
 """
-import os, re, sys, json, time, runpy, argparse, urllib.error, urllib.request
+import os, re, sys, json, time, runpy, shutil, hashlib, argparse, urllib.error, urllib.request
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -48,10 +54,12 @@ PORT = 8735                                               # (the developer's bui
 HOME, LAUNCH = '#build/link', '#build/build'
 WINDOW = '1280,860'                                       # (the app window's first size: the builder's step pages fit it)
 IDLE_MINUTES = 15                                         # (setup's own window ended 15 minutes after it was closed)
+ART = 'art'                                               # (the setup's art\ and the builder's data folder's: bundle.py ART)
 
 
 def say(*a):
     print('front door:', *a, flush=True)
+    return ' '.join(map(str, a))
 
 
 def default_data():
@@ -152,6 +160,50 @@ def preselect_pc_in_settings(root):
     builder_paths(root).save_settings({'platform': 'pc'})
 
 
+def sha1(p):
+    h = hashlib.sha1()
+    with open(p, 'rb') as f:
+        for b in iter(lambda: f.read(1 << 20), b''): h.update(b)
+    return h.hexdigest()
+
+
+def same_file(src, dst):
+    """True when DST holds SRC's bytes: the same size and the same modification time (sync_art's copies keep the setup's
+    time), else the same size and SHA-1. False when DST is missing"""
+    try: s, d = os.stat(src), os.stat(dst)
+    except OSError: return False
+    if s.st_size != d.st_size: return False
+    if abs(s.st_mtime - d.st_mtime) < 1: return True
+    try: return sha1(src) == sha1(dst)
+    except OSError: return False
+
+
+def sync_art(src, dst, dry=False):
+    """the setup's art folder SRC into the builder's DST (data folder\\art, what /art/<name> serves): each file of SRC missing
+    from DST or differing is copied (to a temporary name, then renamed over the old one, its time kept). DST's other files are
+    the player's: never changed or deleted. A file that can't be read or written is named and skipped; this never stops the
+    start. DRY: nothing written. -> the line it said"""
+    if not os.path.isdir(src): return say('art: this setup has none (the page shows plain cards)')
+    try: names = sorted(n for n in os.listdir(src) if os.path.isfile(os.path.join(src, n)))
+    except OSError as ex: return say(f'art: {src} not read ({ex}): not copied')
+    todo = [n for n in names if not same_file(os.path.join(src, n), os.path.join(dst, n))]
+    if dry: return say(f'art: {len(names)} files in {src}; would copy {len(todo)} into {dst}' + (f' ({", ".join(todo)})' if todo else ''))
+    done, bad = [], []
+    for n in todo:
+        tmp = os.path.join(dst, f'.{n}.{os.getpid()}.tmp')
+        try:
+            os.makedirs(dst, exist_ok=True)
+            shutil.copy2(os.path.join(src, n), tmp)
+            os.replace(tmp, os.path.join(dst, n))
+            done.append(n)
+        except OSError as ex:
+            bad.append(f'{n}: {ex.strerror or ex}')
+            try: os.remove(tmp)
+            except OSError: pass
+    return say(f'art: {len(names)} files in {src}: {len(done)} copied into {dst}, {len(names) - len(todo)} already there'
+               + (f'; {len(bad)} not copied ({"; ".join(bad)})' if bad else ''))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0], allow_abbrev=False)
     ap.add_argument('--port', type=int, default=PORT, help=f'the app\'s port (default {PORT})')
@@ -194,6 +246,7 @@ def main():
                                          'settings': "none yet: PC preselected (the builder's settings: it has no --platform)",
                                          '': 'none yet'}[preselect]))
     say(f'install: {inst or "none yet"}; page: {address or "(as the builder opens it)"}; port {a.port}')
+    sync_art(os.path.join(os.path.dirname(HERE), ART), os.path.join(data, ART), a.dry_run)     # (the setup's art\, beside installer\)
     if a.dry_run: return 0
     if preselect == 'settings':
         preselect_pc_in_settings(root)

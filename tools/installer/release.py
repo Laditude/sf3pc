@@ -1,7 +1,7 @@
 """Release script: an SF3Sync export -> the program build, the layout records, the installer bundle, optionally a smoke test.
 
     python -I tools/installer/release.py EXPORT OUT [--layout [TEMPLATE=]RECORD ... | --disc S3=IMG --disc S1=IMG --disc S2=IMG]
-                                         [--jobs 4] [--embed DIR] [--trace LOGDIR] [--expat COPYING] [--no-gate]
+                                         [--jobs 4] [--embed DIR] [--trace LOGDIR] [--expat COPYING] [--no-gate] [--art DIR | --no-art]
                                          [--setup BUNDLE] [--smoke --discs owner-us|owner-linked|owner-originals [--template ID]
                                           [--carry-on FOLDER] [--runs FILE] [--runs-jobs 2] [--no-play]]
 
@@ -15,6 +15,10 @@ Layout records: --layout takes records made before (a normal banks step leaves F
 a glob is fine; TEMPLATE= names the template of a record whose name doesn't), else bundle.py makes them (--record-layout: one
 normal build with the SH-2 compiler from the --disc images for each edition an install can be made for on the PC, the export's
 templates whose base is the Definitive or the Base edition: bundle.py pc_editions; 11 Dec 2026, pin 4).
+
+The art (11 Dec 2026, art1): bundle.py --art DIR, DIR = --art, else <SF3_WORK>\builder\art when it is there (the owner's art
+folder: the edition cards' pictures and the app icon, which also becomes sf3pc-launcher.exe's icon). --no-art: a bundle with
+plain cards and no icon. The art is the owner's game art: such a setup stays local (docs/INSTALL.md "The art").
 
 Smoke --template ID: the install's edition (sf3install install --template, as the PC app's Install tab sends the cards' edition;
 a preset such as Enhanced is installed as its base, so give the base: definitive or base-edition). Without it, the Definitive.
@@ -53,6 +57,7 @@ NOTICES = [
      'sf3pc-launcher.exe too; Apache-2.0 with LLVM exceptions)', _MW + '/LICENSE.TXT'),
     ('zlib / zlib-ng (inside python314.dll; the zlib licence)', 'Toolchain/sh-gcc-14.2.0/msys2/usr/share/licenses/zlib/LICENSE'),
 ]
+ART = os.path.join(WORK, 'builder', 'art')                # (the owner's art folder: bundle.py --art, when it is there)
 GATE = os.path.join(SF3PC, 'bdata', 'gate.ps1')
 RUNS = os.path.join(SF3PC, 'release_test', 'runs_us.json')
 OLD_INSTALL = os.path.join(SF3PC, 'release_test', 'smoke_us').replace('\\', '/')     # the install path inside the template run file
@@ -114,6 +119,15 @@ def step_trace(out):
 def a_trace(): return ARGS.trace
 
 
+def art_dir(a):
+    """the art folder bundle.py gets (--art): --art, else ART when it is there; None with --no-art or when there is none"""
+    if a.no_art: return None
+    if a.art:
+        if not os.path.isdir(a.art): raise SystemExit(f'--art {a.art}: no such folder')
+        return os.path.abspath(a.art)
+    return ART if os.path.isdir(ART) else None
+
+
 def step_bundle(a, out, env):
     setup = os.path.join(out, 'SF3PC-setup')
     if os.path.isdir(setup): raise SystemExit(f'{setup} exists: choose another OUT, or remove it')
@@ -126,6 +140,9 @@ def step_bundle(a, out, env):
         p = os.path.join(PROJECT, *rel.split('/'))
         if not os.path.isfile(p): raise SystemExit(f'the licence text for "{title}" is not here: {p}')
         cmd += ['--notice', f'{title}={p}']
+    art = art_dir(a)
+    say(f'art: {art}' if art else 'art: none (plain cards, no icon on sf3pc-launcher.exe)' + (' (--no-art)' if a.no_art else f' ({ART} is not here)'))
+    if art: cmd += ['--art', art]
     if a.layout:
         recs = []
         for g in a.layout:
@@ -146,7 +163,7 @@ def step_bundle(a, out, env):
     for n in ('sf3install.py', 'banks.py', 'bundle.py'):
         if open(os.path.join(setup, 'installer', n), 'rb').read() != open(os.path.join(HERE, n), 'rb').read():
             raise SystemExit(f'the bundle holds another installer than this checkout ({n})')
-    for n in ('sf3pc-setup.cmd', 'sf3pc-launcher.exe'):
+    for n in ('sf3pc-setup.cmd', 'sf3pc-launcher.exe') + (('art/app-icon.ico',) if art else ()):
         if not os.path.isfile(os.path.join(setup, n)): raise SystemExit(f'the bundle has no {n}')
     # (11 Dec 2026) the front door: both start the one app (installer/front.py), not setup's own window
     if 'installer\\front.py' not in open(os.path.join(setup, 'sf3pc-setup.cmd'), encoding='utf-8', errors='replace').read():
@@ -329,6 +346,9 @@ def main():
     ap.add_argument('--embed', default=EMBED); ap.add_argument('--trace', default=TRACE); ap.add_argument('--expat', default=EXPAT)
     ap.add_argument('--setup', metavar='SF3PC-setup', help='use a bundle made before (no build, no bundling): with --smoke, to test it again')
     ap.add_argument('--no-gate', action='store_true', help='skip the CPU gate (bdata/gate.ps1)')
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument('--art', metavar='DIR', help=f"the owner's art folder for bundle.py --art (default {ART} when it is there)")
+    g.add_argument('--no-art', action='store_true', help='no art: plain cards, sf3pc-launcher.exe with no icon')
     ap.add_argument('--smoke', action='store_true'); ap.add_argument('--discs', choices=sorted(DISC_SETS), default='owner-us')
     ap.add_argument('--template', metavar='ID', help="smoke: the install's edition (sf3install --template: definitive, base-edition); default the Definitive")
     ap.add_argument('--carry-on', metavar='FOLDER', help='smoke: install into a copy of this install instead of a fresh folder')

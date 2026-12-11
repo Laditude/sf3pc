@@ -28,6 +28,10 @@ sf3pc-setup.cmd and sf3pc-launcher.exe started as the owner starts them, in a sc
 screen the edition cards with PC preselected, the Install tab and a synthetic install through the app's API, the exe again on
 the saved platform (Saturn: the home; PC: ready to Launch), a stub server's --platform and --idle-exit, another setup's app on
 the port giving way, and release.py's smoke install through the app. SF3PC_T58_SHOTS: a folder for the page's pictures.
+Finding 59 (11 Dec 2026, art1: the owner's art in a local setup): front.py's copy of the setup's art folder into the builder's data
+folder (sync_art, then a start with a stand-in server); bundle.py build --art (exactly ART_FILES), --public refusing it, a
+missing art file; sf3pc-launcher.exe's icon resource (with --art) read from its PE resource tree. Every art file is a stand-in
+made here (an .ico of one 16x16 image): never the owner's art.
 Exit code: the number of FAILs.
 """
 import os, sys, io, json, shutil, errno, struct, tempfile, argparse, threading, subprocess, contextlib, importlib, time
@@ -4624,6 +4628,165 @@ def t58_front_door(inst):
           and os.path.isfile(os.path.join(work, 'launcher.log')) and os.path.isfile(os.path.join(work, 'install.log')), (ok, facts, a2))
 
 
+# ---- (art1, 11 Dec 2026) the owner's art in a local setup: bundle.py --art, --public, the launcher's icon, front.py's copy ----
+
+def pe_resources(path):
+    """{resource type id: [each resource's bytes]} of a PE file, from its resource tree (type, name, language); {} with none"""
+    b = open(path, 'rb').read()
+    pe = struct.unpack_from('<I', b, 0x3c)[0]
+    nsec, optsz = struct.unpack_from('<H', b, pe + 6)[0], struct.unpack_from('<H', b, pe + 20)[0]
+    opt = pe + 24
+    rva, _size = struct.unpack_from('<II', b, opt + (112 if struct.unpack_from('<H', b, opt)[0] == 0x20b else 96) + 2 * 8)
+    if not rva: return {}
+    secs = [struct.unpack_from('<IIII', b, opt + optsz + 40 * i + 8) for i in range(nsec)]      # (virtual size, address, raw size, raw offset)
+    def off(r):
+        for vs, va, rs, raw in secs:
+            if va <= r < va + max(vs, rs): return raw + r - va
+        raise ValueError(f'RVA {r:#x} in no section')
+    base = off(rva)
+    def entries(o):
+        named, ids = struct.unpack_from('<HH', b, base + o + 12)
+        return [struct.unpack_from('<II', b, base + o + 16 + 8 * i) for i in range(named + ids)]
+    out = {}
+    for tid, d1 in entries(0):
+        for _n, d2 in (entries(d1 & 0x7fffffff) if d1 & 0x80000000 else []):
+            for _l, d3 in (entries(d2 & 0x7fffffff) if d2 & 0x80000000 else []):
+                drva, dsz = struct.unpack_from('<II', b, base + d3)
+                out.setdefault(tid, []).append(b[off(drva):off(drva) + dsz])
+    return out
+
+
+def tiny_ico(bgr=(0xc0, 0x60, 0x20)):
+    """a stand-in .ico made here (never the owner's): one 16x16 32-bit image -> (the file's bytes, the image's bytes)"""
+    w = 16
+    img = struct.pack('<IiiHHIIiiII', 40, w, 2 * w, 1, 32, 0, 0, 0, 0, 0, 0) + bytes(bgr + (255,)) * (w * w) + b'\0' * (4 * w)
+    return struct.pack('<HHH', 0, 1, 1) + struct.pack('<BBBBHHII', w, w, 0, 0, 1, 32, len(img), 22) + img, img
+
+
+def t59_art(inst):
+    """the owner's art in a local setup (art1): bundle.py --art copies exactly its listed files and makes app-icon.ico the launcher's icon; --public refuses --art; front.py copies the setup's art into the builder's data folder (missing or differing files), leaves the player's own alone and never stops on a file it can't write"""
+    import importlib.util, stat
+    inst = os.path.abspath(inst)
+    F = fresh('t59')
+    def mod(name):
+        spec = importlib.util.spec_from_file_location(f't59_{name}', os.path.join(inst, name + '.py'))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        return m
+    bundle = mod('bundle')
+    # (1) front.py's copy, as a unit: sync_art(setup's art, data folder's art)
+    front = mod('front')
+    src, dst = os.path.join(F, 'setup art'), os.path.join(F, 'data', 'art')
+    os.makedirs(src); os.makedirs(dst)
+    def put(p, data, mtime=None):
+        with open(p, 'wb') as f: f.write(data)
+        if mtime: os.utime(p, (mtime, mtime))
+    old = time.time() - 86400
+    for n, data in (('new_card.webp', b'new card'), ('diff_card.webp', b'setup AAA'), ('size.png', b'setup size'), ('same.ico', b'same bytes'),
+                    ('synced.png', b'synced'), ('locked.png', b'setup locked'), ('readonly.png', b'setup readonly')):
+        put(os.path.join(src, n), data)
+    shutil.copy2(os.path.join(src, 'synced.png'), os.path.join(dst, 'synced.png'))            # (an earlier start's copy: its time kept)
+    put(os.path.join(dst, 'diff_card.webp'), b'older BBB', old)          # (the same size, other bytes)
+    put(os.path.join(dst, 'size.png'), b'older', old)
+    put(os.path.join(dst, 'same.ico'), b'same bytes', old)                # (the same bytes, another time: left as it is)
+    put(os.path.join(dst, 'mine.png'), b"the player's own", old)
+    put(os.path.join(dst, 'locked.png'), b'older locked', old)
+    put(os.path.join(dst, 'readonly.png'), b'older readonly', old)
+    os.chmod(os.path.join(dst, 'readonly.png'), stat.S_IREAD)
+    rd = lambda p: open(p, 'rb').read()
+    with open(os.path.join(dst, 'locked.png'), 'rb'):                     # (held open: Python's open shares no delete, so it can't be replaced)
+        try: line = front.sync_art(src, dst)
+        except BaseException as ex: line = f'raised {type(ex).__name__}: {ex}'
+    os.chmod(os.path.join(dst, 'readonly.png'), stat.S_IREAD | stat.S_IWRITE)
+    left = sorted(os.listdir(dst))
+    check(59, "(1) front.py's copy: a missing file is copied and a differing one (other bytes of the same size, another size) replaced, each with the setup's bytes and time",
+          all(rd(os.path.join(dst, n)) == rd(os.path.join(src, n)) and abs(os.stat(os.path.join(dst, n)).st_mtime - os.stat(os.path.join(src, n)).st_mtime) < 1
+              for n in ('new_card.webp', 'diff_card.webp', 'size.png')), line)
+    check(59, "(1) ...the same bytes with another time, and an earlier start's copy, are left as they are; the player's own file is kept",
+          rd(os.path.join(dst, 'same.ico')) == b'same bytes' and abs(os.stat(os.path.join(dst, 'same.ico')).st_mtime - old) < 1
+          and rd(os.path.join(dst, 'mine.png')) == b"the player's own" and abs(os.stat(os.path.join(dst, 'mine.png')).st_mtime - old) < 1, line)
+    check(59, "(1) ...a locked target and a read-only one are named in the one line, the rest still copied, nothing raised, no temporary file left",
+          isinstance(line, str) and not line.startswith('raised') and 'locked.png' in line and 'readonly.png' in line and '2 not copied' in line
+          and '3 copied' in line and '2 already there' in line and rd(os.path.join(dst, 'locked.png')) == b'older locked'
+          and not [n for n in left if n.endswith('.tmp')], (line, left))
+    put(os.path.join(src, 'new_card.webp'), b'newer card')
+    dline = front.sync_art(src, dst, dry=True)
+    nline = front.sync_art(os.path.join(F, 'no art'), os.path.join(F, 'no data', 'art'))
+    check(59, "(1) ...--dry-run says what it would copy and writes nothing; a setup with no art says so and makes no folder",
+          'would copy 3' in dline and 'new_card.webp' in dline and rd(os.path.join(dst, 'new_card.webp')) == b'new card'
+          and 'has none' in nline and not os.path.exists(os.path.join(F, 'no data')), (dline, nline))
+    # (1) the same in a start: a setup folder (this installer, an art folder beside it) and a stand-in builder server (finding 58's)
+    fs = os.path.join(F, 'setup')
+    shutil.copytree(inst, os.path.join(fs, 'installer'), ignore=shutil.ignore_patterns('tests', '__pycache__', '*.pyc'))
+    shutil.copytree(src, os.path.join(fs, 'art'))
+    S, sdata = os.path.join(F, 'stub root'), os.path.join(F, 'stub data')
+    os.makedirs(os.path.join(S, 'tools', 'builder'))
+    open(os.path.join(S, 'tools', 'builder', 'server.py'), 'w', encoding='utf-8').write(T58_STUB_SERVER)
+    open(os.path.join(S, 'tools', 'builder', 'app_paths.py'), 'w', encoding='utf-8').write(T58_STUB_PATHS)
+    os.makedirs(os.path.join(sdata, 'art'))
+    put(os.path.join(sdata, 'art', 'mine.png'), b"the player's own")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('PYTHON', 'SF3'))}
+    env.update(SF3SYNC_ROOT=S, SF3SYNC_BUILDER_DATA=sdata, APPDATA=os.path.join(F, 'appdata'), BROWSER='none')
+    r = subprocess.run([sys.executable, '-I', '-B', os.path.join(fs, 'installer', 'front.py'), '--port', str(free_port()), '--no-browser'],
+                       capture_output=True, text=True, errors='replace', env=env, cwd=F, timeout=120)
+    got = sorted(os.listdir(os.path.join(sdata, 'art')))
+    check(59, "(1) a start of the setup's front.py copies its art folder into SF3SYNC_BUILDER_DATA's (one line), keeps the player's file, then starts the server",
+          r.returncode == 0 and 'STUB ARGV' in r.stdout and got == sorted(os.listdir(src) + ['mine.png'])
+          and len([ln for ln in r.stdout.splitlines() if ln.startswith('front door: art:')]) == 1 and '7 copied' in r.stdout, (r.returncode, got, (r.stdout + r.stderr)[-500:]))
+    # (2) bundle.py build --art: a stand-in export, trace and Python (finding 51's way) and a stand-in art folder made here
+    emb, exp, trace, art = (os.path.join(F, n) for n in ('embed', 'export', 'trace', 'art'))
+    root = os.path.join(exp, 'exp59')
+    for d in (emb, trace, art): os.makedirs(d)
+    open(os.path.join(emb, 'LICENSE.txt'), 'w').write('stand-in licence\n')
+    open(os.path.join(emb, 'python.exe'), 'wb').close()
+    css, bsrv = os.path.join(root, 'tools', 'builder', 'static', 'css', 'builder.css'), os.path.join(root, 'tools', 'builder', 'server.py')
+    os.makedirs(os.path.dirname(css)); open(css, 'w').close(); open(bsrv, 'w').close()
+    with open(os.path.join(trace, '1.txt'), 'w', encoding='utf-8') as f:
+        for p in (os.path.join(inst, 'sf3install.py'), os.path.join(inst, 'front.py'), bsrv, css): f.write('O\t' + p + '\n')
+        f.write('X\tsys\n')
+    ico, icon_img = tiny_ico()
+    for n in bundle.ART_FILES: put(os.path.join(art, n), ico if n == bundle.ART_ICON else b'stand-in ' + n.encode())
+    extra = ('base_src.webp', 'app-icon_src.png', 'make_crops.py', 'make_icon.py', 'README.txt', 'base.webp', 'definitive.webp')
+    for n in extra: put(os.path.join(art, n), b'not for the bundle')
+    def build(out, *more):
+        return subprocess.run([sys.executable, '-I', '-B', os.path.join(inst, 'bundle.py'), 'build', out, '--embed', emb, '--export', root,
+                               '--trace', trace, *more], capture_output=True, text=True, errors='replace')
+    o1 = os.path.join(F, 'with art')
+    r = build(o1, '--art', art)
+    inart = sorted(os.listdir(os.path.join(o1, 'art'))) if os.path.isdir(os.path.join(o1, 'art')) else []
+    man = open(os.path.join(o1, 'MANIFEST.txt'), encoding='utf-8').read() if os.path.isfile(os.path.join(o1, 'MANIFEST.txt')) else ''
+    listed = sorted(ln.split('  ')[-1][4:] for ln in man.splitlines() if ln.split('  ')[-1].startswith('art/'))
+    check(59, f'(2) bundle.py build --art: its art folder holds exactly the {len(bundle.ART_FILES)} listed files (cards, the Link painting, the icons), byte for byte; '
+          'not the pages as given, the scripts, the README or the full-size pictures the page does not ask for',
+          r.returncode == 0 and inart == sorted(bundle.ART_FILES) and all(rd(os.path.join(o1, 'art', n)) == rd(os.path.join(art, n)) for n in inart),
+          (r.returncode, inart, (r.stdout + r.stderr)[-400:]))
+    check(59, "(2) ...MANIFEST.txt lists each art file; the icon's work folder (OUT.work) is removed and nothing of it is in the bundle",
+          listed == sorted(bundle.ART_FILES) and not os.path.exists(o1 + '.work') and not [ln for ln in man.splitlines() if '.rc' in ln or '_res.o' in ln], listed)
+    o2 = os.path.join(F, 'public with art')
+    r2 = build(o2, '--public', '--art', art)
+    o3 = os.path.join(F, 'public')
+    r3 = build(o3, '--public')
+    check(59, '(2) --public refuses --art (exit not 0, says why, no bundle written); --public alone builds, with no art folder',
+          r2.returncode != 0 and '--public' in r2.stderr and not (os.path.isdir(o2) and os.listdir(o2))
+          and r3.returncode == 0 and not os.path.exists(os.path.join(o3, 'art')), (r2.returncode, r2.stderr[-300:], r3.returncode, (r3.stdout + r3.stderr)[-300:]))
+    os.remove(os.path.join(art, 'link-bg.webp'))
+    o4 = os.path.join(F, 'half art')
+    r4 = build(o4, '--art', art)
+    check(59, '(2) --art with a listed file missing stops the bundle and names the file', r4.returncode != 0 and 'link-bg.webp' in r4.stderr, (r4.returncode, r4.stderr[-300:]))
+    # (3) the launcher's icon
+    e1, e3 = os.path.join(o1, 'sf3pc-launcher.exe'), os.path.join(o3, 'sf3pc-launcher.exe')
+    res1 = pe_resources(e1) if os.path.isfile(e1) else {}
+    res3 = pe_resources(e3) if os.path.isfile(e3) else None
+    check(59, "(3) built with --art, sf3pc-launcher.exe has an icon resource (RT_GROUP_ICON, and RT_ICON holding the art's app-icon.ico image byte for byte), still a 64-bit GUI program",
+          bool(res1.get(14)) and res1.get(3) == [icon_img] and pe_header(e1) == (0x8664, 2), {k: [len(x) for x in v] for k, v in res1.items()})
+    check(59, '(3) ...without --art it has no icon (no RT_ICON or RT_GROUP_ICON)', res3 is not None and 3 not in res3 and 14 not in res3, str(res3)[:200])
+    e5 = os.path.join(F, 'again.exe')
+    r5 = subprocess.run([sys.executable, '-I', '-B', os.path.join(inst, 'bundle.py'), 'exe', e5, '--export-name', 'exp59', '--icon', os.path.join(o1, 'art', 'app-icon.ico')],
+                        capture_output=True, text=True, errors='replace')
+    check(59, "(3) bundle.py exe --icon gives the same bytes as the bundle's (the same source, name and icon)",
+          r5.returncode == 0 and os.path.isfile(e5) and os.path.isfile(e1) and rd(e5) == rd(e1), (r5.returncode, (r5.stdout + r5.stderr)[-300:]))
+
+
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
@@ -4631,7 +4794,7 @@ TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped
          30: t30_relink_back, 31: t31_patch_folder, 32: t32_patch_plan, 33: t33_files_from_folder, 34: t34_trv_patch, 35: t35_patch_env, 36: t36_trv_english,
          37: t37_launcher, 41: t41_launcher_direct, 47: t47_profile_data, 48: t48_renames, 49: t49_new_game, 50: t50_review_fixes,
          51: t51_launcher_exe, 52: t52_moved_install, 53: t53_pcapp, 54: t54_translation_update, 55: t55_page_modules, 56: t56_preset_template,
-         57: t57_launch_editions, 58: t58_front_door, 99: t25_leftovers}
+         57: t57_launch_editions, 58: t58_front_door, 59: t59_art, 99: t25_leftovers}
 
 
 def main():

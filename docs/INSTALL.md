@@ -682,7 +682,11 @@ Authenticode-signed by the Python Software Foundation), copied and never run fro
     (a full install with TRACE_DIR/python/python.exe: the same arguments the proof below uses)
     python -I tools/installer/bundle.py build OUT --embed UNPACKED --export SF3SYNC_ROOT --trace TRACE_DIR/log [--zip FILE]
                  [--whole-export] [--record-layout --disc S3=IMAGE --disc S1=IMAGE --disc S2=IMAGE [--layout-work DIR]]
-                 [--edition ID ...] [--layout [TEMPLATE=]RECORD ...]
+                 [--edition ID ...] [--layout [TEMPLATE=]RECORD ...] [--art DIR | --public]
+    python -I tools/installer/bundle.py exe OUT_EXE --export-name NAME [--icon ICO]
+
+`--art DIR` (11 Dec 2026, art1) puts the owner's art into `OUT/art/` and makes its icon sf3pc-launcher.exe's; `--public` is a
+bundle to publish and refuses `--art` ("The art", under "The front door").
 
 Nothing is listed by hand: the tracer's `sitecustomize.py` records, for every process of the install (the pipeline's child
 processes too), the files opened and the modules imported; `build` copies exactly those. A module the run imported from
@@ -699,6 +703,8 @@ proof run).
     sf3install.cmd    sets SF3SYNC_ROOT and runs `python\python.exe -I installer\sf3install.py %*`
     sf3pc-setup.cmd, sf3pc-launcher.exe   (later) the window: "The window", and "The launcher exe" (no console window);
                       since 11 Dec 2026 they start the one app instead: "The front door"
+    OUT/art/          (with --art, 11 Dec 2026) the edition cards' pictures, the Link step's painting and the app icon:
+                      "The art", under "The front door"
     NOTICE.txt        the package's LICENSE.txt (PSF licence, Microsoft distributable-code conditions, bzip2, libffi,
                       Zstandard, Apache-2.0 for OpenSSL, Tcl/Tk), MANIFEST.txt: size and SHA-1 of every file
 
@@ -1283,7 +1289,8 @@ no console window opens: setup, or the launcher of a complete install; its argum
   run's output (up to 1,500 bytes, so a traceback's last lines). Its exit code is Python's (2 when Python didn't start).
   `SF3PC_LAUNCHER_QUIET` in the environment: no box, the message only in the log (tests).
 - **No icon.** sf3pc64.exe has none (no resource section; no .rc or .ico in the repository), so the exe has none either; no
-  manifest or version resource.
+  manifest or version resource. Since 11 Dec 2026 (art1) a bundle made with `--art` gives the exe the art's `app-icon.ico`
+  as its icon, compiled in at bundle time ("The art", under "The front door"); without `--art` it still has none.
 - **Build.** `bundle.py build` compiles it whenever it writes sf3pc-setup.cmd, with llvm-mingw's x86_64 clang (p0/targets.py's
   compiler folder; `SF3PC_LLVM` overrides, `SF3_PROJECT` names the project): `-O2 -municode -mwindows -static -s
   -Wl,--no-insert-timestamp`, 15.9 KB, importing KERNEL32, USER32 and the UCRT forwarders only; the same source and export
@@ -1498,6 +1505,47 @@ first). With a pgm5 builder it asks through the attach ctx's `request_quit(force
 before pgm5, through the ctx's `shutdown`. With a pgm5 builder, `--idle-exit 15` also ends it 15 minutes after its window closed, as setup's own window ended.
 With c4854df3 closing the window does not end the server: it stays, with no window, until a Quit or the end of the Windows
 session, and the next start reuses it.
+
+**The art (11 Dec 2026, branch `art1`).** The builder's page shows pictures on the edition cards, a painting behind the
+Link step and the application icon (the page's icon and the app bar's) when those files are in its data folder's `art\`
+(the builder's `server.py` serves `/art/<name>` from there only; without them the cards are plain and the icon is the page's
+own `static/img/icon.svg`). The files are the owner's game art, kept in the owner's work folder (`Work/builder/art`).
+They go only into local setup folders: never into git, a test fixture or anything published.
+- **The bundle.** `bundle.py build --art DIR` copies exactly the files the page uses and the owner's icon set, `ART_FILES`
+  in bundle.py, from DIR into the bundle's `art\`: the cards (`<key>_card.webp` for base, definitive, enhanced,
+  definitive-s1/s2/s3/pd, link-bg and template-bg), `link-bg.webp` (the Link step's painting) and the icon in its sizes
+  (`app-icon.png`, `app-icon-16/32/48/52.png`, `app-icon.ico`). The page (the decomp's 982dcdc8 and c4854df3) asks for no
+  other full-size picture. The folder's other files (the pages as given, `*_src.*`, the scripts that make the crops and the
+  icon, its README) stay out. A listed file missing from DIR stops the bundle. MANIFEST.txt lists the art like every file.
+- **`--public`** is a bundle to publish: it refuses `--art` (no public bundle exists yet; this is its guard).
+- **The launcher's icon.** With `--art`, sf3pc-launcher.exe is linked with a resource that holds `app-icon.ico` as icon 1:
+  bundle.py writes `sf3pc-launcher.rc` (`1 ICON "app-icon.ico"`) and a copy of the icon into `OUT.work\` beside the
+  bundle, compiles it with llvm-mingw's `x86_64-w64-mingw32-windres` (`--no-preprocess`, COFF; the same folder as the
+  launcher's clang) and links the object in, then removes `OUT.work`. Without `--art` the exe has no icon, as before.
+  `bundle.py exe OUT --export-name NAME --icon ICO` builds it alone with an icon. The .rc and the .ico are never in git:
+  both are made at bundle time.
+- **release.py** passes `--art`: its own `--art DIR`, else `<SF3_WORK>\builder\art` when that folder exists; `--no-art`
+  makes a bundle with plain cards and no icon. Its log says which. With art, it checks the bundle has `art\app-icon.ico`.
+- **At each start** front.py copies the setup's `art\` (beside `installer\`) into `SF3SYNC_BUILDER_DATA\art`: each file
+  that is missing there or differs (another size; or the same size with another time and another SHA-1). The copy keeps
+  the setup's time, so the next start sees it as the same without reading it. It goes to a temporary name first, then
+  replaces the old file. The folder's other files are the player's and are never changed or deleted. A file that can't be
+  written (locked, read-only) is named in the line and the start goes on. One line in the log, for example
+  `front door: art: 16 files in ...\art: 16 copied into ...\builder\art, 0 already there`; `--dry-run` says what it would
+  copy and writes nothing; a setup without art says `art: this setup has none`.
+- **Not checked here:** whether Edge's app window and its taskbar button take the page's icon (the page sets it after
+  `/api/state`); a web manifest on the builder's page would be the page's own route.
+
+**Checks (art1):** test_installer.py finding 59, with stand-in files made by the test (an .ico of one 16x16 image; never the
+owner's art): front.py's `sync_art` (a missing file copied, a differing one of the same size and one of another size
+replaced with the setup's bytes and time, the same bytes with another time and an earlier copy left alone, the player's own
+file kept, a locked target and a read-only one named in the line with the rest copied and nothing raised, no temporary file
+left, the dry run writing nothing), and a start of a setup's front.py with finding 58's stand-in server (one `art:` line, the
+art copied, the player's file kept, the server started); `bundle.py build --art` (exactly the 16 listed files, byte for byte,
+in MANIFEST.txt; not the extra files of the folder; no `OUT.work` left), `--public --art` refused with nothing written,
+`--public` alone with no art, a missing listed file named; the exe's PE resource tree with `--art` (RT_GROUP_ICON, and
+RT_ICON holding the .ico's image byte for byte; still a 64-bit GUI program), without it no icon, and `bundle.py exe --icon`
+giving the same bytes as the bundle's exe.
 
 **What is retired.** `gui/server.py` (setup's own window) and `gui/launcher.py` (the launcher's) are no longer reached from
 the exe or the .cmd. They stay in the repository and still work when started by hand. What still uses them:

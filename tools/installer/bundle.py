@@ -3,8 +3,8 @@
     python -I tools/installer/bundle.py tracer  OUT_DIR  --embed UNPACKED
     python -I tools/installer/bundle.py build   OUT_DIR  --embed UNPACKED --export SF3SYNC_ROOT --trace LOG_DIR [--zip FILE] [--no-decomp | --whole-export]
                                                 [--record-layout --disc S3=IMAGE --disc S1=IMAGE --disc S2=IMAGE [--layout-work DIR] [--edition ID ...]]
-                                                [--layout [TEMPLATE=]RECORD ...]
-    python -I tools/installer/bundle.py exe     OUT_EXE --export-name NAME     (sf3pc-launcher.exe alone, as `build` makes it)
+                                                [--layout [TEMPLATE=]RECORD ...] [--art DIR | --public]
+    python -I tools/installer/bundle.py exe     OUT_EXE --export-name NAME [--icon ICO]    (sf3pc-launcher.exe alone, as `build` makes it)
 
 UNPACKED is python.org's embeddable package (python-3.x.y-embed-amd64.zip) unpacked; it is only read. SF3SYNC_ROOT is the
 shared pipeline (SF3Sync's tree, a checkout or a read-only export); it is only read.
@@ -48,8 +48,15 @@ own decomp_sha1 is the builder's copy's decomp/ (the export's with the layer's g
 holds), worked out again with SF3Sync's own recipes._tree_sig; it goes in as
 sf3sync_src/layouts/layout-<template>-<switches' SHA-1>-<the export's decomp SHA-1>.json.gz, the name the installer looks for.
 
+The art (11 Dec 2026, art1; docs/INSTALL.md "The art"): `--art DIR` (opt-in) copies ART_FILES from DIR into the bundle's art/:
+the edition cards' pictures, the painting behind the Link step and the application icon, which the builder's page shows when
+they are in its data folder's art folder (front.py copies them there at each start). They are the owner's game art: local setup
+folders only, never git or a published bundle; `--public` refuses `--art`. With --art, sf3pc-launcher.exe gets DIR's
+app-icon.ico as its icon (a resource compiled at bundle time in OUT.work, removed after); without it the exe has no icon.
+
 Bundle layout:   python/  installer/  sf3sync_src/<export name>/ (SF3SYNC_ROOT's files)  sf3sync_src/layouts/ (layout records)
-                 sf3install.cmd  sf3pc-setup.cmd (the one app)  sf3pc-launcher.exe (the one app, no console)  NOTICE.txt  MANIFEST.txt
+                 art/ (with --art)  sf3install.cmd  sf3pc-setup.cmd (the one app)  sf3pc-launcher.exe (the one app, no console)
+                 NOTICE.txt  MANIFEST.txt
 """
 import os, re, sys, json, time, shutil, hashlib, argparse, zipfile, subprocess
 sys.dont_write_bytecode = True        # (the export's modules imported here, read only: no __pycache__ written into it)
@@ -60,6 +67,18 @@ LAUNCHER_C = os.path.join(HERE, 'exe', 'sf3pc-launcher.c')
 LAUNCHER_EXE = 'sf3pc-launcher.exe'
 FRONT = 'installer/front.py'          # the one app's front door: what sf3pc-setup.cmd and sf3pc-launcher.exe start
 BUILDER_SERVER = 'tools/builder/server.py'    # (under the export: the server front.py runs)
+
+# (11 Dec 2026, art1) the art --art copies (the owner's art folder, Work/builder/art, holds more: the pages as given (*_src), the
+# scripts that make the crops and the icon, a README, and full-size pictures the page does not ask for). The page's requests
+# (the decomp's 982dcdc8, tools/builder/static/js): build/link.js the cards' <key>_card.webp (base, definitive, enhanced,
+# definitive-s1/s2/s3/pd) and link-bg.webp behind the Link step; main.js app-icon-32.png (the page's icon), app-icon-52.png (the
+# app bar), app-icon.png (either, when those are missing). The other cards (link-bg, template-bg), the other icon sizes and
+# app-icon.ico (sf3pc-launcher.exe's icon) complete the owner's set
+ART = 'art'
+ART_ICON = 'app-icon.ico'
+ART_FILES = tuple(f'{k}_card.webp' for k in ('base', 'definitive', 'enhanced', 'definitive-s1', 'definitive-s2', 'definitive-s3',
+                                             'definitive-pd', 'link-bg', 'template-bg')) + ('link-bg.webp',) \
+    + ('app-icon.png', 'app-icon-16.png', 'app-icon-32.png', 'app-icon-48.png', 'app-icon-52.png', ART_ICON)
 
 # DLLs that only one extension module loads (the package's layout; checked by the full install's own run)
 DLL_OF = {'sqlite3.dll': '_sqlite3', 'libssl-3.dll': '_ssl', 'libffi-8.dll': '_ctypes'}
@@ -281,11 +300,35 @@ def layouts_in(a, export, dsha):
     return out
 
 
-def launcher_exe(dest, export_name):
+def art_files(d):
+    """--art DIR -> {bundle path: source} of ART_FILES; every one must be in DIR (a half set would show half the cards)"""
+    d = os.path.abspath(d)
+    if not os.path.isdir(d): raise SystemExit(f'--art {d}: no such folder')
+    miss = [n for n in ART_FILES if not os.path.isfile(os.path.join(d, n))]
+    if miss: raise SystemExit(f'--art {d}: missing {", ".join(miss)}')
+    return {ART + '/' + n: os.path.join(d, n) for n in ART_FILES}
+
+
+def icon_object(windres, icon, work):
+    """ICON as a resource object for the link: WORK/sf3pc-launcher.rc (`1 ICON "app-icon.ico"`, the icon copied beside it, so
+    no path is written into the .rc) compiled by llvm-mingw's windres -> WORK/sf3pc-launcher_res.o"""
+    os.makedirs(work, exist_ok=True)
+    shutil.copyfile(icon, os.path.join(work, ART_ICON))
+    with open(os.path.join(work, 'sf3pc-launcher.rc'), 'w', encoding='ascii', newline='\n') as f: f.write(f'1 ICON "{ART_ICON}"\n')
+    o = os.path.join(work, 'sf3pc-launcher_res.o')
+    r = subprocess.run([windres, '--no-preprocess', '-O', 'coff', '-i', 'sf3pc-launcher.rc', '-o', o], cwd=work, capture_output=True,
+                       text=True, errors='replace')
+    if r.returncode or not os.path.isfile(o):
+        raise SystemExit(f'sf3pc-launcher.exe: the icon resource did not compile (exit {r.returncode}; {windres}):\n{r.stdout}{r.stderr}')
+    return o
+
+
+def launcher_exe(dest, export_name, icon=None, work=None):
     """sf3pc-launcher.exe (tools/installer/exe/sf3pc-launcher.c) compiled to DEST with the export's folder name built in, as
     sf3pc-setup.cmd has it: a Windows GUI program, static, stripped and with no time stamp (the same source and name give
     the same bytes). The compiler is the program's own (p0/targets.py's windows row: SF3PC_LLVM, else the project's Toolchain
-    folder; SF3_PROJECT names the project) -> DEST"""
+    folder; SF3_PROJECT names the project). ICON (an .ico; bundle.py build --art gives the art's app-icon.ico): the exe's
+    icon, a resource compiled with the same folder's windres in WORK (default DEST.work), which is removed after -> DEST"""
     if not re.fullmatch(r'[A-Za-z0-9._-]+', export_name or ''):
         raise SystemExit(f'sf3pc-launcher.exe: the export folder name {export_name!r} is not a plain name (letters, digits, . _ -)')
     import importlib.util
@@ -299,21 +342,30 @@ def launcher_exe(dest, export_name):
         raise SystemExit(f'sf3pc-launcher.exe: no compiler at {cc} (SF3PC_LLVM names llvm-mingw\'s bin folder)')
     dest = os.path.abspath(dest)
     os.makedirs(os.path.dirname(dest), exist_ok=True)
+    res = []
+    if icon:
+        work = os.path.abspath(work or dest + '.work')
+        windres = os.path.join(t['llvm'], t['cc64'].replace('clang', 'windres')) if t['llvm'] else t['cc64'].replace('clang', 'windres')
+        res = [icon_object(windres, os.path.abspath(icon), work)]
     cmd = [cc, '-O2', '-Wall', '-municode', '-mwindows', '-static', '-s', '-Wl,--no-insert-timestamp',
-           f'-DSF3SYNC_EXPORT="{export_name}"', LAUNCHER_C, '-o', dest]
+           f'-DSF3SYNC_EXPORT="{export_name}"', LAUNCHER_C] + res + ['-o', dest]
     r = subprocess.run(cmd, capture_output=True, text=True, errors='replace')
     if r.returncode or not os.path.isfile(dest):
         raise SystemExit(f'sf3pc-launcher.exe: the compile failed (exit {r.returncode}):\n{r.stdout}{r.stderr}')
+    if icon: shutil.rmtree(work, ignore_errors=True)       # (the .rc, the icon's copy, the object: only for this link)
     return dest
 
 
 def exe(a):
-    print(f'{launcher_exe(a.out, a.export_name)}: {os.path.getsize(a.out):,} bytes')
+    print(f'{launcher_exe(a.out, a.export_name, a.icon)}: {os.path.getsize(a.out):,} bytes' + (f', icon {a.icon}' if a.icon else ', no icon'))
 
 
 def build(a):
     out = os.path.abspath(a.out)
     if os.path.exists(out) and os.listdir(out): raise SystemExit(f'{out} is not empty')
+    if a.public and a.art:
+        raise SystemExit('--public: a public bundle carries no art (the art is the owner\'s game art, for local setups only): not with --art')
+    art = art_files(a.art) if a.art else {}       # (checked before the slow steps)
     if (a.record_layout or a.layout) and a.no_decomp:
         raise SystemExit('a layout record is for the banks step, which needs decomp/ (--whole-export): not with --no-decomp')
     lays = layouts_in(a, os.path.abspath(a.export), export_decomp_sha1(os.path.abspath(a.export))) if (a.record_layout or a.layout) else {}
@@ -345,6 +397,7 @@ def build(a):
         files['installer/' + os.path.relpath(p, inst_dir).replace('\\', '/')] = p
     if 'installer/sf3install.py' not in files: raise SystemExit('the trace holds no installer run')
     files.update(lays)
+    files.update(art)
     keep, dropped = [], []
     for n in sorted(os.listdir(a.embed)):
         src = os.path.join(a.embed, n)
@@ -393,8 +446,10 @@ def build(a):
         with open(os.path.join(out, 'sf3pc-setup.cmd'), 'w', newline='\r\n') as f:
             f.write('@echo off\nset "SF3SYNC_ROOT=%~dp0' + PIPE.rstrip('/').replace('/', '\\') + '"\n'
                     '"%~dp0python\\python.exe" -I -B "%~dp0' + FRONT.replace('/', '\\') + '" %*\n')
-        # the same start as a Windows program with no console window (exe/sf3pc-launcher.c), the export's folder built in
-        launcher_exe(os.path.join(out, LAUNCHER_EXE), os.path.basename(export))
+        # the same start as a Windows program with no console window (exe/sf3pc-launcher.c), the export's folder built in;
+        # with --art, the art's app-icon.ico is its icon (compiled in OUT.work, beside the bundle, not in it)
+        launcher_exe(os.path.join(out, LAUNCHER_EXE), os.path.basename(export), os.path.join(out, ART, ART_ICON) if art else None,
+                     out.rstrip('\\/') + '.work')
     rows = []
     for root, _, names in os.walk(out):
         for n in sorted(names):
@@ -404,7 +459,8 @@ def build(a):
     text('MANIFEST.txt', ''.join(f'{sz:>10}  {sha}  {rel}\n' for rel, sz, sha in rows))
     tot = sum(r[1] for r in rows)
     print(f'bundle {out}: {len(rows)} files, {tot:,} bytes; pipeline {sum(1 for k in files if k.startswith(PIPE))} files, '
-          f'installer {sum(1 for k in files if k.startswith("installer/"))}, layout records {len(lays)}; python kept {len(keep)}, '
+          f'installer {sum(1 for k in files if k.startswith("installer/"))}, layout records {len(lays)}, art {len(art)}'
+          + (' (public: no art)' if a.public else '') + f'; python kept {len(keep)}, '
           f'dropped {", ".join(dropped) or "none"}')
     ndirs = [p for p in listed if p.startswith(norm(export) + os.sep) and os.path.isdir(p)]
     print(f'directories the run listed under the pipeline: {len(ndirs)}')
@@ -432,9 +488,13 @@ def main():
                    f'(default: each one the export offers on the PC, of {", ".join(EDITIONS_PC)})')
     b.add_argument('--layout', action='append', default=[], metavar='[TEMPLATE=]RECORD', help="a layout record made before (a normal banks step's "
                    'FOLDER/pipeline/banks/layout-<template>-*.json.gz; the template from that name, else TEMPLATE=, else the Definitive), shipped as it is')
+    b.add_argument('--art', metavar='DIR', help="the owner's art folder: its cards, Link painting and icons (ART_FILES) into OUT/art, and "
+                   'app-icon.ico as sf3pc-launcher.exe\'s icon. Game art: local setups only')
+    b.add_argument('--public', action='store_true', help='a bundle to publish: refuses --art (no game art in it)')
     b.set_defaults(fn=build)
     e = sub.add_parser('exe', help='sf3pc-launcher.exe alone (build makes it in every bundle with the front door)')
     e.add_argument('out'); e.add_argument('--export-name', required=True, help="the export's folder name in sf3sync_src")
+    e.add_argument('--icon', metavar='ICO', help='its icon (build --art gives the art\'s app-icon.ico)')
     e.set_defaults(fn=exe)
     a = ap.parse_args()
     a.fn(a)
