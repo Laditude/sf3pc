@@ -5,9 +5,10 @@ routine and the tracing) draws each glyph larger.
 
     python -I tools/installer/fontpack.py FOLDER [--out DIR] [--scale 4]
 
-Output (FOLDER/derived/fontpack, read by p0/src/fontpack.cpp):
+Output (FOLDER/derived/fontpack, read by runtime/app/fontpack.cpp):
     index.txt     "sf3pc-fontpack 1", "scale S", "cell W H", "cols N", then one line per glyph texture: its key (16 hex digits) and
-                  its cell
+                  its cell; then "chr CODE WIDTH CELL" for codes 32-255 of the first font (its Message Shadow on; CELL -1: none),
+                  for the PC's own menus (runtime/app/menu.cpp) to write in the game's font
     font_b.png    style b's cells (Smooth pixel), RGBA 8-bit: R the fill's coverage, G the faint edge's, B the shadow's, A the
     font_d.png    shadow's faint edge's (fontlib's four layers); style d's cells (Smooth)
 
@@ -102,7 +103,7 @@ def build(fonts, fl, scale=4, cols=32, say=print):
     """{key: cell}, {style: (w, h, rgba bytes)}: every glyph of every font, the Message Shadow off and on"""
     cw, ch = 16 * scale, 14 * scale
     ox, oy = -fl.X0 * scale, -fl.Y0 * scale          # (the texture's top left in fontlib's canvas)
-    cells, keys = [], {}
+    cells, keys, chars = [], {}, []
     for sha, raw, src in fonts:
         fl.F = raw                                    # (the textures from the disc's own bytes: '=' as the disc has it)
         tex = {}
@@ -118,6 +119,8 @@ def build(fonts, fl, scale=4, cols=32, say=print):
                 if k in keys: continue
                 keys[k] = len(cells)
                 cells.append((c, shadow, sha))
+        if not chars:
+            chars = [(c, fl.width(c), keys.get(tex[c, True], -1) if c >= 33 else -1) for c in range(32, 256)]
         say(f'  font {sha[:10]} ({src}): {len(cells) - n0} glyph textures')
     rows = (len(cells) + cols - 1) // cols
     W, H = cols * cw, max(rows, 1) * ch
@@ -139,11 +142,11 @@ def build(fonts, fl, scale=4, cols=32, say=print):
                     p += 4
         atlases[st] = (W, H, bytes(img))
         say(f'  style {st}: {len(cells)} cells, {W} x {H}')
-    return keys, atlases, (cw, ch, cols)
+    return keys, atlases, (cw, ch, cols, chars)
 
 
 def write(out, keys, atlases, geom, scale, fonts, fontlib_sha):
-    cw, ch, cols = geom
+    cw, ch, cols, chars = geom
     os.makedirs(out, exist_ok=True)
     for st, (w, h, px) in atlases.items():
         p = os.path.join(out, f'font_{st}.png')
@@ -152,6 +155,7 @@ def write(out, keys, atlases, geom, scale, fonts, fontlib_sha):
     lines = [FORMAT, f'scale {scale}', f'cell {cw} {ch}', f'cols {cols}', 'fonts ' + ' '.join(s[:12] for s, _, _ in fonts),
              f'fontlib {fontlib_sha[:12]}']
     lines += [f'{k:016X} {i}' for k, i in sorted(keys.items(), key=lambda kv: kv[1])]
+    lines += [f'chr {c} {w} {i}' for c, w, i in chars]
     p = os.path.join(out, 'index.txt')
     with open(p + '.part', 'w', encoding='ascii', newline='\n') as f: f.write('\n'.join(lines) + '\n')
     os.replace(p + '.part', p)

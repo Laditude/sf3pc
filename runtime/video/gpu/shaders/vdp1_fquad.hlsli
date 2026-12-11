@@ -145,7 +145,31 @@ uint fq_hd_at(uint off, uint w, uint h, bool filt, float sf, float tf)
 }
 
 // hdmip: the number of mip levels the slot's image holds (1: none)
-uint fq_hd_levels(uint slot) { return max(hd_pix[(slot - 1) * HD_TAB_WORDS + 3] >> 8, 1u); }
+uint fq_hd_levels(uint slot) { return max((hd_pix[(slot - 1) * HD_TAB_WORDS + 3] >> 8) & 255u, 1u); }
+// HDT_ALPHA (gpu_renderer.h): the image's alpha is coverage (the smooth fonts)
+bool fq_hd_alpha_img(uint slot) { return ((hd_pix[(slot - 1) * HD_TAB_WORDS + 3] >> 24) & 1u) != 0; }
+// an alpha image's colour and coverage at (sf, tf) (0..1 of the texture): bilinear over premultiplied pixels always (the image is
+// finer than the dots it is drawn on, so its smooth edges need the mean). -> 0xAABBGGRR, A the coverage
+uint fq_hd_alpha(uint slot, float sf, float tf)
+{
+    uint e = (slot - 1) * HD_TAB_WORDS;
+    uint off = hd_pix[e], w = hd_pix[e + 1], h = hd_pix[e + 2];
+    float fu = sf * (float)w - 0.5f, fv = tf * (float)h - 0.5f;
+    float x0 = floor(fu), y0 = floor(fv), ax = fu - x0, ay = fv - y0;
+    float acc[3] = {0, 0, 0}, asum = 0;
+    [unroll] for (int k = 0; k < 4; k++) {
+        int dx = k & 1, dy = k >> 1;
+        uint x = (uint)clamp((int)x0 + dx, 0, (int)w - 1), y = (uint)clamp((int)y0 + dy, 0, (int)h - 1);
+        uint px = hd_pix[off + y * w + x];
+        float a = (dx != 0 ? ax : 1.0f - ax) * (dy != 0 ? ay : 1.0f - ay) * (float)(px >> 24) / 255.0f;
+        asum += a;
+        acc[0] += a * (float)(px & 255); acc[1] += a * (float)((px >> 8) & 255); acc[2] += a * (float)((px >> 16) & 255);
+    }
+    if (asum <= 0) return 0;
+    uint r = (uint)clamp(acc[0] / asum + 0.5f, 0.0f, 255.0f), g = (uint)clamp(acc[1] / asum + 0.5f, 0.0f, 255.0f),
+         b = (uint)clamp(acc[2] / asum + 0.5f, 0.0f, 255.0f), A = (uint)clamp(asum * 255.0f + 0.5f, 0.0f, 255.0f);
+    return r | (g << 8) | (b << 16) | (A << 24);
+}
 
 // The HD image's colour at the dot's place, with mip levels. fp: how many ORIGINAL texels one internal dot spans (the larger of its width
 // and height along the texture; 0: no mips); the level is log2 of that in the image's own pixels (fp * scale), blended between the two
@@ -157,7 +181,7 @@ uint fq_hd(uint slot, bool filt, float sf, float tf, float fp, bool bound)
 {
     uint e = (slot - 1) * HD_TAB_WORDS;
     uint off = hd_pix[e], w = hd_pix[e + 1], h = hd_pix[e + 2], meta = hd_pix[e + 3];
-    uint levels = max(meta >> 8, 1u), scale = max(meta & 255u, 1u);
+    uint levels = max((meta >> 8) & 255u, 1u), scale = max(meta & 255u, 1u);
     float lod = 0;
     if (levels > 1 && fp > 0) {
         lod = log2(fp * (float)scale);
@@ -245,6 +269,13 @@ uint exact_hd(Cmd c, Line L, Walk w, int j, uint tcw, uint g)
     float fp = 0;
     if (c.kind == K_QUAD && fq_hd_levels(slot) > 1) fp = max((float)c.texw / (float)(w.n + 1), (float)c.texh / (float)(c.n + 1));
     bool bound = (c.flags & F_FILTER) == 0 || (w.cf & LC_ON) != 0;
+    if (fq_hd_alpha_img(slot)) {
+        // HDT_ALPHA (the smooth fonts): the plane value carries the dot's transparency in bits 24-30 (0 opaque, 127 clear) for the
+        // composition to blend it with the layer below (vdp2_compose.hlsl); never "keep the original's colour"
+        uint v = fq_hd_alpha(slot, su / (float)c.texw, sv / (float)c.texh);
+        uint t7 = 127u - (((v >> 24) * 127u + 127u) / 255u);
+        return PLANE_FLAG | (t7 << 24) | (v & 0xFFFFFF);
+    }
     uint rgb = fq_hd(slot, (c.flags & F_FILTER) != 0, su / (float)c.texw, sv / (float)c.texh, fp, bound);
     if (p_debug >= 5) {     // hdxdots test hook (the compare re-renders in these modes): 5 the HD texel, 6 the original texel's word, 7 the Gouraud value, 8 the column, row, dot
         if (p_debug == 5) return PLANE_FLAG | (rgb == 0xFFFFFFFFu ? 0xFF00FFu : rgb);

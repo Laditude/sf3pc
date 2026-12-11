@@ -39,6 +39,9 @@
 #include "../video/enhanced/enhanced.h"
 #include "../video/enhanced/interp.h"
 #include "../video/hd/texsvc.h"
+#include "fontpack.h"
+#include "menu.h"
+#include <functional>
 #include "sgltap.h"
 #include <memory>
 #include "app_defaults_gen.h"
@@ -50,6 +53,7 @@
 #include <cstdlib>
 #include <chrono>
 #include <cstring>
+#include <filesystem>
 #include <sstream>
 #include <thread>
 #include "plat.h"
@@ -98,6 +102,8 @@ struct CmdLine {
     std::vector<u32> shot_at;
     std::string dump_dir;                   // --dump-frames DIR (test, r23): each --shot-at frame's snapshot (.vdps) and command classes (.cls)
     bool update_ini = false;                // --update-ini (launcher phase 3): sf3pc.ini's missing keys added with their defaults, then exit
+    int text_font = -1;                     // --text-font 0|1|2 (over [text] font)
+    std::string font_pack;                  // --font-pack DIR (default: the install's derived/fontpack)
 } g_cl;
 
 struct Settings {
@@ -117,6 +123,8 @@ struct Settings {
     bool sgl_native = false;        // SGL's slave as the game's own C instead of the SH-2 interpreter (SG5)
     std::string driver, shots;
     std::string hd_pack;            // SG3b: the HD texture pack folder (empty: none); --hd-pack wins
+    int text_font = 1;              // FT1/FT2: 0 the original font, 1 smooth (fontlib style d, the default), 2 smooth pixel (style b)
+    int vol[5] = {100, 100, 100, 100, 100};     // [audio] vol_master, vol_music, vol_sfx, vol_voice, vol_films (the menu's)
 } g_set;
 
 int index_of(const char *const *names, int n, const std::string &v, int def)
@@ -400,6 +408,7 @@ void load_settings(const std::string &path)
     }
     s.sgl_limits = ini.geti("video.sgl_limits", 0) != 0;
     s.hd_pack = ini.get("video.hd_pack", "");
+    s.text_font = std::clamp(ini.geti("text.font", 1), 0, 2);
     {   // film_scaler = off | on (0 | 1 too)
         std::string v = ini.get("video.film_scaler", "off");
         s.film_scaler = v == "on" || v == "1" || v == "true" || v == "yes";
@@ -414,7 +423,7 @@ void load_settings(const std::string &path)
     sound_set_output(ini.geti("audio.enabled", 1) != 0, ini.geti("audio.latency_ms", 80));
     sound_set_fast_forward(ini.get("audio.fast_forward", "music") != "drop");   // music | drop
     const char *vol[5] = {"audio.vol_master", "audio.vol_music", "audio.vol_sfx", "audio.vol_voice", "audio.vol_films"};
-    for (int k = 0; k < 5; k++) sound_set_volume(k, std::clamp(ini.geti(vol[k], 100), 0, 100));
+    for (int k = 0; k < 5; k++) { s.vol[k] = std::clamp(ini.geti(vol[k], 100), 0, 100); sound_set_volume(k, s.vol[k]); }
     // the command line over the file
     if (g_cl.scale) s.scale = std::clamp(g_cl.scale, 1, 8);
     if (g_cl.vsync >= 0) s.vsync = g_cl.vsync != 0;
@@ -431,6 +440,7 @@ void load_settings(const std::string &path)
     if (g_cl.sgl_color24 >= 0) s.sgl_color24 = g_cl.sgl_color24 != 0;
     if (g_cl.hd_pool_mb > 0) s.hd_pool_mb = std::clamp(g_cl.hd_pool_mb, 1, 2048);
     if (!g_cl.hd_pack.empty()) s.hd_pack = g_cl.hd_pack;
+    if (g_cl.text_font >= 0) s.text_font = std::clamp(g_cl.text_font, 0, 2);
     if (g_cl.hd_preload >= 0) s.hd_preload = g_cl.hd_preload;
     if (g_cl.hd_mipmaps >= 0) s.hd_mipmaps = g_cl.hd_mipmaps;
     if (g_cl.frame_rate >= 0) s.frame_rate = norm_rate(g_cl.frame_rate);
@@ -450,6 +460,11 @@ void save_settings(const std::string &path, SDL_Window *win)
     v["video.texture_filter"] = s.tex ? "1" : "0";
     v["video.film_scaler"] = s.film_scaler ? "on" : "off";
     v["video.vsync"] = s.vsync ? "1" : "0";
+    v["text.font"] = std::to_string(s.text_font);
+    {
+        const char *vol[5] = {"audio.vol_master", "audio.vol_music", "audio.vol_sfx", "audio.vol_voice", "audio.vol_films"};
+        for (int k = 0; k < 5; k++) v[vol[k]] = std::to_string(s.vol[k]);
+    }
     v["window.mode"] = MODE_NAMES[s.mode];
     if (s.mode == MODE_WINDOWED && win) {
         int w = 0, h = 0;
@@ -487,7 +502,7 @@ const char *HOTKEYS =
     "sf3pc hotkeys: F2 / Shift+F2 internal resolution up / down, Ctrl+1..8 that resolution; F3 scaling; F4 filter,\n"
     "  Shift+F4 the film scaler (a bicubic over the films' picture while one plays);\n"
     "  F5 CRT on/off, F6 / F7 CRT weaker / stronger; F8 mesh as transparency; F9 texture filtering; F10 vsync;\n"
-    "  F11 or Alt+Enter window / borderless / fullscreen; Esc back to a window; F12 screenshot; Tab (held) fast\n"
+    "  F11 or Alt+Enter window / borderless / fullscreen; Esc (or the pad's Back) the options menu; F12 screenshot; Tab (held) fast\n"
     "  forward; Pause or Ctrl+P pause. The pad: input.ini (keyboard: arrows, Z X C = A B C, A S D = X Y Z, Q W = L R,\n"
     "  Return = Start)\n";
 
@@ -981,6 +996,22 @@ void interp_report()
     if (P.log) { fprintf(P.log, "T %s", b + 7); fclose(P.log); P.log = nullptr; }
 }
 
+// ---- FT2: the smooth text fonts (app/fontpack.h) ----
+// the install's pack: FOLDER/derived/fontpack beside the disc folder in use (as wcdata.cpp finds derived/weapon_colours.bin)
+std::string font_pack_dir()
+{
+    if (!g_cl.font_pack.empty()) return g_cl.font_pack;
+    if (g_folder_dir.empty()) return "";
+    namespace fs = std::filesystem;
+    fs::path p = fs::path(g_folder_dir).lexically_normal();
+    if (p.filename().empty()) p = p.parent_path();
+    return (p.parent_path() / "derived" / "fontpack").string();
+}
+
+// the text font as STYLE (0 original, 1 smooth, 2 smooth pixel): the pack loaded (or dropped); with a pack the window's texture service
+// is on (its 24-bit plane carries the glyphs' colours and coverage). false: the original font (the reason printed)
+bool font_apply(int style);
+
 // ---- SG4c: the window's HD texture service and the new switches' options per frame ----
 struct HdPath {
     hd::TexService svc;
@@ -1011,6 +1042,7 @@ int hd_fetch_cb(void *, uint32_t id, HdTexture &out)
 {
     bool pending = false;
     g_hd.fetch_calls++;
+    if (fontpk::on() && fontpk::image(g_hd.svc.ids().key_of(id), out)) return 1;     // FT2: a smooth glyph (made here, at once)
     const hd::HdImage *im = g_hd.svc.hd_poll(g_hd.svc.ids().key_of(id), pending);
     if (pending) return -1;
     if (!im || im->rgba.empty()) return 0;
@@ -1037,9 +1069,25 @@ uint32_t hd_cmd_cb(void *, const uint8_t *cmd)
     }
     auto &e = H.kc[h.key];
     e.first++; e.second = (u32)h.w << 16 | h.h;
+    if (fontpk::on() && fontpk::bind(cmd, H.vram, H.cram, H.cfg, h.key)) { H.cmds_pack++; return h.host_id; }    // FT2: X003's glyph
     if (!H.svc.pack().has(h.key)) return 0;
     H.cmds_pack++;
     return h.host_id;
+}
+
+bool font_apply(int style)
+{
+    if (style == fontpk::style()) return style == 0 || fontpk::on();
+    fontpk::unload();
+    if (style == 0) { printf("sf3pc: text font: the original\n"); return true; }
+    std::string dir = font_pack_dir(), err;
+    if (dir.empty() || !fontpk::load(dir, style, err)) {
+        printf("sf3pc: text font: %s: the original font is drawn\n", dir.empty() ? "no install folder" : err.c_str());
+        return false;
+    }
+    g_hd.on = true;
+    printf("sf3pc: text font: %s (%zu glyph textures, %s)\n", style == 1 ? "smooth" : "smooth pixel", fontpk::stats().cells, dir.c_str());
+    return true;
 }
 
 // a drawn frame's texture keys: the VRAM it was latched with (the diff makes the keys exact), its colour RAM and the sprite layer's mode
@@ -1657,6 +1705,8 @@ int frontend_arg(int argc, char **argv, int i)
     if (a == "--update-ini") { g_cl.update_ini = true; return 1; }
     if (a == "--input-map" && v) { g_cl.input_map = n; return 2; }
     if (a == "--scale" && v) { g_cl.scale = atoi(n); return 2; }
+    if (a == "--text-font" && v) { g_cl.text_font = atoi(n); return 2; }
+    if (a == "--font-pack" && v) { g_cl.font_pack = n; return 2; }
     if (a == "--vsync" && v) { g_cl.vsync = atoi(n); return 2; }
     if (a == "--pacing" && v) { g_cl.pacing = atoi(n); return 2; }
     if (a == "--mode" && v) { g_cl.mode = n; return 2; }
@@ -1724,6 +1774,140 @@ static void window_to_front(SDL_Window *win)
            r == 0 ? "in front" : r > 0 ? "in front (Windows' foreground lock had refused it: taken through the foreground window's input)"
                   : "refused by the system (the window stays behind)");
 }
+
+// ---- the options menu (Escape; runtime/app/menu.h): the settings the program can change during play ----
+struct Sf3OptRow { const char *name; int *v; int def; };
+extern "C" const Sf3OptRow sf3_opt_table[];
+extern "C" const int sf3_opt_count;
+extern "C" const char *const sf3_opt_class[];
+extern "C" int sf3_opt_is_fixed(const char *name);
+extern "C" void sf3_opt_imply(void);
+
+namespace {
+
+// the player's switches of class Live and On load (m3/tools/rt_classes.json) by the names the Builder shows; the fixes and the
+// tests are left out (a fix is the install's, always on)
+const struct { const char *name, *label; } MENU_SWITCHES[] = {
+    {"FAST_AUTO_CURSOR", "Faster auto cursor"}, {"ENEMY_MOVE_SPEED", "Enemy movement speed"},
+    {"MAGIC_RANGE_DISPLAY", "Magic range display"}, {"TURN_ORDER_STRIP", "Turn order strip"},
+    {"FRIENDSHIP_COUNTER", "Friendship counter"}, {"COLOURED_FRIENDSHIPS", "Coloured friendships"},
+    {"RESISTANCE_ICONS", "Resistance icons"}, {"WEAPON_RANK", "Weapon rank"}, {"WEAPON_TEXT", "Weapon descriptions"},
+    {"WEAPON_XP", "Weapon experience"}, {"SPRITE_PORTRAITS", "Sprite portraits"}, {"LEADERS_SPEAK", "Leaders speak"},
+    {"HQ_BESTIARY", "HQ bestiary"}, {"S1_HQ_BOOKCASE", "Scenario 1 HQ bookcase"}, {"BOOKCASE_ORDERED", "Bookcase in order"},
+    {"RESERVES_IN_TOWN", "Reserves in town"}, {"CAMERA_MEMORY", "Camera memory"}, {"FIRST_PERSON", "First-person camera"},
+    {"BATTLE_TINTS", "Battle tints"}, {"PD_BATTLE_TINTS", "Premium Disc battle tints"}, {"PD_WATER_SHADOW", "Shadows on water"},
+    {"COLOUR_BLIND_PALETTE", "Colour-blind colours"}, {"UNBROKEN_MUSIC", "Unbroken music"},
+    {"UNBROKEN_MUSIC_BATTLE", "Unbroken battle music"}, {"QUIET_WALCURAY", "Quiet Walcuray"},
+    {"FILM_OPEN_S1", "Film: Scenario 1 opening"}, {"FILM_OPEN_S2", "Film: Scenario 2 opening"},
+    {"FILM_OPEN_S3", "Film: Scenario 3 opening"}, {"FILM_LOGO_S1", "Film: Scenario 1 logo"}, {"FILM_LOGO_S2", "Film: Scenario 2 logo"},
+    {"FILM_LOGO_S3", "Film: Scenario 3 logo"}, {"FILM_END_S1", "Film: Scenario 1 ending"}, {"FILM_END_S3", "Film: Scenario 3 ending"},
+};
+
+struct MenuCtx {
+    SDL_Window *win = nullptr;
+    SDL_GPUDevice *dev = nullptr;
+    std::function<void(const char *)> relock;
+    bool *quit = nullptr;
+};
+
+std::string onoff(bool v) { return v ? "On" : "Off"; }
+int step(int v, int d, int lo, int hi) { return std::clamp(v + d, lo, hi); }
+int cycle(int v, int d, int n) { return ((v + (d == 0 ? 1 : d)) % n + n) % n; }
+
+void menu_build(menu::Menu &m, MenuCtx c)
+{
+    using menu::Item;
+    m.pages.assign(5, menu::Page());
+    enum { P_MAIN, P_TEXT, P_DISPLAY, P_SOUND, P_GAME };
+    m.pages[P_MAIN].title = "Options";
+    m.pages[P_TEXT].title = "Text";
+    m.pages[P_DISPLAY].title = "Display";
+    m.pages[P_SOUND].title = "Sound";
+    m.pages[P_GAME].title = "Game";
+    auto &M = m.pages[P_MAIN].items;
+    menu::Menu *mp = &m;
+    M.push_back({"Resume", {}, [mp](int d) { if (d == 0) mp->close(); }, {}, "Back to the game"});
+    M.push_back({"Text", {}, {}, {}, "The text font", P_TEXT});
+    M.push_back({"Display", {}, {}, {}, "Window, resolution, filters", P_DISPLAY});
+    M.push_back({"Sound", {}, {}, {}, "The mixer's volumes", P_SOUND});
+    M.push_back({"Game", {}, {}, {}, "The game's options that can change during play", P_GAME});
+    bool *quit = c.quit;
+    M.push_back({"Quit the game", {}, [quit, mp](int d) {
+        if (d != 0) return;
+        if (mp->status == "Press Enter again to quit (unsaved progress is lost)") *quit = true;
+        else mp->status = "Press Enter again to quit (unsaved progress is lost)";
+    }, {}, "Close SF3PC (save in the game first)"});
+
+    auto &T = m.pages[P_TEXT].items;
+    T.push_back({"Text font", [] {
+        static const char *n[3] = {"Original", "Smooth", "Smooth pixel"};
+        return std::string(n[std::clamp(g_set.text_font, 0, 2)]);
+    }, [mp](int d) {
+        int want = cycle(g_set.text_font, d, 3);
+        g_set.text_font = want;
+        if (!font_apply(want)) mp->status = "No smooth font in this install (run setup again): the original is drawn";
+    }, {}, "Smooth: traced and grid-snapped; Smooth pixel: corner rules; Original: the Saturn's"});
+
+    auto &D = m.pages[P_DISPLAY].items;
+    auto rel = c.relock;
+    SDL_Window *win = c.win;
+    SDL_GPUDevice *dev = c.dev;
+    D.push_back({"Window", [] { static const char *n[3] = {"Window", "Borderless", "Fullscreen"}; return std::string(n[g_set.mode]); },
+                 [win, rel](int d) { g_set.mode = cycle(g_set.mode, d, 3); apply_mode(win, g_set.mode); rel(MODE_NAMES[g_set.mode]); },
+                 {}, "F11 or Alt+Enter too"});
+    D.push_back({"Internal resolution", [] { return std::to_string(g_set.scale) + "x"; },
+                 [](int d) { g_set.scale = d == 0 ? g_set.scale % 8 + 1 : step(g_set.scale, d, 1, 8); }, {},
+                 "How finely the 3D and the sprites are drawn (F2, Ctrl+1..8)"});
+    D.push_back({"Scaling", [] { static const char *n[3] = {"Integer", "Fit (4:3)", "Stretch"}; return std::string(n[g_set.scaling]); },
+                 [](int d) { g_set.scaling = cycle(g_set.scaling, d, 3); }, {}, "F3"});
+    D.push_back({"Filter", [] { static const char *n[3] = {"Sharp", "Sharp bilinear", "Smooth"}; return std::string(n[g_set.filter]); },
+                 [](int d) { g_set.filter = cycle(g_set.filter, d, 3); }, {}, "F4"});
+    D.push_back({"CRT look", [] { return onoff(g_set.crt > 0); }, [](int) { g_set.crt = g_set.crt > 0 ? 0 : g_set.crt_level; }, {}, "F5"});
+    D.push_back({"CRT strength", [] { return std::to_string((int)std::lround(g_set.crt_level * 100)) + "%"; },
+                 [](int d) {
+                     g_set.crt_level = std::clamp(g_set.crt_level + (d < 0 ? -0.1f : 0.1f), 0.1f, 1.0f);
+                     if (g_set.crt > 0) g_set.crt = g_set.crt_level;
+                 }, {}, "F6 / F7"});
+    D.push_back({"Mesh", [] { return std::string(g_set.mesh ? "Transparency" : "Dots"); }, [](int) { g_set.mesh = !g_set.mesh; }, {},
+                 "Mesh shadows and effects as the Saturn's dots or as transparency (F8)"});
+    D.push_back({"Texture filtering", [] { return onoff(g_set.tex); }, [](int) { g_set.tex = !g_set.tex; }, {},
+                 "Bilinear filtering of the 3D and the backgrounds (F9)"});
+    D.push_back({"Vsync", [] { return onoff(g_set.vsync); },
+                 [win, dev, rel](int) { g_set.vsync = !g_set.vsync; apply_vsync(dev, win, g_set.vsync); rel("vsync"); }, {}, "F10"});
+    D.push_back({"Film scaler", [] { return onoff(g_set.film_scaler); }, [](int) { g_set.film_scaler = !g_set.film_scaler; }, {},
+                 "A bicubic over the films' picture while one plays (Shift+F4)"});
+
+    auto &S = m.pages[P_SOUND].items;
+    static const char *vn[5] = {"Master volume", "Music", "Sound effects", "Voices", "Films"};
+    for (int k = 0; k < 5; k++)
+        S.push_back({vn[k], [k] { return std::to_string(g_set.vol[k]) + "%"; },
+                     [k](int d) { g_set.vol[k] = step(g_set.vol[k], d == 0 ? 5 : d * 5, 0, 100); sound_set_volume(k, g_set.vol[k]); },
+                     {}, "Left / Right: 5% a step"});
+
+    auto &G = m.pages[P_GAME].items;
+    for (auto &w : MENU_SWITCHES) {
+        int i = -1;
+        for (int k = 0; k < sf3_opt_count; k++) if (!strcmp(sf3_opt_table[k].name, w.name)) { i = k; break; }
+        if (i < 0 || sf3_opt_is_fixed(w.name)) continue;
+        std::string cls = sf3_opt_class[i] ? sf3_opt_class[i] : "";
+        if (cls != "Live" && cls != "On load") continue;
+        int *v = sf3_opt_table[i].v;
+        int hi = std::max({1, sf3_opt_table[i].def, *v});      // (the values seen: a switch's range is not in the program)
+        std::string name = w.name;
+        G.push_back({w.label, [v, hi] { return hi == 1 ? onoff(*v != 0) : std::to_string(*v); },
+                     [v, hi, name, mp, cls](int d) {
+                         *v = hi == 1 ? !*v : (d == 0 ? (*v + 1) % (hi + 1) : step(*v, d, 0, hi));
+                         sf3_opt_imply();
+                         printf("sf3pc: menu: %s = %d\n", name.c_str(), *v);
+                         if (cls == "On load") mp->status = "Takes effect at the next load (a map, a battle, a scene)";
+                     },
+                     {}, (cls == "Live" ? "Takes effect now" : "Takes effect at the next load") +
+                         std::string("; for this session (the launcher's profile keeps its own)")});
+    }
+    if (G.empty()) G.push_back({"(none in this program)", {}, {}, [] { return false; }, ""});
+}
+
+}  // namespace
 
 int frontend_run(const char *disc, void *(*start_game)(void))
 {
@@ -1827,6 +2011,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
             printf("sf3pc: HD texture pack %s: %zu textures\n", g_set.hd_pack.c_str(), g_hd.svc.pack().entries());
         }
     }
+    font_apply(g_set.text_font);           // FT2: the smooth font's pack (the window's texture service draws it, as a pack's images)
     g.hd_pool_mb = (uint32_t)g_set.hd_pool_mb;
     GpuRenderer gref;
     if (g_cmp.f && g_cl.hd_pool_mb > 0) {       // SG4d: the same frames from a second renderer with the default 128 MB pool
@@ -1914,6 +2099,37 @@ int frontend_run(const char *disc, void *(*start_game)(void))
     u32 shot_frame = ~0u;                   // the frame a screenshot was asked for (every refresh of it is taken when interpolating)
     double fps = 0;
     const double freq = (double)SDL_GetPerformanceFrequency();
+    // the options menu (Escape, or the pad's Back when it presses no Saturn button): the game paused while it is open
+    menu::Menu mnu;
+    {
+        MenuCtx mc;
+        mc.win = win; mc.dev = dev; mc.relock = [&](const char *why) { relock(why); }; mc.quit = &quit;
+        menu_build(mnu, mc);
+        std::string dirm = font_pack_dir(), merr;
+        if (dirm.empty() || !menu::font_load(dirm, merr))
+            printf("sf3pc: options menu: %s: its rows are drawn without text\n", dirm.empty() ? "no install folder" : merr.c_str());
+    }
+    bool menu_dirty = false, menu_paused_before = false;
+    std::vector<uint32_t> menu_img;
+    auto menu_open = [&] {
+        if (mnu.is_open()) return;
+        menu_paused_before = g_ctl.paused;
+        g_ctl.paused = true;
+        mnu.open();
+        pad_set_live(0, 0);
+        menu_dirty = redraw = rerender = true;
+    };
+    auto menu_close = [&] {
+        mnu.close();
+        g_ctl.paused = menu_paused_before;
+        latch_wake();
+        menu_dirty = redraw = rerender = true;
+        save_settings(cfg, win);            // (the menu's choices are kept at once, whatever save_on_exit says)
+    };
+    auto menu_act = [&](menu::Action a) {
+        if (!mnu.act(a)) menu_close();
+        menu_dirty = redraw = rerender = true;
+    };
     while (!quit) {
         if (g_fatal_pending) { g_fatal_taken = true; fatal_box(win); }
         Uint64 tl0 = SDL_GetPerformanceCounter();
@@ -1923,7 +2139,18 @@ int frontend_run(const char *disc, void *(*start_game)(void))
             case SDL_EVENT_QUIT: quit = true; break;
             case SDL_EVENT_GAMEPAD_ADDED: input_gamepad_added(imp, e.gdevice.which, log); printf("sf3pc: %s", log.c_str()); log.clear(); break;
             case SDL_EVENT_GAMEPAD_REMOVED: input_gamepad_removed(imp, e.gdevice.which); break;
-            case SDL_EVENT_GAMEPAD_BUTTON_DOWN: input_pad_button_down(imp, e.gbutton.button); break;
+            case SDL_EVENT_GAMEPAD_BUTTON_DOWN: {
+                int b = e.gbutton.button;
+                if (mnu.is_open()) {                    // the menu's buttons: the D-pad, south (confirm), east / Back (back)
+                    int a = b == SDL_GAMEPAD_BUTTON_DPAD_UP ? menu::UP : b == SDL_GAMEPAD_BUTTON_DPAD_DOWN ? menu::DOWN :
+                            b == SDL_GAMEPAD_BUTTON_DPAD_LEFT ? menu::LEFT : b == SDL_GAMEPAD_BUTTON_DPAD_RIGHT ? menu::RIGHT :
+                            b == SDL_GAMEPAD_BUTTON_SOUTH ? menu::OK :
+                            b == SDL_GAMEPAD_BUTTON_EAST || b == SDL_GAMEPAD_BUTTON_BACK ? menu::BACK : -1;
+                    if (a >= 0) menu_act((menu::Action)a);
+                } else if (b == SDL_GAMEPAD_BUTTON_BACK && !input_owns_button(imp, b)) menu_open();
+                else input_pad_button_down(imp, b);
+                break;
+            }
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: case SDL_EVENT_WINDOW_EXPOSED: redraw = true; break;
             // nothing to present to: the own clock paces the game until the window shows again. (r2pc O2) Which event and
             // when are logged: the program never minimizes or hides its window, so the line names what the system did
@@ -1942,7 +2169,17 @@ int frontend_run(const char *disc, void *(*start_game)(void))
                 SDL_Keymod mod = e.key.mod;
                 bool shift = mod & SDL_KMOD_SHIFT, ctrl = mod & SDL_KMOD_CTRL, alt = mod & SDL_KMOD_ALT;
                 bool changed = true;
-                if (!ctrl && !alt && !e.key.repeat) input_key_down(imp, e.key.scancode);
+                if (mnu.is_open() && !ctrl && !alt) {     // the menu's keys (arrows, Enter / Space / Z, Esc / Backspace / X)
+                    int a = -1;
+                    if (k == SDLK_UP) a = menu::UP;
+                    else if (k == SDLK_DOWN) a = menu::DOWN;
+                    else if (k == SDLK_LEFT) a = menu::LEFT;
+                    else if (k == SDLK_RIGHT) a = menu::RIGHT;
+                    else if (!e.key.repeat && (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE || k == SDLK_Z)) a = menu::OK;
+                    else if (!e.key.repeat && (k == SDLK_ESCAPE || k == SDLK_BACKSPACE || k == SDLK_X)) a = menu::BACK;
+                    if (a >= 0) { menu_act((menu::Action)a); break; }
+                }
+                if (!ctrl && !alt && !e.key.repeat && !mnu.is_open()) input_key_down(imp, e.key.scancode);
                 if (k == SDLK_F1) printf("%s", HOTKEYS), changed = false;
                 else if (k == SDLK_F2) g_set.scale = std::clamp(g_set.scale + (shift ? -1 : 1), 1, 8);
                 else if (ctrl && k >= SDLK_1 && k <= SDLK_8) g_set.scale = (int)(k - SDLK_1) + 1;
@@ -1957,11 +2194,12 @@ int frontend_run(const char *disc, void *(*start_game)(void))
                 else if (k == SDLK_F9) g_set.tex = !g_set.tex;
                 else if (k == SDLK_F10) { g_set.vsync = !g_set.vsync; apply_vsync(dev, win, g_set.vsync); relock("vsync"); }
                 else if (k == SDLK_F11 || (alt && k == SDLK_RETURN)) { g_set.mode = (g_set.mode + 1) % 3; apply_mode(win, g_set.mode); relock(MODE_NAMES[g_set.mode]); }
-                else if (k == SDLK_ESCAPE && g_set.mode != MODE_WINDOWED) { g_set.mode = MODE_WINDOWED; apply_mode(win, g_set.mode); relock(MODE_NAMES[g_set.mode]); }
+                else if (k == SDLK_ESCAPE && !e.key.repeat) { menu_open(); changed = false; }
                 else if (k == SDLK_F12) want_shot = true, changed = false;
                 else if (k == SDLK_PAUSE || (ctrl && k == SDLK_P)) { g_ctl.paused = !g_ctl.paused; latch_wake(); }
                 else changed = false;
                 if (changed) redraw = rerender = true;
+                if (changed && mnu.is_open()) menu_dirty = true;     // (a hotkey changed what a row shows)
                 if (changed) printf("sf3pc: key %s: %dx %s %s CRT %.1f%s%s%s%s %s\n", SDL_GetKeyName(k), g_set.scale,
                                     SCALING_NAMES[g_set.scaling], FILTER_NAMES[g_set.filter], g_set.crt,
                                     g_set.mesh ? " mesh=transparency" : "", g_set.tex ? " texture-filter" : "",
@@ -1976,7 +2214,9 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         g_ctl.fast = SDL_SCANCODE_TAB < nk && ks[SDL_SCANCODE_TAB];
         sound_set_fast(g_ctl.fast);
         vpad_step(g_handover.newest_frame());
-        input_frame(imp);
+        if (quit && mnu.is_open()) menu_close();        // (Quit from the menu: the game thread un-paused to end)
+        if (mnu.is_open()) pad_set_live(0, 0);          // (the menu has the keys and the pads: the game sees nothing held)
+        else input_frame(imp);
         if (g_finish_why && !finishing) finishing = true;      // the run's end: draw what is left, then close
         // display lock: a present at every refresh; a new game frame is due at the first of each lock_k refreshes
         // (the game's thread was ticked after the last one and runs a V-blank in about a millisecond); when it is
@@ -2028,6 +2268,13 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         o.scale = g_set.scale; o.mesh_transparency = g_set.mesh; o.texture_filter = g_set.tex;
         PresentOptions po;
         po.scale_mode = g_set.scaling; po.filter = g_set.filter; po.crt = g_set.crt;
+        if (menu_dirty && mnu.is_open()) {              // the menu's image, drawn again when it changed (2 pixels a 1x dot)
+            int bw = g.base_w > 0 ? g.base_w : 320, bh = g.base_h > 0 ? g.base_h : 224;
+            menu::draw(mnu, menu_img, bw * 2, bh * 2);
+            if (!g.set_overlay(menu_img.data(), (uint32_t)bw * 2, (uint32_t)bh * 2)) printf("sf3pc: options menu: no overlay\n");
+        }
+        menu_dirty = false;
+        po.overlay = mnu.is_open();
         if (g_set.film_scaler && cur->film) {       // the film scaler: only while a film plays, only over its picture
             po.film = true;
             for (int k = 0; k < 4; k++) po.film_rect[k] = cur->film_rect[k];
