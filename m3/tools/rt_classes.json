@@ -111,6 +111,7 @@
   "DEBUG_PAD1": ["Live", "derived", "the debug code's pad 1 read"],
   "QUIET_TEXT_CLICK": ["Live", "derived", "sound: the message click, read as it plays (12 Dec 2026)"],
   "BARREL_SPECIALS": ["Live", "derived", "the special roll, read at each attack (12 Dec 2026)"],
+  "DOOR_B": ["Live", "derived", "X008 x008_walk reads it each frame: B beside an exit takes it"],
   "QUIET_WALCURAY": ["Live", "derived", "sound"],
   "RESERVES_IN_TOWN": ["Live", "derived", "a menu"],
   "BOOKCASE_ORDERED": ["Live", "derived", "a menu's order"],
