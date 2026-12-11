@@ -80,9 +80,11 @@ PATCHES = {
     ],
     # L1 (a): the Mods step's bar row shows the PC's own limits (the plan's limits that are not the Saturn's: characters in
     # the force, items, specials, as the Review's "Limits: This PC"), as cells in the builder's own style (its cell and bar);
-    # the builder's renderer draws only the Saturn's four (main memory, cartridge, save, disc), so it gets one loop more
+    # the builder's renderer draws only the Saturn's four (main memory, cartridge, save, disc), so it gets one loop more.
+    # (11 Dec 2026, pin 4: the anchor is the one line both builders have: SF3 Decomp e4fe134d draws the PC's limits itself, but
+    # only while the page's platform is the PC, which this page never sets, and changed the lines after it)
     'js/build/bars.js': [
-        ("    clear(root, cells);\n  }\n  ['plan', 'catalog'].forEach(ev => store.on(ev, render));\n",
+        ("    clear(root, cells);\n",
          "    // (the SF3PC launcher, served with this loop: the PC's own limits, the ones the Saturn's cells above don't draw)\n"
          "    for (const l of plan.limits || []) {\n"
          "      if (['ram', 'cart', 'save', 'save_where', 'disc', 'files'].includes(l.id)) continue;\n"
@@ -91,7 +93,7 @@ PATCHES = {
          "        : { cap: l.text !== undefined ? l.text : t('ui.summary.not_known_yet'), val: '' }],\n"
          "        [l.note || '', `limits.${l.id}: ${num ? `${l.value} of ${l.max}` : (l.text || '')}`], num ? worst(l.value / l.max) : 'fine'));\n"
          "    }\n"
-         "    clear(root, cells);\n  }\n  ['plan', 'catalog'].forEach(ev => store.on(ev, render));\n"),
+         "    clear(root, cells);\n"),
     ],
     # L3 (a): the discs and the translation folder are the install's: read only, no Browse, no "Look for discs in a folder",
     # and one "Change in setup" button (/api/pc/setup: setup's own window for this install; the launcher closes, Q-K (b)).
