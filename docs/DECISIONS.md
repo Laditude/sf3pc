@@ -631,3 +631,15 @@ setup-step switches take the decomp's new BUILD_DATA_SWITCHES beside BUILD_STEP_
   `skip_steps` goes); on the PC a Base profile may turn on any mod the program can set at launch.
 - **P: quiet hours.** "The overnight limit doesn't start until 2am, I'm fine with lots of activity until then": disk-heavy
   P: work stops from 02:00 to 08:00.
+- **The one app was not delivered (the owner, 00:3x).** The setup of 11 Dec (3ef8f4eb-458b6fa) opened SF3PC's own old
+  setup window: "It's not showing the cards or anything I expect it to show, it should be displaying builder edition/disc
+  selection. ... one unified installer/builder, one launcher, a separate editor suite (not yet developed), and I just
+  have a PC setup exe and not what has apparently been being worked on all this time." Cause: the bundle's exe still
+  starts installer/gui/server.py; nothing in the bundle starts the builder's server with pcapp attached; changing the
+  front door was never planned (only the pin was).
+- **The next pin: merge-r9 (approved).** "A) Yes, pin merge-r9": once the decomp's checks of merge-r9 pass, the PC's
+  pin moves to it, and the setup built on it opens the unified app.
+- **The launcher.** "Launcher can be part of the installer? ... Follow the original instruction." The original is
+  round 18 M1 (a), "the setup window you install with becomes the launcher", and round 22 A1, one app: the unified
+  builder/installer is also the launcher (after the install it opens ready to Launch the profile in use). The old SF3PC
+  setup and launcher windows are retired. The editors stay a separate suite.
