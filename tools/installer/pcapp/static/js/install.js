@@ -107,17 +107,19 @@ function checkSpace(el) {
 
 function newView(st, el) {
   const again = I.again && st.installed && st.install;
-  if (!I.touched || !I.folder) I.folder = again ? st.install.folder || '' : I.kind === 'portable' ? (st.defaults || {}).portable || '' : (st.defaults || {}).per_user || '';
-  checkSpace(el);
   checkEdition(el);
+  const want = wantEdition();
+  const ed = I.editionFor === want ? I.edition : null;
+  // (a portable install's suggested folder follows the edition on the cards: 'Shining Force III Base Edition', 11 Dec 2026)
+  const portable = (ed && ed.portable) || (st.defaults || {}).portable || '';
+  if (!I.touched || !I.folder) I.folder = again ? st.install.folder || '' : I.kind === 'portable' ? portable : (st.defaults || {}).per_user || '';
+  checkSpace(el);
   const running = jobRunning();
   const go_ = toInstall(st);
   const all = Object.keys(go_).length > 1;
   const est = all ? EST.all : EST.s3;
   const sp = I.spaceFor === I.folder.trim() ? I.space : null;
   const lacks = sp && typeof sp.free === 'number' && sp.free < est.peak;
-  const want = wantEdition();
-  const ed = I.editionFor === want ? I.edition : null;
   const reasons = [];
   if (!go_.S3) reasons.push(t('pcapp.install.need_s3'));
   if (!I.folder.trim()) reasons.push(t('pcapp.install.need_folder'));

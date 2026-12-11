@@ -481,9 +481,11 @@ def edition_text(tpl):
 @route('/api/pc/edition', 'GET')
 def r_edition(m, b, q):
     """ED1 (10 Dec 2026): what an install of the edition ?template= (a preset gives its base) is made from: {template, name,
-    problem: why this setup can't make its scenario banks, in words, or ''}. The Install tab asks it before Install"""
+    problem: why this setup can't make its scenario banks, in words, or '', portable: a portable install's suggested folder for
+    it (setup_core.default_portable: 'Shining Force III <its name>')}. The Install tab asks it before Install"""
     tpl = edition_of(qget(q, 'template'))
-    return {'template': tpl, 'name': (core.get_catalog().items.get(tpl) or {}).get('name') or tpl, 'problem': edition_text(tpl)}
+    name = (core.get_catalog().items.get(tpl) or {}).get('name') or tpl
+    return {'template': tpl, 'name': name, 'problem': edition_text(tpl), 'portable': setup_core.default_portable(name)}
 
 
 @route('/api/pc/install')

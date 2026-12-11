@@ -4201,7 +4201,14 @@ def t57_launch_editions(inst):
         # the Install tab's request: the edition of the cards' template (a preset's base); refused at once when setup can't make its banks
         e1, e2 = http('/api/pc/edition?template=' + ('enhanced' if 'enhanced' in items else 'definitive'))[1], http('/api/pc/edition?template=no-such-template')
         check(57, "/api/pc/edition: a preset gives its base (Enhanced: the Definitive), which this setup can make; not a template: 400",
-              e1 == {'template': 'definitive', 'name': nm('definitive'), 'problem': ''} and e2[0] == 400, (e1, e2))
+              {k: e1.get(k) for k in ('template', 'name', 'problem')} == {'template': 'definitive', 'name': nm('definitive'), 'problem': ''}
+              and e2[0] == 400, (e1, e2))
+        # the Install tab's suggested portable folder follows the edition (11 Dec 2026, the lead's R1 check: Base chosen, 'Definitive' suggested)
+        eb0 = http('/api/pc/edition?template=base-edition')[1] if has_base else None
+        check(57, "/api/pc/edition: a portable install's suggested folder is named after the edition (%s)" % ', '.join(
+                  os.path.basename(x['portable']) for x in (e1, eb0) if x),
+              os.path.basename(e1.get('portable') or '') == 'Shining Force III ' + nm('definitive')
+              and (not has_base or os.path.basename(eb0.get('portable') or '') == 'Shining Force III ' + nm('base-edition')), (e1, eb0))
         cue = {s: os.path.join(F, 'discs', s + '.cue') for s in ('S1', 'S2', 'S3')}
         st1, r1 = http('/api/pc/install', 'POST', {'folder': os.path.join(F, 'new one'), 'kind': 'portable', 'discs': {'S3': cue['S3']},
                                                    'template': 'base-edition' if has_base else 'definitive'}, tok)
