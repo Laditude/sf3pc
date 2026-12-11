@@ -10,7 +10,7 @@
 #include <tuple>
 
 // the texture filter's command flags (Vdp1SetupOptions::filter)
-static u32 filter_flags(int f) { return f == 1 ? F_FILTER : f == 2 ? F_OUTLINE : f == 3 ? F_EDGES : 0u; }
+static uint32_t filter_flags(int f) { return f == 1 ? F_FILTER : f == 2 ? F_OUTLINE : f == 3 ? F_EDGES : 0u; }
 
 namespace vdpgpu {
 uint32_t g_dbg_rec = 0;     // hdxdots test hook: the record index of the command cmd_hd is called for (the trace prints it)
