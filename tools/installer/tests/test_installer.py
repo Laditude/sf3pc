@@ -4906,6 +4906,42 @@ def t61_font_pack(inst):
     check(61, 'Japanese English: a letter wider than its room is drawn narrower', max(x for r in fontpack.jp_cover(ring, 7, 4, False) for x, v in enumerate(r) if v > 0) == 23)
 
 
+def t62_item_texts(inst):
+    """Item descriptions as a live row: the builder's tables of every form become banks/itemtext.txt, and the launcher asks for setup only
+    where an install has no such table"""
+    load(inst)
+    import ast, banks, profdata
+    W = fresh('it62'); os.makedirs(W)
+    check(62, 'a pipeline without the tables: none', banks.item_text_table(W) == (None, {}))
+    one, two = 'D 12 0041 0042 = = =', 'N 3 0041 = 00080013 = 00080013'
+    for s, ls in (('s1', [one]), ('s2', [two, one]), ('s3', [])):
+        open(os.path.join(W, f'itemtext_{s}_alt.txt'), 'w', newline='\n').write('\n'.join([banks.ITEM_TEXT_HEAD] + ls) + '\n')
+    open(os.path.join(W, 'itemtext_s1.log'), 'w').write('x')
+    t, parts = banks.item_text_table(W)
+    check(62, "the scenarios' tables become one, each text once", parts == {'S1': 1, 'S2': 2, 'S3': 0}
+          and t == f'{banks.ITEM_TEXT_HEAD}\n{one}\n{two}\n'.encode(), t)
+    open(os.path.join(W, 'itemtext_s2_alt.txt'), 'w').write('sf3-itemtext 2\n')
+    try: banks.item_text_table(W); ok = False
+    except RuntimeError: ok = True
+    check(62, 'a table of another kind stops the step', ok)
+    check(62, "the builder's runs make them", banks.builder_env('d', 't').get('SF3_ITEM_TEXT_ALT') == '1')
+    src = open(os.path.join(os.path.abspath(inst), 'pcapp', 'core.py'), encoding='utf-8').read()
+    ns = {}
+    exec(compile(ast.Module(body=[n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name == 'setup_differs'],
+                            type_ignores=[]), 'core.py', 'exec'), ns)
+    sw = lambda *a: {x.split('=')[0]: x for x in a}
+    dif, steps = ns['setup_differs'], {'POISON_ELEMENT', 'ROGAN_JOINS', 'BATTLE_PREP', 'GROWTH_RANDOMIZER', 'EFFECTS_FROM_C'}
+    inst_ = sw('WEAPON_TEXT=2', 'POISON_ELEMENT')
+    check(62, 'an install with the table: no setup for either row', dif(sw('POISON_ELEMENT'), inst_, steps, True) == []
+          and dif(sw('WEAPON_TEXT=1', 'RESISTANCE_ICONS'), {}, steps, True) == [])
+    check(62, 'an older install: setup for another form of the texts, and for icons it lacks',
+          dif(sw('POISON_ELEMENT', 'WEAPON_TEXT=1', 'RESISTANCE_ICONS'), inst_, steps, False) == ['WEAPON_TEXT']
+          and dif(sw('POISON_ELEMENT', 'WEAPON_TEXT=2'), inst_, steps, False) == []
+          and dif(sw('RESISTANCE_ICONS'), {}, steps, False) == ['RESISTANCE_ICONS'] and dif({}, sw('RESISTANCE_ICONS'), steps, False) == [])
+    check(62, 'the other switches as before', dif(sw('ROGAN_JOINS', 'GROWTH_RANDOMIZER', 'EFFECTS_FROM_C', 'BATTLE_PREP'), sw('POISON_ELEMENT'), steps, True)
+          == ['BATTLE_PREP', 'POISON_ELEMENT'] and dif({}, sw('BATTLE_PREP', 'ROGAN_JOINS'), steps, True) == ['ROGAN_JOINS'])
+
+
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
@@ -4913,7 +4949,7 @@ TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped
          30: t30_relink_back, 31: t31_patch_folder, 32: t32_patch_plan, 33: t33_files_from_folder, 34: t34_trv_patch, 35: t35_patch_env, 36: t36_trv_english,
          37: t37_launcher, 41: t41_launcher_direct, 47: t47_profile_data, 48: t48_renames, 49: t49_new_game, 50: t50_review_fixes,
          51: t51_launcher_exe, 52: t52_moved_install, 53: t53_pcapp, 54: t54_translation_update, 55: t55_page_modules, 56: t56_preset_template,
-         57: t57_launch_editions, 58: t58_front_door, 59: t59_art, 60: t60_town_guide, 61: t61_font_pack, 99: t25_leftovers}
+         57: t57_launch_editions, 58: t58_front_door, 59: t59_art, 60: t60_town_guide, 61: t61_font_pack, 62: t62_item_texts, 99: t25_leftovers}
 
 
 def main():
