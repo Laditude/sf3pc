@@ -49,7 +49,7 @@ void sf3_pc_icon_tex(u32 src, s32 w, s32 h)
 void sproutl_note(int id, const u8 *bytes, u32 w, u32 h);
 void sf3_pc_sprite_tex(s32 id, u32 src, s32 w, s32 h)
 {
-    if (w > 0 && h > 0 && w <= 504 && h <= 255 && (src >> 24 & 0xF) == 6) sproutl_note(id, sat_ptr(src), (u32)w, (u32)h);   // work RAM-H only
+    if (w > 0 && h > 0 && w <= 504 && h <= 255 && (src >> 24 & 0xF) == 6 && (src & 0xFFFFF) + (u32)w * (u32)h * 2 <= 0x100000) sproutl_note(id, sat_ptr(src), (u32)w, (u32)h);   // work RAM-H only
 }
 void sf3_pc_trap(u32 n) { fatal("trapa #%u in the game's C (the original's stop for what must not happen)", n); }
 // (P8) a function the runtime-switch transform wrote once per combination of its switch conditions met a combination

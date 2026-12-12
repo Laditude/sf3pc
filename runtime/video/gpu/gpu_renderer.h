@@ -114,6 +114,7 @@ public:
     const char *driver_name() const;
     // upload only the changed pages of VRAM and colour RAM (default); false: everything every frame (comparisons)
     bool partial_uploads = true;
+    bool hd_flush = false;          // the images changed under their ids (another text font): the next frame fetches them again
     uint32_t hd_pool_mb = 128;      // SG4c: the HD pixel pool (a linear atlas in one GPU buffer); set before the first HD frame
     HdStats hd_stats;
     uint32_t hd_upload_budget_mb = 0;   // hdstream: most MB of new HD images copied into the pool in one frame (0: no limit); the rest wait for the next

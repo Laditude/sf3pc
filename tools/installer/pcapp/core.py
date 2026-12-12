@@ -558,8 +558,9 @@ def current():
         if ps: p = ps[0]
         else:
             sel = first_selection()
-            p = save_profile(dict(id=new_id(t('launcher.profile.default_name')), name=t('launcher.profile.default_name'),
-                                  saves=usual_saves(), selection=sel))
+            named = L.get('first_name')          # (CF2: the name given on the Config page before the install)
+            name = (named() if named else None) or t('launcher.profile.default_name')
+            p = save_profile(dict(id=new_id(name), name=name, saves=usual_saves(), selection=sel))
             forget_launch(p['id'])
         use(p['id'])
         return p
@@ -581,6 +582,10 @@ def use(pid):
     write_state(profile=pid)
 
 
+# the Config page's part of a selection, in a saved one and in its file alike (the page's store.js _adopt, importSelection)
+CONFIG_KEYS = {'config_values': dict, 'config_preset': str, 'config_custom': dict}
+
+
 def share(p):
     """a profile as a file to share: the builder's selection file (its Export Selection: format sf3sync-selection, which
     the builder's Import Selection reads too) with the profile's name; never the saves folder (this machine's)"""
@@ -589,7 +594,8 @@ def share(p):
     by = lambda k: (sel.get(k) or {}).get(tpl)
     return {'format': 'sf3sync-selection', 'version': 1, 'template': tpl, 'enabled': list(by('enabled_by_template') or []),
             'disabled': list(by('disabled_by_template') or []), 'settings': sel.get('settings') or {},
-            'target': by('target_by_template'), 'save_target': by('save_target_by_template'), 'profile': {'name': p.get('name')}}
+            'target': by('target_by_template'), 'save_target': by('save_target_by_template'), 'profile': {'name': p.get('name')},
+            **{k: sel[k] for k in CONFIG_KEYS if sel.get(k)}}
 
 
 def unshare(obj):
@@ -597,7 +603,8 @@ def unshare(obj):
     if not isinstance(obj, dict) or obj.get('format') != 'sf3sync-selection' or not isinstance(obj.get('enabled'), list):
         raise RuntimeError(t('launcher.msg.not_a_profile_file'))
     tpl = obj.get('template')
-    return {'template': tpl, 'enabled_by_template': {tpl: [x for x in obj['enabled'] if isinstance(x, str)]},
+    return {**{k: obj[k] for k, kind in CONFIG_KEYS.items() if obj.get(k) and isinstance(obj[k], kind)},
+            'template': tpl, 'enabled_by_template': {tpl: [x for x in obj['enabled'] if isinstance(x, str)]},
             'defaults_seen_by_template': {tpl: list((get_catalog().items.get(tpl) or {}).get('defaults') or [])},
             'disabled_by_template': {tpl: [x for x in obj.get('disabled') or [] if isinstance(x, str)]},
             'settings': obj.get('settings') if isinstance(obj.get('settings'), dict) else {}}
@@ -646,6 +653,42 @@ def profile_api(body):
         if was: use_profile(profiles()[0]['id'])
         return {'deleted': p['id']}
     raise RuntimeError(t('launcher.msg.unknown_action'))
+
+
+# ------------------------------------------------------------------ the dated copies (CF2, the owner, 12 Dec 2026)
+
+COPIES = 'profile-copies'           # beside profiles/ in the launcher's data folder (before an install: in the app's)
+COPY_NAME = re.compile(r'\d{4}-\d\d-\d\d \d\d\.\d\d( \(\d+\))?\.json')
+
+
+def copy_name(folder):
+    """the next dated copy's file name, the time now: one that FOLDER doesn't have (a second in the same minute is numbered)"""
+    base, n = time.strftime('%Y-%m-%d %H.%M'), 2
+    name = base + '.json'
+    while os.path.lexists(os.path.join(folder, name)): name, n = f'{base} ({n}).json', n + 1
+    return name
+
+
+def keep_copy(folder, obj, name=None, profile=None):
+    """OBJ (the page's choice as its Export Selection writes it, so Import Selection reads the copy back) kept in FOLDER as
+    NAME, the name the player was shown, with the profile's name in it; never over another file -> {name, folder}"""
+    if not isinstance(obj, dict) or obj.get('format') != 'sf3sync-selection' or not isinstance(obj.get('enabled'), list):
+        raise RuntimeError(t('launcher.msg.not_a_profile_file'))
+    data = json.dumps(dict(obj, profile={'name': profile}) if profile else obj, indent=1).encode('utf-8')
+    os.makedirs(folder, exist_ok=True)
+    if not (isinstance(name, str) and COPY_NAME.fullmatch(name)): name = copy_name(folder)
+    while True:
+        path = os.path.join(folder, name)
+        try: f = open(path, 'xb')
+        except FileExistsError:
+            name = copy_name(folder)
+            continue
+        try:
+            with f: f.write(data)
+        except OSError:
+            os.remove(path)              # (a full disk: no half of a copy stays)
+            raise
+        return {'name': name, 'folder': folder}
 
 
 # ------------------------------------------------------------------ the builder's settings, with the profile's in them
@@ -990,6 +1033,14 @@ def pc_layer(p, cat, away, since_launch=True):
         p['issues'].append({'level': 'warn', 'item': who, 'tech': f'pc: {sw} profile {want.get(sw) or "off"}, install {inst.get(sw) or "off"}',
                             'text': t('launcher.msg.needs_setup_step', name=(cat.items.get(who) or {}).get('name') or sw,
                                       state=t('launcher.msg.on') if sw in inst else t('launcher.msg.off'))})
+    # (12 Dec 2026) the mods whose own lines setup puts into the text banks (banks.TEXT_ALSO): an install made before they were there
+    import banks
+    for sw in banks.TEXT_ALSO if inst_here else ():
+        if want.get(sw) and sw not in ((record().get('banks') or {}).get('text_also') or []) and not inst.get(sw):
+            who = item_of(sw, p, cat)
+            p['issues'].append({'level': 'warn', 'item': who, 'tech': f'pc: {sw}: its lines are not in this install',
+                                'text': t('launcher.msg.needs_setup_step', name=(cat.items.get(who) or {}).get('name') or sw,
+                                          state=t('launcher.msg.off'))})
     p['profile_data'] = profile_data(p, cat) if inst_here else None
     if since_launch and inst_here: new_game_issue(p, cat)
     reasons = [r for r in p.get('reasons') or [] if r not in drop] + launch_reasons(p, cat)

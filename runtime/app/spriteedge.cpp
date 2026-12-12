@@ -34,6 +34,8 @@ uint64_t g_shadow = 0; uint32_t g_shadow_size = 0;
 std::unordered_set<uint32_t> g_sizes;               // their sizes (w << 16 | h): a quick no for every other texture
 std::atomic<bool> g_on{false};
 std::atomic<uint64_t> g_noted_n{0};
+bool g_cleared = false;                             // (g_mu) the noted frames were cleared once: a frame noted again may have been answered "no"
+std::atomic<bool> g_ask_again{false};
 std::unordered_set<uint64_t> g_yes, g_no;           // (window thread) texture keys asked before
 Stats g_st;
 
@@ -70,6 +72,7 @@ bool is(const uint8_t *cmd, const uint8_t *vram, uint64_t key)
     if (!g_on || !key) return false;
     scene::TexRef r;
     if (!scene::tex_parse(cmd, r) || r.mode != 5 || (r.pmod & 0xC0) || r.addr + r.nbytes > 0x80000) return false;
+    if (g_ask_again.exchange(false)) g_no.clear();
     if (g_yes.count(key)) return true;
     if (g_no.count(key)) return false;
     g_st.asked++;
@@ -98,9 +101,10 @@ extern "C" void sproutl_note(int id, const uint8_t *bytes, uint32_t w, uint32_t 
     if (g_noted.size() >= MAX_NOTED) {
         g_noted.clear();
         g_sizes.clear();
+        g_cleared = true;
         if (g_shadow) { g_noted.insert(g_shadow); g_sizes.insert(g_shadow_size); }
     }
-    g_noted.insert(k);
+    if (g_noted.insert(k).second && g_cleared) g_ask_again = true;
     g_sizes.insert(w << 16 | h);
     g_noted_n++;
 }

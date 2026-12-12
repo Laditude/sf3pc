@@ -53,6 +53,9 @@ function drawGroup(el, ctx, rows) {
     rows.map(r => rowEl(r, ctx, d, inst, busy)));
 }
 
+// the page's cursor on its row (the page's own markup, as its rows have it)
+const cursor = () => [h('span', { class: 'hl' }, h('b')), h('span', { class: 'cur' }, h('b', null, h('i'), h('i')))];
+
 function rowEl(r, ctx, d, inst, busy) {
   const dev = store.showDeveloper();
   const isDev = planned(r);
@@ -65,7 +68,11 @@ function rowEl(r, ctx, d, inst, busy) {
   const set = x => setRow(r, x, ctx);
   // (the choices this install has no file for, pc_files: left out of the list)
   const row = d && (d.rows || []).find(x => x.key === r.key), missing = row ? row.missing || [] : Object.keys(r.pc_files || {}).map(Number);
-  return h('div', { class: 'br' + (off ? ' dim' : '') + (r.pair ? ' two' : ''), role: 'listitem', dataset: { key: r.key, pc: 'row' } },
+  // (selected, select: the page's cursor; a click on a row moves it there, so the window under the list tells about this row)
+  const sel = ctx.selected === r.key;
+  return h('div', { class: 'br' + (sel ? ' sel' : '') + (off ? ' dim' : '') + (r.pair ? ' two' : ''), role: 'listitem', dataset: { key: r.key, pc: 'row' }, 'aria-current': sel ? 'true' : undefined,
+    onclick: ctx.select ? () => ctx.select(r.key) : undefined },
+    sel ? cursor() : null,
     h('div', { class: 'bl' }, T(r.label || r.key, off ? 'c-d' : 'c-w'), h('span', { class: 'chips' }, chips)),
     h('div', { class: 'bh' }, T(r.help || '', 'c-d')),
     h('div', { class: 'bc' }, control(Object.assign({}, r, { missing }), v, off, set)),

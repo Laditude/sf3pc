@@ -28,15 +28,37 @@ extern "C" const int sf3_opt_count;
 // FIX_STATUS_CASTERS_ALL brings FIX_STATUS_CASTERS, CART_CODE_TEST / EXTENDED_SPELLS / SKILL_TREE bring CART_CODE,
 // TURN_STRIP_ANIM is off without TURN_ORDER_STRIP. Called by main once the install's and the command line's switches are
 // set, before the start-up checks; each switch it changes is named on stderr
+static std::vector<int> g_asked, g_implied;         // each switch's value before and after the implications (switch_set_live)
+
 void switches_imply(void)
 {
     std::vector<int> before((size_t)sf3_opt_count);
     for (int i = 0; i < sf3_opt_count; i++) before[(size_t)i] = *sf3_opt_table[i].v;
     sf3_opt_imply();
-    for (int i = 0; i < sf3_opt_count; i++)
+    g_implied.assign(before.begin(), before.end());
+    g_asked = before;
+    for (int i = 0; i < sf3_opt_count; i++) {
+        g_implied[(size_t)i] = *sf3_opt_table[i].v;
         if (*sf3_opt_table[i].v != before[(size_t)i])
             fprintf(stderr, "sf3pc: switch %s %d -> %d (options.h's implications)\n", sf3_opt_table[i].name, before[(size_t)i],
                     *sf3_opt_table[i].v);
+    }
+}
+
+// (12 Dec 2026) the Escape menu set switch V to VALUE: the switches the implications had changed go back to what was asked of them first,
+// then the implications again (Select Weather back to Off takes the Changing Weather it had brought with it)
+void switch_set_live(int *v, int value)
+{
+    bool known = g_asked.size() == (size_t)sf3_opt_count;
+    for (int i = 0; known && i < sf3_opt_count; i++) {
+        int &now = *sf3_opt_table[i].v, &ask = g_asked[(size_t)i];
+        if (now == g_implied[(size_t)i]) now = ask;
+        else ask = now;                                 // (set somewhere else since)
+        if (&now == v) ask = value;
+    }
+    *v = value;
+    sf3_opt_imply();
+    for (int i = 0; known && i < sf3_opt_count; i++) g_implied[(size_t)i] = *sf3_opt_table[i].v;
 }
 
 static int g_set_count;            // (launcher) the switches set so far: switches_set_count below

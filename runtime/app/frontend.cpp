@@ -105,7 +105,7 @@ struct CmdLine {
     std::vector<u32> shot_at;
     std::string dump_dir;                   // --dump-frames DIR (test, r23): each --shot-at frame's snapshot (.vdps) and command classes (.cls)
     bool update_ini = false;                // --update-ini (launcher phase 3): sf3pc.ini's missing keys added with their defaults, then exit
-    int text_font = -1;                     // --text-font 0-4 (over [text] font)
+    int text_font = -1;                     // --text-font 0-5 (over [text] font)
     int text_icons = -1;                    // --text-icons 0|1 (over [text] icons)
     int spr_outl = -1;                      // --sprite-outlines 0|1|2 (over [video] sprite_outlines)
     std::string font_pack;                  // --font-pack DIR (default: the install's derived/fontpack)
@@ -132,7 +132,7 @@ struct Settings {
     bool sgl_native = false;        // SGL's slave as the game's own C instead of the SH-2 interpreter (SG5)
     std::string driver, shots;
     std::string hd_pack;            // SG3b: the HD texture pack folder (empty: none); --hd-pack wins
-    int text_font = 1;              // FT1/FT2: 0 the original font, 1 smooth (fontlib style d, the default), 2 smooth pixel (style b), 3 Japanese English, 4 Japanese English Smooth (FT3)
+    int text_font = 1;              // FT1/FT2: 0 the original font, 1 smooth (fontlib style d, the default), 2 smooth pixel (style b), 3 Japanese English, 4 Japanese English Smooth (FT3), 5 Japanese English Smooth pixel
     int text_icons = 1;             // the menu icons: 1 smooth (app/iconpack.h, the default), 0 the original
     int spr_outl = 1;               // the outlines of the character sprites and their round shadows (app/spriteedge.h): 0 the original, 1 light (the default), 2 smooth
     // [audio] vol_master, vol_music, vol_sfx, vol_voice, vol_films, vol_menu, vol_battle (the menu's; sound.cpp's order). (12 Dec
@@ -1032,7 +1032,7 @@ std::string font_pack_dir()
     return (p.parent_path() / "derived" / "fontpack").string();
 }
 
-// the text font as STYLE (0 the original; fontpk::load's 1-4): the pack loaded (or dropped); with a pack the window's texture service
+// the text font as STYLE (0 the original; fontpk::load's 1-5): the pack loaded (or dropped); with a pack the window's texture service
 // is on (its 24-bit plane carries the glyphs' colours and coverage). false: the original font (the reason printed)
 bool font_apply(int style);
 
@@ -1040,6 +1040,7 @@ bool font_apply(int style);
 struct HdPath {
     hd::TexService svc;
     bool on = false;                        // a pack is loaded (the window's own texture service)
+    bool flush = false;                     // the text font changed: the letters already fetched are the old font's
     std::vector<u32> poly_hd;               // per float polygon: the host id of its pack image (0: none)
     u64 frames = 0, polys = 0, textured = 0, with_pack = 0;
     // SG4d: the exact path's textured commands (sprites, distorted sprites), keyed as the renderer's records are made
@@ -1106,6 +1107,7 @@ bool font_apply(int style)
 {
     if (style == fontpk::style()) return style == 0 || fontpk::on();
     fontpk::unload();
+    g_hd.flush = true;
     if (style == 0) { printf("sf3pc: text font: the original\n"); return true; }
     std::string dir = font_pack_dir(), err;
     if (dir.empty() || !fontpk::load(dir, style, err)) {
@@ -1817,7 +1819,7 @@ extern "C" const Sf3OptRow sf3_opt_table[];
 extern "C" const int sf3_opt_count;
 extern "C" const char *const sf3_opt_class[];
 extern "C" int sf3_opt_is_fixed(const char *name);
-extern "C" void sf3_opt_imply(void);
+void switch_set_live(int *v, int value);            // p0/src/switches.cpp: a switch and what it brings
 
 namespace {
 
@@ -1980,8 +1982,7 @@ void menu_build(menu::Menu &m, MenuCtx c)
             for (int k = 0; k < (int)vals.size(); k++) if (vals[k].first == *v) at = k;
             int n = (int)vals.size();
             at = d < 0 ? (at + n - 1) % n : (at + 1) % n;
-            *v = vals[at].first;
-            sf3_opt_imply();
+            switch_set_live(v, vals[at].first);
             printf("sf3pc: menu: %s = %d\n", name.c_str(), *v);
             if (on_load) { mp->reload_needed = true; mp->status = "Applies after a reload: save, then load the save"; }
         }, {}, on_load ? "Applies after a reload: save, then load the save. This session only" : "Applies at once. This session only"});
@@ -2399,6 +2400,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         if (rerender && g_set.sgl_enhanced) enhanced_apply(cur, o);    // SG4b: the float polygons over it
         if (rerender && g_set.sgl_color24) o.color24 = true;
         if (rerender && g_hd.on && !o.hd_cmd) hd_exact(cur, o);        // SG4d: HD images for the exact list's sprites (and, if no float frame, only those)
+        if (rerender && g_hd.flush) { g.hd_flush = true; g_hd.flush = false; }
         if (rerender) { g.render(cmd, cur->snap, o, &fi); g_hd.last = g.hd_stats; }    // a repeat only presents the last frame again
         if (rerender && !g_cl.dump_dir.empty()) dump_frame(cur);   // TEST (r23): the frame as the renderer had it
         if (rerender) interp_swap_out(cur);

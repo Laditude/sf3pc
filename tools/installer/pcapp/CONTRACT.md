@@ -159,7 +159,7 @@ return self.send(status, answer)
 
 | Route | Method | In | Out |
 |---|---|---|---|
-| `/api/pc/state` | GET | | `{available, version, installed, install {folder, kind, portable, slots, banks_template, program, record} or null, profile, profiles, usual_saves, discs, patch, install_time, update, target, data {app, profiles, installer}, selection, defaults {portable, per_user}, slots {ready, banks}}`. `update` (IA1, IA4): `{needed, discs {slot: {page, install}}, translation {page, install, why: path or newer} or null}` for the scenarios setup installs (`slots.ready`). `data.installer` (11 Dec 2026): the folder pcapp was loaded from; the front door tells its own app from another setup folder's by it |
+| `/api/pc/state` | GET | | `{available, version, installed, install {folder, kind, portable, slots, banks_template, program, record} or null, profile, profiles, usual_saves, discs, patch, install_time, update, target, data {app, profiles, installer, copies}, selection, defaults {portable, per_user}, slots {ready, banks}}`. `update` (IA1, IA4): `{needed, discs {slot: {page, install}}, translation {page, install, why: path or newer} or null}` for the scenarios setup installs (`slots.ready`). `data.installer` (11 Dec 2026): the folder pcapp was loaded from; the front door tells its own app from another setup folder's by it |
 | `/api/pc/identify` | POST | `{file}` or `{folder}` | `{started, count, missing?, job}`; `job.result.discs`: one per image |
 | `/api/pc/patch` | POST | `{path}` | `{state, path, items, found}` |
 | `/api/pc/existing` | POST | `{folder}` | `{found, readable, kind, steps, unfinished, missing, running, ...}` |
@@ -174,6 +174,8 @@ return self.send(status, answer)
 | `/api/pc/profiles` | GET | | `{profiles, current}` |
 | `/api/pc/profile` | GET | `?id=` | the profile |
 | `/api/pc/profile` | POST | `{action: new, import, use, rename, saves, share, save, delete; id, name, saves, file, selection}` | the profile, the shared file, or `{deleted}` |
+| `/api/pc/profile-copy` | GET | | `{name, folder}` (CF2): the name the next dated copy takes (`YYYY-MM-DD HH.MM.json`, then ` (2)` ...) and the folder it goes in |
+| `/api/pc/profile-copy` | POST | `{file, as?, name?}` | `{name, folder, profile}`. `file` (the page's choice, as Export Selection writes it) is kept as `as`, the name the player was shown, never over another file (taken: the next free name). `name`, when given, names the profile in use; before the first install it is kept for the install's first profile. 409: `file` is no selection |
 | `/api/pc/launch` | POST | `{selection?}` | `{ok, job, command, switches}` or `{ok: false, reasons}` |
 | `/api/pc/last` | GET | `?profile=` | `{profile, switches {name: value} or null, when, job {status, ended, title} or null}` |
 | `/api/pc/switches` | GET | | `{available, switches {name: {name, default, fixed, class}}}` |
@@ -239,10 +241,12 @@ Outside that scope both are the builder's own. So:
   - `mods\` and `art\`. At each start the front door copies the setup's own `art\` (a bundle made with the owner's art,
     `bundle.py --art`) into this `art\`: each file missing or differing; the folder's other files are never changed or
     deleted (SF3PC docs/INSTALL.md, "The art", 11 Dec 2026);
-  - pcapp's `pcapp.json`: `{format: 1, install, selection}`, which is:
+  - pcapp's `pcapp.json`: `{format: 1, install, selection, profile_name}`, which is:
     - the install the app uses;
-    - the PC selection kept before the first install.
+    - the PC selection kept before the first install, and the name given to it on the Config page (`profile_name`);
+  - `profile-copies\`: the dated copies made before the first install (CF2).
 - **Once installed:** the PC's profiles, `launcher.json` and `launch\` are in `INSTALL\launcher`, as today's launcher keeps them. A portable install moves with its profiles.
+  - `profile-copies\` beside `profiles\` holds the dated copies the Config page's Next makes (CF2). Each is a selection file with the profile's name: Import Selection on the Config page puts it back into the profile in use, Load a profile file on Profiles makes a new profile of it. Nothing deletes them.
 - **At attach**, pcapp's install is:
   - `pcapp.json`'s, when it is complete;
   - else setup's default (the portable folder beside the bundle, else the install pointer's).
@@ -278,7 +282,8 @@ POST carries the page's token and a pcapp job is the page's job (its log and job
 | `build.launch` | `launch.js` | The profile Launch starts (IA3: picking one puts its choices in the page), Launch or "Update and Launch" (`update.needed`) through `ctx.clearToBuild()` and `ctx.confirmBuild(plan)`; before an install, Install first |
 | `step.launch` | `launch.js` | (phase 3, OS1R A) A small Launch beside Previous / Next on every step (an icon and a short word; the profile, the update first or why it can't start in its tip). The page shows the point while PC is chosen and installed; its ctx has no `clearToBuild` or `confirmBuild`, so pcapp imports the page's own (`/static/js/build/pause.js`, `/static/js/build/confirm.js`). Both Launch buttons run one function, `launchFlow(ctx)` |
 | `confirm.rows` | `launch.js` | Runs on (this PC), the profile, its saves folder, the profile data, Update first, the New game warning |
-| `config.pc` | `config.js` | The PC rows of a group, in the page's Config markup (its concept B look or the plain one), read and written through `/api/pc/config`; a group whose PC rows have no `pc_key` and are not In development (Text Font) is left to the page |
+| `config.pc` | `config.js` | The PC rows of a group, in the page's Config markup (its concept B look or the plain one), read and written through `/api/pc/config`; a click on a row moves the page's cursor to it (`ctx.select`), so the window under the list tells about it; a group whose PC rows have no `pc_key` and are not In development (Text Font) is left to the page |
+| `config.next` | `next.js` | (CF2, 12 Dec 2026) Next on the Config tab: asks whether the choice is right and what the profile should be called, keeps the dated copy (`/api/pc/profile-copy`), goes back to Build |
 
 **A PC profile's choices in the page (IA3).** The page holds one selection. When PC is chosen, the profile in use's
 selection (before an install: `pcapp.json`'s, when there is one) is put in the page with the page's own `store.load`;

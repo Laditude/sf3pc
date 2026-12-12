@@ -163,7 +163,7 @@ bool GpuRenderer::render(SDL_GPUCommandBuffer *cmd, const VdpSnapshot &s, const 
             // the pool (one buffer, made once at its full size); a new one is empty
             if (!ensure_buf(B_HDPIX, hd_pool_mb * 0x100000u, RO)) return false;
             if (hd_pool_mb * 0x100000u < (HD_POOL_BASE + 0x10000) * 4u) return false;
-            if (bufs[B_HDPIX].fresh) { bufs[B_HDPIX].fresh = false; hd_reset(); }
+            if (bufs[B_HDPIX].fresh || hd_flush) { bufs[B_HDPIX].fresh = hd_flush = false; hd_reset(); }
             hd_stats.pool_bytes = bufs[B_HDPIX].size;
             hd_frame++;
             hd_frame_words = 0;
