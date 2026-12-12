@@ -117,7 +117,8 @@ bool chunk_reaches(Cmd c, int i0, int i1, int tx0, int ty0)
 
 // dot_colour, but a glyph whose image has its own shape (F_OWNSHAPE: the Japanese English letters, 12 Dec 2026) is drawn where its image is
 // not clear: before, only the original letter's dots were, so the upright letters lost what lies outside the slanted ones. Its word
-// where the original draws nothing: the text's (look-up table value 1), for the layer's priority and colour calculation
+// is the text's (look-up table value 1) at every dot: the word of the slanted letter's own dot set the dot's strength (its faint dots
+// are mixed 7/32 with the window), which cut notches into the upright letters. How strong a dot is comes from the image alone
 bool dot_drawn(Cmd c, Line L, Walk w, int j, out uint col, out uint g)
 {
     bool ok = dot_colour(c, L, w, j, col, g);
@@ -125,7 +126,7 @@ bool dot_drawn(Cmd c, Line L, Walk w, int j, out uint col, out uint g)
     uint h = exact_hd(c, L, w, j, col, g);
     if (h == 0) return ok;
     if (((h >> 24) & 127u) == 127u) return false;
-    if (!ok) col = rd16(c.vbase, c.colr * 8 + 2);
+    col = rd16(c.vbase, c.colr * 8 + 2);
     return true;
 }
 
