@@ -83,7 +83,7 @@ def attach(ctx):
     core.pc_wording(B['wording'], scoped=True)
     core.pc_renames(B['renames'], scoped=True)
     L.clear()
-    L.update(host=Host, planned='developer', first_selection=lambda: app_state().get('selection'),
+    L.update(host=Host, planned='developer', first_selection=lambda: app_state().get('selection'), first_name=lambda: app_state().get('profile_name'),
              root=os.path.dirname(os.path.dirname(bdir)), app='pcapp')
     use_install(found_install())
     if not A.get('atexit'):
@@ -460,7 +460,9 @@ def r_state(m, b, q):
             'usual_saves': core.usual_saves() if inst else None, 'discs': core.disc_report() if inst else {},
             'patch': core.patch_report() if inst else None, 'install_time': install_time(), 'target': this_pc(),
             # (front door, 11 Dec 2026: installer, the folder this pcapp is in; a setup's front.py asks another setup's app on its port to quit)
-            'data': {'app': A['data'], 'profiles': L.get('data'), 'installer': setup_core.INSTALLER},
+            # (CF2) copies: the folder of the dated copies, once there is one
+            'data': {'app': A['data'], 'profiles': L.get('data'), 'installer': setup_core.INSTALLER,
+                     'copies': copies_folder() if os.path.isdir(copies_folder()) else None},
             'selection': None if inst else app_state().get('selection'),
             'installed': bool(inst), 'update': update_offer(),
             # (phase 2: the Install tab's suggestions and the scenarios it installs: S3 alone, or S1, S2 and S3 with the banks)
@@ -632,6 +634,25 @@ def r_profile(m, b, q):
         if not p: raise RuntimeError(t('launcher.msg.no_such_profile'))
         return core.save_profile(dict(p, selection=b['selection']))
     return core.profile_api(b)
+
+
+def copies_folder():
+    return os.path.join(L['data'] if installed_here() else A['data'], core.COPIES)
+
+
+@route('/api/pc/profile-copy', 'GET', 'POST')
+def r_profile_copy(m, b, q):
+    """CF2 (the owner, 12 Dec 2026), the Config page's Next. GET: the name the next dated copy takes. POST: the page's choice
+    (file, as Export Selection writes it) kept under it (as), then the profile in use takes the name given, if one was
+    (before the first install: the install's first profile takes it, as it takes the choice, D4)"""
+    folder = copies_folder()
+    if m == 'GET': return {'name': core.copy_name(folder), 'folder': folder}
+    name = str(b.get('name') or '').strip()
+    p = core.current() if installed_here() else {'name': app_state().get('profile_name')}
+    kept = core.keep_copy(folder, b.get('file'), b.get('as'), name or p.get('name'))
+    if name and p.get('id'): core.save_profile(dict(p, name=name))
+    elif name: write_app_state(profile_name=name)
+    return dict(kept, profile=name or p.get('name'))
 
 
 @route('/api/pc/launch')

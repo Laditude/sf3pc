@@ -10,12 +10,14 @@
 //   step.launch       launch.js     a small Launch beside Previous / Next on every step: the same flow (launchFlow)
 //   confirm.rows      launch.js     the confirm pop-up's PC rows
 //   config.pc         config.js     the Config page's PC-only rows, read and written in sf3pc.ini (/api/pc/config)
+//   config.next       next.js       Next on the Config page: the profile's name, its dated copy, back to Build
 
 import { mountInstall } from './install.js';
 import { mountProfiles, mountHeader } from './profiles.js';
 import { mountDisc } from './disc.js';
 import { mountLaunch, mountStepLaunch, mountConfirm } from './launch.js';
 import { mountConfigPc, prefetchConfig } from './config.js';
+import { mountNext } from './next.js';
 import { refreshState } from './common.js';
 
 export const version = 1;
@@ -29,6 +31,7 @@ const POINTS = {
   'step.launch': mountStepLaunch,
   'confirm.rows': mountConfirm,
   'config.pc': mountConfigPc,
+  'config.next': mountNext,
 };
 
 export function mount(point, element, ctx) {
