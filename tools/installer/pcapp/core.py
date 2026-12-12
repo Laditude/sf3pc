@@ -978,6 +978,14 @@ def pc_layer(p, cat, away, since_launch=True):
             p['issues'].append({'level': 'warn', 'item': who, 'tech': f'pc: {sw} profile {want.get(sw) or "off"}, install {inst.get(sw) or "off"}',
                                 'text': t('launcher.msg.needs_setup_step', name=(cat.items.get(who) or {}).get('name') or sw,
                                           state=t('launcher.msg.on') if sw in inst else t('launcher.msg.off'))})
+    # (12 Dec 2026) the mods whose own lines setup puts into the text banks (banks.TEXT_ALSO): an install made before they were there
+    import banks
+    for sw in banks.TEXT_ALSO if inst_here else ():
+        if want.get(sw) and sw not in ((record().get('banks') or {}).get('text_also') or []) and not inst.get(sw):
+            who = item_of(sw, p, cat)
+            p['issues'].append({'level': 'warn', 'item': who, 'tech': f'pc: {sw}: its lines are not in this install',
+                                'text': t('launcher.msg.needs_setup_step', name=(cat.items.get(who) or {}).get('name') or sw,
+                                          state=t('launcher.msg.off'))})
     p['profile_data'] = profile_data(p, cat) if inst_here else None
     if since_launch and inst_here: new_game_issue(p, cat)
     reasons = [r for r in p.get('reasons') or [] if r not in drop] + launch_reasons(p, cat)

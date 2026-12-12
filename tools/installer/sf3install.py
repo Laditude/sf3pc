@@ -1117,6 +1117,7 @@ def step_banks(folder, rec, discs):
                                                rec.get('pipeline', {}).get('decomp_sha1'), LAYOUT_DIRS, edition(rec))
             rec['banks'] = banks.compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress)
             rec['banks']['build'] = {k: v for k, v in how.items() if k not in ('switches', 'looked_in')}
+            rec['banks']['text_also'] = list(banks.TEXT_ALSO)          # (the lines of the mods that start off: in these text banks)
             banks_translated(folder, rec)
         except (RuntimeError, OSError, KeyError, ValueError) as ex:
             raise StepFailed(f'{type(ex).__name__}: {ex} (logs/banks.log)')
