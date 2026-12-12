@@ -115,6 +115,20 @@ bool chunk_reaches(Cmd c, int i0, int i1, int tx0, int ty0)
     return !(x1 < tx0 - 1 || x0 > tx0 + TILE || y1 < ty0 - 1 || y0 > ty0 + TILE);
 }
 
+// dot_colour, but a glyph whose image has its own shape (F_OWNSHAPE: the Japanese English letters, 12 Dec 2026) is drawn where its image is
+// not clear: before, only the original letter's dots were, so the upright letters lost what lies outside the slanted ones. Its word
+// where the original draws nothing: the text's (look-up table value 1), for the layer's priority and colour calculation
+bool dot_drawn(Cmd c, Line L, Walk w, int j, out uint col, out uint g)
+{
+    bool ok = dot_colour(c, L, w, j, col, g);
+    if ((c.flags & F_OWNSHAPE) == 0) return ok;
+    uint h = exact_hd(c, L, w, j, col, g);
+    if (h == 0) return ok;
+    if (((h >> 24) & 127u) == 127u) return false;
+    if (!ok) col = rd16(c.vbase, c.colr * 8 + 2);
+    return true;
+}
+
 // dot j of line i (slot s) through the atomics
 void dot_item(Cmd c, uint mode, int i, uint s, int j, int tx0, int ty0, uint fl)
 {
@@ -128,7 +142,7 @@ void dot_item(Cmd c, uint mode, int i, uint s, int j, int tx0, int ty0, uint fl)
     bool in_p = in_tile(p, tx0, ty0), in_q = (c.flags & F_AA) != 0 && diag && in_tile(q, tx0, ty0);
     if (!in_p && !in_q) return;
     uint col, g;
-    if (!dot_colour(c, L, w, j, col, g)) return;
+    if (!dot_drawn(c, L, w, j, col, g)) return;
     uint sv = dot_src(c, mode, col, g);
     if (p_debug == 3) sv = g;
     else if (p_debug == 4) sv = ((uint)dot_column(c, w, j) << 8) | (uint)L.v;
@@ -153,7 +167,7 @@ void hd_item(Cmd c, int i, uint s, int j, int tx0, int ty0)
     bool wp = in_p && (tkey[ip] >> 16) == lk, wq = in_q && (tkey[iq] >> 16) == lk;
     if (!wp && !wq) return;
     uint col, g;
-    if (!dot_colour(c, L, w, j, col, g)) return;
+    if (!dot_drawn(c, L, w, j, col, g)) return;
     uint h24 = exact_hd(c, L, w, j, col, g);
     if (wp) thd[ip] = h24;
     if (wq) thd[iq] = h24;
@@ -175,7 +189,7 @@ void seq_line(Cmd c, int i, int tx0, int ty0, uint gi)
         bool in_q = aa && diag && in_tile(q, tx0, ty0) && plot_ok(c, q.x, q.y);
         if (in_p || in_q) {
             uint col, g;
-            if (dot_colour(c, L, w, j, col, g)) {
+            if (dot_drawn(c, L, w, j, col, g)) {
                 uint s = shade_src(c.pmod, col, g);
                 uint h24 = exact_hd(c, L, w, j, col, g);
                 if (in_p) {

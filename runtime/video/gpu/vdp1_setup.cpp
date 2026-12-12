@@ -88,7 +88,7 @@ struct Builder {
         if (r[C_KIND] != K_FQUAD && (r[C_FLAGS] & F_TEXTURED)) {
             int mode = (pmod >> 3) & 7;
             if (mode >= 6) return;                   // such texels are never drawn
-            if (!(pmod & 0x80) && !(r[C_FLAGS] & F_OUTLINE) && tex_has_endcode(r[C_TEXBASE], (int)r[C_TEXW], (int)r[C_TEXH], mode)) {   // (an outlined sprite: spriteedge.cpp clear_after_ends)
+            if (!(pmod & 0x80) && !(r[C_FLAGS] & (F_OUTLINE | F_OWNSHAPE)) && tex_has_endcode(r[C_TEXBASE], (int)r[C_TEXW], (int)r[C_TEXH], mode)) {   // (an outlined sprite: spriteedge.cpp clear_after_ends)
                 r[C_ECOFF] = (u32)f.ec_line_cmd.size();
                 f.ec_line_cmd.insert(f.ec_line_cmd.end(), r[C_NLINES], (u32)(f.cmds.size() / CMD_WORDS));
             }
@@ -227,7 +227,7 @@ struct Builder {
     }
 
     // SG4d: the HD slot + 1 of a textured exact command (0: none)
-    u32 outl = 0;           // the flags cmd_hd found for its command (F_OUTLINE: a character sprite)
+    u32 outl = 0;           // the flags cmd_hd found for its command (F_OUTLINE: a character sprite; F_OWNSHAPE: a glyph with its own shape)
     u32 cmd_hd(const u8 *c)
     {
         outl = 0;
@@ -235,6 +235,7 @@ struct Builder {
         g_dbg_rec = (u32)(f.cmds.size() / CMD_WORDS);
         u32 sl = o.cmd_hd(c);
         outl = (S > 1 && (sl & 0x80000000u)) ? F_OUTLINE | ((sl & 0x40000000u) ? F_OUTLINE_L : 0u) : 0u;       // HDC_OUTLINE (gpu_renderer.h)
+        if ((sl & 0xC0000000u) == 0x40000000u && (sl & 0x3FFFFFFFu)) outl = F_OWNSHAPE;    // HDC_OWNSHAPE, once the image is there
         sl &= 0x3FFFFFFFu;
         if (sl) f.n_hd_cmd++;
         return sl;

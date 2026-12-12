@@ -65,6 +65,7 @@
 #define F_PERSP     64u  // K_FQUAD: (s, t) perspective-correct by the four 1 / w (a textured polygon whose corners are coplanar; SG4c)
 #define F_OUTLINE   16384u // K_QUAD above 1x: a character sprite (app/spriteedge.h): its silhouette cut along a smooth line (vdp1_common.hlsli texel_outline), the texels inside as drawn
 #define F_OUTLINE_L 32768u // with F_OUTLINE: the lighter cut (2 x 2 texels; else 3 x 3)
+#define F_OWNSHAPE  65536u // a glyph whose HD image has its own shape (HDC_OWNSHAPE): drawn where the image is not clear, wherever the original's texels are
 
 // K_FQUAD record: the words the other kinds use for lines are free, so the float polygon fits the same 32
 #define FQ_GAB      C_G0   // Gouraud A | B << 16 (5:5:5 each)

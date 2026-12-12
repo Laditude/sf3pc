@@ -1092,7 +1092,7 @@ uint32_t hd_cmd_cb(void *, const uint8_t *cmd)
     }
     auto &e = H.kc[h.key];
     e.first++; e.second = (u32)h.w << 16 | h.h;
-    if (fontpk::on() && fontpk::bind(cmd, H.vram, H.cram, H.cfg, h.key)) { H.cmds_pack++; return h.host_id; }    // FT2: X003's glyph
+    if (fontpk::on() && fontpk::bind(cmd, H.vram, H.cram, H.cfg, h.key)) { H.cmds_pack++; return h.host_id | (fontpk::style() >= 3 ? HDC_OWNSHAPE : 0u); }    // FT2: X003's glyph (the Japanese English letters: their own shape)
     if (iconpk::on() && iconpk::bind(cmd, H.vram, H.cram, H.cfg, h.key)) { H.cmds_pack++; return h.host_id; }    // a menu icon the game noted
     if (!H.svc.pack().has(h.key))
         return sproutl::on() && sproutl::is(cmd, H.vram, h.key) ? HDC_OUTLINE | (g_set.spr_outl == 1 ? HDC_OUTLINE_L : 0u) : 0u;    // a character sprite

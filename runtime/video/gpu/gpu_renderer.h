@@ -35,6 +35,8 @@ typedef int (*HdFetch)(void *ctx, uint32_t host_id, HdTexture &out);
 // hd_cmd's result may carry these beside the host id (bits 0-29): a character sprite whose outline is drawn smooth (2: the lighter cut)
 #define HDC_OUTLINE   0x80000000u
 #define HDC_OUTLINE_L 0x40000000u
+// HDC_OUTLINE_L alone, with an HDT_ALPHA image: the dots drawn are the image's own (its shape differs from the original's: the Japanese English letters)
+#define HDC_OWNSHAPE  0x40000000u
 
 struct RenderOptions {
     int scale = 1;                  // internal resolution 1-8
