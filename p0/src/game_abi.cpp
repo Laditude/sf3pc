@@ -26,6 +26,9 @@ u32 sgl_cap_polys = 0;
 // 0 = the Saturn's 512; the game clamps it to PC_MODEL_POLYS_MAX (640). Set with the caps (sglbuf.cpp): 0 with either --sgl-limits value
 // since wideview (2 Dec 2026): above 512 the far side's records overlap the game's colour ramps at VDP1 handle 0xFE00 (PC_NATIVE.md 24.4)
 u32 pc_model_polys = 0;
+// the title's music after Start (SF3Sync decomp/include/title_wait.h): 1ST's frame count + 1 as the title's scene took Start, 0 none;
+// the four title scenes write it, X002 reads it before the next scene's song
+u32 sf3_pc_title_out = 0;
 // (wide ids phase 4, 46b; decomp/include/pc_sizes.h) the table sizes the game reads by name, set before the game starts
 // (main.cpp: --pc-size NAME=V, or --pc-objects / --pc-view-blocks / --pc-fx-slots-own). 0 = the game's own value. PLACEHOLDERS:
 // what the PC ships is the owner's choice (the SF3PC question sheet, rows S3 and P3); today every default is 0
