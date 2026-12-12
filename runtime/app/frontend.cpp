@@ -105,7 +105,7 @@ struct CmdLine {
     std::vector<u32> shot_at;
     std::string dump_dir;                   // --dump-frames DIR (test, r23): each --shot-at frame's snapshot (.vdps) and command classes (.cls)
     bool update_ini = false;                // --update-ini (launcher phase 3): sf3pc.ini's missing keys added with their defaults, then exit
-    int text_font = -1;                     // --text-font 0-4 (over [text] font)
+    int text_font = -1;                     // --text-font 0-5 (over [text] font)
     int text_icons = -1;                    // --text-icons 0|1 (over [text] icons)
     int spr_outl = -1;                      // --sprite-outlines 0|1|2 (over [video] sprite_outlines)
     std::string font_pack;                  // --font-pack DIR (default: the install's derived/fontpack)
@@ -132,7 +132,7 @@ struct Settings {
     bool sgl_native = false;        // SGL's slave as the game's own C instead of the SH-2 interpreter (SG5)
     std::string driver, shots;
     std::string hd_pack;            // SG3b: the HD texture pack folder (empty: none); --hd-pack wins
-    int text_font = 1;              // FT1/FT2: 0 the original font, 1 smooth (fontlib style d, the default), 2 smooth pixel (style b), 3 Japanese English, 4 Japanese English Smooth (FT3)
+    int text_font = 1;              // FT1/FT2: 0 the original font, 1 smooth (fontlib style d, the default), 2 smooth pixel (style b), 3 Japanese English, 4 Japanese English Smooth (FT3), 5 Japanese English Smooth pixel
     int text_icons = 1;             // the menu icons: 1 smooth (app/iconpack.h, the default), 0 the original
     int spr_outl = 1;               // the outlines of the character sprites and their round shadows (app/spriteedge.h): 0 the original, 1 light (the default), 2 smooth
     // [audio] vol_master, vol_music, vol_sfx, vol_voice, vol_films, vol_menu, vol_battle (the menu's; sound.cpp's order). (12 Dec
@@ -1032,7 +1032,7 @@ std::string font_pack_dir()
     return (p.parent_path() / "derived" / "fontpack").string();
 }
 
-// the text font as STYLE (0 the original; fontpk::load's 1-4): the pack loaded (or dropped); with a pack the window's texture service
+// the text font as STYLE (0 the original; fontpk::load's 1-5): the pack loaded (or dropped); with a pack the window's texture service
 // is on (its 24-bit plane carries the glyphs' colours and coverage). false: the original font (the reason printed)
 bool font_apply(int style);
 

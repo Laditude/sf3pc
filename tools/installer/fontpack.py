@@ -17,16 +17,17 @@ The key is how the program finds a glyph in VDP1 memory, whatever its colours: X
 writes it (0xFFFF after the row's last dots when its last four are empty; a row's fourth word is then left from the glyph before,
 so it counts as 0), FNV-1a 64 over those 112 bytes (big-endian words). A cell is the glyph's 16 x 14 texture area at S output pixels
 a dot (fontlib's canvas starts 2 dots up and left of it). With an original Japanese disc (FT3, the owner's A of 11 Dec 2026) the pack also has
-font_ja.png and font_jd.png: the same cells drawn with the Japanese discs' upright Latin letters (SF3Sync's jpfont.make_block: the missing
+font_ja.png, font_jd.png and font_jb.png: the same cells drawn with the Japanese discs' upright Latin letters (SF3Sync's jpfont.make_block: the missing
 marks from the English font, the English widths exactly, so every line stays as it is laid out), each fitted to its own width; jd's traced
-outline has slopes for the stair steps, the outer corners a little round and the inner ones square (FT4, the owner, 12 Dec 2026). The bold glyphs (k 1, 3) and the blocks have no cell: those draw as the
+outline has slopes for the stair steps, the outer corners a little round and the inner ones square (FT4, the owner, 12 Dec 2026), and
+font_jb.png with style b's corner rules (the owner's "same 3 smoothing options", 12 Dec 2026). The bold glyphs (k 1, 3) and the blocks have no cell: those draw as the
 original. The textures are worked out from the disc's own bytes; the cells from fontlib's font (its '=' redrawn as two bars).
 """
 import os, sys, struct, zlib, hashlib, argparse, importlib.util
 
 FORMAT = 'sf3pc-fontpack 1'
 STYLES = ('b', 'd')
-JP_STYLES = {'ja': 'a', 'jd': 'd'}          # the Japanese English fonts (FT3 A): font_ja.png its own pixels, font_jd.png its outline traced
+JP_STYLES = {'ja': 'a', 'jd': 'd', 'jb': 'b'}       # the Japanese English fonts (FT3 A): font_ja.png its own pixels, font_jd.png its outline traced, font_jb.png style b's corner rules
 JP_ROUND = 0.45                           # font_jd.png: the outer corners' radius in dots (the inner ones stay square: the owner, 12 Dec 2026)
 JP_GAP, JP_NARROW = 1.0, 0.72             # each letter in its English width less JP_GAP dots, never narrower than this share (FT4 1 A)
 JP_BLOCK = 'jp_block.bin'                 # the Japanese disc's Latin font, kept in the pack: a later run without the disc still has it
@@ -248,9 +249,28 @@ def jp_cover(m, adv, scale, smooth, sub=8):
     return out
 
 
-def jp_cell(m, adv, scale, smooth, shadow):
-    """a cell's RGBA bytes: the letter, no faint edge, its shadow a dot right and down, no faint edge"""
-    f, W, H = jp_cover(m, adv, scale, smooth), 16 * scale, 14 * scale
+def jp_rules(fl, m, adv, scale):
+    """jp_cover with fontlib's style b: its corner rules on the letter's dots (hires_b), then the letter's place in its English width"""
+    x0, sx, off = jp_fit(m, adv)
+    W, H, n = 16 * scale, 14 * scale, fl.SPS
+    b, hi, out = n // scale, fl.hires_b(m), []
+    for y in range(H):
+        y1 = (y * b) - fl.Y0 * n
+        tot = [0.0]
+        for col in zip(*hi[y1:y1 + b]): tot.append(tot[-1] + sum(col) / b)
+        def upto(x):                                           # the row's ink left of output pixel X
+            u = ((x / scale - off) / sx + x0 - fl.X0) * n
+            if u <= 0: return 0.0
+            i = int(u)
+            return tot[-1] if i >= len(tot) - 1 else tot[i] + (u - i) * (tot[i + 1] - tot[i])
+        e = [upto(x) * sx * scale / n for x in range(W + 1)]
+        out.append([e[x + 1] - e[x] for x in range(W)])
+    return out
+
+
+def jp_cell(m, adv, scale, smooth, shadow, fl=None):
+    """a cell's RGBA bytes: the letter, no faint edge, its shadow a dot right and down, no faint edge. FL: with style b's corner rules"""
+    f, W, H = jp_rules(fl, m, adv, scale) if fl else jp_cover(m, adv, scale, smooth), 16 * scale, 14 * scale
     b = lambda v: min(255, max(0, round(v * 255)))
     return [bytes(v for x in range(W) for v in (b(f[y][x]), 0, b(f[y - scale][x - scale]) if shadow and y >= scale and x >= scale else 0, 0)) for y in range(H)]
 
@@ -292,7 +312,7 @@ def build(fonts, fl, scale=4, cols=32, say=print, jp=None):
                 fl.load_font(jp[sha] if st in JP_STYLES else next(f for s, f, _ in fonts if s == sha)); cur = sha
             x0, y0 = (i % cols) * cw, (i // cols) * ch
             if st in JP_STYLES and sha in own:                  # a Japanese English letter: drawn from its dots, in its English width
-                for y, r in enumerate(jp_cell(fl.mask(c), own[sha][c], scale, st == 'jd', shadow)):
+                for y, r in enumerate(jp_cell(fl.mask(c), own[sha][c], scale, st == 'jd', shadow, fl if st == 'jb' else None)):
                     p = ((y0 + y) * W + x0) * 4
                     img[p:p + len(r)] = r
                 continue
