@@ -137,6 +137,38 @@ uint texel_filtered(Cmd c, float s, float t, uint nearest)
     return 0x8000u | (q.z << 10) | (q.y << 5) | q.x;
 }
 
+// (12 Dec 2026, the owner: "smooth only the outline of sprites", character sprites only) F_OUTLINE at stored texture position (s, t)
+// (texel centres at integers): the dot is drawn where the smoothed mask of the drawn texels round it is at least one half, so the
+// silhouette follows a smooth line at the internal resolution instead of the texels' steps. The mask's filter: a quadratic B-spline over
+// 3 x 3 texels (a lone texel's centre is 0.56 of it, a one-texel line's 0.75: nothing thin is lost), or bilinear over 2 x 2
+// (F_OUTLINE_L: only the steps' corners are cut). The colour: the texel the original draws there (own: there is one, col); where the line
+// runs past the drawn texels, the drawn texel with the greatest share. End codes are not drawn.
+bool texel_outline(Cmd c, float s, float t, bool own, inout uint col)
+{
+    bool light = (c.flags & F_OUTLINE_L) != 0;
+    float s0 = light ? floor(s) : floor(s + 0.5f), t0 = light ? floor(t) : floor(t + 0.5f);
+    float fs = s - s0, ft = t - t0;
+    float3 wx = light ? float3(0, 1 - fs, fs) : float3(0.5f * (0.5f - fs) * (0.5f - fs), 0.75f - fs * fs, 0.5f * (0.5f + fs) * (0.5f + fs));
+    float3 wy = light ? float3(0, 1 - ft, ft) : float3(0.5f * (0.5f - ft) * (0.5f - ft), 0.75f - ft * ft, 0.5f * (0.5f + ft) * (0.5f + ft));
+    float m = 0, best = 0;
+    uint bc = col;
+    [unroll] for (int k = 0; k < 9; k++) {
+        int i = k % 3, j = k / 3;
+        int u = (int)s0 + i - 1, v = (int)t0 + j - 1;
+        float w = wx[i] * wy[j];
+        if (w <= 0 || u < 0 || v < 0 || u >= c.texw || v >= c.texh) continue;
+        uint p;
+        bool e;
+        if (texel_raw(c, u, v, p, e)) {
+            m += w;
+            if (w > best) { best = w; bc = p; }
+        }
+    }
+    if (m < 0.5f) return false;
+    if (!own) col = bc;
+    return true;
+}
+
 // One scan line of a command
 struct Line {
     int x0, y0, x1, y1;
@@ -243,7 +275,8 @@ Line line_setup(Cmd c, int i)
                 // inside the texel: the line's place in its 1x line's block (an HD image's sample stays in the texel the 1x dot takes)
                 float fr = (float)((rect ? ib : ib + a) - i1 * S) + 0.5f;
                 fr /= (float)S;
-                L.tc = (float)L.v - 0.5f + ((c.ctrl & 0x20) != 0 ? 1.0f - fr : fr);
+                if ((c.flags & F_OUTLINE) == 0)      // (a smooth outline keeps the line's own place in the texture)
+                    L.tc = (float)L.v - 0.5f + ((c.ctrl & 0x20) != 0 ? 1.0f - fr : fr);
             }
             int lx0, ly0, lx1, ly1, dx, dy;
             uint gq;
@@ -412,6 +445,10 @@ bool dot_colour(Cmd c, Line L, Walk w, int j, out uint col, out uint g)
     bool end;
     int cu = dot_column(c, w, j);
     bool ok = texel_raw(c, cu, L.v, col, end);
+    if ((c.flags & F_OUTLINE) != 0 && c.kind == K_QUAD) {
+        int ii = (c.ctrl & 0x10) != 0 ? w.n - j : j;
+        return texel_outline(c, (float)(2 * ii + 1) * (float)c.texw / (float)(2 * w.n + 2) - 0.5f, L.tc, ok, col);
+    }
     if (ok && (c.flags & F_FILTER) != 0 && ((c.pmod >> 3) & 7) == 5 && c.kind != K_NORMAL) {
         int ii = (c.ctrl & 0x10) != 0 ? w.n - j : j;
         float s = (float)(2 * ii + 1) * (float)c.texw / (float)(2 * w.n + 2) - 0.5f;

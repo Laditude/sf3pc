@@ -32,6 +32,10 @@ struct HdTexture {
 // original now and the renderer asks again in a later frame)
 typedef int (*HdFetch)(void *ctx, uint32_t host_id, HdTexture &out);
 
+// hd_cmd's result may carry these beside the host id (bits 0-29): a character sprite whose outline is drawn smooth (2: the lighter cut)
+#define HDC_OUTLINE   0x80000000u
+#define HDC_OUTLINE_L 0x40000000u
+
 struct RenderOptions {
     int scale = 1;                  // internal resolution 1-8
     bool mesh_transparency = false; // mesh drawn as 50% transparency (two compositions averaged by the output pass)

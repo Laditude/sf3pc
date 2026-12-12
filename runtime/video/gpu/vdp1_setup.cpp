@@ -88,7 +88,7 @@ struct Builder {
         if (r[C_KIND] != K_FQUAD && (r[C_FLAGS] & F_TEXTURED)) {
             int mode = (pmod >> 3) & 7;
             if (mode >= 6) return;                   // such texels are never drawn
-            if (!(pmod & 0x80) && tex_has_endcode(r[C_TEXBASE], (int)r[C_TEXW], (int)r[C_TEXH], mode)) {
+            if (!(pmod & 0x80) && !(r[C_FLAGS] & F_OUTLINE) && tex_has_endcode(r[C_TEXBASE], (int)r[C_TEXW], (int)r[C_TEXH], mode)) {   // (an outlined sprite: spriteedge.cpp clear_after_ends)
                 r[C_ECOFF] = (u32)f.ec_line_cmd.size();
                 f.ec_line_cmd.insert(f.ec_line_cmd.end(), r[C_NLINES], (u32)(f.cmds.size() / CMD_WORDS));
             }
@@ -227,11 +227,15 @@ struct Builder {
     }
 
     // SG4d: the HD slot + 1 of a textured exact command (0: none)
+    u32 outl = 0;           // the flags cmd_hd found for its command (F_OUTLINE: a character sprite)
     u32 cmd_hd(const u8 *c)
     {
+        outl = 0;
         if (!o.cmd_hd) return 0;
         g_dbg_rec = (u32)(f.cmds.size() / CMD_WORDS);
         u32 sl = o.cmd_hd(c);
+        outl = (S > 1 && (sl & 0x80000000u)) ? F_OUTLINE | ((sl & 0x40000000u) ? F_OUTLINE_L : 0u) : 0u;       // HDC_OUTLINE (gpu_renderer.h)
+        sl &= 0x3FFFFFFFu;
         if (sl) f.n_hd_cmd++;
         return sl;
     }
@@ -254,7 +258,7 @@ struct Builder {
             static const u16 zero[4] = {0, 0, 0, 0};    // the reference draws normal sprites with Gouraud value 0
             std::vector<u32> r = base_record(ctrl, pmod, colr, srca, tw, th, zero);
             r[C_FLAGS] = tex_flags;
-            r[XQ_HD] = cmd_hd(c);
+            r[XQ_HD] = cmd_hd(c); r[C_FLAGS] |= outl;
             if (S == 1) {
                 r[C_KIND] = K_NORMAL;
                 r[C_XA] = (u32)x; r[C_YA] = (u32)y;
@@ -289,7 +293,7 @@ struct Builder {
             }
             std::vector<u32> r = base_record(ctrl, pmod, colr, srca, tw, th, g);
             r[C_FLAGS] = tex_flags;
-            r[XQ_HD] = cmd_hd(c);
+            r[XQ_HD] = cmd_hd(c); r[C_FLAGS] |= outl;
             s32 xs[4] = {x0 + loc_x, x1 + loc_x, x1 + loc_x, x0 + loc_x}, ys[4] = {y0 + loc_y, y0 + loc_y, y1 + loc_y, y1 + loc_y};
             quad(r, xs, ys);
             return;
@@ -300,6 +304,7 @@ struct Builder {
             std::vector<u32> r = base_record(ctrl, pmod, colr, srca, tw, th, g);
             r[C_FLAGS] = textured ? tex_flags : 0u;
             r[XQ_HD] = textured ? cmd_hd(c) : 0u;
+            if (textured) r[C_FLAGS] |= outl;
             s32 xs[4], ys[4];
             for (int i = 0; i < 4; i++) { xs[i] = coord(c, 0x0C + 4 * i) + loc_x; ys[i] = coord(c, 0x0E + 4 * i) + loc_y; }
             quad(r, xs, ys);

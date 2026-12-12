@@ -41,6 +41,7 @@
 #include "../video/hd/texsvc.h"
 #include "fontpack.h"
 #include "iconpack.h"
+#include "spriteedge.h"
 #include "menu.h"
 #include <functional>
 #include "sgltap.h"
@@ -106,6 +107,7 @@ struct CmdLine {
     bool update_ini = false;                // --update-ini (launcher phase 3): sf3pc.ini's missing keys added with their defaults, then exit
     int text_font = -1;                     // --text-font 0|1|2 (over [text] font)
     int text_icons = -1;                    // --text-icons 0|1 (over [text] icons)
+    int spr_outl = -1;                      // --sprite-outlines 0|1|2 (over [video] sprite_outlines)
     std::string font_pack;                  // --font-pack DIR (default: the install's derived/fontpack)
     u32 menu_at = 0;                        // TEST --menu-at FRAME[:KEYS]: the options menu opened at FRAME, KEYS pressed (up, down,
     std::string menu_keys;                  // left, right, ok, back, comma-separated), one screenshot, then the program ends
@@ -132,6 +134,7 @@ struct Settings {
     std::string hd_pack;            // SG3b: the HD texture pack folder (empty: none); --hd-pack wins
     int text_font = 1;              // FT1/FT2: 0 the original font, 1 smooth (fontlib style d, the default), 2 smooth pixel (style b)
     int text_icons = 1;             // the menu icons: 1 smooth (app/iconpack.h, the default), 0 the original
+    int spr_outl = 0;               // the character sprites' outlines (app/spriteedge.h): 0 the original, 1 light, 2 smooth
     // [audio] vol_master, vol_music, vol_sfx, vol_voice, vol_films, vol_menu, vol_battle (the menu's; sound.cpp's order). (12 Dec
     // 2026, the owner: menu sounds and battle sounds each their own slider) vol_sfx: the other effects (towns, the field)
     int vol[7] = {100, 100, 100, 100, 100, 100, 100};
@@ -420,6 +423,7 @@ void load_settings(const std::string &path)
     s.hd_pack = ini.get("video.hd_pack", "");
     s.text_font = std::clamp(ini.geti("text.font", 1), 0, 2);
     s.text_icons = std::clamp(ini.geti("text.icons", 1), 0, 1);
+    s.spr_outl = std::clamp(ini.geti("video.sprite_outlines", 0), 0, 2);
     {   // film_upscale = off | bicubic | sharp (0 | 1 | 2 too). The old key film_scaler (off | on, written "off" by every save
         // before 11 Dec 2026, so not a choice) is not read: an install updated to this program has the films upscaled
         std::string v = ini.get("video.film_upscale", "bicubic");
@@ -455,6 +459,7 @@ void load_settings(const std::string &path)
     if (!g_cl.hd_pack.empty()) s.hd_pack = g_cl.hd_pack;
     if (g_cl.text_font >= 0) s.text_font = std::clamp(g_cl.text_font, 0, 2);
     if (g_cl.text_icons >= 0) s.text_icons = std::clamp(g_cl.text_icons, 0, 1);
+    if (g_cl.spr_outl >= 0) s.spr_outl = std::clamp(g_cl.spr_outl, 0, 2);
     if (g_cl.hd_preload >= 0) s.hd_preload = g_cl.hd_preload;
     if (g_cl.hd_mipmaps >= 0) s.hd_mipmaps = g_cl.hd_mipmaps;
     if (g_cl.frame_rate >= 0) s.frame_rate = norm_rate(g_cl.frame_rate);
@@ -476,6 +481,7 @@ void save_settings(const std::string &path, SDL_Window *win)
     v["video.vsync"] = s.vsync ? "1" : "0";
     v["text.font"] = std::to_string(s.text_font);
     v["text.icons"] = std::to_string(s.text_icons);
+    v["video.sprite_outlines"] = std::to_string(s.spr_outl);
     {
         const char *vol[7] = {"audio.vol_master", "audio.vol_music", "audio.vol_sfx", "audio.vol_voice", "audio.vol_films",
                               "audio.vol_menu", "audio.vol_battle"};
@@ -1088,7 +1094,8 @@ uint32_t hd_cmd_cb(void *, const uint8_t *cmd)
     e.first++; e.second = (u32)h.w << 16 | h.h;
     if (fontpk::on() && fontpk::bind(cmd, H.vram, H.cram, H.cfg, h.key)) { H.cmds_pack++; return h.host_id; }    // FT2: X003's glyph
     if (iconpk::on() && iconpk::bind(cmd, H.vram, H.cram, H.cfg, h.key)) { H.cmds_pack++; return h.host_id; }    // a menu icon the game noted
-    if (!H.svc.pack().has(h.key)) return 0;
+    if (!H.svc.pack().has(h.key))
+        return sproutl::on() && sproutl::is(cmd, H.vram, h.key) ? HDC_OUTLINE | (g_set.spr_outl == 1 ? HDC_OUTLINE_L : 0u) : 0u;    // a character sprite
     H.cmds_pack++;
     return h.host_id;
 }
@@ -1725,6 +1732,7 @@ int frontend_arg(int argc, char **argv, int i)
     if (a == "--scale" && v) { g_cl.scale = atoi(n); return 2; }
     if (a == "--text-font" && v) { g_cl.text_font = atoi(n); return 2; }
     if (a == "--text-icons" && v) { g_cl.text_icons = atoi(n); return 2; }
+    if (a == "--sprite-outlines" && v) { g_cl.spr_outl = atoi(n); return 2; }
     if (a == "--font-pack" && v) { g_cl.font_pack = n; return 2; }
     if (a == "--menu-at" && v) {
         std::string m = n;
@@ -1884,6 +1892,12 @@ void menu_build(menu::Menu &m, MenuCtx c)
                  }, {}, "F6 / F7"});
     D.push_back({"Mesh", [] { return std::string(g_set.mesh ? "Transparency" : "Dots"); }, [](int) { g_set.mesh = !g_set.mesh; }, {},
                  "Mesh shadows and effects as the Saturn's dots or as transparency (F8)"});
+    D.push_back({"Sprite outlines", [] { static const char *n[3] = {"Original", "Light", "Smooth"}; return std::string(n[std::clamp(g_set.spr_outl, 0, 2)]); },
+                 [](int d) {
+                     g_set.spr_outl = cycle(g_set.spr_outl, d, 3);
+                     sproutl::set_on(g_set.spr_outl != 0);
+                     if (g_set.spr_outl) g_hd.on = true;
+                 }, {}, "The outline of the character sprites, at 2x resolution and up; what is inside stays as drawn"});
     D.push_back({"Texture filtering", [] { return onoff(g_set.tex); }, [](int) { g_set.tex = !g_set.tex; }, {},
                  "Bilinear filtering of the 3D and the backgrounds (F9)"});
     D.push_back({"Vsync", [] { return onoff(g_set.vsync); },
@@ -2082,6 +2096,8 @@ int frontend_run(const char *disc, void *(*start_game)(void))
     font_apply(g_set.text_font);           // FT2: the smooth font's pack (the window's texture service draws it, as a pack's images)
     iconpk::set_on(g_set.text_icons != 0);  // the smooth menu icons (made from the game's own textures: no files)
     if (g_set.text_icons) g_hd.on = true;
+    sproutl::set_on(g_set.spr_outl != 0);   // the character sprites' smooth outlines
+    if (g_set.spr_outl) g_hd.on = true;
     g.hd_pool_mb = (uint32_t)g_set.hd_pool_mb;
     GpuRenderer gref;
     if (g_cmp.f && g_cl.hd_pool_mb > 0) {       // SG4d: the same frames from a second renderer with the default 128 MB pool

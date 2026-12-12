@@ -39,6 +39,13 @@ void sf3_pc_icon_tex(u32 src, s32 w, s32 h)
 {
     if (w > 0 && h > 0 && w <= 64 && h <= 64 && (src >> 24 & 0xF) == 6) iconpk_note(sat_ptr(src), (u32)w, (u32)h);   // work RAM-H only
 }
+// (12 Dec 2026, the character sprites' outlines) PC_SPRITE_TEX(id, src, w, h): a frame of sprite set id, w x h 16-bit dots at src, about to be
+// uploaded: noted for the window's smooth outlines (runtime/app/spriteedge.cpp)
+void sproutl_note(int id, const u8 *bytes, u32 w, u32 h);
+void sf3_pc_sprite_tex(s32 id, u32 src, s32 w, s32 h)
+{
+    if (w > 0 && h > 0 && w <= 504 && h <= 255 && (src >> 24 & 0xF) == 6) sproutl_note(id, sat_ptr(src), (u32)w, (u32)h);   // work RAM-H only
+}
 void sf3_pc_trap(u32 n) { fatal("trapa #%u in the game's C (the original's stop for what must not happen)", n); }
 // (P8) a function the runtime-switch transform wrote once per combination of its switch conditions met a combination
 // it did not expect (m3/tools/rt_transform.py; the id is a CRC-32 of the file and the function's name)

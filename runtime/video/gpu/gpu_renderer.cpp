@@ -176,7 +176,9 @@ bool GpuRenderer::render(SDL_GPUCommandBuffer *cmd, const VdpSnapshot &s, const 
             if (o.hd_cmd)
                 so.cmd_hd = [&](const uint8_t *c) -> uint32_t {
                     uint32_t id = o.hd_cmd(o.hd_ctx, c);
-                    return id ? hd_acquire(id, o) : 0u;
+                    uint32_t fl = id & (HDC_OUTLINE | HDC_OUTLINE_L);
+                    id &= ~fl;
+                    return (id ? hd_acquire(id, o) : 0u) | fl;
                 };
         }
         vdp1_setup(s, so, v1);
