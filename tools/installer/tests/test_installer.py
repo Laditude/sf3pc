@@ -4810,6 +4810,23 @@ def t59_art(inst):
           r5.returncode == 0 and os.path.isfile(e5) and os.path.isfile(e1) and rd(e5) == rd(e1), (r5.returncode, (r5.stdout + r5.stderr)[-300:]))
 
 
+def t60_town_guide(inst):
+    """(12 Dec 2026, R3) the install lays out the original scene files, so it appends the Scenario 1 Town Guide's places itself"""
+    load(inst)
+    import banks
+    B = banks.SCENE_BASE
+    d = bytearray(0x6A); struct.pack_into('>I', d, 0x60, B + 0x64); d[0x64:0x68] = b'\xff' * 4
+    g = banks.guide_append(bytearray(d), [(0x961, 1184, 1224), (0x963, 1472, 624)], 'X1TEST.BIN')
+    check(60, 'the places go at the end, 4-byte aligned, and the header names them',
+          struct.unpack_from('>I', g, 0x60)[0] == B + 0x6C and
+          bytes(g[0x6C:]) == struct.pack('>ihhhhihhhhi', 0x961, -1, -1, 1184, 1224, 0x963, -1, -1, 1472, 624, -1))
+    check(60, '... with the rest of the file as it was', g[:0x60] == d[:0x60] and g[0x64:0x6A] == d[0x64:])
+    for what, bad, rows in (('a file that has places already', g, 1), ('one too big with them', d, 2200)):
+        try: banks.guide_append(bytearray(bad), [(0x961, 0, 0)] * rows, 'X1TEST.BIN'); ok = False
+        except RuntimeError: ok = True
+        check(60, f'{what} stops the step', ok)
+
+
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
@@ -4817,7 +4834,7 @@ TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped
          30: t30_relink_back, 31: t31_patch_folder, 32: t32_patch_plan, 33: t33_files_from_folder, 34: t34_trv_patch, 35: t35_patch_env, 36: t36_trv_english,
          37: t37_launcher, 41: t41_launcher_direct, 47: t47_profile_data, 48: t48_renames, 49: t49_new_game, 50: t50_review_fixes,
          51: t51_launcher_exe, 52: t52_moved_install, 53: t53_pcapp, 54: t54_translation_update, 55: t55_page_modules, 56: t56_preset_template,
-         57: t57_launch_editions, 58: t58_front_door, 59: t59_art, 99: t25_leftovers}
+         57: t57_launch_editions, 58: t58_front_door, 59: t59_art, 60: t60_town_guide, 99: t25_leftovers}
 
 
 def main():

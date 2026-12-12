@@ -621,6 +621,34 @@ def scene_link(d, root):
     return d
 
 
+# (12 Dec 2026, R3) the Scenario 1 Town Guide (S1_TOWN_GUIDE): the bank step appends the towns' places to its own scene files,
+# but the install lays out the originals, so the places are appended here too (banks_build.py guide_rows / guide_append)
+GUIDE_FILE_MAX = 25112
+
+
+def guide_places(root):
+    """{S1 scene file: [(message, x, z)]} from SF3Sync's data/s1_town_guide.csv"""
+    import csv
+    out = {}
+    with open(os.path.join(root, 'data', 's1_town_guide.csv'), encoding='utf-8') as f:
+        for r in csv.DictReader(f): out.setdefault(r['file'], []).append((int(r['message'], 16), int(r['x']), int(r['z'])))
+    return out
+
+
+def guide_append(d, rows, name):
+    """the scene file with its places table (12-byte rows, -1 ends) appended and header word +0x60 pointed at it"""
+    at = struct.unpack_from('>I', d, 0x60)[0] - SCENE_BASE
+    if not 0 <= at < len(d) - 3 or struct.unpack_from('>i', d, at)[0] != -1:
+        raise RuntimeError(f'the Scenario 1 Town Guide: {name} has no empty places table ({at + SCENE_BASE:08X})')
+    d = bytearray(d) + bytes(-len(d) % 4)
+    top = SCENE_BASE + len(d)
+    for m, x, z in rows: d += struct.pack('>ihhhh', m, -1, -1, x, z)
+    d += struct.pack('>i', -1)
+    if len(d) > GUIDE_FILE_MAX: raise RuntimeError(f'the Scenario 1 Town Guide: {name} is {len(d)} bytes with its places, above {GUIDE_FILE_MAX}')
+    struct.pack_into('>I', d, 0x60, top)
+    return d
+
+
 def end_table_off(d, root):
     if os.path.join(root, 'tools', 'disc') not in sys.path: sys.path.insert(0, os.path.join(root, 'tools', 'disc'))
     import films
@@ -703,6 +731,8 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
     dirs, pvd = directories(img)
     check_directories(dirs, say)
     film_end_s1 = 'FILM_END_S1' in r.get('switches', [])
+    guide = guide_places(root) if 'S1_TOWN_GUIDE' in r.get('switches', []) else {}
+    guided = set()
     # the scene originals by their port names (the units' files), per scenario
     orig = {}
     for scen in ('S1', 'S2'):
@@ -778,6 +808,8 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
                 t = end_table_off(d, root)
                 if not t: raise RuntimeError('S1 X1ENDING: no clip table')
                 struct.pack_into('>I', d, t[0], 0xFFFFFFFF)
+            if scen == 'S1' and x1 in guide:
+                d = guide_append(d, guide[x1], x1); guided.add(x1)
             src = put(dpath, name, bytes(d))
             unit = scen.lower() + 'sc_' + x1[:-4].lower()
             count(f'{scen} scene file (its original, linked data)')
@@ -801,6 +833,8 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
                             blocks.append((s_[1:], src, at - 0x06078000, end - at))
                     unit = 'ov_campsel' if e['stage'] == 'campsel' else 'ov_bestiary'
         out[lba] = dict(src=src, unit=unit, key=key)
+    if set(guide) - guided: raise RuntimeError(f'the Scenario 1 Town Guide: no scene file laid out for {sorted(set(guide) - guided)}')
+    if guided: stats['S1 town file with the Town Guide\'s places'] = len(guided)
     # the new places: the system sectors (the image's before its first file, the directories, the path tables), then each
     # file once in the image's order
     first = min(min(v[1]['lba'] for v in ext.values()), min(d['lba'] for d in dirs.values()))
