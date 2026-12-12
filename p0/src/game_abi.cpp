@@ -32,6 +32,13 @@ u32 pc_model_polys = 0;
 u32 pc_objects = 0;          // X005's object pool: 0 = 80, at most 256
 u32 pc_view_blocks = 0;      // the field map's window, blocks across: 0 = 8, 1 to 16 (above 8: see pc_atlas.cpp, the atlas room)
 u32 pc_fx_slots_own = 0;     // 0 = the game fills the effect slot tables at each models_init, 1 = the platform's data
+// (12 Dec 2026, the icon pack) PC_ICON_TEX(src, w, h): a menu icon's image, w x h bytes at src, about to be uploaded: noted for the
+// window's smooth icons (runtime/app/iconpack.cpp)
+void iconpk_note(const u8 *bytes, u32 w, u32 h);
+void sf3_pc_icon_tex(u32 src, s32 w, s32 h)
+{
+    if (w > 0 && h > 0 && w <= 64 && h <= 64 && (src >> 24 & 0xF) == 6) iconpk_note(sat_ptr(src), (u32)w, (u32)h);   // work RAM-H only
+}
 void sf3_pc_trap(u32 n) { fatal("trapa #%u in the game's C (the original's stop for what must not happen)", n); }
 // (P8) a function the runtime-switch transform wrote once per combination of its switch conditions met a combination
 // it did not expect (m3/tools/rt_transform.py; the id is a CRC-32 of the file and the function's name)

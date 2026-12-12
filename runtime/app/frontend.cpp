@@ -40,6 +40,7 @@
 #include "../video/enhanced/interp.h"
 #include "../video/hd/texsvc.h"
 #include "fontpack.h"
+#include "iconpack.h"
 #include "menu.h"
 #include <functional>
 #include "sgltap.h"
@@ -104,6 +105,7 @@ struct CmdLine {
     std::string dump_dir;                   // --dump-frames DIR (test, r23): each --shot-at frame's snapshot (.vdps) and command classes (.cls)
     bool update_ini = false;                // --update-ini (launcher phase 3): sf3pc.ini's missing keys added with their defaults, then exit
     int text_font = -1;                     // --text-font 0|1|2 (over [text] font)
+    int text_icons = -1;                    // --text-icons 0|1 (over [text] icons)
     std::string font_pack;                  // --font-pack DIR (default: the install's derived/fontpack)
     u32 menu_at = 0;                        // TEST --menu-at FRAME[:KEYS]: the options menu opened at FRAME, KEYS pressed (up, down,
     std::string menu_keys;                  // left, right, ok, back, comma-separated), one screenshot, then the program ends
@@ -130,6 +132,7 @@ struct Settings {
     std::string driver, shots;
     std::string hd_pack;            // SG3b: the HD texture pack folder (empty: none); --hd-pack wins
     int text_font = 1;              // FT1/FT2: 0 the original font, 1 smooth (fontlib style d, the default), 2 smooth pixel (style b)
+    int text_icons = 1;             // the menu icons: 1 smooth (app/iconpack.h, the default), 0 the original
     // [audio] vol_master, vol_music, vol_sfx, vol_voice, vol_films, vol_menu, vol_battle (the menu's; sound.cpp's order). (12 Dec
     // 2026, the owner: menu sounds and battle sounds each their own slider) vol_sfx: the other effects (towns, the field)
     int vol[7] = {100, 100, 100, 100, 100, 100, 100};
@@ -417,6 +420,7 @@ void load_settings(const std::string &path)
     s.sgl_limits = ini.geti("video.sgl_limits", 0) != 0;
     s.hd_pack = ini.get("video.hd_pack", "");
     s.text_font = std::clamp(ini.geti("text.font", 1), 0, 2);
+    s.text_icons = std::clamp(ini.geti("text.icons", 1), 0, 1);
     {   // film_upscale = off | bicubic | sharp (0 | 1 | 2 too). The old key film_scaler (off | on, written "off" by every save
         // before 11 Dec 2026, so not a choice) is not read: an install updated to this program has the films upscaled
         std::string v = ini.get("video.film_upscale", "bicubic");
@@ -451,6 +455,7 @@ void load_settings(const std::string &path)
     if (g_cl.hd_pool_mb > 0) s.hd_pool_mb = std::clamp(g_cl.hd_pool_mb, 1, 2048);
     if (!g_cl.hd_pack.empty()) s.hd_pack = g_cl.hd_pack;
     if (g_cl.text_font >= 0) s.text_font = std::clamp(g_cl.text_font, 0, 2);
+    if (g_cl.text_icons >= 0) s.text_icons = std::clamp(g_cl.text_icons, 0, 1);
     if (g_cl.hd_preload >= 0) s.hd_preload = g_cl.hd_preload;
     if (g_cl.hd_mipmaps >= 0) s.hd_mipmaps = g_cl.hd_mipmaps;
     if (g_cl.frame_rate >= 0) s.frame_rate = norm_rate(g_cl.frame_rate);
@@ -472,6 +477,7 @@ void save_settings(const std::string &path, SDL_Window *win)
     v["video.film_upscale"] = s.film_scaler == 0 ? "off" : s.film_scaler == 1 ? "bicubic" : "sharp";
     v["video.vsync"] = s.vsync ? "1" : "0";
     v["text.font"] = std::to_string(s.text_font);
+    v["text.icons"] = std::to_string(s.text_icons);
     {
         const char *vol[7] = {"audio.vol_master", "audio.vol_music", "audio.vol_sfx", "audio.vol_voice", "audio.vol_films",
                               "audio.vol_menu", "audio.vol_battle"};
@@ -1055,6 +1061,7 @@ int hd_fetch_cb(void *, uint32_t id, HdTexture &out)
     bool pending = false;
     g_hd.fetch_calls++;
     if (fontpk::on() && fontpk::image(g_hd.svc.ids().key_of(id), out)) return 1;     // FT2: a smooth glyph (made here, at once)
+    if (iconpk::on() && iconpk::image(g_hd.svc.ids().key_of(id), out)) return 1;     // a smooth menu icon (made at its bind)
     const hd::HdImage *im = g_hd.svc.hd_poll(g_hd.svc.ids().key_of(id), pending);
     if (pending) return -1;
     if (!im || im->rgba.empty()) return 0;
@@ -1082,6 +1089,7 @@ uint32_t hd_cmd_cb(void *, const uint8_t *cmd)
     auto &e = H.kc[h.key];
     e.first++; e.second = (u32)h.w << 16 | h.h;
     if (fontpk::on() && fontpk::bind(cmd, H.vram, H.cram, H.cfg, h.key)) { H.cmds_pack++; return h.host_id; }    // FT2: X003's glyph
+    if (iconpk::on() && iconpk::bind(cmd, H.vram, H.cram, H.cfg, h.key)) { H.cmds_pack++; return h.host_id; }    // a menu icon the game noted
     if (!H.svc.pack().has(h.key)) return 0;
     H.cmds_pack++;
     return h.host_id;
@@ -1718,6 +1726,7 @@ int frontend_arg(int argc, char **argv, int i)
     if (a == "--input-map" && v) { g_cl.input_map = n; return 2; }
     if (a == "--scale" && v) { g_cl.scale = atoi(n); return 2; }
     if (a == "--text-font" && v) { g_cl.text_font = atoi(n); return 2; }
+    if (a == "--text-icons" && v) { g_cl.text_icons = atoi(n); return 2; }
     if (a == "--font-pack" && v) { g_cl.font_pack = n; return 2; }
     if (a == "--menu-at" && v) {
         std::string m = n;
@@ -1850,6 +1859,11 @@ void menu_build(menu::Menu &m, MenuCtx c)
         g_set.text_font = want;
         if (!font_apply(want)) mp->status = "No smooth font in this install (run setup again): the original is drawn";
     }, {}, "Smooth: traced and grid-snapped; Smooth pixel: corner rules; Original: the Saturn's"});
+    T.push_back({"Menu icons", [] { return std::string(g_set.text_icons ? "Smooth" : "Original"); }, [](int d) {
+        g_set.text_icons = cycle(g_set.text_icons, d, 2);
+        iconpk::set_on(g_set.text_icons != 0);
+        if (g_set.text_icons) g_hd.on = true;
+    }, {}, "The menus' icons (shops, church, battle, HQ) smoothed as the text is; Original: the Saturn's"});
 
     auto &D = m.pages[P_DISPLAY].items;
     auto rel = c.relock;
@@ -2071,6 +2085,8 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         }
     }
     font_apply(g_set.text_font);           // FT2: the smooth font's pack (the window's texture service draws it, as a pack's images)
+    iconpk::set_on(g_set.text_icons != 0);  // the smooth menu icons (made from the game's own textures: no files)
+    if (g_set.text_icons) g_hd.on = true;
     g.hd_pool_mb = (uint32_t)g_set.hd_pool_mb;
     GpuRenderer gref;
     if (g_cmp.f && g_cl.hd_pool_mb > 0) {       // SG4d: the same frames from a second renderer with the default 128 MB pool
