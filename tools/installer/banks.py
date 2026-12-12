@@ -176,13 +176,20 @@ print('PLAN ' + json.dumps({'template': plan.get('template'), 'recipe': plan.get
 '''
 
 
+# the mods with lines of their own in SF3Sync's data/text/added_lines.csv and shared_lines.csv that a profile can tick after setup
+TEXT_ALSO = ('BLACKSMITH', 'RESTORED_FRIENDSHIPS', 'ROGAN_JOINS')
+
+
 def builder_env(data, tmp):
     """the builder's environment, one for all its runs: the install's banks step and check-only run, and a bundle's
     --record-layout (bundle.make_layout), so a record made at bundle time plans the switches the install that looks for it
     plans. SF3_NO_DEV_DISCS: the builder takes only the discs passed, never a developer's disc list it finds on the machine
     (SF3Sync request 41, 3fbbaeb3; an older export ignores it). Without it a bundle made on a machine whose list has the PD
-    recorded PD_PORTRAITS on (132 switches) and no S1/S2/S3 install found its record (131), 9 Dec 2026"""
-    return dict(os.environ, SF3SYNC_BUILDER_DATA=data, PYTHONDONTWRITEBYTECODE='1', TMP=tmp, TEMP=tmp, TMPDIR=tmp, SF3_NO_DEV_DISCS='1')
+    recorded PD_PORTRAITS on (132 switches) and no S1/S2/S3 install found its record (131), 9 Dec 2026. SF3_TEXT_ALSO (12 Dec 2026):
+    the lines of the mods that start off (TEXT_ALSO) go into every install's text banks: the program runs them as switches, and
+    without their lines the Blacksmith's menu read "?" """
+    return dict(os.environ, SF3SYNC_BUILDER_DATA=data, PYTHONDONTWRITEBYTECODE='1', TMP=tmp, TEMP=tmp, TMPDIR=tmp, SF3_NO_DEV_DISCS='1',
+                SF3_TEXT_ALSO=','.join(TEXT_ALSO))
 
 
 def switch_sig(switches):

@@ -1874,6 +1874,15 @@ def t47_profile_data(inst):
     if not os.path.isfile(os.path.join(os.path.abspath(inst), 'profdata.py')):
         check(47, 'profdata.py is there', False)
         return
+    # (12 Dec 2026) the lines of every mod a profile can tick are in every install: a switch in SF3Sync's line lists is on in the
+    # Definitive or named by banks.TEXT_ALSO
+    root_ = os.environ.get('SF3SYNC_ROOT') or ''
+    if os.path.isfile(os.path.join(root_, 'data', 'text', 'shared_lines.csv')):
+        import csv, banks as banks_
+        sws = {r['switch'] for f in ('shared_lines.csv', 'added_lines.csv')
+               for r in csv.DictReader(open(os.path.join(root_, 'data', 'text', f), encoding='utf-8', newline='')) if r.get('switch')}
+        off = sws - {'FIX_PRISON_GLITCH'} - set(banks_.TEXT_ALSO)          # (Core, always on)
+        check(47, 'every line list\'s switch is a Core one or in banks.TEXT_ALSO (its lines are in every install)', not off, str(sorted(off)))
     spec = importlib.util.spec_from_file_location('profdata_t47', os.path.join(os.path.abspath(inst), 'profdata.py'))
     P = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(P)
@@ -1925,6 +1934,21 @@ def t47_profile_data(inst):
     check(47, 'remove: a profile folder this module made goes; a folder without its stamp (or the install\'s banks) is never touched',
           P.remove(F, 'mine') and not os.path.exists(d) and not P.remove(F, 'hand') and os.path.isdir(os.path.join(F, 'banks-hand'))
           and os.path.isdir(os.path.join(F, 'banks')))
+    # (12 Dec 2026) Rogan joins: his curves are the profile's own data too, written after the growth rows (a stand-in rogan_curves.py)
+    os.makedirs(os.path.join(R, 'tools', 'data'))
+    os.makedirs(os.path.join(R, 'data'))
+    open(os.path.join(R, 'data', 'rogan_curves.csv'), 'w').write('tier')
+    open(os.path.join(R, 'tools', 'data', 'rogan_curves.py'), 'w', newline='\n').write(
+        'def module(name, data):\n    data[20:24] = data[0:4]\n    return name + ": Rogan curves"\n')
+    rn, both = P.need(['ROGAN_JOINS=1']), P.need(sw + ['ROGAN_JOINS'])
+    check(47, 'Rogan joins needs a profile\'s own data, alone or with the Growth Randomizer; off it needs none',
+          rn == {'rogan': 1} and both == dict(nd, rogan=1) and P.need(['ROGAN_JOINS=0']) is None, f'{rn} {both}')
+    r = P.make(F, 'rogan', both, R, 'x', say=lambda *a: None)
+    x = ex(mod('x033'))
+    check(47, 'Rogan joins: his curves are in each module with the class rows, copied from the rows as the growth pass left them',
+          r['files'] == 3 and open(os.path.join(F, 'banks-rogan', 'files', 'S3', 'X033.BIN'), 'rb').read() == x[:20] + x[:4] + x[24:]
+          and P.current(F, 'rogan', both, R, 'x') and not P.current(F, 'rogan', nd, R, 'x'), str(r))
+    P.remove(F, 'rogan')
     open(os.path.join(F, 'S3', 'X031.BIN'), 'wb').write(b'NONE' + mod('x031')[4:])
     try:
         P.make(F, 'bad', nd, R, 'x', say=lambda *a: None)

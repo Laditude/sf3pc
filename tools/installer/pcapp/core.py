@@ -899,6 +899,9 @@ def profile_data(p, cat, prof=None):
     if nd.get('growth'):
         who = item_of('GROWTH_RANDOMIZER', p, cat)
         parts.append(('growth', who, (cat.items.get(who) or {}).get('name') or 'GROWTH_RANDOMIZER'))
+    if nd.get('rogan'):
+        who = item_of(profdata.ROGAN, p, cat)
+        parts.append(('rogan', who, (cat.items.get(who) or {}).get('name') or profdata.ROGAN))
     if nd.get('names'):
         who = B['renames'].ITEM
         parts.append(('names', who, (cat.items.get(who) or {}).get('name') or who))
@@ -968,6 +971,8 @@ def pc_layer(p, cat, away, since_launch=True):
     inst = {x.split('=')[0]: x for x in install_switches()}
     for sw in sorted(build_data_switches()) if inst_here else []:
         if sw in profdata.GROWTH or sw in profdata.NO_PC_DATA: continue
+        if sw == profdata.ROGAN and want.get(sw): continue          # (the profile's own data too)
+        if sw in profdata.FILE_ONLY and not want.get(sw): continue  # (the file is there and unused)
         if want.get(sw) != inst.get(sw):
             who = item_of(sw, p, cat)
             p['issues'].append({'level': 'warn', 'item': who, 'tech': f'pc: {sw} profile {want.get(sw) or "off"}, install {inst.get(sw) or "off"}',

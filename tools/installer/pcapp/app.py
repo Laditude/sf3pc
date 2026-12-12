@@ -189,7 +189,7 @@ def install_time():
     """the mods that must be set at install time (OS3): the ones that set a switch setup's banks step makes files for, less
     the profile's own data's (the Growth Randomizer) and the ones the PC has no files for"""
     import profdata
-    sw = sorted(core.build_data_switches() - set(profdata.GROWTH) - set(profdata.NO_PC_DATA))
+    sw = sorted(core.build_data_switches() - set(profdata.GROWTH) - set(profdata.NO_PC_DATA) - {profdata.ROGAN})
     cat = core.get_catalog()
     items = []
     for i, m in cat.items.items():

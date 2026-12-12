@@ -34,7 +34,13 @@ line's end; the audio tracks after it and the lead-out as much later, which the 
 FILE line at the old end, and the directory records (place and size, both byte orders), the bank tables' entries ({fad, size})
 and the volume's size in the primary volume descriptor say so; its old place is left as zeros. Only the X5 area's 64 KB
 (rename_names.apply's own check, limit None as the builder's cartridge builds) refuses names: the PC loads the bank at the
-same place in the game's memory. The Premium Disc's room text (the PD Standalone's, banks_build rename_root 'pd') would be a
+same place in the game's memory.
+
+12 Dec 2026: Rogan joins (ROGAN_JOINS) has class rows of its own too: SF3Sync's tools/data/rogan_curves.py copies other characters'
+growth curves onto his (data/rogan_curves.csv) in the same three modules, after the growth pass as in the builder (hybrid.build:
+growth_pass, then rogan_pass). His two lines are in every install (banks.TEXT_ALSO).
+
+The Premium Disc's room text (the PD Standalone's, banks_build rename_root 'pd') would be a
 second file here, the PD install's own X5DREAM, made the same way; there is no PD install yet.
 """
 import os, re, sys, json, time, zlib, struct, shutil, hashlib, importlib.util
@@ -44,6 +50,9 @@ STAMP = 'sf3pc_profile_data.json'  # what a profile's folder was made from (make
 GROWTH = ('GROWTH_RANDOMIZER', 'GROWTH_METHOD', 'GROWTH_LEVEL_CAP', 'GROWTH_PROMO_CAP', 'GROWTH_SCOPE')
 # build-step switches whose files the PC never takes (banks.compose: EFFECT.BIN is S3's own, the program's units are the effects)
 NO_PC_DATA = {'EFFECTS_FROM_C'}
+# build-data switches whose files are only missing when the install was made without them (a profile with the mod off runs as well with them)
+FILE_ONLY = {'BATTLE_PREP'}
+ROGAN = 'ROGAN_JOINS'
 # the units whose module holds the class rows the Growth Randomizer rewrites, by the module's name in growth_randomizer.MODULES
 GROWTH_UNITS = {'s3_x033': 'X033.BIN', 's3_x031': 'X031.BIN', 's3_x046': 'X046.BIN'}
 SECONDS = 2                        # about how long make takes (measured: under a second on the release smoke install)
@@ -51,7 +60,7 @@ RENAME_ITEM = 'rename-characters'  # the builder's item (renames.ITEM) and its s
 ROOM = 'X5DREAM.BIN'               # the root's room text (rename_names.BANK): the bank a new game takes the names from
 BANK_NAME = re.compile(r'^_BANK\w*\.BIN$')     # the scenario bank files, whose baked tables name the files' places and sizes
 # the export's files each part of the data is made with (the stamp's tool: a changed one makes the data again)
-TOOLS = {'growth': ('tools/builder/growth_randomizer.py',), 'names': ('tools/text/rename_names.py', 'tools/text/x5lib.py')}
+TOOLS = {'growth': ('tools/builder/growth_randomizer.py',), 'rogan': ('tools/data/rogan_curves.py', 'data/rogan_curves.csv'), 'names': ('tools/text/rename_names.py', 'tools/text/x5lib.py')}
 
 
 def growth(switches):
@@ -80,10 +89,11 @@ def names_of(names):
 
 
 def need(switches, names=None):
-    """what of a plan's SWITCHES and NAMES (Rename characters') needs a profile's own data: {growth: ..., names: ...} (each
-    only when set) or None (the install's banks as they are)"""
+    """what of a plan's SWITCHES and NAMES (Rename characters') needs a profile's own data: {growth: ..., rogan: 1, names: ...}
+    (each only when set) or None (the install's banks as they are)"""
     g, n = growth(switches), names_of(names)
     out = dict(growth=g) if g else {}
+    if any(s.partition('=')[0] == ROGAN and s.partition('=')[2] != '0' for s in switches or []): out['rogan'] = 1
     if n: out['names'] = n
     return out or None
 
@@ -165,7 +175,7 @@ def estimate(install, nd=None):
     try: lines, files, units = read_layout(p)
     except (OSError, RuntimeError): return SECONDS, 0
     srcs = {}
-    if nd is None or nd.get('growth'):
+    if nd is None or nd.get('growth') or nd.get('rogan'):
         srcs.update({files[lba][1]: files[lba][0] for _, u, lba in units if u in GROWTH_UNITS and lba in files})
     if nd and nd.get('names'):
         srcs.update({src: size for size, src in files.values() if os.path.basename(src) == ROOM or BANK_NAME.match(os.path.basename(src))})
@@ -323,6 +333,15 @@ def growth_module(root):
     return m
 
 
+def rogan_module(root):
+    """the export's tools/data/rogan_curves.py, read only (it finds data/rogan_curves.csv beside itself)"""
+    spec = importlib.util.spec_from_file_location('sf3sync_rogan_curves', os.path.join(root, 'tools', 'data', 'rogan_curves.py'))
+    m = importlib.util.module_from_spec(spec)
+    sys.dont_write_bytecode = True
+    spec.loader.exec_module(m)
+    return m
+
+
 def own_name(src):
     """the profile's own path for a file the install's layout names SRC (../S3/X033.BIN -> files/S3/X033.BIN; files/S1/... as it is)"""
     if src.startswith('../'): return 'files/' + src[3:]
@@ -356,6 +375,19 @@ def make(install, pid, nd, root, data_dir, say=print):
                     raise RuntimeError(f'{src}: no class rows at {name}\'s place: the Growth Randomizer can\'t be applied to this install')
                 own[src] = (own_name(src), bytes(data))
                 say(f'  {own_name(src)}: Growth Randomizer, seed {g["seed"]}: {rep.get("curves")} curves, {rep.get("promos")} promotion rows')
+        if nd.get('rogan'):                      # (after the growth rows, as the builder: his curves are copies of others')
+            rc, seen = rogan_module(root), set()
+            for _, unit, lba in units:
+                name = GROWTH_UNITS.get(unit)
+                if not name or lba not in files or files[lba][1] in seen: continue
+                src = files[lba][1]
+                seen.add(src)
+                data = bytearray(own[src][1] if src in own else open(os.path.join(bdir, *src.split('/')), 'rb').read())
+                was = bytes(data)
+                line = rc.module(name, data)
+                if bytes(data) == was: raise RuntimeError(f'{src}: Rogan\'s curves can\'t be written in this install ({line})')
+                own[src] = (own_name(src), bytes(data))
+                say(f'  {own_name(src)}: {line}')
         if nd.get('names'):
             nown, sysb, move = names_part(install, bdir, files, nd['names'], root, say)
             own.update(nown)
