@@ -37,7 +37,8 @@ TOOLS = os.path.join(ROOT, 'tools', 'decomp')
 DEFAULT_OUT = os.path.join(p0.WORK, 'pc_p1', 'units')
 # the overlays' own switches (with each off, its file compiles to nothing) and their addresses
 OVERLAYS = {'banks': ('BANKS', 'OPT_SCENARIO_BANKS', '_BANKL.BIN'), 'bestiary': ('BESTIARY', 'OPT_HQ_BESTIARY', 'X004.BIN'),
-            'campsel': ('CAMPSEL', 'OPT_CAMPAIGN_SELECT', '_CAMPSEL.BIN')}
+            'campsel': ('CAMPSEL', 'OPT_CAMPAIGN_SELECT', '_CAMPSEL.BIN'),
+            'bprep': ('BPREP', 'OPT_BATTLE_PREP', '_BPREP.BIN')}
 # an overlay's data block (a binary its build tool makes from the player's discs and links after the code under a
 # symbol: `.global _NAME` / `.incbin "block.bin"` in the tool's head): a place of its own in the PC's block area, 1 MB
 # each, where the loader puts the block when the overlay is used (not yet: the overlays run with their switches, P8)
@@ -102,11 +103,13 @@ def modules():
                           covers=[rel(x) for x in c_includes(c)], syms=dict(hyb.LIBGCC)), module_file('PD', n)))
     # the overlays (their build tools link them normally: .text/.data/.bss after a head; the PC gives their functions
     # and data addresses of its own, so only the base is taken)
-    bases = {'banks': None, 'bestiary': None, 'campsel': None}
+    bases = {'banks': None, 'bestiary': None, 'campsel': None, 'bprep': None}
     try: bases['bestiary'] = tool('bestiary_build').BASE
     except Exception: pass
     try: bases['campsel'] = tool('campsel_build').BASE
     except Exception: pass
+    m = re.search(r'#define\s+BPREP_BASE\s+(0x[0-9A-Fa-f]+)', open(os.path.join(DEC, 'include', 'battle_prep.h'), encoding='utf-8').read())
+    bases['bprep'] = int(m.group(1), 16) if m else None
     t = open(os.path.join(DEC, 'include', 'banks.h'), encoding='utf-8').read()
     m = re.search(r'#define\s+BANK_LAYER_ADDR\s+(0x[0-9A-Fa-f]+)', t)
     bases['banks'] = int(m.group(1), 16) if m else None

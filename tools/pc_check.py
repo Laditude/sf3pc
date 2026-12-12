@@ -70,7 +70,7 @@ def resolve_names(tokens, units):
             cand += ['pd_' + f]
         for d, pre in (('s3', 's3sc_'), ('s1', 's1sc_'), ('s2', 's2sc_'), ('pd', 'pdsc_')):
             if disc in (d, ''): cand.append(pre + f)
-        if disc == '' and f in ('overlay', 'banks', 'bestiary', 'campsel'): cand.append('ov_' + f)
+        if disc == '' and f in ('overlay', 'banks', 'bestiary', 'campsel', 'bprep'): cand.append('ov_' + f)
         got = [c for c in dict.fromkeys(cand) if c in have]
         if got: out += got
         else: bad.append(t)

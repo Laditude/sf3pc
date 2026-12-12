@@ -22,7 +22,7 @@ import os, re, ast, json
 # the builder's -D ids the generic program takes from the install instead (expressions only in the C: no #if)
 ID_MACROS = ['BANK_FILE_S3', 'BANK_FILE_S1', 'BANK_FILE_S2', 'BANK_FILE_PD', 'CAMPSEL_FILE', 'SPEC_BLOCK_FILE',
              'MON_BANK_FILE', 'FILM_OPEN_N', 'FILM_OPEN_ID0', 'FILM_OPEN_ID1', 'FILM_OPEN_ID2', 'FILM_LOGO_N',
-             'FILM_LOGO_ID0', 'FILM_LOGO_ID1', 'FILM_LOGO_ID2']
+             'FILM_LOGO_ID0', 'FILM_LOGO_ID1', 'FILM_LOGO_ID2', 'BPREP_FILE']
 # (30 Nov 2026) an #if on one of them reads the install's variable as 0: SF3Sync c591bf24's `#if BANK_FILE_S1` (S2, PD) made
 # every bank port set the -1 trap and a banked install hung at boot. SF3Sync's rule since d9c877af: such an #if names
 # PLATFORM_PC too. The generic program's build stops on one that does not (m3/build.py source, id_ifs)
@@ -36,7 +36,7 @@ def id_ifs(text):
 
 # where each one's default is (#ifndef NAME / #define NAME value)
 ID_HOMES = ['decomp/s3/banks.c', 'decomp/include/campsel.h', 'decomp/include/registry_specials.h',
-            'decomp/include/registry_monsters.h', 'decomp/include/options.h']
+            'decomp/include/registry_monsters.h', 'decomp/include/options.h', 'decomp/include/battle_prep.h']
 # the build's own choices for the generic program (the all-in-one's: a directory per bank, GFS's table from 0x0020B800)
 FIXED_DEFINES = ['-DBANK_ALL=1', '-DBANK_DIR_HIGH=1']
 # the layer's entry points' block in its unit's PC function range (ir_m3 numbers the unit's other PC functions from the
@@ -169,7 +169,8 @@ def aliases(syms):
 
 # the overlays a scene calls at their base (campsel.h CAMPSEL_OPEN, the Bestiary's slot): their entry function there, in
 # the unit's dispatch table (the file's own first words are a jump to the Saturn link's entry, which the PC lacks)
-OVERLAY_ENTRIES = {'ov_campsel': ('cs_main', 0x06078000), 'ov_bestiary': ('bst_main', 0x06078000)}
+# (12 Dec 2026: and the battle preparation screen's, which X002 calls: battle_prep.h BPREP_ENTRY)
+OVERLAY_ENTRIES = {'ov_campsel': ('cs_main', 0x06078000), 'ov_bestiary': ('bst_main', 0x06078000), 'ov_bprep': ('bprep_main', 0x06078000)}
 
 
 # the generic program's changes to a unit's C (a copy; SF3Sync's decomp is never written): (file, old, new, why)

@@ -74,7 +74,8 @@ PC_LEFT_OUT = set()
 PC_BUILDER_SWITCHES = ('BANK_SYNC',)
 ID_FLAGS = ('BANK_FILE_S3', 'BANK_FILE_S1', 'BANK_FILE_S2', 'BANK_FILE_PD', 'CAMPSEL_FILE', 'SPEC_BLOCK_FILE',
             'MON_BANK_FILE', 'FILM_OPEN_N', 'FILM_OPEN_ID0', 'FILM_OPEN_ID1', 'FILM_OPEN_ID2', 'FILM_LOGO_N',
-            'FILM_LOGO_ID0', 'FILM_LOGO_ID1', 'FILM_LOGO_ID2')
+            'FILM_LOGO_ID0', 'FILM_LOGO_ID1', 'FILM_LOGO_ID2', 'BPREP_FILE')
+BPREP_CODE = 0x4000                # the battle preparation screen's file: its code's part (battle_prep.h BPREP_CODE_BYTES), the pictures after it
 
 
 def sha1(b): return hashlib.sha1(b).hexdigest()
@@ -120,7 +121,8 @@ TEMPLATE = 'definitive'
 LAYOUTS = 'layouts'                # the bundle's folder of layout records: sf3sync_src/layouts/, beside the export's folder
 LAYOUT_TMP = 'layout_record.json.gz'
 # switches SF3Sync's data-only build can't make yet (its OPEN_ISSUES O160): a template with one of them needs the normal build
-DATA_ONLY_NOT = {'BATTLE_PREP': "the battle preparation screen (BATTLE_PREP) has no stand-in in SF3Sync's data-only build yet"}
+# (BATTLE_PREP was one until 12 Dec 2026)
+DATA_ONLY_NOT = {'MENU_BATTLE_SKIP': "Battle Scene Skip (MENU_BATTLE_SKIP) has no stand-in in SF3Sync's data-only build yet"}
 
 
 def pc_settings(root):
@@ -851,6 +853,7 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
                             end = min(v for v in syms.values() if v > at)
                             blocks.append((s_[1:], src, at - 0x06078000, end - at))
                     unit = 'ov_campsel' if e['stage'] == 'campsel' else 'ov_bestiary'
+                if name == '_BPREP.BIN': unit = 'ov_bprep'
         out[lba] = dict(src=src, unit=unit, key=key)
     if set(guide) - guided: raise RuntimeError(f'the Scenario 1 Town Guide: no scene file laid out for {sorted(set(guide) - guided)}')
     if guided: stats['S1 town file with the Town Guide\'s places'] = len(guided)
@@ -965,8 +968,9 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
         f = out[lba]
         if not f['unit']: continue
         p = os.path.join(bdir, *f['src'].split('/'))
-        if p not in crc: crc[p] = zlib.crc32(open(p, 'rb').read())
-        lines.append(f'UNIT {f["unit"]} {f["lba"]} 0 {f["size"]} {crc[p]:08X}')
+        n = BPREP_CODE if f['unit'] == 'ov_bprep' else f['size']
+        if p not in crc: crc[p] = zlib.crc32(open(p, 'rb').read(n))
+        lines.append(f'UNIT {f["unit"]} {f["lba"]} 0 {n} {crc[p]:08X}')
     for nm, src, off, size in blocks:
         lines.append(f'BLOCK {nm} {next(f["lba"] for f in out.values() if f["src"] == src)} {off} {size}')
     # S1's battle functions SF3X's port put in cartridge RAM, which S1's scene files name: where the bank step put them
