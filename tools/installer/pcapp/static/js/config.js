@@ -47,7 +47,8 @@ function drawGroup(el, ctx, rows) {
   const d = C.data;
   const inst = d ? d.installed : installed();
   const busy = d ? d.busy : jobRunning();
-  const note = !inst ? t('pcapp.config.no_install') : busy ? t('pcapp.config.busy') : '';
+  // (the page's groups can have several runs of PC rows: the note stands once, over the first)
+  const note = ctx.first === false ? '' : !inst ? t('pcapp.config.no_install') : busy ? t('pcapp.config.busy') : '';
   clear(el, note ? h('div', { class: 'bq', dataset: { pc: 'config-note' } }, T(note, 'c-d')) : null,
     rows.map(r => rowEl(r, ctx, d, inst, busy)));
 }
@@ -64,7 +65,7 @@ function rowEl(r, ctx, d, inst, busy) {
   const set = x => setRow(r, x, ctx);
   // (the choices this install has no file for, pc_files: left out of the list)
   const row = d && (d.rows || []).find(x => x.key === r.key), missing = row ? row.missing || [] : Object.keys(r.pc_files || {}).map(Number);
-  return h('div', { class: 'br' + (off ? ' dim' : ''), role: 'listitem', dataset: { key: r.key, pc: 'row' } },
+  return h('div', { class: 'br' + (off ? ' dim' : '') + (r.pair ? ' two' : ''), role: 'listitem', dataset: { key: r.key, pc: 'row' } },
     h('div', { class: 'bl' }, T(r.label || r.key, off ? 'c-d' : 'c-w'), h('span', { class: 'chips' }, chips)),
     h('div', { class: 'bh' }, T(r.help || '', 'c-d')),
     h('div', { class: 'bc' }, control(Object.assign({}, r, { missing }), v, off, set)),
@@ -77,6 +78,11 @@ function rowEl(r, ctx, d, inst, busy) {
 const slider = (w, f) => h('span', { class: 'sl', style: { width: w + 'px' } }, h('i', { class: 'tr' }),
   h('i', { class: 'kn', style: { left: Math.floor((w - 17) * Math.max(0, Math.min(1, f))) + 'px' } }));
 
+const choiceBox = (opts, cur, off, name, fk, set) => h('span', { class: 'dd' + (off ? ' off' : ''), onclick: e => e.stopPropagation() },
+  T((opts.find(o => o.value === cur) || opts[0] || { label: '' }).label, off ? 'c-d' : 'c-w'), T('↓', 'c-y arrow'),
+  h('select', { 'aria-label': name, disabled: off || undefined, dataset: { fk }, onchange: e => set(Number(e.target.value)) },
+    opts.map(o => h('option', { value: String(o.value), selected: o.value === cur }, o.label))));
+
 function control(r, v, off, set) {
   const name = r.label || r.key, fk = r.key + ':v';
   if (r.t === 'toggle') {
@@ -84,13 +90,19 @@ function control(r, v, off, set) {
     return h('button', { class: 'tg', type: 'button', role: 'switch', 'aria-checked': String(on), 'aria-label': name, disabled: off || undefined, dataset: { fk },
       onclick: e => { e.stopPropagation(); set(!on); } }, slider(32, on ? 1 : 0), T(on ? t('pcapp.config.on') : t('pcapp.config.off'), off ? 'c-d' : 'c-w'));
   }
+  const here = i => i === Number(v) || !(r.missing || []).includes(i);
+  if (r.t === 'list' && r.pair) {
+    // two lists (Text Font: the game's font, then its smoothing), as the page's pairControl: `pair` holds the row's values by [first][second], the second's names the first game font's
+    const key = 'ui.config.row.' + r.key, cur = Number(v), a = Math.max(0, r.pair.findIndex(g => g.includes(cur)));
+    const look = r.pair[a].filter(here), b = Math.max(0, r.pair[a].indexOf(cur));
+    const fonts = r.pair.map((g, i) => ({ value: i, label: t(`${key}.font.${i}`) })).filter(o => r.pair[o.value].some(here));
+    const part = (id, options, at, onSet) => h('span', { class: 'vgrp' }, T(t(`${key}.${id}`), 'c-d'), choiceBox(options, at, off, t(`${key}.${id}`), `${r.key}:${id}`, onSet));
+    return [part('font', fonts, a, x => { const g = r.pair[x].filter(here); set(g[Math.min(b, g.length - 1)]); }),
+      part('look', look.map(i => ({ value: i, label: choiceLabel(r, r.pair[0][r.pair[a].indexOf(i)]) })), cur, set)];
+  }
   if (r.t === 'list') {
-    const n = r.n || (r.pc_values || []).length, cur = Number(v);
-    const opts = Array.from({ length: n }, (_, i) => ({ value: i, label: choiceLabel(r, i) })).filter(o => o.value === cur || !(r.missing || []).includes(o.value));
-    const now = opts.find(o => o.value === cur) || opts[0];
-    return h('span', { class: 'dd' + (off ? ' off' : ''), onclick: e => e.stopPropagation() }, T(now ? now.label : '', off ? 'c-d' : 'c-w'), T('↓', 'c-y arrow'),
-      h('select', { 'aria-label': name, disabled: off || undefined, dataset: { fk }, onchange: e => set(Number(e.target.value)) },
-        opts.map(o => h('option', { value: String(o.value), selected: o.value === cur }, o.label))));
+    const n = r.n || (r.pc_values || []).length;
+    return choiceBox(Array.from({ length: n }, (_, i) => ({ value: i, label: choiceLabel(r, i) })).filter(o => here(o.value)), Number(v), off, name, fk, set);
   }
   if (r.t === 'slider') {
     const [lo, hi, step, unit] = r.range || [0, 100, 1, ''];
