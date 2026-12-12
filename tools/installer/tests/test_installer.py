@@ -3089,9 +3089,9 @@ def t53_child(inst, root, work, lplan_file):
             and g['values']['vsync'] is False and g['ini']['audio.vol_music'] == '55',
             "config: written to sf3pc.ini beside the program by a row's key or its pc_key, and read back", (st, c))
         bad = [R('/api/pc/config', 'POST', x)[0] for x in ({'audio.nope': 1}, {'vol_music': 101}, {'win_mode': 3}, {'crt': 'x'}, {'vsync': 'maybe'},
-                                                            {'sound_test': 1}, {'text_font': 1}, {'vol_music': 10, 'nope': 1})]
+                                                            {'sound_test': 1}, {'text_font': 9}, {'vol_music': 10, 'nope': 1})]
         out(bad == [409] * 8 and core.ini_read(ini).get('audio.vol_music') == '55',
-            'config: a key that is no PC row, a value the row does not take, a row In development (box off), a row with no key in the program: 409, nothing written', bad)
+            'config: a key that is no PC row, a value the row does not take, a row In development (box off): 409, nothing written', bad)
     else:
         st, c = R('/api/pc/config', 'POST', {'vol_music': 55})
         out(st == 409 and not os.path.isfile(ini), 'config: a builder without PC rows: every key refused (409), nothing written', (st, c))

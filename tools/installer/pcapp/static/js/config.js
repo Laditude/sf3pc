@@ -65,9 +65,10 @@ function rowEl(r, ctx, d, inst, busy) {
   return h('div', { class: 'br' + (off ? ' dim' : ''), role: 'listitem', dataset: { key: r.key, pc: 'row' } },
     h('div', { class: 'bl' }, T(r.label || r.key, off ? 'c-d' : 'c-w'), h('span', { class: 'chips' }, chips)),
     h('div', { class: 'bh' }, T(r.help || '', 'c-d')),
-    h('div', { class: 'bc' }, control(r, v, off, set),
-      h('button', { class: 'rs' + (mod ? ' show' : ''), type: 'button', tabindex: mod ? undefined : '-1', 'aria-hidden': mod ? undefined : 'true',
-        'aria-label': t('pcapp.config.reset_row', { name: r.label || r.key }), onclick: e => { e.stopPropagation(); set(r.d); } }, T(t('pcapp.config.reset'), 'c-h'))));
+    h('div', { class: 'bc' }, control(r, v, off, set)),
+    // the D (tooltip Default) of a changed row, in the last column every row of the page keeps (the owner, 12 Dec 2026)
+    h('button', { class: 'rs' + (mod ? ' show' : ''), type: 'button', tabindex: mod ? undefined : '-1', 'aria-hidden': mod ? undefined : 'true', title: t('pcapp.config.default_tip'),
+      'aria-label': t('pcapp.config.reset_row', { name: r.label || r.key }), onclick: e => { e.stopPropagation(); set(r.d); } }, T(t('pcapp.config.default_mark'), 'c-h')));
 }
 
 // ---- the game's pieces, as the page draws them: slider (track and knob), toggle, choice box, slider with its value

@@ -189,6 +189,8 @@ pcapp.common.ok	OK
 pcapp.common.to_install	Go to Install
 pcapp.config.badge_pc	PC
 pcapp.config.busy	The game or a job is running: these settings can be changed when it has finished.
+pcapp.config.default_mark	D
+pcapp.config.default_tip	Default
 pcapp.config.in_development	In development
 pcapp.config.in_development_tip	Not finished yet: it can't be changed unless Developer Template is on.
 pcapp.config.no_install	These are settings of the installed game (sf3pc.ini): they can be changed once the game is installed.
@@ -196,7 +198,6 @@ pcapp.config.not_made	This window is not made yet.
 pcapp.config.off	Off
 pcapp.config.on	On
 pcapp.config.open	Open
-pcapp.config.reset	Reset
 pcapp.config.reset_row	Put {name} back to its default
 pcapp.confirm.data	Profile data
 pcapp.confirm.data_first	Made first: about {seconds} s, {size}
