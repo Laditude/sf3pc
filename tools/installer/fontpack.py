@@ -27,7 +27,9 @@ import os, sys, struct, zlib, hashlib, argparse, importlib.util
 
 FORMAT = 'sf3pc-fontpack 1'
 STYLES = ('b', 'd')
-JP_STYLES = {'ja': 'a', 'jd': 'd', 'jb': 'b'}       # the Japanese English fonts (FT3 A): font_ja.png its own pixels, font_jd.png its outline traced, font_jb.png style b's corner rules
+JP_STYLES = {'ja': 'a', 'jd': 'd'}       # the Japanese English fonts (FT3 A): font_ja.png its own pixels, font_jd.png its outline traced
+JP_ASKED = {'jb': 'b'}                   # font_jb.png, style b's corner rules: drawn when the owner has approved its picture (question FT6, 12 Dec 2026: then moved up);
+                                         # without the file the Config page and the Escape menu leave the choice out
 JP_ROUND = 0.45                           # font_jd.png: the outer corners' radius in dots (the inner ones stay square: the owner, 12 Dec 2026)
 JP_GAP, JP_NARROW = 1.0, 0.72             # each letter in its English width less JP_GAP dots, never narrower than this share (FT4 1 A)
 JP_BLOCK = 'jp_block.bin'                 # the Japanese disc's Latin font, kept in the pack: a later run without the disc still has it
