@@ -840,6 +840,23 @@ def build_data_switches():
     return setup_step_switches(B['catalog'])
 
 
+def setup_differs(want, inst, steps, item_text):
+    """the switches whose files setup makes (STEPS: build_data_switches) that a profile (WANT) has otherwise than the install (INST; both
+    {switch: NAME or NAME=VALUE}). The Growth Randomizer's and Rogan's files are the profile's own data (profdata.py), NO_PC_DATA's are
+    not on the PC, FILE_ONLY's are there and unused when the profile has them off. ITEM_TEXT: the install has the items' texts in every
+    form, and the element icons (banks.item_text_table): Item descriptions and the resistance icons then follow the profile by
+    themselves; an install made before it has the texts in its own form only, and the icons only with it"""
+    import profdata
+    out = []
+    for sw in sorted(set(steps) | (set() if item_text else set(profdata.ITEM_TEXT))):
+        if sw in profdata.GROWTH or sw in profdata.NO_PC_DATA: continue
+        if sw == profdata.ROGAN and want.get(sw): continue
+        if sw in profdata.FILE_ONLY and not want.get(sw): continue
+        if sw == 'RESISTANCE_ICONS' and inst.get('WEAPON_TEXT'): continue
+        if want.get(sw) != inst.get(sw): out.append(sw)
+    return out
+
+
 def item_switches(m):
     """the switches catalog item M can set: its own and its settings' (the setting's 'also' switches too: SPECIALS_RAM /
     SPECIALS_TABLE are Extended specials' step's; rev3 P9)"""
@@ -965,19 +982,14 @@ def pc_layer(p, cat, away, since_launch=True):
     # the switches setup's banks step makes files for (setup_step_switches: both catalog lists): a profile that differs from the install
     # there would run without those files; the plan says so (a warning: Launch pauses on it, as the builder's Build does).
     # Phase 3 (profdata.py): the Growth Randomizer's are the profile's own data, which the launcher makes (a warning with its
-    # time and room, until it is made); EFFECTS_FROM_C has no files on the PC (profdata.NO_PC_DATA)
-    import profdata
+    # time and room, until it is made)
     want = {x.split('=')[0]: x for x in p.get('switches') or []}
     inst = {x.split('=')[0]: x for x in install_switches()}
-    for sw in sorted(build_data_switches()) if inst_here else []:
-        if sw in profdata.GROWTH or sw in profdata.NO_PC_DATA: continue
-        if sw == profdata.ROGAN and want.get(sw): continue          # (the profile's own data too)
-        if sw in profdata.FILE_ONLY and not want.get(sw): continue  # (the file is there and unused)
-        if want.get(sw) != inst.get(sw):
-            who = item_of(sw, p, cat)
-            p['issues'].append({'level': 'warn', 'item': who, 'tech': f'pc: {sw} profile {want.get(sw) or "off"}, install {inst.get(sw) or "off"}',
-                                'text': t('launcher.msg.needs_setup_step', name=(cat.items.get(who) or {}).get('name') or sw,
-                                          state=t('launcher.msg.on') if sw in inst else t('launcher.msg.off'))})
+    for sw in setup_differs(want, inst, build_data_switches(), bool((record().get('banks') or {}).get('item_text'))) if inst_here else []:
+        who = item_of(sw, p, cat)
+        p['issues'].append({'level': 'warn', 'item': who, 'tech': f'pc: {sw} profile {want.get(sw) or "off"}, install {inst.get(sw) or "off"}',
+                            'text': t('launcher.msg.needs_setup_step', name=(cat.items.get(who) or {}).get('name') or sw,
+                                      state=t('launcher.msg.on') if sw in inst else t('launcher.msg.off'))})
     p['profile_data'] = profile_data(p, cat) if inst_here else None
     if since_launch and inst_here: new_game_issue(p, cat)
     reasons = [r for r in p.get('reasons') or [] if r not in drop] + launch_reasons(p, cat)

@@ -187,9 +187,30 @@ def builder_env(data, tmp):
     (SF3Sync request 41, 3fbbaeb3; an older export ignores it). Without it a bundle made on a machine whose list has the PD
     recorded PD_PORTRAITS on (132 switches) and no S1/S2/S3 install found its record (131), 9 Dec 2026. SF3_TEXT_ALSO (12 Dec 2026):
     the lines of the mods that start off (TEXT_ALSO) go into every install's text banks: the program runs them as switches, and
-    without their lines the Blacksmith's menu read "?" """
+    without their lines the Blacksmith's menu read "?". SF3_ITEM_TEXT_ALT (12 Dec 2026): the items' texts in every form beside the
+    banks' own (item_text_table), and the element icons in every install's banks """
     return dict(os.environ, SF3SYNC_BUILDER_DATA=data, PYTHONDONTWRITEBYTECODE='1', TMP=tmp, TEMP=tmp, TMPDIR=tmp, SF3_NO_DEV_DISCS='1',
-                SF3_TEXT_ALSO=','.join(TEXT_ALSO))
+                SF3_TEXT_ALSO=','.join(TEXT_ALSO), SF3_ITEM_TEXT_ALT='1')
+
+
+ITEM_TEXT, ITEM_TEXT_HEAD = 'itemtext.txt', 'sf3-itemtext 1'     # INSTALL/banks/itemtext.txt (p0/src/itemtext.cpp reads it)
+
+
+def item_text_table(work):
+    """Item descriptions (WEAPON_TEXT) as a choice made in play: the banks hold the edition's form of the items' descriptions and names,
+    and the program puts another in as it opens one, from this table of every form. The builder's item text step writes it for each
+    scenario's banks (SF3Sync tools/text/item_text.py, SF3_ITEM_TEXT_ALT: WORK/itemtext_<scenario>_alt.txt) -> (the tables as one,
+    {scenario: lines}); (None, {}) from a pipeline without them"""
+    lines, parts = set(), {}
+    for n in sorted(os.listdir(work)):
+        m = re.fullmatch(r'itemtext_(s\d)_alt\.txt', n)
+        if not m: continue
+        ls = open(os.path.join(work, n), encoding='ascii').read().splitlines()
+        if not ls or ls[0] != ITEM_TEXT_HEAD: raise RuntimeError(f'{n}: not an item text table this setup knows ({ls[:1]})')
+        parts[m.group(1).upper()] = len(ls) - 1
+        lines |= set(ls[1:])
+    if not parts: return None, {}
+    return ('\n'.join([ITEM_TEXT_HEAD] + sorted(lines, key=lambda x: (x[0], int(x.split()[1]), x))) + '\n').encode(), parts
 
 
 def switch_sig(switches):
@@ -985,8 +1006,14 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
     sf = os.path.join(work, 'bankfiles', 's1_functions.json')
     aliases = {int(k, 16): int(v) for k, v in json.load(open(sf, encoding='utf-8')).items()} if os.path.isfile(sf) else {}
     lines += [f'ALIAS {k:08X} {v:08X}' for k, v in sorted(aliases.items())]
+    table, parts = item_text_table(work)
+    itp = os.path.join(bdir, ITEM_TEXT)
+    if table: write_file(itp, table)
+    elif os.path.isfile(itp): os.remove(itp)         # (an earlier run's: not these banks')
     write_file(os.path.join(bdir, 'layout.txt'), ('\n'.join(lines) + '\n').encode())
     progress('banks:files', len(ext), len(ext), 'done')
+    say('  item descriptions: ' + (f'{table.count(chr(10).encode()) - 1} texts in every form ({", ".join(f"{k} {v}" for k, v in parts.items())}) '
+                                   f'-> banks/{ITEM_TEXT}' if table else 'the banks\' own form only'))
     say(f'  banks: {len(dirs)} directories ({", ".join(p or "root" for p in names)}), {len(out)} files; '
         + ', '.join(f'{v} {k}' for k, v in sorted(stats.items())))
     say(f'  ids: {", ".join(f"{k} {v}" for k, v in sorted(ids.items()))}; {len(sw)} switches ({", ".join(left) or "none"} '
@@ -997,6 +1024,6 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
                 builder_record=os.path.relpath(recp, folder).replace('\\', '/'), template=r.get('template'),
                 dirs={p or 'root': dict(entries=len(dirs[p]['recs']), lba=dir_at[p]) for p in names},
                 banks={'0': 'root', '1': 'S1', '2': 'S2'}, ids=ids, switches=sw, switches_compile_time=left, switches_left_out=left_out,
-                dir_tables=rebaked,
+                dir_tables=rebaked, item_text=dict(file='banks/' + ITEM_TEXT, texts=parts) if table else None,
                 files={f['key']: dict(src=f['src'], lba=f['lba'], size=f['size'], unit=f['unit']) for f in out.values()},
                 stats=stats)
