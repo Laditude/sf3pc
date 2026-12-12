@@ -89,6 +89,7 @@ launcher.over.ui.common.build	Launch
 launcher.over.ui.common.build_log	Game log
 launcher.over.ui.common.where_should_the_builder_save_the	Where should this profile keep its saves?
 launcher.over.ui.common.working_out_your_build	Working out your game...
+launcher.over.ui.config.row.snd_channel.help	Mono or stereo sound.
 launcher.over.ui.link.link_your_discs	Your discs
 launcher.over.ui.link.output_folder	Saves folder
 launcher.over.ui.link.show_the_work_folder	Show the launcher folder
