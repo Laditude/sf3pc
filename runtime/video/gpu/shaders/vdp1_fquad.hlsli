@@ -337,7 +337,8 @@ bool fq_dot(Cmd c, int2 px, out uint col, out uint g, out uint d24)
     }
     bool end;
     uint tc;
-    if (!texel_raw(c, u, v, tc, end)) return false;
+    bool outl = (c.flags & (F_OUTLINE | F_EDGES)) != 0;
+    if (!texel_raw(c, u, v, tc, end) && (!outl || end)) return false;
     if ((c.flags & F_ENDCODE) != 0) {
         // the second distinct end-code texel on the row, in drawing order, ends the line: this dot and the rest are not drawn
         bool fl = (c.ctrl & 0x10) != 0;
@@ -350,7 +351,9 @@ bool fq_dot(Cmd c, int2 px, out uint col, out uint g, out uint d24)
         }
     }
     bool filt = (c.flags & F_FILTER) != 0;
-    if (filt && ((c.pmod >> 3) & 7) == 5) {
+    if (outl) {
+        if (!texel_outline(c, sf * (float)c.texw - 0.5f, tf * (float)c.texh - 0.5f, (c.flags & F_EDGES) != 0, tc)) return false;
+    } else if (filt && ((c.pmod >> 3) & 7) == 5) {
         float fu = sf * (float)c.texw - 0.5f, fv = tf * (float)c.texh - 0.5f;
         tc = texel_filtered(c, fu, fv, tc);
     }

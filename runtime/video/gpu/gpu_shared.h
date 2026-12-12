@@ -63,6 +63,8 @@
 #define F_SEAM      8192u // K_FQUAD: the polygon also covers the dots within SEAM_DOTS of its edges (docs/SGL_PATH.md 9.23)
 #define SEAM_DOTS   0.35f // F_SEAM: how far outside its edges (in 1x dots) a polygon still covers a dot (9.24: half the widest crack measured; 0.6 before)
 #define F_PERSP     64u  // K_FQUAD: (s, t) perspective-correct by the four 1 / w (a textured polygon whose corners are coplanar; SG4c)
+#define F_OUTLINE   16384u // (12 Dec 2026, the owner: smooth only the sprites' outlines) a smooth silhouette, the texels' own colours (texel_outline)
+#define F_EDGES     32768u // with F_OUTLINE's silhouette, the edges between colours smoothed too and close colours (gradients) blended
 
 // K_FQUAD record: the words the other kinds use for lines are free, so the float polygon fits the same 32
 #define FQ_GAB      C_G0   // Gouraud A | B << 16 (5:5:5 each)

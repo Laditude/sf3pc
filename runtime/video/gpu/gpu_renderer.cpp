@@ -311,7 +311,7 @@ bool GpuRenderer::render(SDL_GPUCommandBuffer *cmd, const VdpSnapshot &s, const 
 
     int skip = getenv("VDPGPU_SKIP") ? atoi(getenv("VDPGPU_SKIP")) : 0;     // profiling: 1 skips VDP1, 2 skips VDP2
     if (!o.fb_override && skip != 1) run_vdp1(cmd, 0);
-    const uint32_t flt = o.texture_filter ? vdp2_filter_layers(v2.fc) : 0u;
+    const uint32_t flt = o.texture_filter == 1 ? vdp2_filter_layers(v2.fc) : 0u;   // (the outline modes leave the backgrounds sharp)
     if (skip != 2) run_vdp2(cmd, 0, flt);
     last_mesh_blend = o.mesh_transparency && v1.has_mesh && !o.fb_override;
     if (last_mesh_blend) {
@@ -766,7 +766,7 @@ void GpuRenderer::present(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *target, uin
     if (p.film) {      // the rectangle, clipped to the frame; an empty one is no film scaler
         pp.film_x0 = std::clamp(p.film_rect[0], 0.0f, (float)base_w); pp.film_x1 = std::clamp(p.film_rect[2], 0.0f, (float)base_w);
         pp.film_y0 = std::clamp(p.film_rect[1], 0.0f, (float)base_h); pp.film_y1 = std::clamp(p.film_rect[3], 0.0f, (float)base_h);
-        pp.film = pp.film_x1 > pp.film_x0 && pp.film_y1 > pp.film_y0 ? 1 : 0;
+        pp.film = pp.film_x1 > pp.film_x0 && pp.film_y1 > pp.film_y0 ? (uint32_t)std::clamp(p.film_mode, 1, 2) : 0;
     }
     SDL_PushGPUFragmentUniformData(cmd, 0, &pp, sizeof pp);
     SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0);

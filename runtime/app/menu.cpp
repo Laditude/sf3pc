@@ -155,11 +155,19 @@ bool Menu::act(Action a)
         break;
     }
     case BACK:
-        stack.pop_back();
-        status.clear();
+        if (stack.size() == 1) leave();
+        else { stack.pop_back(); status.clear(); }
         break;
     }
     return !stack.empty();
+}
+
+bool Menu::leave()
+{
+    if (reload_needed && !reload_told) { reload_told = true; status = reload_note; return false; }
+    reload_needed = reload_told = false;
+    stack.clear();
+    return true;
 }
 
 void draw(Menu &m, std::vector<uint32_t> &out, int w, int h)
@@ -191,12 +199,20 @@ void draw(Menu &m, std::vector<uint32_t> &out, int w, int h)
             bool on = !it.enabled || it.enabled(), chosen = i == p.sel;
             if (chosen) cv.rect(x0 + pad - 3 * DOT, y - DOT, x1 - pad + 3 * DOT, y + ROW - DOT, {0.3f, 0.42f, 0.85f}, 0.55f);
             Rgb c = !on ? GREY : chosen ? CHOSEN : WHITE;
-            text(cv, x0 + pad, y + DOT, it.label + (it.page >= 0 ? std::string("  ") + RARR : std::string()), c);
+            std::string v;
             if (it.value) {
-                std::string v = it.value();
+                v = it.value();
                 if (chosen && on && it.change) v = std::string(LARR) + " " + v + " " + RARR;
-                text(cv, x1 - pad - text_w(v), y + DOT, v, c);
             }
+            // the label, cut to leave the value its room (and a gap)
+            std::string lab = it.label + (it.page >= 0 ? std::string("  ") + RARR : std::string());
+            int room = x1 - x0 - 2 * pad - (v.empty() ? 0 : text_w(v) + 6 * DOT);
+            if (text_w(lab) > room) {
+                while (lab.size() > 1 && text_w(lab + "...") > room) lab.pop_back();
+                lab += "...";
+            }
+            text(cv, x0 + pad, y + DOT, lab, c);
+            if (!v.empty()) text(cv, x1 - pad - text_w(v), y + DOT, v, c);
         }
         if (p.top > 0) text(cv, x1 - pad - text_w("\x82"), ry0 - ROW + DOT, "\x82", SOFT);
         if (p.top + rows < (int)p.items.size()) text(cv, x1 - pad - text_w("\x81"), ry0 + rows * ROW, "\x81", SOFT);   // more below

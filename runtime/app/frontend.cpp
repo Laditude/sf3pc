@@ -40,11 +40,13 @@
 #include "../video/enhanced/interp.h"
 #include "../video/hd/texsvc.h"
 #include "fontpack.h"
+#include "iconpack.h"
 #include "menu.h"
 #include <functional>
 #include "sgltap.h"
 #include <memory>
 #include "app_defaults_gen.h"
+#include "menu_switches_gen.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <cmath>
@@ -74,7 +76,7 @@ const char *FILTER_NAMES[] = {"sharp", "sharp-bilinear", "smooth"};
 struct CmdLine {
     std::string config, input_map, driver, shots, frame_log, vpad, mode, scene_check;
     int scene_host = 0, scene_time = 0, sgl_limits = -1;
-    int scale = 0, vsync = -1, pacing = -1, w = 0, h = 0, scene_list = -1, film_scaler = -1, sgl_enhanced = -1;
+    int scale = 0, vsync = -1, pacing = -1, w = 0, h = 0, scene_list = -1, film_scaler = -1, tex_filter = -1, sgl_enhanced = -1;
     int sgl_persp = -1, sgl_color24 = -1, hd_pool_mb = 0;     // SG4c: --sgl-persp, --sgl-color24, --hd-pool-mb
     int hd_mipmaps = -1;                    // hdmip: --hd-mipmaps 0|1
     int frame_rate = -1;                    // SG8: --frame-rate 30|60|120
@@ -103,6 +105,7 @@ struct CmdLine {
     std::string dump_dir;                   // --dump-frames DIR (test, r23): each --shot-at frame's snapshot (.vdps) and command classes (.cls)
     bool update_ini = false;                // --update-ini (launcher phase 3): sf3pc.ini's missing keys added with their defaults, then exit
     int text_font = -1;                     // --text-font 0|1|2 (over [text] font)
+    int text_icons = -1;                    // --text-icons 0|1 (over [text] icons)
     std::string font_pack;                  // --font-pack DIR (default: the install's derived/fontpack)
     u32 menu_at = 0;                        // TEST --menu-at FRAME[:KEYS]: the options menu opened at FRAME, KEYS pressed (up, down,
     std::string menu_keys;                  // left, right, ok, back, comma-separated), one screenshot, then the program ends
@@ -111,8 +114,11 @@ struct CmdLine {
 struct Settings {
     int scale = 2, scaling = SCALE_FIT, filter = FILTER_SHARP_BILINEAR, mode = MODE_WINDOWED, w = 1280, h = 960;
     float crt = 0, crt_level = 0.6f;
-    bool mesh = false, tex = false, vsync = true, pacing = true, save = true;
-    bool film_scaler = false;       // a bicubic over the film's picture while a film plays (default off: the faithful look)
+    bool mesh = false, vsync = true, pacing = true, save = true;
+    int tex = 0;                    // [video] texture_filter: 0 off, 1 bilinear, 2 smooth outlines, 3 smooth outlines and edges
+    // (11 Dec 2026, the owner: upscaled intro films) the films' picture while one plays: 0 as the filter draws it, 1 a bicubic,
+    // 2 the edge-directed upscale (sharp across edges, smooth along them; present.hlsl film_sample_edge). Default 1 (the owner, 12 Dec)
+    int film_scaler = 1;
     bool scene_list = false;        // the 3D from the SGL-level scene list (the exact back end); off: VDP1's memory
     bool sgl_limits = false;        // SG6: the PC-raised drawing limits (the scene list's frame is trusted over VDP1's list)
     bool sgl_enhanced = false;      // SG4b: the 3D drawn from the float front end's polygons (needs the scene list; default off)
@@ -126,7 +132,10 @@ struct Settings {
     std::string driver, shots;
     std::string hd_pack;            // SG3b: the HD texture pack folder (empty: none); --hd-pack wins
     int text_font = 1;              // FT1/FT2: 0 the original font, 1 smooth (fontlib style d, the default), 2 smooth pixel (style b)
-    int vol[5] = {100, 100, 100, 100, 100};     // [audio] vol_master, vol_music, vol_sfx, vol_voice, vol_films (the menu's)
+    int text_icons = 1;             // the menu icons: 1 smooth (app/iconpack.h, the default), 0 the original
+    // [audio] vol_master, vol_music, vol_sfx, vol_voice, vol_films, vol_menu, vol_battle (the menu's; sound.cpp's order). (12 Dec
+    // 2026, the owner: menu sounds and battle sounds each their own slider) vol_sfx: the other effects (towns, the field)
+    int vol[7] = {100, 100, 100, 100, 100, 100, 100};
 } g_set;
 
 int index_of(const char *const *names, int n, const std::string &v, int def)
@@ -393,7 +402,7 @@ void load_settings(const std::string &path)
     s.crt = std::clamp((float)ini.getf("video.crt", 0), 0.0f, 1.0f);
     s.crt_level = std::clamp((float)ini.getf("video.crt_level", 0.6), 0.1f, 1.0f);
     s.mesh = ini.get("video.mesh", "dots") == "transparency";
-    s.tex = ini.geti("video.texture_filter", 0) != 0;
+    s.tex = std::clamp(ini.geti("video.texture_filter", 0), 0, 3);
     s.vsync = ini.geti("video.vsync", 1) != 0;
     s.driver = ini.get("video.driver", "");
     s.scene_list = ini.geti("video.scene_list", 0) != 0;
@@ -411,9 +420,11 @@ void load_settings(const std::string &path)
     s.sgl_limits = ini.geti("video.sgl_limits", 0) != 0;
     s.hd_pack = ini.get("video.hd_pack", "");
     s.text_font = std::clamp(ini.geti("text.font", 1), 0, 2);
-    {   // film_scaler = off | on (0 | 1 too)
-        std::string v = ini.get("video.film_scaler", "off");
-        s.film_scaler = v == "on" || v == "1" || v == "true" || v == "yes";
+    s.text_icons = std::clamp(ini.geti("text.icons", 1), 0, 1);
+    {   // film_upscale = off | bicubic | sharp (0 | 1 | 2 too). The old key film_scaler (off | on, written "off" by every save
+        // before 11 Dec 2026, so not a choice) is not read: an install updated to this program has the films upscaled
+        std::string v = ini.get("video.film_upscale", "bicubic");
+        s.film_scaler = v == "off" || v == "0" ? 0 : v == "sharp" || v == "2" ? 2 : 1;
     }
     s.mode = index_of(MODE_NAMES, 3, ini.get("window.mode", "windowed"), MODE_WINDOWED);
     s.w = std::max(320, ini.geti("window.width", 1280));
@@ -424,8 +435,9 @@ void load_settings(const std::string &path)
     // the sound (runtime/audio/sound.cpp): the device, its latency, the mixer's volumes
     sound_set_output(ini.geti("audio.enabled", 1) != 0, ini.geti("audio.latency_ms", 80));
     sound_set_fast_forward(ini.get("audio.fast_forward", "music") != "drop");   // music | drop
-    const char *vol[5] = {"audio.vol_master", "audio.vol_music", "audio.vol_sfx", "audio.vol_voice", "audio.vol_films"};
-    for (int k = 0; k < 5; k++) { s.vol[k] = std::clamp(ini.geti(vol[k], 100), 0, 100); sound_set_volume(k, s.vol[k]); }
+    const char *vol[7] = {"audio.vol_master", "audio.vol_music", "audio.vol_sfx", "audio.vol_voice", "audio.vol_films",
+                          "audio.vol_menu", "audio.vol_battle"};
+    for (int k = 0; k < 7; k++) { s.vol[k] = std::clamp(ini.geti(vol[k], 100), 0, 100); sound_set_volume(k, s.vol[k]); }
     // the command line over the file
     if (g_cl.scale) s.scale = std::clamp(g_cl.scale, 1, 8);
     if (g_cl.vsync >= 0) s.vsync = g_cl.vsync != 0;
@@ -443,10 +455,12 @@ void load_settings(const std::string &path)
     if (g_cl.hd_pool_mb > 0) s.hd_pool_mb = std::clamp(g_cl.hd_pool_mb, 1, 2048);
     if (!g_cl.hd_pack.empty()) s.hd_pack = g_cl.hd_pack;
     if (g_cl.text_font >= 0) s.text_font = std::clamp(g_cl.text_font, 0, 2);
+    if (g_cl.text_icons >= 0) s.text_icons = std::clamp(g_cl.text_icons, 0, 1);
     if (g_cl.hd_preload >= 0) s.hd_preload = g_cl.hd_preload;
     if (g_cl.hd_mipmaps >= 0) s.hd_mipmaps = g_cl.hd_mipmaps;
     if (g_cl.frame_rate >= 0) s.frame_rate = norm_rate(g_cl.frame_rate);
-    if (g_cl.film_scaler >= 0) s.film_scaler = g_cl.film_scaler != 0;
+    if (g_cl.film_scaler >= 0) s.film_scaler = std::clamp(g_cl.film_scaler, 0, 2);
+    if (g_cl.tex_filter >= 0) s.tex = std::clamp(g_cl.tex_filter, 0, 3);
 }
 
 void save_settings(const std::string &path, SDL_Window *win)
@@ -459,13 +473,15 @@ void save_settings(const std::string &path, SDL_Window *win)
     v["video.crt"] = fmt("%.1f", s.crt);
     v["video.crt_level"] = fmt("%.1f", s.crt_level);
     v["video.mesh"] = s.mesh ? "transparency" : "dots";
-    v["video.texture_filter"] = s.tex ? "1" : "0";
-    v["video.film_scaler"] = s.film_scaler ? "on" : "off";
+    v["video.texture_filter"] = std::to_string(s.tex);
+    v["video.film_upscale"] = s.film_scaler == 0 ? "off" : s.film_scaler == 1 ? "bicubic" : "sharp";
     v["video.vsync"] = s.vsync ? "1" : "0";
     v["text.font"] = std::to_string(s.text_font);
+    v["text.icons"] = std::to_string(s.text_icons);
     {
-        const char *vol[5] = {"audio.vol_master", "audio.vol_music", "audio.vol_sfx", "audio.vol_voice", "audio.vol_films"};
-        for (int k = 0; k < 5; k++) v[vol[k]] = std::to_string(s.vol[k]);
+        const char *vol[7] = {"audio.vol_master", "audio.vol_music", "audio.vol_sfx", "audio.vol_voice", "audio.vol_films",
+                              "audio.vol_menu", "audio.vol_battle"};
+        for (int k = 0; k < 7; k++) v[vol[k]] = std::to_string(s.vol[k]);
     }
     v["window.mode"] = MODE_NAMES[s.mode];
     if (s.mode == MODE_WINDOWED && win) {
@@ -502,7 +518,7 @@ void apply_vsync(SDL_GPUDevice *dev, SDL_Window *win, bool vsync)
 
 const char *HOTKEYS =
     "sf3pc hotkeys: F2 / Shift+F2 internal resolution up / down, Ctrl+1..8 that resolution; F3 scaling; F4 filter,\n"
-    "  Shift+F4 the film scaler (a bicubic over the films' picture while one plays);\n"
+    "  Shift+F4 the films' upscaling (sharp, off, bicubic) while one plays;\n"
     "  F5 CRT on/off, F6 / F7 CRT weaker / stronger; F8 mesh as transparency; F9 texture filtering; F10 vsync;\n"
     "  F11 or Alt+Enter window / borderless / fullscreen; Esc (or the pad's Back) the options menu; F12 screenshot; Tab (held) fast\n"
     "  forward; Pause or Ctrl+P pause. The pad: input.ini (keyboard: arrows, Z X C = A B C, A S D = X Y Z, Q W = L R,\n"
@@ -1045,6 +1061,7 @@ int hd_fetch_cb(void *, uint32_t id, HdTexture &out)
     bool pending = false;
     g_hd.fetch_calls++;
     if (fontpk::on() && fontpk::image(g_hd.svc.ids().key_of(id), out)) return 1;     // FT2: a smooth glyph (made here, at once)
+    if (iconpk::on() && iconpk::image(g_hd.svc.ids().key_of(id), out)) return 1;     // a smooth menu icon (made at its bind)
     const hd::HdImage *im = g_hd.svc.hd_poll(g_hd.svc.ids().key_of(id), pending);
     if (pending) return -1;
     if (!im || im->rgba.empty()) return 0;
@@ -1072,6 +1089,7 @@ uint32_t hd_cmd_cb(void *, const uint8_t *cmd)
     auto &e = H.kc[h.key];
     e.first++; e.second = (u32)h.w << 16 | h.h;
     if (fontpk::on() && fontpk::bind(cmd, H.vram, H.cram, H.cfg, h.key)) { H.cmds_pack++; return h.host_id; }    // FT2: X003's glyph
+    if (iconpk::on() && iconpk::bind(cmd, H.vram, H.cram, H.cfg, h.key)) { H.cmds_pack++; return h.host_id; }    // a menu icon the game noted
     if (!H.svc.pack().has(h.key)) return 0;
     H.cmds_pack++;
     return h.host_id;
@@ -1708,6 +1726,7 @@ int frontend_arg(int argc, char **argv, int i)
     if (a == "--input-map" && v) { g_cl.input_map = n; return 2; }
     if (a == "--scale" && v) { g_cl.scale = atoi(n); return 2; }
     if (a == "--text-font" && v) { g_cl.text_font = atoi(n); return 2; }
+    if (a == "--text-icons" && v) { g_cl.text_icons = atoi(n); return 2; }
     if (a == "--font-pack" && v) { g_cl.font_pack = n; return 2; }
     if (a == "--menu-at" && v) {
         std::string m = n;
@@ -1729,6 +1748,7 @@ int frontend_arg(int argc, char **argv, int i)
     if (a == "--no-save") { g_cl.no_save = true; return 1; }
     if (a == "--scene-list" && v) { g_cl.scene_list = atoi(n); return 2; }
     if (a == "--film-scaler" && v) { g_cl.film_scaler = atoi(n); return 2; }
+    if (a == "--texture-filter" && v) { g_cl.tex_filter = atoi(n); return 2; }     // 0 off, 1 bilinear, 2 outlines, 3 outlines and edges
     if (a == "--scene-time" && v) { g_cl.scene_time = atoi(n); return 2; }
     if (a == "--sgl-limits" && v) { void sglbuf_cl(int); g_cl.sgl_limits = atoi(n); sglbuf_cl(g_cl.sgl_limits); return 2; }   // (p0/src/sglbuf.cpp: the PC-sized slave buffers)
     if (a == "--scene-host" && v) { g_cl.scene_host = atoi(n); return 2; }
@@ -1794,24 +1814,6 @@ extern "C" void sf3_opt_imply(void);
 
 namespace {
 
-// the player's switches of class Live and On load (m3/tools/rt_classes.json) by the names the Builder shows; the fixes and the
-// tests are left out (a fix is the install's, always on)
-const struct { const char *name, *label; } MENU_SWITCHES[] = {
-    {"FAST_AUTO_CURSOR", "Faster auto cursor"}, {"ENEMY_MOVE_SPEED", "Enemy movement speed"},
-    {"MAGIC_RANGE_DISPLAY", "Magic range display"}, {"TURN_ORDER_STRIP", "Turn order strip"},
-    {"FRIENDSHIP_COUNTER", "Friendship counter"}, {"COLOURED_FRIENDSHIPS", "Coloured friendships"},
-    {"RESISTANCE_ICONS", "Resistance icons"}, {"WEAPON_RANK", "Weapon rank"}, {"WEAPON_TEXT", "Weapon descriptions"},
-    {"WEAPON_XP", "Weapon experience"}, {"SPRITE_PORTRAITS", "Sprite portraits"}, {"LEADERS_SPEAK", "Leaders speak"},
-    {"HQ_BESTIARY", "HQ bestiary"}, {"S1_HQ_BOOKCASE", "Scenario 1 HQ bookcase"}, {"BOOKCASE_ORDERED", "Bookcase in order"},
-    {"RESERVES_IN_TOWN", "Reserves in town"}, {"CAMERA_MEMORY", "Camera memory"}, {"FIRST_PERSON", "First-person camera"},
-    {"BATTLE_TINTS", "Battle tints"}, {"PD_BATTLE_TINTS", "Premium Disc battle tints"}, {"PD_WATER_SHADOW", "Shadows on water"},
-    {"COLOUR_BLIND_PALETTE", "Colour-blind colours"}, {"UNBROKEN_MUSIC", "Unbroken music"},
-    {"UNBROKEN_MUSIC_BATTLE", "Unbroken battle music"}, {"QUIET_WALCURAY", "Quiet Walcuray"},
-    {"FILM_OPEN_S1", "Film: Scenario 1 opening"}, {"FILM_OPEN_S2", "Film: Scenario 2 opening"},
-    {"FILM_OPEN_S3", "Film: Scenario 3 opening"}, {"FILM_LOGO_S1", "Film: Scenario 1 logo"}, {"FILM_LOGO_S2", "Film: Scenario 2 logo"},
-    {"FILM_LOGO_S3", "Film: Scenario 3 logo"}, {"FILM_END_S1", "Film: Scenario 1 ending"}, {"FILM_END_S3", "Film: Scenario 3 ending"},
-};
-
 struct MenuCtx {
     SDL_Window *win = nullptr;
     SDL_GPUDevice *dev = nullptr;
@@ -1827,6 +1829,7 @@ void menu_build(menu::Menu &m, MenuCtx c)
 {
     using menu::Item;
     m.pages.assign(5, menu::Page());
+    m.pages.reserve(64);                       // (the Game folders are added below: the pages stay where they are)
     enum { P_MAIN, P_TEXT, P_DISPLAY, P_SOUND, P_GAME };
     m.pages[P_MAIN].title = "Options";
     m.pages[P_TEXT].title = "Text";
@@ -1835,7 +1838,7 @@ void menu_build(menu::Menu &m, MenuCtx c)
     m.pages[P_GAME].title = "Game";
     auto &M = m.pages[P_MAIN].items;
     menu::Menu *mp = &m;
-    M.push_back({"Resume", {}, [mp](int d) { if (d == 0) mp->close(); }, {}, "Back to the game"});
+    M.push_back({"Resume", {}, [mp](int d) { if (d == 0) mp->leave(); }, {}, "Back to the game"});
     M.push_back({"Text", {}, {}, {}, "The text font", P_TEXT});
     M.push_back({"Display", {}, {}, {}, "Window, resolution, filters", P_DISPLAY});
     M.push_back({"Sound", {}, {}, {}, "The mixer's volumes", P_SOUND});
@@ -1856,6 +1859,11 @@ void menu_build(menu::Menu &m, MenuCtx c)
         g_set.text_font = want;
         if (!font_apply(want)) mp->status = "No smooth font in this install (run setup again): the original is drawn";
     }, {}, "Smooth: traced and grid-snapped; Smooth pixel: corner rules; Original: the Saturn's"});
+    T.push_back({"Menu icons", [] { return std::string(g_set.text_icons ? "Smooth" : "Original"); }, [](int d) {
+        g_set.text_icons = cycle(g_set.text_icons, d, 2);
+        iconpk::set_on(g_set.text_icons != 0);
+        if (g_set.text_icons) g_hd.on = true;
+    }, {}, "The menus' icons (shops, church, battle, HQ) smoothed as the text is; Original: the Saturn's"});
 
     auto &D = m.pages[P_DISPLAY].items;
     auto rel = c.relock;
@@ -1879,46 +1887,96 @@ void menu_build(menu::Menu &m, MenuCtx c)
                  }, {}, "F6 / F7"});
     D.push_back({"Mesh", [] { return std::string(g_set.mesh ? "Transparency" : "Dots"); }, [](int) { g_set.mesh = !g_set.mesh; }, {},
                  "Mesh shadows and effects as the Saturn's dots or as transparency (F8)"});
-    D.push_back({"Texture filtering", [] { return onoff(g_set.tex); }, [](int) { g_set.tex = !g_set.tex; }, {},
-                 "Bilinear filtering of the 3D and the backgrounds (F9)"});
+    D.push_back({"Texture filtering", [] { static const char *n[4] = {"Off", "Bilinear", "Outlines", "Outlines+edges"};
+                                           return std::string(n[std::clamp(g_set.tex, 0, 3)]); },
+                 [](int d) { g_set.tex = cycle(g_set.tex, d, 4); }, {},
+                 "The 3D's textures: Bilinear smooths all; Outlines smooths only the sprites' outlines (F9)"});
     D.push_back({"Vsync", [] { return onoff(g_set.vsync); },
                  [win, dev, rel](int) { g_set.vsync = !g_set.vsync; apply_vsync(dev, win, g_set.vsync); rel("vsync"); }, {}, "F10"});
-    D.push_back({"Film scaler", [] { return onoff(g_set.film_scaler); }, [](int) { g_set.film_scaler = !g_set.film_scaler; }, {},
-                 "A bicubic over the films' picture while one plays (Shift+F4)"});
+    D.push_back({"Film upscaling", [] { static const char *n[3] = {"Off", "Bicubic", "Sharp"}; return std::string(n[std::clamp(g_set.film_scaler, 0, 2)]); },
+                 [](int d) { g_set.film_scaler = cycle(g_set.film_scaler, d, 3); }, {},
+                 "The films' picture while one plays: Bicubic is smooth, Sharp keeps edges crisp (Shift+F4)"});
 
     auto &S = m.pages[P_SOUND].items;
-    static const char *vn[5] = {"Master volume", "Music", "Sound effects", "Voices", "Films"};
-    for (int k = 0; k < 5; k++)
-        S.push_back({vn[k], [k] { return std::to_string(g_set.vol[k]) + "%"; },
+    // the rows' order and words; k is the volume's index (sound.cpp: master, music, sfx, voice, films, menu, battle)
+    static const struct { int k; const char *name, *note; } vn[7] = {
+        {0, "Master volume", "Everything. \x83\x84: 5% a step"},
+        {1, "Music", "Music and jingles. \x83\x84: 5% a step"},
+        {5, "Menu sounds", "The cursor, choosing, refusals, windows and the message click. \x83\x84: 5% a step"},
+        {6, "Battle sounds", "Battles: the map's and the combat scenes' sounds. \x83\x84: 5% a step"},
+        {2, "Other sounds", "Towns and the field: doors, chests, footsteps. \x83\x84: 5% a step"},
+        {3, "Voices", "\x83\x84: 5% a step"},
+        {4, "Films", "The films' sound. \x83\x84: 5% a step"}};
+    for (const auto &r : vn) {
+        int k = r.k;
+        S.push_back({r.name, [k] { return std::to_string(g_set.vol[k]) + "%"; },
                      [k](int d) { g_set.vol[k] = step(g_set.vol[k], d == 0 ? 5 : d * 5, 0, 100); sound_set_volume(k, g_set.vol[k]); },
-                     {}, "\x83\x84: 5% a step"});
-
-    auto &G = m.pages[P_GAME].items;
-    for (auto &w : MENU_SWITCHES) {
-        int i = -1;
-        for (int k = 0; k < sf3_opt_count; k++) if (!strcmp(sf3_opt_table[k].name, w.name)) { i = k; break; }
-        if (i < 0 || sf3_opt_is_fixed(w.name)) continue;
-        std::string cls = sf3_opt_class[i] ? sf3_opt_class[i] : "";
-        if (cls != "Live" && cls != "On load") continue;
-        int *v = sf3_opt_table[i].v;
-        int hi = std::max({1, sf3_opt_table[i].def, *v});      // (the values seen: a switch's range is not in the program)
-        std::string name = w.name;
-        // a valued switch's values by the Builder's names where the menu knows them (catalog weapon-rank: descriptions)
-        static const char *WEAPON_TEXT_NAMES[] = {"As is", "Curse icon", "Purple name"};
-        const char *const *vn = name == "WEAPON_TEXT" ? WEAPON_TEXT_NAMES : nullptr;
-        int vn_n = vn ? 3 : 0;
-        if (vn) hi = std::max(hi, vn_n - 1);
-        G.push_back({w.label, [v, hi, vn, vn_n] { return hi == 1 ? onoff(*v != 0) : vn && *v >= 0 && *v < vn_n ? std::string(vn[*v])
-                                                                                                    : std::to_string(*v); },
-                     [v, hi, name, mp, cls](int d) {
-                         *v = hi == 1 ? !*v : (d == 0 ? (*v + 1) % (hi + 1) : step(*v, d, 0, hi));
-                         sf3_opt_imply();
-                         printf("sf3pc: menu: %s = %d\n", name.c_str(), *v);
-                         if (cls == "On load") mp->status = "Takes effect at the next load (a map, a battle, a scene)";
-                     },
-                     {}, (cls == "Live" ? "Takes effect now" : "Takes effect at the next load") +
-                         std::string("; for this session (the launcher's profile keeps its own)")});
+                     {}, r.note});
     }
+
+    // (11 Dec 2026, the owner: "every active switch that can be adjusted within gameplay safely, ... prompting the player to save
+    // and reload if the changes require a reload") the Game page: one page per Builder folder (gen/menu_switches_gen.h, made by
+    // m3/build.py from rt_classes.json and the SF3Sync catalog), each switch of class Live or On load this build lets change
+    // (not one it keeps fixed; a film switch only where the install placed its film: the build's value on). Live changes apply
+    // at once; an On load change sets the menu's reload reminder. For this session only (the launcher's profile keeps its own)
+    struct Opt { int *v; int def; const char *cls; };
+    auto find_opt = [](const char *name, Opt &o) {
+        for (int k = 0; k < sf3_opt_count; k++)
+            if (!strcmp(sf3_opt_table[k].name, name)) { o = {sf3_opt_table[k].v, sf3_opt_table[k].def, sf3_opt_class[k]}; return true; }
+        return false;
+    };
+    std::vector<std::string> page_names;
+    std::vector<int> page_of;
+    for (int r = 0; r < MENU_SWITCH_COUNT; r++) {
+        const MenuSwitch &w = MENU_SWITCH_TABLE[r];
+        Opt o;
+        if (!find_opt(w.name, o) || sf3_opt_is_fixed(w.name)) continue;
+        if (!strncmp(w.name, "FILM_", 5) && !o.def) continue;
+        std::string pg = w.page;
+        auto it = std::find(page_names.begin(), page_names.end(), pg);
+        int pi;
+        if (it == page_names.end()) {
+            pi = (int)m.pages.size();
+            m.pages.emplace_back();
+            m.pages[pi].title = pg;
+            page_names.push_back(pg);
+            page_of.push_back(pi);
+        } else pi = page_of[it - page_names.begin()];
+        // the values: the catalog's names (0 is Off when the catalog names only the others), else Off / On, else 0..the most seen
+        std::vector<std::pair<int, std::string>> vals;
+        for (std::string rest = w.values; !rest.empty();) {
+            size_t bar = rest.find('|'), eq = rest.find('=');
+            std::string one = rest.substr(0, bar);
+            if (eq != std::string::npos && eq < one.size()) vals.push_back({atoi(one.substr(0, eq).c_str()), one.substr(eq + 1)});
+            rest = bar == std::string::npos ? "" : rest.substr(bar + 1);
+        }
+        if (!vals.empty() && std::none_of(vals.begin(), vals.end(), [](auto &q) { return q.first == 0; })) vals.insert(vals.begin(), {0, "Off"});
+        int hi = std::max({1, o.def, *o.v});
+        if (vals.empty()) {
+            if (hi == 1) vals = {{0, "Off"}, {1, "On"}};
+            else for (int k = 0; k <= hi; k++) vals.push_back({k, std::to_string(k)});
+        }
+        bool on_load = !strcmp(w.cls, "On load");
+        std::string name = w.name;
+        int *v = o.v;
+        m.pages[pi].items.push_back({w.label, [v, vals] {
+            for (auto &q : vals) if (q.first == *v) return q.second;
+            return std::to_string(*v);
+        }, [v, vals, name, mp, on_load](int d) {
+            int at = 0;
+            for (int k = 0; k < (int)vals.size(); k++) if (vals[k].first == *v) at = k;
+            int n = (int)vals.size();
+            at = d < 0 ? (at + n - 1) % n : (at + 1) % n;
+            *v = vals[at].first;
+            sf3_opt_imply();
+            printf("sf3pc: menu: %s = %d\n", name.c_str(), *v);
+            if (on_load) { mp->reload_needed = true; mp->status = "Applies after a reload: save, then load the save"; }
+        }, {}, on_load ? "Applies after a reload: save, then load the save. This session only" : "Applies at once. This session only"});
+    }
+    auto &G = m.pages[P_GAME].items;
+    for (size_t k = 0; k < page_names.size(); k++)
+        G.push_back({page_names[k], [mp, pi = page_of[k]] { return std::to_string(mp->pages[pi].items.size()); }, {}, {},
+                     "The Builder's " + page_names[k] + " switches that can change in play (this session only; the launcher's profile keeps its own)", page_of[k]});
     if (G.empty()) G.push_back({"(none in this program)", {}, {}, [] { return false; }, ""});
 }
 
@@ -2027,6 +2085,8 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         }
     }
     font_apply(g_set.text_font);           // FT2: the smooth font's pack (the window's texture service draws it, as a pack's images)
+    iconpk::set_on(g_set.text_icons != 0);  // the smooth menu icons (made from the game's own textures: no files)
+    if (g_set.text_icons) g_hd.on = true;
     g.hd_pool_mb = (uint32_t)g_set.hd_pool_mb;
     GpuRenderer gref;
     if (g_cmp.f && g_cl.hd_pool_mb > 0) {       // SG4d: the same frames from a second renderer with the default 128 MB pool
@@ -2200,14 +2260,14 @@ int frontend_run(const char *disc, void *(*start_game)(void))
                 else if (k == SDLK_F2) g_set.scale = std::clamp(g_set.scale + (shift ? -1 : 1), 1, 8);
                 else if (ctrl && k >= SDLK_1 && k <= SDLK_8) g_set.scale = (int)(k - SDLK_1) + 1;
                 else if (k == SDLK_F3) g_set.scaling = (g_set.scaling + 1) % 3;
-                else if (k == SDLK_F4 && shift) g_set.film_scaler = !g_set.film_scaler;
+                else if (k == SDLK_F4 && shift) g_set.film_scaler = (g_set.film_scaler + 1) % 3;
                 else if (k == SDLK_F4) g_set.filter = (g_set.filter + 1) % 3;
                 else if (k == SDLK_F5) g_set.crt = g_set.crt > 0 ? 0 : g_set.crt_level;
                 else if (k == SDLK_F6 || k == SDLK_F7) {
                     g_set.crt_level = std::clamp(g_set.crt_level + (k == SDLK_F6 ? -0.1f : 0.1f), 0.1f, 1.0f);
                     if (g_set.crt > 0) g_set.crt = g_set.crt_level;
                 } else if (k == SDLK_F8) g_set.mesh = !g_set.mesh;
-                else if (k == SDLK_F9) g_set.tex = !g_set.tex;
+                else if (k == SDLK_F9) g_set.tex = (g_set.tex + 1) % 4;
                 else if (k == SDLK_F10) { g_set.vsync = !g_set.vsync; apply_vsync(dev, win, g_set.vsync); relock("vsync"); }
                 else if (k == SDLK_F11 || (alt && k == SDLK_RETURN)) { g_set.mode = (g_set.mode + 1) % 3; apply_mode(win, g_set.mode); relock(MODE_NAMES[g_set.mode]); }
                 else if (k == SDLK_ESCAPE && !e.key.repeat) { menu_open(); changed = false; }
@@ -2219,7 +2279,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
                 if (changed) printf("sf3pc: key %s: %dx %s %s CRT %.1f%s%s%s%s %s\n", SDL_GetKeyName(k), g_set.scale,
                                     SCALING_NAMES[g_set.scaling], FILTER_NAMES[g_set.filter], g_set.crt,
                                     g_set.mesh ? " mesh=transparency" : "", g_set.tex ? " texture-filter" : "",
-                                    g_set.vsync ? "" : " no-vsync", g_set.film_scaler ? " film-scaler" : "", MODE_NAMES[g_set.mode]);
+                                    g_set.vsync ? "" : " no-vsync", g_set.film_scaler == 2 ? " film-sharp" : g_set.film_scaler ? " film-bicubic" : "", MODE_NAMES[g_set.mode]);
                 break;
             }
             default: break;
@@ -2304,6 +2364,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         po.overlay = mnu.is_open();
         if (g_set.film_scaler && cur->film) {       // the film scaler: only while a film plays, only over its picture
             po.film = true;
+            po.film_mode = g_set.film_scaler;
             for (int k = 0; k < 4; k++) po.film_rect[k] = cur->film_rect[k];
         }
         if (f && g_scene.chk) scene_check(g, cur);              // TEST: the scene list against the VDP1 path

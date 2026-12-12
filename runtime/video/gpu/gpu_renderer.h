@@ -35,7 +35,7 @@ typedef int (*HdFetch)(void *ctx, uint32_t host_id, HdTexture &out);
 struct RenderOptions {
     int scale = 1;                  // internal resolution 1-8
     bool mesh_transparency = false; // mesh drawn as 50% transparency (two compositions averaged by the output pass)
-    bool texture_filter = false;    // bilinear filtering of VDP1's RGB textures
+    int texture_filter = 0;         // VDP1's textures: 0 none, 1 bilinear (RGB), 2 smooth outlines, 3 smooth outlines and edges
     const uint16_t *fb_override = nullptr;   // 1x only: compose over this 512 x 256 framebuffer (VDP1 skipped)
     // the replay's test oracles only (see Vdp1SetupOptions): extra VDP1 VRAM copies, per-command copy, list cut-off
     std::vector<const uint8_t *> vram_copies;
@@ -94,6 +94,7 @@ struct PresentOptions {
     // the film scaler: a bicubic over the film's picture (rectangle in dots of the 1x frame) instead of the filter;
     // nothing outside the rectangle changes. Off: the pass is exactly as without it
     bool film = false;
+    int film_mode = 1;                   // (11 Dec 2026) 1 the bicubic, 2 the edge-directed upscale (present.hlsl film_sample_edge)
     float film_rect[4] = {0, 0, 0, 0};   // x0, y0, x1, y1 (x1, y1 exclusive)
     bool overlay = false;           // the PC's own menu (set_overlay's image) over the picture, after the filter and the CRT look
 };
