@@ -33,7 +33,7 @@ const float FAINT = 7.0f / 32.0f;                           // fontlib.FAINT: th
 uint16_t be16(const uint8_t *p) { return (uint16_t)(p[0] << 8 | p[1]); }
 
 const char *const PNG[STYLES] = {nullptr, "/font_d.png", "/font_b.png", "/font_ja.png", "/font_jd.png"};
-const char *const NAME[STYLES] = {"Original", "Smooth", "Smooth pixel", "Japanese English", "Japanese English Smooth"};
+const char *const NAME[STYLES] = {"Original", "Smooth", "Smooth pixel", "SF3 Japanese", "SF3 Japanese, Smooth"};
 
 }  // namespace
 

@@ -25,9 +25,12 @@ bool object_set(int id)
         || (id >= 0x235 && id <= 0x237) || id == 0x239;
 }
 
+// the round shadow under the characters (X005 x005_shadow_init's handle): made once a scene, so it stays noted when the rest is cleared
+const int SHADOW_ID = 0x27F;
 const size_t MAX_NOTED = 16384;
 std::mutex g_mu;                                    // the game thread notes, the window thread asks
 std::unordered_set<uint64_t> g_noted;
+uint64_t g_shadow = 0; uint32_t g_shadow_size = 0;
 std::unordered_set<uint32_t> g_sizes;               // their sizes (w << 16 | h): a quick no for every other texture
 std::atomic<bool> g_on{false};
 std::atomic<uint64_t> g_noted_n{0};
@@ -91,7 +94,12 @@ extern "C" void sproutl_note(int id, const uint8_t *bytes, uint32_t w, uint32_t 
     if (!bytes || !w || !h || w > 504 || h > 255 || object_set(id)) return;
     const uint64_t k = note_key(fnv(bytes, (size_t)w * h * 2), w, h);
     std::lock_guard<std::mutex> l(g_mu);
-    if (g_noted.size() >= MAX_NOTED) { g_noted.clear(); g_sizes.clear(); }
+    if (id == SHADOW_ID) { g_shadow = k; g_shadow_size = w << 16 | h; }
+    if (g_noted.size() >= MAX_NOTED) {
+        g_noted.clear();
+        g_sizes.clear();
+        if (g_shadow) { g_noted.insert(g_shadow); g_sizes.insert(g_shadow_size); }
+    }
     g_noted.insert(k);
     g_sizes.insert(w << 16 | h);
     g_noted_n++;

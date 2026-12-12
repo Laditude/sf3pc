@@ -114,7 +114,7 @@ struct CmdLine {
 } g_cl;
 
 struct Settings {
-    int scale = 2, scaling = SCALE_FIT, filter = FILTER_SHARP_BILINEAR, mode = MODE_WINDOWED, w = 1280, h = 960;
+    int scale = 4, scaling = SCALE_FIT, filter = FILTER_SHARP_BILINEAR, mode = MODE_WINDOWED, w = 1280, h = 960;
     float crt = 0, crt_level = 0.6f;
     bool mesh = false, tex = false, vsync = true, pacing = true, save = true;
     // (11 Dec 2026, the owner: upscaled intro films) the films' picture while one plays: 0 as the filter draws it, 1 a bicubic,
@@ -126,7 +126,7 @@ struct Settings {
     bool sgl_persp = false;         // SG4c: perspective-correct texture mapping of the float polygons (needs sgl_enhanced)
     bool sgl_color24 = false;       // SG4c: Gouraud at 8 bits in the 24-bit colour plane (needs sgl_enhanced)
     int hd_pool_mb = 128;           // SG4c: the GPU pixel pool of the HD textures
-    int frame_rate = 30;            // SG8: 30 (the game's own rate), 60 or 120 refreshes a second drawn between the game's pictures (needs sgl_enhanced)
+    int frame_rate = 60;            // SG8: 30 (the game's own rate), 60 (the default: the owner, 12 Dec 2026) or 120 refreshes a second drawn between the game's pictures (turns sgl_enhanced on)
     int hd_mipmaps = 1;             // hdmip: mip levels for the HD images, chosen by the screen footprint (1 on, 0 off)
     int hd_preload = -1;            // hdstream: -1 auto (decode the pack ahead when it fits the pool), 0 stream only, 1 decode ahead what fits
     bool sgl_native = false;        // SGL's slave as the game's own C instead of the SH-2 interpreter (SG5)
@@ -134,7 +134,7 @@ struct Settings {
     std::string hd_pack;            // SG3b: the HD texture pack folder (empty: none); --hd-pack wins
     int text_font = 1;              // FT1/FT2: 0 the original font, 1 smooth (fontlib style d, the default), 2 smooth pixel (style b), 3 Japanese English, 4 Japanese English Smooth (FT3)
     int text_icons = 1;             // the menu icons: 1 smooth (app/iconpack.h, the default), 0 the original
-    int spr_outl = 0;               // the character sprites' outlines (app/spriteedge.h): 0 the original, 1 light, 2 smooth
+    int spr_outl = 1;               // the outlines of the character sprites and their round shadows (app/spriteedge.h): 0 the original, 1 light (the default), 2 smooth
     // [audio] vol_master, vol_music, vol_sfx, vol_voice, vol_films, vol_menu, vol_battle (the menu's; sound.cpp's order). (12 Dec
     // 2026, the owner: menu sounds and battle sounds each their own slider) vol_sfx: the other effects (towns, the field)
     int vol[7] = {100, 100, 100, 100, 100, 100, 100};
@@ -414,7 +414,7 @@ void load_settings(const std::string &path)
     s.sgl_color24 = ini.geti("video.sgl_color24", 0) != 0;
     s.hd_pool_mb = std::clamp(ini.geti("video.hd_pool_mb", 128), 1, 2048);
     s.hd_mipmaps = ini.geti("video.hd_mipmaps", 1) != 0;
-    s.frame_rate = norm_rate(ini.geti("video.frame_rate", 30));
+    s.frame_rate = norm_rate(ini.geti("video.frame_rate", 60));
     {   // hd_preload: empty = auto, 0 | 1
         std::string v = ini.get("video.hd_preload", "");
         s.hd_preload = v.empty() ? -1 : (atoi(v.c_str()) != 0 || v == "on" || v == "true" || v == "yes") ? 1 : 0;
@@ -423,7 +423,7 @@ void load_settings(const std::string &path)
     s.hd_pack = ini.get("video.hd_pack", "");
     s.text_font = std::clamp(ini.geti("text.font", 1), 0, fontpk::STYLES - 1);
     s.text_icons = std::clamp(ini.geti("text.icons", 1), 0, 1);
-    s.spr_outl = std::clamp(ini.geti("video.sprite_outlines", 0), 0, 2);
+    s.spr_outl = std::clamp(ini.geti("video.sprite_outlines", 1), 0, 2);
     {   // film_upscale = off | bicubic | sharp (0 | 1 | 2 too). The old key film_scaler (off | on, written "off" by every save
         // before 11 Dec 2026, so not a choice) is not read: an install updated to this program has the films upscaled
         std::string v = ini.get("video.film_upscale", "bicubic");
@@ -464,6 +464,8 @@ void load_settings(const std::string &path)
     if (g_cl.hd_mipmaps >= 0) s.hd_mipmaps = g_cl.hd_mipmaps;
     if (g_cl.frame_rate >= 0) s.frame_rate = norm_rate(g_cl.frame_rate);
     if (g_cl.film_scaler >= 0) s.film_scaler = std::clamp(g_cl.film_scaler, 0, 2);
+    // 60 and 120 are drawn from the float polygons: choosing one turns them on (the Config page's Frame Rate row is one setting)
+    if (s.frame_rate > 30 && g_cl.sgl_enhanced != 0) s.sgl_enhanced = true;
 }
 
 void save_settings(const std::string &path, SDL_Window *win)
@@ -1856,14 +1858,14 @@ void menu_build(menu::Menu &m, MenuCtx c)
     }, {}, "Close SF3PC (save in the game first)"});
 
     auto &T = m.pages[P_TEXT].items;
-    T.push_back({"Text font", [] {
+    T.push_back({"Text Font", [] {
         return std::string(fontpk::style_name(g_set.text_font));
     }, [mp](int d) {
         int want = cycle(g_set.text_font, d, fontpk::STYLES);
         while (want > 2 && !fontpk::has(font_pack_dir(), want)) want = cycle(want, d, fontpk::STYLES);    // (FT3: only with their pictures)
         g_set.text_font = want;
         if (!font_apply(want)) mp->status = "No smooth font in this install (run setup again): the original is drawn";
-    }, {}, "Japanese English: the English letters of the Japanese discs"});
+    }, {}, "SF3 Japanese: the English letters of the Japanese discs"});
     T.push_back({"Menu icons", [] { return std::string(g_set.text_icons ? "Smooth" : "Original"); }, [](int d) {
         g_set.text_icons = cycle(g_set.text_icons, d, 2);
         iconpk::set_on(g_set.text_icons != 0);
@@ -1874,33 +1876,33 @@ void menu_build(menu::Menu &m, MenuCtx c)
     auto rel = c.relock;
     SDL_Window *win = c.win;
     SDL_GPUDevice *dev = c.dev;
-    D.push_back({"Window", [] { static const char *n[3] = {"Window", "Borderless", "Fullscreen"}; return std::string(n[g_set.mode]); },
+    D.push_back({"Window Mode", [] { static const char *n[3] = {"Windowed", "Borderless", "Fullscreen"}; return std::string(n[g_set.mode]); },
                  [win, rel](int d) { g_set.mode = cycle(g_set.mode, d, 3); apply_mode(win, g_set.mode); rel(MODE_NAMES[g_set.mode]); },
                  {}, "F11 or Alt+Enter too"});
-    D.push_back({"Internal resolution", [] { return std::to_string(g_set.scale) + "x"; },
+    D.push_back({"Internal Resolution", [] { return std::to_string(g_set.scale) + "x"; },
                  [](int d) { g_set.scale = d == 0 ? g_set.scale % 8 + 1 : step(g_set.scale, d, 1, 8); }, {},
                  "How finely the 3D and the sprites are drawn (F2, Ctrl+1..8)"});
-    D.push_back({"Scaling", [] { static const char *n[3] = {"Integer", "Fit (4:3)", "Stretch"}; return std::string(n[g_set.scaling]); },
+    D.push_back({"Output Scaling", [] { static const char *n[3] = {"Integer", "Fit (4:3)", "Stretch"}; return std::string(n[g_set.scaling]); },
                  [](int d) { g_set.scaling = cycle(g_set.scaling, d, 3); }, {}, "F3"});
-    D.push_back({"Filter", [] { static const char *n[3] = {"Sharp", "Sharp bilinear", "Smooth"}; return std::string(n[g_set.filter]); },
+    D.push_back({"Output Filter", [] { static const char *n[3] = {"Sharp pixels", "Sharp bilinear", "Smooth"}; return std::string(n[g_set.filter]); },
                  [](int d) { g_set.filter = cycle(g_set.filter, d, 3); }, {}, "F4"});
-    D.push_back({"CRT look", [] { return onoff(g_set.crt > 0); }, [](int) { g_set.crt = g_set.crt > 0 ? 0 : g_set.crt_level; }, {}, "F5"});
-    D.push_back({"CRT strength", [] { return std::to_string((int)std::lround(g_set.crt_level * 100)) + "%"; },
+    D.push_back({"CRT Shader", [] { return onoff(g_set.crt > 0); }, [](int) { g_set.crt = g_set.crt > 0 ? 0 : g_set.crt_level; }, {}, "F5"});
+    D.push_back({"CRT Strength", [] { return std::to_string((int)std::lround(g_set.crt_level * 100)) + "%"; },
                  [](int d) {
                      g_set.crt_level = std::clamp(g_set.crt_level + (d < 0 ? -0.1f : 0.1f), 0.1f, 1.0f);
                      if (g_set.crt > 0) g_set.crt = g_set.crt_level;
                  }, {}, "F6 / F7"});
-    D.push_back({"Mesh", [] { return std::string(g_set.mesh ? "Transparency" : "Dots"); }, [](int) { g_set.mesh = !g_set.mesh; }, {},
-                 "Mesh shadows and effects as the Saturn's dots or as transparency (F8)"});
+    D.push_back({"Mesh as Transparency", [] { return onoff(g_set.mesh); }, [](int) { g_set.mesh = !g_set.mesh; }, {},
+                 "Off: mesh shadows and effects as the Saturn's dots (F8)"});
     D.push_back({"Sprite outlines", [] { static const char *n[3] = {"Original", "Light", "Smooth"}; return std::string(n[std::clamp(g_set.spr_outl, 0, 2)]); },
                  [](int d) {
                      g_set.spr_outl = cycle(g_set.spr_outl, d, 3);
                      sproutl::set_on(g_set.spr_outl != 0);
                      if (g_set.spr_outl) g_hd.on = true;
-                 }, {}, "The outline of the character sprites, at 2x resolution and up; what is inside stays as drawn"});
-    D.push_back({"Texture filtering", [] { return onoff(g_set.tex); }, [](int) { g_set.tex = !g_set.tex; }, {},
-                 "Bilinear filtering of the 3D and the backgrounds (F9)"});
-    D.push_back({"Vsync", [] { return onoff(g_set.vsync); },
+                 }, {}, "The outline of the character sprites and their round shadows, at 2x resolution and up"});
+    D.push_back({"Texture Filtering", [] { return std::string(g_set.tex ? "Bilinear" : "Off"); }, [](int) { g_set.tex = !g_set.tex; }, {},
+                 "Smooths the 3D and the backgrounds (F9)"});
+    D.push_back({"VSync", [] { return onoff(g_set.vsync); },
                  [win, dev, rel](int) { g_set.vsync = !g_set.vsync; apply_vsync(dev, win, g_set.vsync); rel("vsync"); }, {}, "F10"});
     D.push_back({"Film upscaling", [] { static const char *n[3] = {"Off", "Bicubic", "Sharp"}; return std::string(n[std::clamp(g_set.film_scaler, 0, 2)]); },
                  [](int d) { g_set.film_scaler = cycle(g_set.film_scaler, d, 3); }, {},
@@ -1909,13 +1911,13 @@ void menu_build(menu::Menu &m, MenuCtx c)
     auto &S = m.pages[P_SOUND].items;
     // the rows' order and words; k is the volume's index (sound.cpp: master, music, sfx, voice, films, menu, battle)
     static const struct { int k; const char *name, *note; } vn[7] = {
-        {0, "Master volume", "Everything. \x83\x84: 5% a step"},
-        {1, "Music", "Music and jingles. \x83\x84: 5% a step"},
-        {5, "Menu sounds", "The cursor, choosing, refusals, windows and the message click. \x83\x84: 5% a step"},
-        {6, "Battle sounds", "Battles: the map's and the combat scenes' sounds. \x83\x84: 5% a step"},
-        {2, "Other sounds", "Towns and the field: doors, chests, footsteps. \x83\x84: 5% a step"},
-        {3, "Voices", "\x83\x84: 5% a step"},
-        {4, "Films", "The films' sound. \x83\x84: 5% a step"}};
+        {0, "Master Volume", "Everything. \x83\x84: 5% a step"},
+        {1, "Music Volume", "Music and jingles. \x83\x84: 5% a step"},
+        {5, "Menu Volume", "The cursor, choosing, refusals, windows and the message click. \x83\x84: 5% a step"},
+        {6, "Battle Sounds Volume", "Battles: the map's and the combat scenes' sounds. \x83\x84: 5% a step"},
+        {2, "Town/Field Volume", "Towns and the field: doors, chests, footsteps. \x83\x84: 5% a step"},
+        {3, "Voice Volume", "\x83\x84: 5% a step"},
+        {4, "Film Volume", "The films' sound. \x83\x84: 5% a step"}};
     for (const auto &r : vn) {
         int k = r.k;
         S.push_back({r.name, [k] { return std::to_string(g_set.vol[k]) + "%"; },
@@ -1941,6 +1943,8 @@ void menu_build(menu::Menu &m, MenuCtx c)
         Opt o;
         if (!find_opt(w.name, o) || sf3_opt_is_fixed(w.name)) continue;
         if (!strncmp(w.name, "FILM_", 5) && !o.def) continue;
+        Opt need;
+        if (*w.needs && find_opt(w.needs, need) && !*need.v) continue;      // (a Config row whose feature this install leaves out)
         std::string pg = w.page;
         auto it = std::find(page_names.begin(), page_names.end(), pg);
         int pi;

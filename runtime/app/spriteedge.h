@@ -1,5 +1,5 @@
 // Smooth character sprite outlines (12 Dec 2026, the owner: "are we able to smooth only the outline of sprites as a feature?" and "Just
-// the character sprites"; sf3pc.ini [video] sprite_outlines = 1 on, 0 off).
+// the character sprites"; sf3pc.ini [video] sprite_outlines = 1 light, 2 smooth, 0 off). Their round shadows too (SO3 A).
 //
 // Which textures are characters: the game says so. SF3Sync's X005 x005_instance_draw calls PC_SPRITE_TEX(id, src, w, h)
 // (decomp/include/sf3.h) when it has decompressed a frame of sprite set id, just before its upload; the bytes' hash is noted here, less
