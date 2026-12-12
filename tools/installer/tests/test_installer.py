@@ -2895,9 +2895,9 @@ else:
 sys.exit(int(os.environ.get('SF3PC_T53_RC_' + cmd.upper(), '0')))
 '''
 T53_ROUTES = {'/api/pc/' + x for x in ('state', 'identify', 'patch', 'existing', 'space', 'install', 'update', 'verify', 'shortcut', 'saves',
-                                      'open-install', 'profiles', 'profile', 'launch', 'last', 'switches', 'config', 'log', 'quit', 'edition')}
+                                      'open-install', 'profiles', 'profile', 'launch', 'last', 'switches', 'config', 'log', 'quit', 'edition', 'profile-copy')}
 T53_OUT = {'routes', 'plan', 'state', 'wording', 'names', 'save_selection', 'pick', 'static'}
-T55_POINTS = ('tab.install', 'tab.profiles', 'header.profile', 'link.disc-detail', 'build.launch', 'step.launch', 'confirm.rows', 'config.pc')     # (the page's mount points)
+T55_POINTS = ('tab.install', 'tab.profiles', 'header.profile', 'link.disc-detail', 'build.launch', 'step.launch', 'confirm.rows', 'config.pc', 'config.next')     # (the page's mount points)
 T53_PLAN_KEYS = ('template', 'target', 'on', 'switches', 'reasons', 'can_build', 'launch', 'issues', 'limits', 'unavailable', 'discs',
                  'profile_data', 'saturn')
 
@@ -3039,6 +3039,17 @@ def t53_child(inst, root, work, lplan_file):
         "the plan before an install: the PC's layer (saturn apart, Launch's reasons: nothing installed yet)", p.get('reasons'))
     n = o['names'](sel)
     out(isinstance(n, dict), 'names before an install: the Rename table', type(n).__name__)
+    # (CF2) the Config page's Next: a dated copy of the choice is always kept, the profile named when a name is given
+    import re
+    NAME = re.compile(r'\d{4}-\d\d-\d\d \d\d\.\d\d( \(\d+\))?\.json')
+    sfile = dict(format='sf3sync-selection', version=1, template='definitive', enabled=sel['enabled'], disabled=[], settings={}, config_values={'colour_s1': 19},
+                 config_preset='custom', config_custom={'on': [], 'off': [], 'settings': {}, 'values': {'colour_s1': 19}})
+    st, cn = R('/api/pc/profile-copy')
+    sc, k0 = R('/api/pc/profile-copy', 'POST', {'file': sfile, 'as': cn.get('name'), 'name': ' First run '})
+    kd = os.path.join(work, 'data', 'profile-copies')
+    out(st == sc == 200 and NAME.fullmatch(cn['name']) and cn['folder'] == k0['folder'] == kd and k0['name'] == cn['name'] and k0['profile'] == 'First run'
+        and json.load(open(os.path.join(kd, k0['name']), encoding='utf-8')) == dict(sfile, profile={'name': 'First run'}) and app.app_state().get('profile_name') == 'First run',
+        "Next before an install: the copy under the name shown, in the app's own data folder; the name given is kept for the first profile", (st, cn, sc, k0))
     real_run = dialogs.subprocess.run
     picked = os.path.join(work, 'discs', 'S3.cue')
     try:
@@ -3089,6 +3100,28 @@ def t53_child(inst, root, work, lplan_file):
     sel2 = dict(sel, enabled=sel['enabled'][:1])
     r = o['save_selection'](sel2)
     out(r == {'profile': pid, 'selection': sel2} and core.current()['selection'] == sel2, 'save_selection: into the profile in use', r)
+    # (CF2) Next with an install: copies beside the profiles, none ever written over, the name only when one is given
+    kd = os.path.join(F, 'launcher', 'profile-copies')
+    was = R('/api/pc/state')[1]
+    copy = lambda **kw: R('/api/pc/profile-copy', 'POST', dict({'file': sfile}, **kw))
+    cn = R('/api/pc/profile-copy')[1]
+    ks = [copy(**{'as': cn['name']}), copy(**{'as': cn['name']}), copy(**{'as': '..\\x.json'}), copy(), copy(name='Blue run', **{'as': '2026-01-02 03.04.json'})]
+    names = [x[1].get('name') for x in ks]
+    got = {n_: json.load(open(os.path.join(kd, n_), encoding='utf-8')) for n_ in os.listdir(kd)}
+    now = R('/api/pc/state')[1]
+    out(was['profile']['name'] == 'First run' and was['data']['copies'] is None and now['data']['copies'] == kd and [x[0] for x in ks] == [200] * 5 and names[0] == cn['name']
+        and len(set(names)) == 5 and set(got) == set(names) and all(NAME.fullmatch(x) for x in names) and names[4] == '2026-01-02 03.04.json'
+        and [got[x]['profile']['name'] for x in names] == ['First run'] * 4 + ['Blue run'] and now['profile']['name'] == 'Blue run' and now['profile']['id'] == pid
+        and now['profile']['selection'] == sel2 and now['profile']['saves'] == was['profile']['saves'],
+        "Next with an install: INSTALL/launcher/profile-copies; a name taken, or no name of this kind, gets a free one; without a name the profile keeps its own", (names, sorted(got)))
+    bads = [copy(file=x)[0] for x in (None, {}, {'format': 'other', 'enabled': []}, {'format': 'sf3sync-selection'})]
+    st, im = R('/api/pc/profile', 'POST', {'action': 'import', 'file': got[names[4]]})
+    sh = R('/api/pc/profile', 'POST', {'action': 'share', 'id': im.get('id')})[1]
+    R('/api/pc/profile', 'POST', {'action': 'delete', 'id': im.get('id')})
+    cfgk = ('config_values', 'config_preset', 'config_custom')
+    out(bads == [409] * 4 and len(os.listdir(kd)) == 5 and st == 200 and im['name'] == 'Blue run' and {x: im['selection'].get(x) for x in cfgk} == {x: sfile[x] for x in cfgk}
+        and {x: sh.get(x) for x in cfgk} == {x: sfile[x] for x in cfgk} and im['selection']['enabled_by_template'] == {'definitive': sel['enabled']},
+        "a copy is the choice whole: loaded as a profile file it brings the mods and the Config values back; what is no selection is refused (409), nothing kept", (bads, im))
     st, n2 = R('/api/pc/profile', 'POST', {'action': 'new', 'name': 'Two'})
     pr = R('/api/pc/profiles')[1]
     sv = R('/api/pc/profile', 'POST', {'action': 'save', 'id': n2.get('id'), 'selection': sel})

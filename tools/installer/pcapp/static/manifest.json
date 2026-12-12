@@ -9,6 +9,7 @@
   "build.launch": "js/launch.js",
   "step.launch": "js/launch.js",
   "confirm.rows": "js/launch.js",
-  "config.pc": "js/config.js"
+  "config.pc": "js/config.js",
+  "config.next": "js/next.js"
  }
 }

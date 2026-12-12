@@ -60,6 +60,7 @@ function draw(el) {
       h('thead', null, h('tr', null, [t('launcher.profiles.name'), t('launcher.profiles.template'), t('launcher.profiles.mods_on'), t('launcher.profiles.saves_folder'), ''].map(x => h('th', null, x)))),
       h('tbody', null, rows))),
     h('p', { class: 'small muted', style: { marginTop: '8px' } }, t('launcher.profiles.file_note')),
+    st.data && st.data.copies ? h('p', { class: 'small muted', dataset: { pc: 'copies' } }, t('pcapp.profiles.copies', { folder: st.data.copies })) : null,
     inUseMods(cur));
 }
 

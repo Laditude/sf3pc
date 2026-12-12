@@ -331,7 +331,15 @@ pcapp.msg.no_install	Nothing is installed on this PC yet: install the game first
 pcapp.msg.no_log	There is no log {file} in this install's logs folder.
 pcapp.msg.run_failed	{title} stopped with code {rc}: the log above says why.
 pcapp.msg.token	This call needs the page's own token: reload the page.
+pcapp.next.copy	A copy is always saved as {name}.
+pcapp.next.go	Continue to Build
+pcapp.next.keep	Keep editing
+pcapp.next.name	Profile name (optional)
+pcapp.next.next	Next
+pcapp.next.text	Name this profile if you want to find it easily later.
+pcapp.next.title	Happy with your selection?
 pcapp.plan.planned_in_install	Still in development, and already in this install (setup built them): {list}. They stay on.
+pcapp.profiles.copies	Dated copies: {folder}
 pcapp.profiles.copy	Copy
 pcapp.profiles.copy_tip	A new profile with the same mods and its own saves folder.
 pcapp.profiles.free_text	The game takes these at once, or when a save is loaded: switch them on or off at any time.
