@@ -105,7 +105,7 @@ struct CmdLine {
     std::vector<u32> shot_at;
     std::string dump_dir;                   // --dump-frames DIR (test, r23): each --shot-at frame's snapshot (.vdps) and command classes (.cls)
     bool update_ini = false;                // --update-ini (launcher phase 3): sf3pc.ini's missing keys added with their defaults, then exit
-    int text_font = -1;                     // --text-font 0|1|2 (over [text] font)
+    int text_font = -1;                     // --text-font 0-4 (over [text] font)
     int text_icons = -1;                    // --text-icons 0|1 (over [text] icons)
     int spr_outl = -1;                      // --sprite-outlines 0|1|2 (over [video] sprite_outlines)
     std::string font_pack;                  // --font-pack DIR (default: the install's derived/fontpack)
@@ -132,7 +132,7 @@ struct Settings {
     bool sgl_native = false;        // SGL's slave as the game's own C instead of the SH-2 interpreter (SG5)
     std::string driver, shots;
     std::string hd_pack;            // SG3b: the HD texture pack folder (empty: none); --hd-pack wins
-    int text_font = 1;              // FT1/FT2: 0 the original font, 1 smooth (fontlib style d, the default), 2 smooth pixel (style b)
+    int text_font = 1;              // FT1/FT2: 0 the original font, 1 smooth (fontlib style d, the default), 2 smooth pixel (style b), 3 Japanese English, 4 Japanese English Smooth (FT3)
     int text_icons = 1;             // the menu icons: 1 smooth (app/iconpack.h, the default), 0 the original
     int spr_outl = 0;               // the character sprites' outlines (app/spriteedge.h): 0 the original, 1 light, 2 smooth
     // [audio] vol_master, vol_music, vol_sfx, vol_voice, vol_films, vol_menu, vol_battle (the menu's; sound.cpp's order). (12 Dec
@@ -421,7 +421,7 @@ void load_settings(const std::string &path)
     }
     s.sgl_limits = ini.geti("video.sgl_limits", 0) != 0;
     s.hd_pack = ini.get("video.hd_pack", "");
-    s.text_font = std::clamp(ini.geti("text.font", 1), 0, 2);
+    s.text_font = std::clamp(ini.geti("text.font", 1), 0, fontpk::STYLES - 1);
     s.text_icons = std::clamp(ini.geti("text.icons", 1), 0, 1);
     s.spr_outl = std::clamp(ini.geti("video.sprite_outlines", 0), 0, 2);
     {   // film_upscale = off | bicubic | sharp (0 | 1 | 2 too). The old key film_scaler (off | on, written "off" by every save
@@ -457,7 +457,7 @@ void load_settings(const std::string &path)
     if (g_cl.sgl_color24 >= 0) s.sgl_color24 = g_cl.sgl_color24 != 0;
     if (g_cl.hd_pool_mb > 0) s.hd_pool_mb = std::clamp(g_cl.hd_pool_mb, 1, 2048);
     if (!g_cl.hd_pack.empty()) s.hd_pack = g_cl.hd_pack;
-    if (g_cl.text_font >= 0) s.text_font = std::clamp(g_cl.text_font, 0, 2);
+    if (g_cl.text_font >= 0) s.text_font = std::clamp(g_cl.text_font, 0, fontpk::STYLES - 1);
     if (g_cl.text_icons >= 0) s.text_icons = std::clamp(g_cl.text_icons, 0, 1);
     if (g_cl.spr_outl >= 0) s.spr_outl = std::clamp(g_cl.spr_outl, 0, 2);
     if (g_cl.hd_preload >= 0) s.hd_preload = g_cl.hd_preload;
@@ -1030,7 +1030,7 @@ std::string font_pack_dir()
     return (p.parent_path() / "derived" / "fontpack").string();
 }
 
-// the text font as STYLE (0 original, 1 smooth, 2 smooth pixel): the pack loaded (or dropped); with a pack the window's texture service
+// the text font as STYLE (0 the original; fontpk::load's 1-4): the pack loaded (or dropped); with a pack the window's texture service
 // is on (its 24-bit plane carries the glyphs' colours and coverage). false: the original font (the reason printed)
 bool font_apply(int style);
 
@@ -1111,7 +1111,7 @@ bool font_apply(int style)
         return false;
     }
     g_hd.on = true;
-    printf("sf3pc: text font: %s (%zu glyph textures, %s)\n", style == 1 ? "smooth" : "smooth pixel", fontpk::stats().cells, dir.c_str());
+    printf("sf3pc: text font: %s (%zu glyph textures, %s)\n", fontpk::style_name(style), fontpk::stats().cells, dir.c_str());
     return true;
 }
 
@@ -1857,13 +1857,13 @@ void menu_build(menu::Menu &m, MenuCtx c)
 
     auto &T = m.pages[P_TEXT].items;
     T.push_back({"Text font", [] {
-        static const char *n[3] = {"Original", "Smooth", "Smooth pixel"};
-        return std::string(n[std::clamp(g_set.text_font, 0, 2)]);
+        return std::string(fontpk::style_name(g_set.text_font));
     }, [mp](int d) {
-        int want = cycle(g_set.text_font, d, 3);
+        int want = cycle(g_set.text_font, d, fontpk::STYLES);
+        while (want > 2 && !fontpk::has(font_pack_dir(), want)) want = cycle(want, d, fontpk::STYLES);    // (FT3: only with their pictures)
         g_set.text_font = want;
         if (!font_apply(want)) mp->status = "No smooth font in this install (run setup again): the original is drawn";
-    }, {}, "Smooth: traced and grid-snapped; Smooth pixel: corner rules; Original: the Saturn's"});
+    }, {}, "Smooth: traced and grid-snapped; Smooth pixel: corner rules; Original: the Saturn's; Japanese English: the Japanese discs' own letters"});
     T.push_back({"Menu icons", [] { return std::string(g_set.text_icons ? "Smooth" : "Original"); }, [](int d) {
         g_set.text_icons = cycle(g_set.text_icons, d, 2);
         iconpk::set_on(g_set.text_icons != 0);

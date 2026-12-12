@@ -62,10 +62,12 @@ function rowEl(r, ctx, d, inst, busy) {
   if (isDev) chips.push(h('span', { class: 'tagw', title: t('pcapp.config.in_development_tip') }, T(t('pcapp.config.in_development'), 'c-o')));
   const mod = !!r.t && r.t !== 'action' && !off && r.d != null && !same(v, r.d);
   const set = x => setRow(r, x, ctx);
+  // (the choices this install has no file for, pc_files: left out of the list)
+  const row = d && (d.rows || []).find(x => x.key === r.key), missing = row ? row.missing || [] : Object.keys(r.pc_files || {}).map(Number);
   return h('div', { class: 'br' + (off ? ' dim' : ''), role: 'listitem', dataset: { key: r.key, pc: 'row' } },
     h('div', { class: 'bl' }, T(r.label || r.key, off ? 'c-d' : 'c-w'), h('span', { class: 'chips' }, chips)),
     h('div', { class: 'bh' }, T(r.help || '', 'c-d')),
-    h('div', { class: 'bc' }, control(r, v, off, set)),
+    h('div', { class: 'bc' }, control(Object.assign({}, r, { missing }), v, off, set)),
     // the D (tooltip Default) of a changed row, in the last column every row of the page keeps (the owner, 12 Dec 2026)
     h('button', { class: 'rs' + (mod ? ' show' : ''), type: 'button', tabindex: mod ? undefined : '-1', 'aria-hidden': mod ? undefined : 'true', title: t('pcapp.config.default_tip'),
       'aria-label': t('pcapp.config.reset_row', { name: r.label || r.key }), onclick: e => { e.stopPropagation(); set(r.d); } }, T(t('pcapp.config.default_mark'), 'c-h')));
@@ -84,7 +86,7 @@ function control(r, v, off, set) {
   }
   if (r.t === 'list') {
     const n = r.n || (r.pc_values || []).length, cur = Number(v);
-    const opts = Array.from({ length: n }, (_, i) => ({ value: i, label: choiceLabel(r, i) }));
+    const opts = Array.from({ length: n }, (_, i) => ({ value: i, label: choiceLabel(r, i) })).filter(o => o.value === cur || !(r.missing || []).includes(o.value));
     const now = opts.find(o => o.value === cur) || opts[0];
     return h('span', { class: 'dd' + (off ? ' off' : ''), onclick: e => e.stopPropagation() }, T(now ? now.label : '', off ? 'c-d' : 'c-w'), T('↓', 'c-y arrow'),
       h('select', { 'aria-label': name, disabled: off || undefined, dataset: { fk }, onchange: e => set(Number(e.target.value)) },

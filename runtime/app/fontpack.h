@@ -12,7 +12,12 @@
 
 namespace fontpk {
 
-// the pack in DIR, style 1 (smooth, font_d.png) or 2 (smooth pixel, font_b.png); false with the reason (the fonts then stay the original)
+// the styles: 1 smooth (font_d.png), 2 smooth pixel (font_b.png), 3 Japanese English (font_ja.png), 4 Japanese English Smooth
+// (font_jd.png): the last two only in an install made with a Japanese disc linked (FT3). has: DIR holds the style's picture (0: yes)
+const int STYLES = 5;
+bool has(const std::string &dir, int style);
+const char *style_name(int style);
+// the pack in DIR in a style 1-4; false with the reason (the fonts then stay the original)
 bool load(const std::string &dir, int style, std::string &err);
 void unload();
 bool on();

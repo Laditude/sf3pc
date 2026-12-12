@@ -753,6 +753,13 @@ def row_value(r, raw):
     return d
 
 
+def missing_choices(r):
+    """the choices of row R this install cannot give: pc_files names the file of the install folder a choice needs (the
+    Japanese English fonts: made only when a Japanese disc is linked, FT3). The page leaves them out of the list"""
+    d = L.get('install')
+    return [int(i) for i, f in (r.get('pc_files') or {}).items() if not (d and os.path.isfile(os.path.join(d, *f.split('/'))))]
+
+
 def config_state():
     """GET /api/pc/config's answer (see the route)"""
     ini = core.ini_path() if installed_here() else None
@@ -767,7 +774,7 @@ def config_state():
         planned = row_planned(r)
         why = ('planned' if planned and not dev else 'no_key' if not k else 'no_install' if not installed_here() else 'busy' if busy else None)
         out['rows'].append({x: r.get(x) for x in ('key', 'pc_key', 'cat', 'group', 't', 'n', 'range', 'd', 'pc_values', 'pc_scale', 'status')}
-                           | {'planned': planned, 'usable': why is None, 'why': why})
+                           | {'planned': planned, 'usable': why is None, 'why': why, 'missing': missing_choices(r)})
         if k:
             out['ini'][k] = got.get(k)
             out['values'][r['key']] = row_value(r, got.get(k))
@@ -777,7 +784,7 @@ def config_state():
 @route('/api/pc/config', 'GET', 'POST')
 def r_config(m, b, q):
     """the PC's own Config rows (config_rows): GET {files {settings}, exists, installed, developer, busy, rows [{key, pc_key,
-    cat, group, t, n, range, d, pc_values, pc_scale, status, planned, usable, why}], values {row key: the page's value},
+    cat, group, t, n, range, d, pc_values, pc_scale, status, planned, usable, why, missing [choice]}], values {row key: the page's value},
     ini {pc_key: the file's text or null}}; POST {row key or pc_key: the page's value, ...} -> {ok, written {pc_key: ini
     value}, values}. Refused (409): nothing installed, a job running (the game writes the file as it closes), a key that is
     no PC row, a row still In development with Developer Template off (U1), a row the program has no key for yet, a value

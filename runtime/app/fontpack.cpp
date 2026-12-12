@@ -32,7 +32,18 @@ const float FAINT = 7.0f / 32.0f;                           // fontlib.FAINT: th
 
 uint16_t be16(const uint8_t *p) { return (uint16_t)(p[0] << 8 | p[1]); }
 
+const char *const PNG[STYLES] = {nullptr, "/font_d.png", "/font_b.png", "/font_ja.png", "/font_jd.png"};
+const char *const NAME[STYLES] = {"Original", "Smooth", "Smooth pixel", "Japanese English", "Japanese English Smooth"};
+
 }  // namespace
+
+const char *style_name(int style) { return NAME[std::clamp(style, 0, STYLES - 1)]; }
+
+bool has(const std::string &dir, int style)
+{
+    if (style == 0) return true;
+    return style > 0 && style < STYLES && !dir.empty() && std::ifstream(dir + PNG[style], std::ios::binary).good();
+}
 
 uint64_t glyph_key(const uint8_t *tex)
 {
@@ -52,7 +63,8 @@ uint64_t glyph_key(const uint8_t *tex)
 bool load(const std::string &dir, int style, std::string &err)
 {
     unload();
-    if (style != 1 && style != 2) { err = "no smooth font chosen"; return false; }
+    if (style < 1 || style >= STYLES) { err = "no font of the pack chosen"; return false; }
+    if (style > 2 && !has(dir, style)) { err = "no Japanese English font in this install (it is made when a Japanese disc is linked)"; return false; }
     std::ifstream f(dir + "/index.txt");
     if (!f) { err = "no font pack at " + dir + " (run the installer again to make it)"; return false; }
     std::string line;
@@ -70,7 +82,7 @@ bool load(const std::string &dir, int style, std::string &err)
             P.cell[std::stoull(a, nullptr, 16)] = c;
         }
     }
-    std::string png = dir + (style == 1 ? "/font_d.png" : "/font_b.png");
+    std::string png = dir + PNG[style];
     if (!hd::png_read(png, P.atlas, err)) { P.cell.clear(); err = png + ": " + err; return false; }
     if (P.scale < 1 || P.cw != 16 * P.scale || P.ch != 14 * P.scale || P.cols < 1
         || P.atlas.w < (uint32_t)(P.cols * P.cw) || P.atlas.h < (uint32_t)(((P.cell.size() + P.cols - 1) / P.cols) * P.ch)) {
