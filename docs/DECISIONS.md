@@ -127,6 +127,9 @@ flags that default off, so the original-disc path (tests, parity runs, the night
 
 **CONFIG_PAGE stays compile-time off on PC** (the Saturn's options page builds its table from the switch list at
 compile time); the PC's own options menu sets the same flags.
+(12 Dec 2026) Its settings the PC keeps (Text Pause, Instant text, Auto Zoom, Auto Orientate Angle, Smart Target, Sky Tint, Tint Strength)
+act through `CFG_V_*` of config_page.h, which read the `CFG_START_*` switches as they stand: the Escape menu changes them in play. Before,
+the readers were compiled out with CONFIG_PAGE and the Config page's choices did nothing.
 
 ## 26 Nov 2026, round 2
 

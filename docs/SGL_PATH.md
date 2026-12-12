@@ -1611,8 +1611,8 @@ the classes, `VDPGPU_FLT=<hex>` sets the filtered VDP2 layers (1F = all, the beh
 Section 3.7's design in the enhanced 3D path, behind a switch that is off by default. Nothing changes with it off, and the game's thread and
 logic are never touched (the interpolation runs on the window's thread).
 
-**Switch.** `[video] frame_rate = 30 | 60 | 120` (default 30), `--frame-rate N`. Any other value is rounded down to one of these. It needs
-`sgl_enhanced = 1` (with it off, the game's own rate is drawn and a line says so). 60 draws one refresh for each game V-blank (59.8 a second), 120 two.
+**Switch.** `[video] frame_rate = 30 | 60 | 120` (default 60 since 12 Dec 2026, 30 before), `--frame-rate N`. Any other value is rounded down to one of
+these. It needs the enhanced path, so 60 or 120 turns `sgl_enhanced` on (12 Dec 2026; before, the choice did nothing without that setting, which no Config row sets). 60 draws one refresh for each game V-blank (59.8 a second), 120 two.
 The exact path and the 4:3 exact mode are not changed. Test flags: `--interp-log FILE` (per list pair and per refresh), `--interp-jump D`
 (the jump limit), `--window-sync 1` (the game's thread waits at each V-blank until the window has taken the frame, so a run without pacing
 shows every frame), `SF3PC_INTERP_TRACE=FILE` (each matched pair's move). `--shot-at` takes a picture of every refresh of a frame asked for; with
@@ -1673,7 +1673,7 @@ and a check on a real 120 Hz display (pacing: the start line, `repeats` in the f
 ### 9.19 SG8 phase 2 as built: sprites, agreeing layers, the camera model (sg8b, 2 Dec 2026)
 
 Phase 1 (9.18) left three things: the characters did not move between lists, the VDP2 layers were drawn from the newer frame while the 3D trailed it by a picture, and a swinging camera
-made the map's blocks unmatchable (10 cuts in the combat range). This phase answers all three. The switch is as before (`frame_rate = 30` default, off); at 30, or with `sgl_enhanced`
+made the map's blocks unmatchable (10 cuts in the combat range). This phase answers all three. The switch is as before (`frame_rate = 30`, the default then, is off); at 30, or with `sgl_enhanced`
 off, nothing in the picture changes (checked below).
 
 **What the measurement showed first** (changes the picture phase 1 had of it):
@@ -1777,7 +1777,7 @@ real 120 Hz display (this machine's display runs at 59 Hz, so the locked 120 pat
 ### 9.21 SG8 phase 4: zooms, blocks entering the view, VDP2's planes (sg8d, 2 Dec 2026)
 
 Three things phase 3 left (9.19's "What is left"): a change of the focal (a zoom) was a cut, blocks of the map entering the view came a picture late, and VDP2's planes moved only in the game's own steps.
-All three now move between the lists, on the window's thread; the game's logic, its stream and its pictures are not touched, and `frame_rate = 30` (the default) draws what it drew before (checked below).
+All three now move between the lists, on the window's thread; the game's logic, its stream and its pictures are not touched, and `frame_rate = 30` (the default then) draws what it drew before (checked below).
 
 **What the measurement showed first** (sg8c's exe at 30 a second with `--dump-frames`: VDP2's registers and memory per V-blank; `Work\sf3pc\v2\sg8d\runs\dump*`, `v2meas.py`, `v2rot.py`):
 - Battle 13.4 combat (frames 20,232-20,300): the only plane that moves is RBG0, the water: its parameter table at 0x3FE00 changes Mx / My every second V-blank (in step with the lists; up to 56 dots a pair in the camera swing 20,282-20,296), and its coefficient table (0x20000, one 32-bit entry per line) is rewritten every step with values that change smoothly (the plane's perspective). Colour RAM changes every V-blank (the water's colour steps: left as they are). NBG1-3 are still, NBG0 off.
