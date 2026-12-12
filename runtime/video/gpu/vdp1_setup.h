@@ -15,8 +15,7 @@ namespace vdpgpu {
 struct Vdp1SetupOptions {
     int scale = 1;          // internal resolution multiplier (1-8)
     int disp_w = 320, disp_h = 240;   // the display area VDP2 reads (above 1x only that much is drawn)
-    int filter = 0;         // the texture filter: 0 none, 1 bilinear (RGB textures), 2 smooth outlines (F_OUTLINE), 3 smooth outlines and edges (F_EDGES)
-    bool edges_2d = false;  // (12 Dec 2026, a trial) the 2D side's commands (sprites, windows, icons, the HUD) also get F_EDGES (VDPGPU_EDGES2D=1)
+    bool filter = false;    // bilinear filtering of RGB textures
     bool snap_1x = true;    // above 1x: a non-rectangular quad's scan lines run between the 1x quad's end points (F_SNAP; VDPGPU_SNAP1X=0 turns it off)
     bool side_fat = true;   // above 1x: the side edges too (F_SIDEFAT; VDPGPU_SIDEFAT=0 turns it off)
     int tex_1x_all = 0;     // 1: also enlarged textures (VDPGPU_TEX1X=2)

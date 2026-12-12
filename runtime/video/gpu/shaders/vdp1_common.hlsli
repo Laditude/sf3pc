@@ -137,59 +137,6 @@ uint texel_filtered(Cmd c, float s, float t, uint nearest)
     return 0x8000u | (q.z << 10) | (q.y << 5) | q.x;
 }
 
-// (12 Dec 2026, the owner: "smooth only the outline of sprites") F_OUTLINE / F_EDGES at stored texture position (s, t) (texel
-// centres at integers): the 2 x 2 texels round it. The dot is drawn where the bilinear of their drawn mask is at least one half,
-// so the silhouette follows a smooth line at the internal resolution instead of the texels' steps; its colour is the drawn
-// texel nearest to it, so the features inside stay as drawn. F_EDGES also smooths the edges between colours: with the drawn
-// taps far apart in brightness (an edge) they split at their middle brightness and the side holding at least half the weight
-// gives the colour (the mean of its taps), so the boundary follows the same smooth line; taps close together (a gradient, a
-// flat area) are blended as bilinear does. Colours are averaged only for RGB words (modes 1 and 5); end codes are not drawn
-bool texel_outline(Cmd c, float s, float t, bool edges, inout uint col)
-{
-    float s0 = floor(s), t0 = floor(t);
-    float fs = s - s0, ft = t - t0;
-    uint pc[4]; float pw[4]; bool po[4];
-    float m = 0, best = -1;
-    uint bc = col;
-    [unroll] for (int k = 0; k < 4; k++) {
-        int u = clamp((int)s0 + (k & 1), 0, c.texw - 1), v = clamp((int)t0 + (k >> 1), 0, c.texh - 1);
-        pw[k] = ((k & 1) != 0 ? fs : 1 - fs) * ((k >> 1) != 0 ? ft : 1 - ft);
-        bool e;
-        po[k] = texel_raw(c, u, v, pc[k], e);
-        if (po[k]) {
-            m += pw[k];
-            if (pw[k] > best) { best = pw[k]; bc = pc[k]; }
-        }
-    }
-    if (m < 0.5f) return false;
-    col = bc;
-    uint mode = (c.pmod >> 3) & 7;
-    if (!edges || (mode != 1 && mode != 5)) return true;
-    float lum[4];
-    float lo = 1e9f, hi = -1e9f;
-    [unroll] for (int k2 = 0; k2 < 4; k2++) {
-        uint p = pc[k2];
-        lum[k2] = 2.0f * (float)(p & 31) + 4.0f * (float)((p >> 5) & 31) + (float)((p >> 10) & 31);
-        if (po[k2]) { lo = min(lo, lum[k2]); hi = max(hi, lum[k2]); }
-    }
-    bool split = hi - lo > 28.0f;           // (7 x 31 at most: a quarter of the range apart is an edge)
-    float mid = 0.5f * (lo + hi), wb = 0;
-    [unroll] for (int k3 = 0; k3 < 4; k3++) if (po[k3] && lum[k3] >= mid) wb += pw[k3];
-    bool bright = wb >= 0.5f * m;
-    float3 acc = 0;
-    float ws = 0;
-    [unroll] for (int k4 = 0; k4 < 4; k4++) {
-        if (!po[k4] || (split && ((lum[k4] >= mid) != bright))) continue;
-        uint p = pc[k4];
-        acc += pw[k4] * float3(p & 31, (p >> 5) & 31, (p >> 10) & 31);
-        ws += pw[k4];
-    }
-    if (ws <= 0) return true;
-    uint3 q = (uint3)clamp(round(acc / ws), 0, 31);
-    col = 0x8000u | (q.z << 10) | (q.y << 5) | q.x;
-    return true;
-}
-
 // One scan line of a command
 struct Line {
     int x0, y0, x1, y1;
@@ -281,7 +228,7 @@ Line line_setup(Cmd c, int i)
             ext0 = neg ? S1 - a : a; ext1 = neg ? a : S1 - a;
         }
         L.ext = (uint)ext0 | ((uint)ext1 << 4);
-        if ((c.flags & F_TEX1X) != 0 && !((c.flags & F_FILTER) != 0 && ((c.pmod >> 3) & 7) == 5) && (c.flags & (F_OUTLINE | F_EDGES)) == 0) {
+        if ((c.flags & F_TEX1X) != 0 && !((c.flags & F_FILTER) != 0 && ((c.pmod >> 3) & 7) == 5)) {
             // the 1x picture: this line's 1x line and the 1x line it lies in. A texture the 1x quad shrinks (more texels than dots
             // across) takes the texel row and column of the 1x dot (what 1x shows, only finer), not every texel
             int S = (int)p_scale, a = (S - 1) / 2;
@@ -465,11 +412,6 @@ bool dot_colour(Cmd c, Line L, Walk w, int j, out uint col, out uint g)
     bool end;
     int cu = dot_column(c, w, j);
     bool ok = texel_raw(c, cu, L.v, col, end);
-    if ((c.flags & (F_OUTLINE | F_EDGES)) != 0 && c.kind != K_NORMAL && !end) {
-        int ii = (c.ctrl & 0x10) != 0 ? w.n - j : j;
-        float s = (float)(2 * ii + 1) * (float)c.texw / (float)(2 * w.n + 2) - 0.5f;
-        return texel_outline(c, s, L.tc, (c.flags & F_EDGES) != 0, col);
-    }
     if (ok && (c.flags & F_FILTER) != 0 && ((c.pmod >> 3) & 7) == 5 && c.kind != K_NORMAL) {
         int ii = (c.ctrl & 0x10) != 0 ? w.n - j : j;
         float s = (float)(2 * ii + 1) * (float)c.texw / (float)(2 * w.n + 2) - 0.5f;
