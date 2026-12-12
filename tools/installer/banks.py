@@ -611,8 +611,8 @@ def bank_code(work):
 
 def scene_link(d, root):
     """the data banks_build.py's link step changes in a scenario's scene file (link_scenes, end_table_link), on the
-    file's original layout: the treasure rows' scenario items to the registry's ids; S1's ending clip table (without
-    FILM_END_S1 its first pair -1). SF3X's cartridge words stay: the program names the layer by them (pc_layer aliases)"""
+    file's original layout: the treasure rows' scenario items to the registry's ids; S1's ending clip table (compose:
+    without FILM_END_S1 its first pair -1, with it the built file's ids). SF3X's cartridge words stay: the program names the layer by them (pc_layer aliases)"""
     for p in (os.path.join(root, 'tools', 'port'), os.path.join(root, 'tools', 'disc'), os.path.join(root, 'tools', 'text')):
         if p not in sys.path: sys.path.insert(0, p)
     import items as port_items
@@ -649,10 +649,28 @@ def guide_append(d, rows, name):
     return d
 
 
-def end_table_off(d, root):
+def end_table(d, root):
     if os.path.join(root, 'tools', 'disc') not in sys.path: sys.path.insert(0, os.path.join(root, 'tools', 'disc'))
     import films
     return films.end_table(bytes(d))
+
+
+def end_table_link(d, table, built, recs):
+    """(12 Dec 2026) S1's ending film (FILM_END_S1): the scene file's original has one placeholder file id in every pair of
+    its clip table, and the builder wrote the clips' ids into the file it built (BUILT, the image's own). The same ids go
+    into the install's: without them the ending went through the table and opened no file, so the credits ran with no film.
+    RECS is the directory the ids count in: each must name a clip"""
+    off, pairs = table
+    want = [p for _, p in pairs]
+    n = len(want)
+    for o in range(0, len(built) - 8 * n - 3, 4):
+        got = struct.unpack_from(f'>{2 * n}I', built, o)
+        if list(got[1::2]) == want and struct.unpack_from('>i', built, o + 8 * n)[0] == -1: break
+    else: raise RuntimeError("S1 X1ENDING: the built scene file's clip table was not found")
+    for k, i in enumerate(got[::2]):
+        name = recs[i]['name'] if i < len(recs) else None
+        if not name or not name.startswith('_FEND'): raise RuntimeError(f'S1 X1ENDING: clip {k} names file {i} ({name}), not an ending clip')
+        struct.pack_into('>I', d, off + 8 * k, i)
 
 
 def stage_ids(r):
@@ -804,10 +822,11 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
             scen = e['stage'].split('/')[-1]
             x1 = orig[scen][name]
             d = scene_link(open(os.path.join(fd, 'decomp_build', scen, 'originals', x1), 'rb').read(), root)
-            if scen == 'S1' and x1 == 'X1ENDING.BIN' and not film_end_s1:
-                t = end_table_off(d, root)
+            if scen == 'S1' and x1 == 'X1ENDING.BIN':
+                t = end_table(d, root)
                 if not t: raise RuntimeError('S1 X1ENDING: no clip table')
-                struct.pack_into('>I', d, t[0], 0xFFFFFFFF)
+                if film_end_s1: end_table_link(d, t, img.read(rr['lba'], rr['size']), dirs[dpath]['recs'])
+                else: struct.pack_into('>I', d, t[0], 0xFFFFFFFF)
             if scen == 'S1' and x1 in guide:
                 d = guide_append(d, guide[x1], x1); guided.add(x1)
             src = put(dpath, name, bytes(d))
