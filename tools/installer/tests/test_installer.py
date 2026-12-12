@@ -4837,6 +4837,16 @@ def t61_font_pack(inst):
     check(61, 'an S2 / S3 bank gives its font', fontpack.bank_font(s2) == font(True))
     check(61, "the original S1 disc's bank gives none", fontpack.bank_font(s1) is None)
     check(61, 'the menu takes a font with $ and @, not a Japanese one', fontpack.has_latin(font(True)) and not fontpack.has_latin(font(False)))
+    # the Japanese English letters (FT4): a ring of dots with a one-dot corner cut off
+    ring = [[0] * 16 for _ in range(14)]
+    for y in range(2, 9):
+        for x in range(0, 7): ring[y][x] = int(x < 2 or x > 4 or y < 4 or y > 6)
+    ring[2][0] = 0
+    plain, smooth = (fontpack.jp_cover(ring, 8, 4, k) for k in (False, True))
+    check(61, 'Japanese English plain: the dots themselves', all(abs(plain[y][x] - ring[y // 4][x // 4]) < 1e-9 for y in range(56) for x in range(64)))
+    check(61, 'Japanese English smooth: the inside stays square and empty, the cut corner is a slope',
+          all(smooth[y][x] < 1e-9 for y in range(16, 28) for x in range(8, 20)) and 0 < smooth[10][3] < 1 and smooth[8][0] == 0)
+    check(61, 'Japanese English: a letter wider than its room is drawn narrower', max(x for r in fontpack.jp_cover(ring, 7, 4, False) for x, v in enumerate(r) if v > 0) == 23)
 
 
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,

@@ -18,14 +18,17 @@ writes it (0xFFFF after the row's last dots when its last four are empty; a row'
 so it counts as 0), FNV-1a 64 over those 112 bytes (big-endian words). A cell is the glyph's 16 x 14 texture area at S output pixels
 a dot (fontlib's canvas starts 2 dots up and left of it). With an original Japanese disc (FT3, the owner's A of 11 Dec 2026) the pack also has
 font_ja.png and font_jd.png: the same cells drawn with the Japanese discs' upright Latin letters (SF3Sync's jpfont.make_block: the missing
-marks from the English font, the English widths exactly, so every line stays as it is laid out). The bold glyphs (k 1, 3) and the blocks have no cell: those draw as the
+marks from the English font, the English widths exactly, so every line stays as it is laid out), each fitted to its own width; jd's traced
+outline has slopes for the stair steps, the outer corners a little round and the inner ones square (FT4, the owner, 12 Dec 2026). The bold glyphs (k 1, 3) and the blocks have no cell: those draw as the
 original. The textures are worked out from the disc's own bytes; the cells from fontlib's font (its '=' redrawn as two bars).
 """
 import os, sys, struct, zlib, hashlib, argparse, importlib.util
 
 FORMAT = 'sf3pc-fontpack 1'
 STYLES = ('b', 'd')
-JP_STYLES = {'ja': 'a', 'jd': 'd'}          # the Japanese English fonts (FT3 A): font_ja.png its own pixels, font_jd.png drawn smoothly
+JP_STYLES = {'ja': 'a', 'jd': 'd'}          # the Japanese English fonts (FT3 A): font_ja.png its own pixels, font_jd.png its outline traced
+JP_ROUND = 0.45                           # font_jd.png: the outer corners' radius in dots (the inner ones stay square: the owner, 12 Dec 2026)
+JP_GAP, JP_NARROW = 1.0, 0.72             # each letter in its English width less JP_GAP dots, never narrower than this share (FT4 1 A)
 JP_BLOCK = 'jp_block.bin'                 # the Japanese disc's Latin font, kept in the pack: a later run without the disc still has it
 FONT_BYTES = 224 * 26
 OUT_DIR = os.path.join('derived', 'fontpack')
@@ -144,6 +147,114 @@ def has_latin(f):
     return True
 
 
+# ---- the Japanese English letters (FT4, 12 Dec 2026): the dots' own outline, no blur ------------------------------------------------
+def jp_loops(m):
+    """the outline of the dots M (rows of 16) as closed lists of corners, the letter to the right; dots that only touch at a corner
+    stay joined"""
+    h, w, nx, out = len(m), len(m[0]), {}, []
+    on = lambda x, y: 0 <= x < w and 0 <= y < h and m[y][x]
+    for y in range(h):
+        for x in range(w):
+            if not m[y][x]: continue
+            if not on(x, y - 1): nx.setdefault((x, y), []).append((x + 1, y))
+            if not on(x + 1, y): nx.setdefault((x + 1, y), []).append((x + 1, y + 1))
+            if not on(x, y + 1): nx.setdefault((x + 1, y + 1), []).append((x, y + 1))
+            if not on(x - 1, y): nx.setdefault((x, y + 1), []).append((x, y))
+    while nx:
+        s = p = min(nx)
+        d, L = None, []
+        while True:
+            c = nx[p]
+            if len(c) > 1 and d: c.sort(key=lambda q: (q[1] - p[1]) * d[0] - (q[0] - p[0]) * d[1])      # (two dots meet here: the turn outwards)
+            q = c.pop(0)
+            if not c: del nx[p]
+            e = (q[0] - p[0], q[1] - p[1])
+            if e != d: L.append(p)
+            d, p = e, q
+            if p == s and p not in nx: break
+        out.append(L)
+    return out
+
+
+def jp_slopes(L):
+    """a loop's stair steps (a run of one dot entered by one turn and left by the other) as slopes through their middles: [(x, y, the
+    corner's turn: 1 outer, -1 inner, 0 none)]"""
+    n = len(L)
+    seg = [(L[(i + 1) % n][0] - L[i][0], L[(i + 1) % n][1] - L[i][1]) for i in range(n)]
+    ln = [abs(a) + abs(b) for a, b in seg]
+    t = [seg[i - 1][0] * seg[i][1] - seg[i - 1][1] * seg[i][0] for i in range(n)]
+    t = [(v > 0) - (v < 0) for v in t]
+    step = [ln[i] == 1 and t[i] != t[(i + 1) % n] for i in range(n)]
+    P = []
+    for i in range(n):
+        a, b, j = L[i], L[(i + 1) % n], (i + 1) % n
+        u = (seg[i][0] / ln[i], seg[i][1] / ln[i])
+        if step[i]:
+            P.append(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 0))
+            continue
+        # a dot of the run goes into the slope at an end that meets a step; a tip one dot wide keeps its width
+        r = .2 if ln[i] == 1 else min(1, ln[i] / 2) if step[i - 1] and step[j] else min(1, ln[i] - .5)
+        P.append((a[0] + u[0] * r, a[1] + u[1] * r, 0) if step[i - 1] else (a[0], a[1], t[i]))
+        if step[j]: P.append((b[0] - u[0] * r, b[1] - u[1] * r, 0))
+    return [p for i, p in enumerate(P) if p[:2] != P[i - 1][:2]]
+
+
+def jp_round(P, radius):
+    """the outer corners of a loop cut round by RADIUS dots; the inner ones stay square"""
+    out, n = [], len(P)
+    for i, (x, y, t) in enumerate(P):
+        if t <= 0 or not radius:
+            out.append((x, y))
+            continue
+        a, b = P[i - 1], P[(i + 1) % n]
+        la, lb = ((a[0] - x) ** 2 + (a[1] - y) ** 2) ** .5, ((b[0] - x) ** 2 + (b[1] - y) ** 2) ** .5
+        q = min(radius, la / 2, lb / 2)
+        A = (x + (a[0] - x) / la * q, y + (a[1] - y) / la * q)
+        B = (x + (b[0] - x) / lb * q, y + (b[1] - y) / lb * q)
+        for k in range(7):
+            s = k / 6
+            out.append(((1 - s) ** 2 * A[0] + 2 * s * (1 - s) * x + s * s * B[0], (1 - s) ** 2 * A[1] + 2 * s * (1 - s) * y + s * s * B[1]))
+    return out
+
+
+def jp_fit(m, adv):
+    """the letter's place in its English width ADV: (its left dot, the scale across, the room before it)"""
+    xs = [x for r in m for x, v in enumerate(r) if v]
+    if not xs: return 0, 1, 0
+    w, room = max(xs) + 1 - min(xs), adv - JP_GAP
+    nw = min(w, max(room, w * JP_NARROW))
+    return min(xs), nw / w, max(0, (room - nw) / 2)
+
+
+def jp_cover(m, adv, scale, smooth, sub=8):
+    """the letter's coverage (0 to 1) of a cell's 14 x 16 dots at SCALE pixels a dot: its plain dots, or its traced outline"""
+    x0, sx, off = jp_fit(m, adv)
+    W, H, edges = 16 * scale, 14 * scale, []
+    for L in jp_loops(m):
+        P = jp_round(jp_slopes(L), JP_ROUND) if smooth else L
+        P = [(((x - x0) * sx + off) * scale, y * scale) for x, y in P]          # (fontlib's mask: its first row is the empty one above the letter)
+        edges += [(P[i - 1], P[i]) for i in range(len(P)) if P[i - 1][1] != P[i][1]]
+    out = [[0.0] * W for _ in range(H)]
+    for y in range(H):
+        row = out[y]
+        for k in range(sub):
+            yy = y + (k + .5) / sub
+            xs = sorted(a[0] + (yy - a[1]) * (b[0] - a[0]) / (b[1] - a[1]) for a, b in edges if (a[1] <= yy) != (b[1] <= yy))
+            for a, b in zip(xs[::2], xs[1::2]):
+                a, b = max(0.0, a), min(float(W), b)
+                for x in range(int(a), min(W, int(b) + 1)):
+                    c = min(b, x + 1) - max(a, x)
+                    if c > 0: row[x] += c / sub
+    return out
+
+
+def jp_cell(m, adv, scale, smooth, shadow):
+    """a cell's RGBA bytes: the letter, no faint edge, its shadow a dot right and down, no faint edge"""
+    f, W, H = jp_cover(m, adv, scale, smooth), 16 * scale, 14 * scale
+    b = lambda v: min(255, max(0, round(v * 255)))
+    return [bytes(v for x in range(W) for v in (b(f[y][x]), 0, b(f[y - scale][x - scale]) if shadow and y >= scale and x >= scale else 0, 0)) for y in range(H)]
+
+
 def build(fonts, fl, scale=4, cols=32, say=print, jp=None):
     """{key: cell}, {style: (w, h, rgba bytes)}: every glyph of every font, the Message Shadow off and on. JP: {a font's sha1: the
     font JP_STYLES draws its cells with}"""
@@ -171,6 +282,7 @@ def build(fonts, fl, scale=4, cols=32, say=print, jp=None):
         say(f'  font {sha[:10]} ({src}): {len(cells) - n0} glyph textures')
     rows = (len(cells) + cols - 1) // cols
     W, H = cols * cw, max(rows, 1) * ch
+    own = {s: {c: struct.unpack_from('>H', f, (c - 32) * 26)[0] for c in range(32, 256)} for s, f, _ in fonts if jp and jp[s] != f}
     atlases = {}
     for st in STYLES + (tuple(JP_STYLES) if jp else ()):
         img = bytearray(W * H * 4)
@@ -178,8 +290,13 @@ def build(fonts, fl, scale=4, cols=32, say=print, jp=None):
         for i, (c, shadow, sha) in enumerate(cells):
             if cur != sha:
                 fl.load_font(jp[sha] if st in JP_STYLES else next(f for s, f, _ in fonts if s == sha)); cur = sha
-            L = fl.layers(JP_STYLES.get(st, st), c, scale, shadow)
             x0, y0 = (i % cols) * cw, (i // cols) * ch
+            if st in JP_STYLES and sha in own:                  # a Japanese English letter: drawn from its dots, in its English width
+                for y, r in enumerate(jp_cell(fl.mask(c), own[sha][c], scale, st == 'jd', shadow)):
+                    p = ((y0 + y) * W + x0) * 4
+                    img[p:p + len(r)] = r
+                continue
+            L = fl.layers(JP_STYLES.get(st, st), c, scale, shadow)
             for y in range(ch):
                 lr = [L[n][oy + y] for n in ('fill', 'faint', 'shadow', 'sfaint')]
                 p = ((y0 + y) * W + x0) * 4
