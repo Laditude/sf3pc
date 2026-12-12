@@ -1863,7 +1863,7 @@ void menu_build(menu::Menu &m, MenuCtx c)
         while (want > 2 && !fontpk::has(font_pack_dir(), want)) want = cycle(want, d, fontpk::STYLES);    // (FT3: only with their pictures)
         g_set.text_font = want;
         if (!font_apply(want)) mp->status = "No smooth font in this install (run setup again): the original is drawn";
-    }, {}, "Smooth: traced and grid-snapped; Smooth pixel: corner rules; Original: the Saturn's; Japanese English: the Japanese discs' own letters"});
+    }, {}, "Japanese English: the English letters of the Japanese discs"});
     T.push_back({"Menu icons", [] { return std::string(g_set.text_icons ? "Smooth" : "Original"); }, [](int d) {
         g_set.text_icons = cycle(g_set.text_icons, d, 2);
         iconpk::set_on(g_set.text_icons != 0);
@@ -1985,7 +1985,7 @@ void menu_build(menu::Menu &m, MenuCtx c)
     auto &G = m.pages[P_GAME].items;
     for (size_t k = 0; k < page_names.size(); k++)
         G.push_back({page_names[k], [mp, pi = page_of[k]] { return std::to_string(mp->pages[pi].items.size()); }, {}, {},
-                     "The Builder's " + page_names[k] + " switches that can change in play (this session only; the launcher's profile keeps its own)", page_of[k]});
+                     "Settings that can change during play, for this session only", page_of[k]});
     if (G.empty()) G.push_back({"(none in this program)", {}, {}, [] { return false; }, ""});
 }
 

@@ -202,6 +202,11 @@ void draw(Menu &m, std::vector<uint32_t> &out, int w, int h)
             std::string v;
             if (it.value) {
                 v = it.value();
+                // a value's closing bracket ("Original width (stretched on 16:9)") goes when the row has no room for it, before
+                // the label is cut (12 Dec 2026: the row read "Wide...")
+                size_t br = v.rfind(" (");
+                if (br != std::string::npos && br && v.back() == ')' &&
+                    text_w(it.label) + text_w(v) + text_w(std::string(LARR) + "  " + RARR) + 6 * DOT > x1 - x0 - 2 * pad) v.resize(br);
                 if (chosen && on && it.change) v = std::string(LARR) + " " + v + " " + RARR;
             }
             // the label, cut to leave the value its room (and a gap)
