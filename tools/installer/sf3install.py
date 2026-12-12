@@ -1065,6 +1065,8 @@ def font_tools_sha():
     p = os.path.join(discid.sf3sync_root(), 'tools', 'builder', 'fontlib.py')
     h.update(sha1_file(p).encode() if os.path.isfile(p) else b'-')
     h.update(sha1_file(os.path.join(HERE, 'fontpack.py')).encode())
+    p = os.path.join(discid.sf3sync_root(), 'tools', 'builder', 'jpfont.py')      # (FT3: the Japanese English fonts)
+    if os.path.isfile(p): h.update(sha1_file(p).encode())
     return h.hexdigest()
 
 
@@ -1077,7 +1079,9 @@ def step_fontpack(folder, rec):
     out = os.path.join(folder, *FONT_DIR.split('/'))
     rec.pop('fontpack', None)
     try:
-        r = fontpack.make(folder, out=out, say=lambda m: say('  ' + m))
+        src = rec.get('sources') or {}
+        r = fontpack.make(folder, out=out, say=lambda m: say('  ' + m),
+                          images=[src[s]['path'] for s in ('S3', 'S2', 'PD') if (src.get(s) or {}).get('path')])     # (FT3: the originals)
     except Exception as ex:                  # (an option: never the install's failure)
         shutil.rmtree(out, ignore_errors=True)
         rec['fontpack'] = dict(state='unavailable', why=f'{type(ex).__name__}: {ex}'[:300])
@@ -1088,7 +1092,7 @@ def step_fontpack(folder, rec):
         rec['fontpack'] = dict(state='none', why='no X5 font found in the install')
         say('  smooth fonts: no X5 font in the install: none')
         return
-    rec['fontpack'] = dict(state='done', dir=FONT_DIR, fonts=r['fonts'], glyphs=r['glyphs'], font_sha1=r['font_sha1'],
+    rec['fontpack'] = dict(state='done', dir=FONT_DIR, fonts=r['fonts'], glyphs=r['glyphs'], japanese_english=r['jp'], font_sha1=r['font_sha1'],
                            fontlib_sha1=r['fontlib_sha1'], tools_sha1=font_tools_sha())
     say(f'  smooth fonts: {r["glyphs"]} glyph textures from {r["fonts"]} font(s) -> {FONT_DIR}')
 
@@ -1227,7 +1231,8 @@ def step_sig(rec, name):
     if name == 'wcdata':
         return dict({s: sha for s, _, sha in wc_images(rec)}, wc_tools=wc_tools_sha())
     if name == 'fontpack':      # (the X5 fonts the install's files hold: the discs' and the translation's)
-        return dict(disc('S1', 'S2', 'S3'), **({'translation': tr} if tr else {}), font_tools=font_tools_sha())
+        return dict(disc('S1', 'S2', 'S3'), **({'translation': tr} if tr else {}), font_tools=font_tools_sha(),
+                    **({'PD': (src.get('PD') or {}).get('content_sha1')} if (src.get('PD') or {}).get('content_sha1') else {}))
     if name == 'trv':           # (a scenario whose text comes from the Patches folder: its key only with one, so nothing else redoes it)
         return dict({'translation image ' + s: sha for s, (_, sha) in trv_sources(rec).items()},
                     **{'patch folder ' + s: sig for s, sig in trv_patch(rec).items()},

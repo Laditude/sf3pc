@@ -16,13 +16,17 @@ The key is how the program finds a glyph in VDP1 memory, whatever its colours: X
 16 x 14 dots of 4 bits, the Message Shadow off (k 0) or on (k 2)), its 14 rows of four 16-bit words with the row's end code as X003
 writes it (0xFFFF after the row's last dots when its last four are empty; a row's fourth word is then left from the glyph before,
 so it counts as 0), FNV-1a 64 over those 112 bytes (big-endian words). A cell is the glyph's 16 x 14 texture area at S output pixels
-a dot (fontlib's canvas starts 2 dots up and left of it). The bold glyphs (k 1, 3) and the blocks have no cell: those draw as the
+a dot (fontlib's canvas starts 2 dots up and left of it). With an original Japanese disc (FT3, the owner's A of 11 Dec 2026) the pack also has
+font_ja.png and font_jd.png: the same cells drawn with the Japanese discs' upright Latin letters (SF3Sync's jpfont.make_block: the missing
+marks from the English font, the English widths exactly, so every line stays as it is laid out). The bold glyphs (k 1, 3) and the blocks have no cell: those draw as the
 original. The textures are worked out from the disc's own bytes; the cells from fontlib's font (its '=' redrawn as two bars).
 """
 import os, sys, struct, zlib, hashlib, argparse, importlib.util
 
 FORMAT = 'sf3pc-fontpack 1'
 STYLES = ('b', 'd')
+JP_STYLES = {'ja': 'a', 'jd': 'd'}          # the Japanese English fonts (FT3 A): font_ja.png its own pixels, font_jd.png drawn smoothly
+JP_BLOCK = 'jp_block.bin'                 # the Japanese disc's Latin font, kept in the pack: a later run without the disc still has it
 FONT_BYTES = 224 * 26
 OUT_DIR = os.path.join('derived', 'fontpack')
 FNV_OFF, FNV_PRIME = 0xCBF29CE484222325, 0x100000001B3
@@ -42,13 +46,46 @@ def fontlib_mod(root=None):
 
 
 def bank_font(head):
-    """the base font of an X5 bank's first bytes, or None: the bank's word 0 names it in work RAM-L (0x00200000 + offset)"""
+    """the base font of an X5 bank's first bytes, or None. Only Scenario 2 / 3's layout (word 0 = 0x00200030, 26-byte records), the one the
+    game draws from (Scenario 1's text is converted to it). The original Scenario 1 disc's own banks (word 0 = 0x00200024) hold 28-byte
+    records: read as 26-byte ones they gave a font of broken pieces, and the PC's own menu was written in it (R3, 12 Dec 2026)"""
     if len(head) < 4: return None
     w0 = struct.unpack_from('>I', head, 0)[0]
-    if not 0x00200004 <= w0 < 0x00200400: return None
+    if w0 != 0x00200030: return None
     o = w0 - 0x00200000
     f = head[o:o + FONT_BYTES]
     return bytes(f) if len(f) == FONT_BYTES else None
+
+
+def jpfont_mod(root=None):
+    """SF3Sync's jpfont (tools/builder/jpfont.py), or None in a tree without it"""
+    if root is None:
+        import discid
+        root = discid.sf3sync_root()
+    p = os.path.join(root, 'tools', 'builder', 'jpfont.py')
+    if not os.path.isfile(p): return None
+    sp = importlib.util.spec_from_file_location('sf3_jpfont', p)
+    m = importlib.util.module_from_spec(sp)
+    sp.loader.exec_module(m)
+    return m
+
+
+def jp_block(jf, images, kept, say=print):
+    """the Japanese Latin font: from the first of IMAGES (disc images) that is an original Japanese disc, else the one KEPT from an
+    earlier run (a file), else None"""
+    for p in images:
+        try:
+            import discid
+            b = jf.jp_block_from_disc(discid.tracks_of(p)[0][2])       # (a .cue: its first track's file)
+            say(f'  Japanese English font: from {os.path.basename(p)}')
+            return b
+        except Exception as ex:                    # (a translated disc, no disc, another release: the next one)
+            say(f'  Japanese English font: not from {os.path.basename(p)}: {ex}')
+    try:
+        with open(kept, 'rb') as f: b = f.read()
+        return b if len(b) == FONT_BYTES else None
+    except OSError:
+        return None
 
 
 def find_fonts(folder):
@@ -99,11 +136,21 @@ def png_rgba(w, h, px):
             + chunk(b'IDAT', zlib.compress(raw, 9)) + chunk(b'IEND', b''))
 
 
-def build(fonts, fl, scale=4, cols=32, say=print):
-    """{key: cell}, {style: (w, h, rgba bytes)}: every glyph of every font, the Message Shadow off and on"""
+def has_latin(f):
+    """a font whose letters and marks are all drawn: no solid block (12 rows alike, not empty) for A-Z, a-z, $ or @"""
+    for c in b'$@ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz':
+        r = struct.unpack_from('>12H', f, (c - 32) * 26 + 2)
+        if not any(r) or len(set(r)) == 1: return False
+    return True
+
+
+def build(fonts, fl, scale=4, cols=32, say=print, jp=None):
+    """{key: cell}, {style: (w, h, rgba bytes)}: every glyph of every font, the Message Shadow off and on. JP: {a font's sha1: the
+    font JP_STYLES draws its cells with}"""
     cw, ch = 16 * scale, 14 * scale
     ox, oy = -fl.X0 * scale, -fl.Y0 * scale          # (the texture's top left in fontlib's canvas)
     cells, keys, chars = [], {}, []
+    menu_font = next((s for s, f, _ in fonts if has_latin(f)), fonts[0][0])       # the PC's own menus: an English font when there is one
     for sha, raw, src in fonts:
         fl.F = raw                                    # (the textures from the disc's own bytes: '=' as the disc has it)
         tex = {}
@@ -119,19 +166,19 @@ def build(fonts, fl, scale=4, cols=32, say=print):
                 if k in keys: continue
                 keys[k] = len(cells)
                 cells.append((c, shadow, sha))
-        if not chars:
+        if sha == menu_font:
             chars = [(c, fl.width(c), keys.get(tex[c, True], -1) if c >= 33 else -1) for c in range(32, 256)]
         say(f'  font {sha[:10]} ({src}): {len(cells) - n0} glyph textures')
     rows = (len(cells) + cols - 1) // cols
     W, H = cols * cw, max(rows, 1) * ch
     atlases = {}
-    for st in STYLES:
+    for st in STYLES + (tuple(JP_STYLES) if jp else ()):
         img = bytearray(W * H * 4)
         cur = None
         for i, (c, shadow, sha) in enumerate(cells):
             if cur != sha:
-                fl.load_font(next(f for s, f, _ in fonts if s == sha)); cur = sha
-            L = fl.layers(st, c, scale, shadow)
+                fl.load_font(jp[sha] if st in JP_STYLES else next(f for s, f, _ in fonts if s == sha)); cur = sha
+            L = fl.layers(JP_STYLES.get(st, st), c, scale, shadow)
             x0, y0 = (i % cols) * cw, (i // cols) * ch
             for y in range(ch):
                 lr = [L[n][oy + y] for n in ('fill', 'faint', 'shadow', 'sfaint')]
@@ -161,23 +208,38 @@ def write(out, keys, atlases, geom, scale, fonts, fontlib_sha):
     os.replace(p + '.part', p)
 
 
-def make(folder, out=None, scale=4, root=None, say=print):
-    """the pack for an install folder: {fonts, glyphs, out} (fonts 0: no X5 bank with a font, no pack written)"""
+def make(folder, out=None, scale=4, root=None, say=print, images=()):
+    """the pack for an install folder: {fonts, glyphs, out} (fonts 0: no X5 bank with a font, no pack written). IMAGES: the install's
+    original disc images, for the Japanese English fonts"""
     fl, flp = fontlib_mod(root)
     fonts = find_fonts(folder)
     out = out or os.path.join(folder, OUT_DIR)
     if not fonts: return dict(fonts=0, glyphs=0, out=None)
-    keys, atlases, geom = build(fonts, fl, scale, say=say)
+    jf, kept, jp = jpfont_mod(root), os.path.join(out, JP_BLOCK), None
+    blk = jp_block(jf, images, kept, say) if jf else None
+    if blk:
+        try:
+            jp = {s: (jf.make_block(blk, f)[0] if jf.is_english_font(f) else f) for s, f, _ in fonts}
+            if not any(jf.is_english_font(f) for _, f, _ in fonts): jp = None       # (no English text in this install: nothing to draw with it)
+        except Exception as ex:
+            say(f'  Japanese English font: {ex}')
+    keys, atlases, geom = build(fonts, fl, scale, say=say, jp=jp)
     with open(flp, 'rb') as f: fsha = hashlib.sha1(f.read()).hexdigest()
     write(out, keys, atlases, geom, scale, fonts, fsha)
-    return dict(fonts=len(fonts), glyphs=len(keys), out=out, font_sha1=[s for s, _, _ in fonts], fontlib_sha1=fsha)
+    if jp:
+        with open(kept, 'wb') as f: f.write(blk)
+    else:
+        for n in [JP_BLOCK] + [f'font_{s}.png' for s in JP_STYLES]:
+            if os.path.isfile(os.path.join(out, n)): os.remove(os.path.join(out, n))
+    return dict(fonts=len(fonts), glyphs=len(keys), jp=bool(jp), out=out, font_sha1=[s for s, _, _ in fonts], fontlib_sha1=fsha)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('folder'); ap.add_argument('--out'); ap.add_argument('--scale', type=int, default=4)
+    ap.add_argument('--image', action='append', default=[], help='an original Japanese disc image (the Japanese English fonts)')
     a = ap.parse_args()
-    r = make(a.folder, a.out, a.scale)
+    r = make(a.folder, a.out, a.scale, images=a.image)
     print(r if r['fonts'] else 'no X5 bank with a font: no pack')
 
 

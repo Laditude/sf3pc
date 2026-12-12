@@ -4827,6 +4827,18 @@ def t60_town_guide(inst):
         check(60, f'{what} stops the step', ok)
 
 
+def t61_font_pack(inst):
+    """the font pack: the original Scenario 1 disc's banks (28-byte glyph records) give no font, and the PC's menu is written in an
+    English one (R3's menu was broken pieces with a US Scenario 1 disc). SYNTHETIC banks"""
+    import fontpack
+    def font(marks): return b''.join(struct.pack('>H', 8) + (b'\x18\0' * 11 + b'\x3c\0' if 0x21 <= c <= 0x7E and (marks or c not in b'$@')
+                                                              else b'\xff\0' * 12) for c in range(32, 256))
+    s2, s1 = struct.pack('>I', 0x00200030) + bytes(0x2C) + font(True), struct.pack('>I', 0x00200024) + bytes(0x20) + bytes(224 * 28)
+    check(61, 'an S2 / S3 bank gives its font', fontpack.bank_font(s2) == font(True))
+    check(61, "the original S1 disc's bank gives none", fontpack.bank_font(s1) is None)
+    check(61, 'the menu takes a font with $ and @, not a Japanese one', fontpack.has_latin(font(True)) and not fontpack.has_latin(font(False)))
+
+
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
@@ -4834,7 +4846,7 @@ TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped
          30: t30_relink_back, 31: t31_patch_folder, 32: t32_patch_plan, 33: t33_files_from_folder, 34: t34_trv_patch, 35: t35_patch_env, 36: t36_trv_english,
          37: t37_launcher, 41: t41_launcher_direct, 47: t47_profile_data, 48: t48_renames, 49: t49_new_game, 50: t50_review_fixes,
          51: t51_launcher_exe, 52: t52_moved_install, 53: t53_pcapp, 54: t54_translation_update, 55: t55_page_modules, 56: t56_preset_template,
-         57: t57_launch_editions, 58: t58_front_door, 59: t59_art, 60: t60_town_guide, 99: t25_leftovers}
+         57: t57_launch_editions, 58: t58_front_door, 59: t59_art, 60: t60_town_guide, 61: t61_font_pack, 99: t25_leftovers}
 
 
 def main():
