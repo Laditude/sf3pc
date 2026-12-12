@@ -169,6 +169,21 @@ The decomp's Weapon Colours option reads tables made from the player's disc. Not
   nothing. Redone when an image or the generator, its data or `wcdata.py` changes.
 - **The program** reads it at the start (`--wc-file FILE` for a test) and says on stderr why it did not use it when the switch is on.
 
+### The item texts (12 Dec 2026, branch `r4-itx`; the Config row Item descriptions, `WEAPON_TEXT`)
+
+The text banks are made once, with the edition's form of the items' descriptions and names. The row's other forms come from a table.
+- **The banks step** runs the builder with `SF3_ITEM_TEXT_ALT=1` (`banks.builder_env`): SF3Sync's item text step (`tools/text/item_text.py`)
+  then writes `itemtext_<scenario>_alt.txt` beside each scenario's banks: every description and name some form changes, as translated, with
+  the curse icon and with the purple name, with and without the element icons. It also puts the icons into every bank with the room, so
+  an edition without them (the Base Edition) has them when a player turns the row or the resistance icons on.
+  `banks.item_text_table` joins the tables into `FOLDER/banks/itemtext.txt` (about 280 KB, made from the player's own discs); the record's
+  `banks.item_text` names it.
+- **The program** (`p0/src/itemtext.cpp`; `--item-text FILE` for a test) is asked by X003 as it opens a message: an item's text is looked up
+  by the bank's own codes, and the form `WEAPON_TEXT` asks for is shown. A change in the Escape menu shows from the next text opened; a
+  description window already open keeps its width.
+- **An install without the file** keeps its banks' form, drawn properly whatever the row says. The launcher's plan asks for setup when the
+  profile wants another form, or the resistance icons where the banks have none (`core.setup_differs`).
+
 ### The translation's engine values (27 Nov 2026, branch `trv`; SF3Sync 22800530, `docs/TRANSLATION_CHANGES.md`)
 
 The translation patcher changes 19 menu constants (columns and offsets, in X003, X011, X017 and X032) that the English text
