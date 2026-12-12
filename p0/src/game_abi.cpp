@@ -29,6 +29,8 @@ u32 pc_model_polys = 0;
 // the title's music after Start (SF3Sync decomp/include/title_wait.h): 1ST's frame count + 1 as the title's scene took Start, 0 none;
 // the four title scenes write it, X002 reads it before the next scene's song
 u32 sf3_pc_title_out = 0;
+// the old song's last notes (SF3Sync decomp/s3/1st.c song_rings): 1ST's frame count + 1 as a song was let go, 0 none
+u32 sf3_pc_song_out = 0;
 // (wide ids phase 4, 46b; decomp/include/pc_sizes.h) the table sizes the game reads by name, set before the game starts
 // (main.cpp: --pc-size NAME=V, or --pc-objects / --pc-view-blocks / --pc-fx-slots-own). 0 = the game's own value. PLACEHOLDERS:
 // what the PC ships is the owner's choice (the SF3PC question sheet, rows S3 and P3); today every default is 0
