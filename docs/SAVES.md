@@ -145,3 +145,26 @@ left out and named.
 Found in the players' files: converters had written some lists one block too short (the data runs on into the next
 block: the BIOS reads such a save as broken; the import reads on and says so) or too long (kept: the blocks stay used,
 as the BIOS counts them), and one cartridge image has 8 bytes of its header overwritten (read anyway, said so).
+
+## PC saves (whole-game saves; the Escape menu's Save and Load, 13 Dec 2026)
+
+A PC save holds the whole running game, at any moment, mid-battle and in combat scenes included: the Saturn's memory,
+every part of the platform that keeps game state outside it, and the game thread's native stack. They are files in the
+save folder's `pc\` (`pc_YYYYMMDD_HHMMSS.sf3pcsav`), as many as wanted; one erased from the menu moves to `pc\deleted\`.
+The game's own saves (above) are unchanged and listed beside them.
+
+- **Where it is made.** At the game's safe point: a function entry or loop of the game's C (`sched.cpp` pc_enter /
+  pc_tick) outside interrupt handlers, kept SH-2 code and the slave. A pause (the menu) holds the game thread there
+  (`runtime/app/video_latch.cpp`); if none comes within a frame the pause holds at the V-blank as before and the menu says
+  saving must wait.
+- **Fixed addresses.** Every Saturn range and the game thread's stack sit at fixed addresses (`m3/src/memmap.cpp`, base
+  0x00003A0000000000, 1 GB) and the 64-bit program is linked without ASLR (`p0/targets.py`), so the stack's return
+  addresses and pointers mean the same in the next run.
+- **The file** (`p0/src/snapshot.cpp`): a head (magic `SF3PCSV1`, version, the build's hash, the layout, the line the menu
+  shows: leader, level, place, battle and turn, play time, when), then the payload: memory ranges (zero pages left out),
+  each part's state by name (`snap_parts`: one function each that both writes and reads), the stack. Packed, CRC-32
+  checked. A load checks every section before it changes anything.
+- **Another build's save** stays listed and says it can't be loaded (the owner's SL3 A); the game's newest save is named.
+- **Test switch** `SF3PC_SNAP_TEST`: `mem:N:K` (a save in memory at frame N, frames N+1..N+K hashed, the save loaded, the
+  same frames compared), `save:N:K:FILE` and `load:M:FILE` (across two runs).
+- Not built: loading the game's own saves from the menu (they load with Continue on the title screen; question SL5).

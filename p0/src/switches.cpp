@@ -13,6 +13,7 @@
 // Once every switch is set, switches_imply applies options.h's implications (a switch that brings another, or one forced off without the one it needs), as the Saturn's
 // preprocessor does after the defaults.
 #include <cstdio>
+#include "snapshot.h"
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -157,4 +158,16 @@ int switches_list(const char *version)
                sf3_opt_is_fixed(sf3_opt_table[i].name) ? "true" : "false", sf3_opt_class[i], i + 1 < sf3_opt_count ? "," : "");
     printf("]}\n");
     return 0;
+}
+
+// (PC saves, snapshot.cpp) every switch's value as the save was made (the game's state follows them: a load brings the
+// save's own back, as the program running then had them), and what the Esc menu's changes were asked as
+void switches_snap(SnapIO &io)
+{
+    int n = sf3_opt_count;
+    io.v(n);
+    if (n != sf3_opt_count) { io.bad = true; return; }
+    for (int i = 0; i < n; i++) io.v(*sf3_opt_table[i].v);
+    io.vec(g_asked);
+    io.vec(g_implied);
 }

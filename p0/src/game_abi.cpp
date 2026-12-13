@@ -11,6 +11,7 @@
 // - pc_memcpy / pc_memmove / pc_memset: the game's structure copies (clang's llvm.memcpy and friends) on Saturn
 //   addresses, a byte at a time through the bus where either side is a register, else on the host buffers.
 #include "sat.h"
+#include "snapshot.h"
 #include <cstdio>
 #include <cstring>
 
@@ -127,4 +128,11 @@ extern "C" bool pc_size_set(const char *name, unsigned long v)
     if (!strcmp(name, "view_blocks") || !strcmp(name, "pc_view_blocks")) { pc_view_blocks = (u32)v; return v <= 0xFFFF; }
     if (!strcmp(name, "fx_slots_own") || !strcmp(name, "pc_fx_slots_own")) { pc_fx_slots_own = (u32)v; return v <= 1; }
     return false;
+}
+
+// (PC saves, snapshot.cpp) the platform variables the game's C reads and writes
+void game_abi_snap(SnapIO &io)
+{
+    io.v(sf3_pc_caller_r13); io.v(sgl_cap_points); io.v(sgl_cap_polys); io.v(pc_model_polys);
+    io.v(sf3_pc_title_out); io.v(sf3_pc_song_out);
 }

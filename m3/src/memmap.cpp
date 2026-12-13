@@ -42,6 +42,56 @@ bool g_ramcart = true;                        // --ram-cart 0|1 (test): the 4 MB
 
 static u8 *g_stack_host;                       // the stack's host buffer (its lowest PC_STACK_GUARD bytes are inaccessible)
 
+// (13 Dec 2026, PC saves: p0/src/snapshot.cpp) Fixed addresses. A whole-game save copies the game thread's own stack, and
+// the game's C keeps host addresses there and in its registers (pc_memmap's words plus a Saturn address, hoisted out of
+// loops), so a save made in one run is right in the next only if every host buffer is where it was: each Saturn range's
+// buffer at FIXED_BASE + its Saturn address (cached form; the cartridge and the extension region at their cached aliases,
+// the units' data blocks at their own), the game thread's native stack above them (mem_game_stack), all in one
+// reservation of 1 GB of addresses. Refused (taken: never seen), the old way: each buffer wherever the system puts it,
+// and no PC saves this run (mem_fixed false).
+static const uintptr_t FIXED_BASE = 0x00003A0000000000ull;
+static const size_t FIXED_SIZE = 0x40000000u;
+static const u32 GAME_STACK_AT = 0x30000000u;  // the native stack: 1 MB the restore's own (snapshot.cpp), then the game's 32 MB
+static const u32 GAME_STACK_SIZE = 0x02100000u;
+static u8 *g_fixed;
+
+static void fixed_reserve(void)
+{
+#ifdef _WIN32
+    void *p = VirtualAlloc((void *)FIXED_BASE, FIXED_SIZE, MEM_RESERVE, PAGE_NOACCESS);
+    if (p && p != (void *)FIXED_BASE) { VirtualFree(p, 0, MEM_RELEASE); p = 0; }
+    g_fixed = (u8 *)p;
+#else
+    void *p = mmap((void *)FIXED_BASE, FIXED_SIZE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (p == MAP_FAILED) p = 0;
+    if (p && p != (void *)FIXED_BASE) { munmap(p, FIXED_SIZE); p = 0; }
+    g_fixed = (u8 *)p;
+#endif
+    if (!g_fixed) fprintf(stderr, "sf3pc: the fixed address range (0x%llX) is taken: PC saves are off this run\n", (unsigned long long)FIXED_BASE);
+}
+
+// a range of the reservation made memory (zeroed), or null
+static u8 *fixed_commit(u32 at, u32 size)
+{
+    if (!g_fixed || (u64)at + size > FIXED_SIZE) return 0;
+#ifdef _WIN32
+    return (u8 *)VirtualAlloc(g_fixed + at, size, MEM_COMMIT, PAGE_READWRITE);
+#else
+    return mprotect(g_fixed + at, size, PROT_READ | PROT_WRITE) == 0 ? g_fixed + at : 0;
+#endif
+}
+
+bool mem_fixed(void) { return g_fixed != 0; }
+uintptr_t mem_fixed_base(void) { return (uintptr_t)g_fixed; }
+
+void *mem_game_stack(size_t *size)
+{
+    static u8 *s;
+    if (!s && g_fixed) s = fixed_commit(GAME_STACK_AT, GAME_STACK_SIZE);
+    *size = s ? GAME_STACK_SIZE : 0;
+    return s;
+}
+
 static void *stack_alloc(u32 size)             // zeroed, page-aligned
 {
 #ifdef _WIN32
@@ -114,10 +164,11 @@ static const u32 PC_STACK_TOP = PC_STACK_BASE + PC_STACK_SIZE;
 bool mem_init(char *why, size_t n)
 {
     for (int i = 0; i < 4096; i++) pc_memmap[i] = 1;      // not memory: the register path (io.cpp reports it)
+    fixed_reserve();
     for (Region &r : REGIONS) {
         if (r.cart && !g_ramcart) continue;
         bool stk = r.cached == PC_STACK_BASE;
-        r.host = stk ? (u8 *)stack_alloc(r.size) : (u8 *)calloc(1, r.size);
+        r.host = g_fixed ? fixed_commit(r.cached, r.size) : stk ? (u8 *)stack_alloc(r.size) : (u8 *)calloc(1, r.size);
         if (stk && r.host) {
             g_stack_host = r.host;
             if (!stack_guard(r.host)) fprintf(stderr, "sf3pc: the PC stack's guard could not be set (no overflow check)\n");
@@ -144,7 +195,7 @@ static std::vector<Added> g_added;                  // no fixed count (was 8)
 bool mem_add(u32 at, u32 size, const char *name)
 {
     u32 lo = at & ~0xFFFFFu, hi = (at + size + 0xFFFFF) & ~0xFFFFFu;
-    u8 *h = (u8 *)calloc(1, hi - lo);
+    u8 *h = g_fixed && hi <= GAME_STACK_AT ? fixed_commit(lo, hi - lo) : (u8 *)calloc(1, hi - lo);
     if (!h) return false;
     for (u32 m = lo >> 20; m < hi >> 20; m++) pc_memmap[m] = (uintptr_t)h - lo;
     g_added.push_back({lo, hi - lo, h, name});
@@ -162,7 +213,8 @@ bool mem_mapped(u32 a)
 
 void mem_report(void)
 {
-    printf("Saturn ranges and their host buffers (64-bit, no fixed addresses):\n");
+    if (g_fixed) printf("Saturn ranges and their host buffers (64-bit, at fixed addresses from %p):\n", (void *)g_fixed);
+    else printf("Saturn ranges and their host buffers (64-bit, no fixed addresses):\n");
     for (const Region &r : REGIONS) {
         if (r.cart && !g_ramcart) continue;
         printf("  %08X / %08X  %-38s host %p%s\n", r.cached, r.uncached, r.name, (void *)r.host, r.io ? "  (registers)" : "");
@@ -173,3 +225,24 @@ void mem_report(void)
         printf("  %08X             %-38s host %p\n", d.at, d.name, (void *)d.host);
     printf("  program image at %p\n", (void *)&mem_report);
 }
+
+// (PC saves, snapshot.cpp) every Saturn range with memory: its Saturn address (cached form), host buffer, size, and
+// whether it is a register area; false past the last
+bool mem_range(int i, u32 *at, u8 **host, u32 *size, bool *io)
+{
+    int n = 0;
+    for (const Region &r : REGIONS) {
+        if (!r.host) continue;
+        if (n++ != i) continue;
+        *at = r.cached; *host = r.host; *size = r.size; *io = r.io;
+        if (r.host == g_stack_host) { *at += PC_STACK_GUARD; *host += PC_STACK_GUARD; *size -= PC_STACK_GUARD; }   // (its guard: no access)
+        return true;
+    }
+    for (const Added &d : g_added)
+        if (n++ == i) { *at = d.at; *host = d.host; *size = d.size; *io = false; return true; }
+    return false;
+}
+
+// (PC saves, snapshot.cpp) the PC stack's pointer (the escaping slots of the game's C: the stack's bytes are memory)
+#include "snapshot.h"
+void mem_snap(SnapIO &io) { io.v(pc_ssp); }

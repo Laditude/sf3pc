@@ -46,6 +46,7 @@
 // fast forward never held there is no copy and nothing here changes. fast_forward = drop: as before (frames past
 // three times the latency dropped).
 #include "sat.h"
+#include "snapshot.h"
 #include "scsp.h"
 #include "drv_native.h"
 #include "audio_out.h"
@@ -1418,5 +1419,29 @@ void sound_report(void)
             printf("\n");
         }
         audio_out::close();
+    }
+}
+
+// (PC saves, p0/src/snapshot.cpp) the sound chip (its host hook cleared: none in play), what drives it, the sample clock,
+// the main CPU's sound interrupt, the music level and the players' groups; the 68000 driver's data region and status
+// (its sound RAM is the Saturn's memory, its stack empty between passes); the fast-forward copy is dropped on a load
+void sound_snap(SnapIO &io)
+{
+    static_assert(std::is_trivially_copyable<scsp::Scsp>::value, "the sound chip is saved as bytes");
+    bool have = g_scsp != nullptr;
+    io.v(have);
+    if (have != (g_scsp != nullptr)) { io.bad = true; return; }
+    if (g_scsp) io.raw((void *)g_scsp, sizeof *g_scsp);
+    io.v(g_timer_a); io.v(g_timer_b); io.v(g_cpu); io.v(g_acc); io.v(g_main_irq); io.v(g_game_music);
+    io.arr(g_pl_id); io.arr(g_pl_grp); io.v(g_pl_ctx);
+    drv::State s;
+    drv::state_get(s);
+    bool drv = s.data != nullptr;
+    io.v(drv);
+    if (drv) { io.raw(s.data, drv::DATA_SIZE); io.v(s.sr); io.v(s.ssp); }
+    if (io.loading) {
+        if (drv) drv::state_set(s);
+        g_buf.clear();
+        copy_drop();
     }
 }

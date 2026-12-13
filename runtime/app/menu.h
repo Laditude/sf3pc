@@ -11,7 +11,7 @@
 
 namespace menu {
 
-enum Action { UP, DOWN, LEFT, RIGHT, OK, BACK };
+enum Action { UP, DOWN, LEFT, RIGHT, OK, BACK, ERASE };     // (ERASE: Del, the save lists)
 
 struct Item {
     std::string label;
@@ -20,25 +20,46 @@ struct Item {
     std::function<bool()> enabled;             // empty: always
     std::string note;                          // a line about the row, shown at the foot while it is chosen
     int page = -1;                             // Enter opens this page (the pages' index)
+    // (13 Dec 2026, the save lists) an icon before the label (ICON_*), a second column (at a fixed place), what Del does
+    int icon = 0;
+    std::string mid{};
+    std::function<void()> erase{};
+    bool enter_only = false;                   // Enter alone works the row (its value has no arrows; Left / Right do nothing)
 };
+enum { ICON_NONE = 0, ICON_PC = 1, ICON_INTERNAL = 2, ICON_CART = 3 };   // a PC save, the game's in internal memory, on the cartridge
 
 struct Page {
     std::string title;
     std::vector<Item> items;
     int sel = 0, top = 0;
+    std::function<void()> enter;               // (the save lists) called as the page opens: its rows made afresh
+    std::string keys;                          // the foot's keys line (empty: the usual)
+};
+
+// (the save lists) a question over the page: Yes / No (Left / Right), Enter answers, Esc is No
+struct Prompt {
+    bool on = false, yes = true;
+    std::string question, line;
+    std::function<void()> act;                 // Yes
 };
 
 struct Menu {
     std::vector<Page> pages;                    // pages[0]: the first
     std::vector<int> stack;                     // the pages opened, the last on top; empty: closed
     std::string status;                         // a line at the foot over the notes (e.g. what a change did)
+    std::function<std::string()> header;        // (E1) the title bar's right end, e.g. "Battle 3  Turn 4" (empty: none)
+    Prompt prompt;
+    void ask(const std::string &q, const std::string &line, std::function<void()> act)
+    {
+        prompt.on = true; prompt.yes = true; prompt.question = q; prompt.line = line; prompt.act = std::move(act);
+    }
     // (11 Dec 2026) a change that applies at the next load (class On load): leaving the menu says so once (reload_note), the
     // next leave closes it
     bool reload_needed = false, reload_told = false;
     std::string reload_note = "Some changes need a reload: save, then load that save. Back again to resume";
     bool is_open() const { return !stack.empty(); }
-    void open() { stack.assign(1, 0); status.clear(); reload_told = false; for (auto &p : pages) p.sel = p.top = 0; }
-    void close() { stack.clear(); }
+    void open() { stack.assign(1, 0); status.clear(); reload_told = false; prompt.on = false; for (auto &p : pages) p.sel = p.top = 0; }
+    void close() { stack.clear(); prompt.on = false; }
     // Resume / Back on the first page: false (the menu stays) when it first had to say a reload is needed
     bool leave();
     // a key: false when it closed the menu

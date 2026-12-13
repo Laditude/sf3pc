@@ -21,6 +21,7 @@
 // stream_level_poll), where X009's mv_snd_poll sees it move. The stand-in counts the samples on the master's clock and
 // writes the same bytes at the same rate.
 #include "sat.h"
+#include "snapshot.h"
 #include <cstdio>
 #include <cstdlib>
 
@@ -114,4 +115,10 @@ void standin_report(void)
     for (int c = 0; c < 256; c++)
         if (g_taken_by_cmd[c]) printf(" %02X:%u", c, g_taken_by_cmd[c]);
     printf(" )\n");
+}
+
+// (PC saves, snapshot.cpp) the stand-in's streams and its sample clock
+void standin_snap(SnapIO &io)
+{
+    io.v(g_sound_on); io.v(g_taken); io.arr(g_st); io.v(g_sample_acc); io.v(g_poll_samples);
 }

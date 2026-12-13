@@ -1,5 +1,6 @@
 // The SH-2's on-chip units, one set per CPU (onchip.h).
 #include "onchip.h"
+#include "snapshot.h"
 extern bool g_sglcap_on;                         // TEST HOOK (sglcap.cpp, --sgl-capture)
 void sglcap_copy(u32 src, u32 dst);
 #include <cstdio>
@@ -196,4 +197,10 @@ void OnChip::wr(u32 o, u32 v, int size)
     else if ((o & ~3u) == 0x19C) dmac(1);
     else if ((o & ~3u) == 0x1B0) { dmac(0); dmac(1); }
     else if (o == 0x92 && (v & 0x10)) r[0x92] &= ~0x10;   // CCR: the purge bit reads back 0
+}
+
+// (PC saves, snapshot.cpp) both CPUs' on-chip registers and the FRT's own state
+void onchip_snap(SnapIO &io)
+{
+    for (OnChip &c : g_onchip) { io.arr(c.r); io.v(c.ocra); io.v(c.ocrb); io.v(c.frc_cyc); io.v(c.frc_temp); io.v(c.dma_units); }
 }

@@ -5,6 +5,7 @@
 // writes its own addresses there (0x06000600 + 4n for routine n, 0x06000800 + 4v as vector v's default) and registers
 // a host function for each. Only what the game uses is done (docs/PC_NATIVE.md, the P0 inventory).
 #include "sat.h"
+#include "snapshot.h"
 #include "rt_helpers.h"
 #include <cstdio>
 #include <cstring>
@@ -205,3 +206,6 @@ void bios_init(void)
     void bup_register(void);                    // bup.cpp: the backup library (BUP_Init at 0x06000358)
     bup_register();
 }
+
+// (PC saves, snapshot.cpp) the handlers given to SYS_SETUINT
+void bios_snap(SnapIO &io) { io.arr(g_uint); }

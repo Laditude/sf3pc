@@ -34,7 +34,7 @@ TARGETS = {
         triple='x86_64-w64-windows-gnu', datalayout=DL_WIN,
         sdl='{tools}/SDL3-3.4.20/SDL3-3.4.20/x86_64-w64-mingw32',
         sdl_implib='lib/libSDL3.dll.a', sdl_runtime='bin/SDL3.dll',
-        link_flags=['-static', '-Wl,--dynamicbase', '-Wl,--high-entropy-va'],
+        link_flags=['-static', '-Wl,--disable-dynamicbase'],      # (13 Dec 2026, PC saves: p0/src/snapshot.cpp) the image at its own base in every run: a whole-game save holds return addresses into it
         p0_link_flags=['-static', '-Wl,--image-base,0x10000000', '-Wl,--disable-dynamicbase',
                        '-Wl,--large-address-aware', '-Wl,--stack,0x10000', '-Wl,--heap,0x10000'],
         gpu_libs=['-L', '{sdl}/lib', '-lSDL3', '-static-libstdc++', '-static-libgcc'],

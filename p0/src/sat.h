@@ -33,6 +33,11 @@ void mem_report(void);                         // the process's layout around th
 extern bool g_ramcart;                        // the 4 MB RAM cartridge is present (M3: default; --ram-cart 0 removes it; M2: never)
 bool mem_mapped(u32 a);                        // a is in one of the Saturn's mapped ranges
 bool mem_add(u32 at, u32 size, const char *name);   // a PC range more (the units' data region): memory, zeroed
+// (PC saves, snapshot.cpp; 64-bit only, M2 answers none) the ranges at fixed addresses, the game thread's stack there
+bool mem_fixed(void);
+uintptr_t mem_fixed_base(void);
+void *mem_game_stack(size_t *size);
+bool mem_range(int i, u32 *at, u8 **host, u32 *size, bool *io);
 static const u32 PC_DATA_REGION = 0x18000000;  // the units' C-defined data (m3/build.py places it; outside the SH-2's space)
 
 // --pc-vacated-watch (test only; vacated.cpp): work RAM-H's two MBs (0x060, the mirror 0x260) carry the register mark while it

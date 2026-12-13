@@ -4,6 +4,7 @@
 // status, the SMPC's commands, the display's status bits from the clock, the SCSP's registers (runtime/audio), the SCU
 // DSP's port (runtime/scu_dsp: its programs run there). VDP1 drawing is later work: its registers are kept.
 #include "sat.h"
+#include "snapshot.h"
 #include "onchip.h"
 #include "frontend.h"
 #include "../../runtime/scu_dsp/scu_dsp_platform.h"
@@ -576,3 +577,15 @@ int io_cart_check(void)
     printf("cart-check: %d checks, %d failures\n", n, f);
     return f;
 }
+
+// (PC saves, snapshot.cpp) the cache's data array, the cartridge's set-up word, the SCU's interrupt status, the slave's
+// power, an INTBACK waiting for its continue, the clock's start (the registers' values are in their memory)
+void io_snap(SnapIO &io)
+{
+    io.arr(g_cache_data); io.arr(g_cart_setup); io.v(g_ist); io.v(g_slave_on); io.v(g_smpc_periph_pending);
+    io.v(g_rtc_start);
+}
+// the clock's reading now (seconds since 1970 by its calendar), and the start that makes it read t now: a load in play
+// keeps the run's own clock (the dates of the game's saves after it stay real), a test the save's
+s64 io_rtc_seconds(void) { return g_rtc_start < 0 ? -1 : g_rtc_start + (s64)(sched_now() / 26846600u); }
+void io_rtc_keep(s64 t) { if (t >= 0) g_rtc_start = t - (s64)(sched_now() / 26846600u); }

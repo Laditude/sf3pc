@@ -19,6 +19,7 @@
 // io.cpp calls vdp1fb_reg_write for each VDP1 register write and vdp1fb_vblank_in at each V-blank-in; the window's
 // VDP1 latch (runtime/app/video_latch.cpp) takes the same decision from vdp1fb_changed.
 #include "sat.h"
+#include "snapshot.h"
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -66,3 +67,6 @@ void vdp1fb_vblank_in(void)
     for (int y = y1; y < ye; y++)
         for (int x = x1; x < xe; x++) { cpu[(y * 512 + x) * 2] = (u8)(ewdr >> 8); cpu[(y * 512 + x) * 2 + 1] = (u8)ewdr; }
 }
+
+// (PC saves, snapshot.cpp) the frame buffer the CPU doesn't see and which one it does
+void vdp1fb_snap(SnapIO &io) { io.arr(g_other); io.v(g_pending); io.v(g_changed); io.v(g_draw); }

@@ -18,6 +18,8 @@
 #include "sat.h"
 #include "frontend.h"
 #include "sgltap.h"
+#include "snapshot.h"
+#include <atomic>
 #include <SDL3/SDL.h>
 #include <cstdio>
 #include <cstdlib>
@@ -89,6 +91,30 @@ std::atomic<Uint64> g_tick_at{0};   // when the window's last tick came
 double g_wake_ms;
 bool g_raised;
 u32 g_fatal_at;
+// (PC saves) the pause at the game's safe point: the window's request, its outcome, where the thread holds
+std::atomic<int> g_hold_req{0}, g_hold_out{-1}, g_hold_at{HOLD_RUNNING};
+int g_hold_tries;                   // the pause's V-blanks so far (the first asks for the safe point, the next holds there)
+int g_hold_ok = -1;                 // PC saves work in this run (snap_available: asked once)
+void park(void);
+
+// the game thread at the safe point (snapshot.cpp snap_point, g_fe_snap_hold): held while paused; a save or a load the
+// window asks for is handed back to snap_point, which does it and calls again with the outcome
+int hold_at_safe_point(int outcome)
+{
+    if (outcome != SNAP_HELD) { g_hold_req = 0; g_hold_out = outcome; }
+    g_hold_at = HOLD_SAFE;
+    while (g_ctl.paused && !g_ctl.quit) {
+        int r = g_hold_req.load();
+        if (r == SNAP_SAVE) return SNAP_SAVE;
+        if (r == SNAP_LOAD) return SNAP_LOAD;
+        std::unique_lock<std::mutex> lk(g_park_m);
+        g_park_cv.wait_for(lk, std::chrono::milliseconds(20));
+    }
+    g_hold_at = HOLD_RUNNING;
+    if (g_ctl.quit) park();
+    g_target = 0;
+    return SNAP_GO;
+}
 
 void capture(V1Copy &c)
 {
@@ -159,10 +185,21 @@ void on_vblank_in(u32 frame)
         while (g_handover.taken_frame() < frame && !g_ctl.quit) SDL_Delay(0);
     }
     if (g_ctl.quit) park();
-    while (g_ctl.paused && !g_ctl.quit) {
-        std::unique_lock<std::mutex> lk(g_park_m);
-        g_park_cv.wait_for(lk, std::chrono::milliseconds(50));
-        g_target = 0;
+    // a pause: first the game's next safe point is asked for (the game goes on to it, a moment of the next frame); a pause
+    // still running at the next V-blank (no safe point came) holds here, as before (no PC save then)
+    if (g_hold_ok < 0) g_hold_ok = snap_available(nullptr);
+    if (!g_ctl.paused) g_hold_tries = 0;
+    else if (g_hold_ok && g_hold_tries++ == 0) g_snap_req = 1;
+    else {
+        g_snap_req = 0;
+        g_hold_at = HOLD_VBLANK;
+        while (g_ctl.paused && !g_ctl.quit) {
+            std::unique_lock<std::mutex> lk(g_park_m);
+            g_park_cv.wait_for(lk, std::chrono::milliseconds(50));
+            g_target = 0;
+        }
+        g_hold_at = HOLD_RUNNING;
+        g_hold_tries = 0;
     }
     if (g_ctl.quit) park();
     // real time: the next V-blank's wall-clock time (no catching up after a stall: loading in the debugger, a pause)
@@ -211,9 +248,15 @@ void latch_install(void)
     if (const char *p = getenv("SF3PC_VDP1_LOG")) g_log = fopen(p, "w");
     g_fe_vdp1_write = on_vdp1_write;
     g_fe_vblank_in = on_vblank_in;
+    g_fe_snap_hold = hold_at_safe_point;
+    g_snap_keep_clock = true;                       // a load from the menu keeps this run's clock (the game's saves' dates)
 }
 
 void latch_wake(void) { g_park_cv.notify_all(); g_tick_cv.notify_all(); }
+
+int latch_hold_state(void) { return g_hold_at.load(); }
+void latch_hold_do(int what) { g_hold_out = -1; g_hold_req = what; g_park_cv.notify_all(); }
+int latch_hold_outcome(void) { return g_hold_out.exchange(-1); }
 
 void latch_tick(void)
 {

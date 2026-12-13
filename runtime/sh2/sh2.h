@@ -182,6 +182,17 @@ public:
     Bus &bus() { return *bus_; }
     int id() const { return id_; }
 
+    // (PC saves, p0/src/snapshot.cpp SnapIO) the registers and the run's state written or read back; a load forgets the
+    // page the PC was found in (found again at the next step)
+    template <class IO> void snap(IO &io)
+    {
+        io.arr(r);
+        io.v(pc); io.v(pr); io.v(gbr); io.v(vbr); io.v(mach); io.v(macl);
+        io.v(steps); io.v(stop_pc);
+        io.v(sr_); io.v(t_); io.v(stop_); io.v(halt_); io.v(chain_); io.v(end_);
+        if (io.loading) { cur_base_ = 1; cur_ops_ = nullptr; }
+    }
+
     // the decoder's table (tests): the kind of an opcode (0: illegal) and its name (sh2emu.py's handler name)
     static int kind_of(u16 op);
     static const char *kind_name(int kind);

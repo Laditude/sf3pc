@@ -39,6 +39,7 @@
 // (a reload of the file still resets it: residency_load). Cost: 16 bytes compared at the call's address, the whole
 // range (up to ~100 KB) only when those match; the file is read once per unit, at its first loss.
 #include "sat.h"
+#include "snapshot.h"
 #include "units.h"
 #include <algorithm>
 #include <cctype>
@@ -676,4 +677,31 @@ extern "C" void *pc_fn(u32 a)
         fatal("a call to 0x%08X, which has no host function (%s)", a, where ? where : "nothing resident there");
     }
     return f;
+}
+
+// (PC saves, snapshot.cpp) which units are resident and which lost it to another load (put back by a copy later); the
+// rest of the registry is the program's own (the same build: snapshot.cpp checks it)
+void disp_snap(SnapIO &io)
+{
+    u32 n = (u32)g_units.size(), m = n;
+    io.v(m);
+    if (io.loading && m != n) { io.bad = true; return; }
+    for (Unit &u : g_units) { io.v(u.resident); io.v(u.displaced); }
+}
+
+// (PC saves' list, snapshot.cpp snap_info_now) whether a unit whose name ends in SUFFIX (e.g. "_x007", any bank's) is
+// resident, or was and lost it to another load
+bool disp_unit_state(const char *suffix, bool *resident, bool *displaced)
+{
+    size_t n = strlen(suffix);
+    bool found = false;
+    *resident = *displaced = false;
+    for (const Unit &u : g_units) {
+        size_t m = strlen(u.u->name);
+        if (m < n || strcmp(u.u->name + m - n, suffix)) continue;
+        found = true;
+        *resident |= u.resident;
+        *displaced |= u.displaced;
+    }
+    return found;
 }

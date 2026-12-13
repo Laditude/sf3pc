@@ -135,3 +135,9 @@ void mem_report(void)
         a = base + size;
     }
 }
+
+// (PC saves: 64-bit only, m3/src/memmap.cpp) M2 has no fixed-address layout of its own making: no PC saves
+bool mem_fixed(void) { return false; }
+uintptr_t mem_fixed_base(void) { return 0; }
+void *mem_game_stack(size_t *size) { *size = 0; return 0; }
+bool mem_range(int, u32 *, u8 **, u32 *, bool *) { return false; }

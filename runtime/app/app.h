@@ -86,6 +86,13 @@ extern Handover g_handover;
 extern LatchControl g_ctl;
 void latch_install(void);                   // sets the platform's hooks (before the game's thread starts)
 void latch_wake(void);                      // un-pause / quit: wakes a paused game thread
+// (13 Dec 2026, PC saves: p0/src/snapshot.cpp) a pause holds the game thread at the game's next safe point (a function
+// entry or loop of the game's C outside interrupts), where a whole-game save or load can be made; if none comes within a
+// frame the pause holds at the V-blank as before, and saving waits for the next pause
+enum { HOLD_RUNNING = 0, HOLD_SAFE = 1, HOLD_VBLANK = 2 };
+int latch_hold_state(void);                 // where a pause holds the game thread now
+void latch_hold_do(int what);               // (HOLD_SAFE only) SNAP_SAVE to snap_save_path, SNAP_LOAD from snap_load_path
+int latch_hold_outcome(void);               // its outcome once (SNAP_SAVED ...), -1 while none
 void latch_tick(void);                      // window (display lock): one frame shown, the game may run the next
 // the threads' scheduling (frontend.cpp): the window's and the game's thread are raised above other programs' normal
 // threads so a busy machine delays them less (SF3PC_PRIORITY=normal|high|mmcss, a test switch; default high)

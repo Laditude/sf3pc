@@ -43,6 +43,8 @@
 #include "iconpack.h"
 #include "spriteedge.h"
 #include "menu.h"
+#include "snapshot.h"
+#include "saves.h"
 #include <functional>
 #include "sgltap.h"
 #include <memory>
@@ -114,7 +116,8 @@ struct CmdLine {
     int spr_outl = -1;                      // --sprite-outlines 0|1|2 (over [video] sprite_outlines)
     std::string font_pack;                  // --font-pack DIR (default: the install's derived/fontpack)
     u32 menu_at = 0;                        // TEST --menu-at FRAME[:KEYS]: the options menu opened at FRAME, KEYS pressed (up, down,
-    std::string menu_keys;                  // left, right, ok, back, comma-separated), one screenshot, then the program ends
+    std::string menu_keys;                  // left, right, ok, back, erase, comma-separated), one screenshot, then the program ends
+                                            // (13 Dec 2026: a key a pass of the window's loop, none while a PC save or load runs)
 } g_cl;
 
 struct Settings {
@@ -1865,6 +1868,212 @@ void switch_set_live(int *v, int value);            // p0/src/switches.cpp: a sw
 
 namespace {
 
+// ---- (13 Dec 2026, E1; the owner's answers SL1-SL4; the picture approved 13 Dec) the Save and Load pages: whole-game
+// PC saves (p0/src/snapshot.cpp, as many as wanted, newest first) and the game's own saves (internal memory, cartridge)
+// on one list with icons. A PC save is made or loaded on the game thread at its safe point (video_latch.cpp holds a pause
+// there); writing over one asks first (SL2); one this program can't load stays listed and says why (SL3). The game's own
+// saves are listed only: written and erased in the game's menus, and loaded with Continue on the title screen
+struct SaveRow {
+    SnapInfo i;
+    int dev = -1;                   // -1 a PC save, else saves::DEV_INTERNAL / DEV_CART
+    std::string name;               // a game save's file name
+    uint32_t date = 0;              // a game save's date (the BIOS's packed minutes)
+};
+struct SaveLists {
+    std::vector<SaveRow> rows;      // the PC saves newest first, then the game's (internal, cartridge)
+    int pending = 0;                // SNAP_SAVE / SNAP_LOAD asked of the game thread, its outcome not in yet
+    int page = -1;                  // the page that asked
+    std::string what;               // what it is ("Synbios, Saraband church")
+} g_sl;
+
+std::string play_time(uint32_t s) { char b[24]; snprintf(b, sizeof b, "%u:%02u", s / 3600, s / 60 % 60); return b; }
+std::string when_text(int y, int mo, int d, int h, int mi)
+{
+    static const char *M[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    char b[40];
+    snprintf(b, sizeof b, "%d %s %d %02d:%02d", d, M[(mo + 11) % 12], y, h, mi);
+    return b;
+}
+std::string when_unix(int64_t t)
+{
+    time_t tt = (time_t)t;
+    struct tm lt;
+#ifdef _WIN32
+    if (localtime_s(&lt, &tt)) return "?";
+#else
+    if (!localtime_r(&tt, &lt)) return "?";
+#endif
+    return when_text(lt.tm_year + 1900, lt.tm_mon + 1, lt.tm_mday, lt.tm_hour, lt.tm_min);
+}
+const char *dev_name(int d) { return d < 0 ? "PC save" : d == saves::DEV_INTERNAL ? "Internal memory" : "Cartridge"; }
+std::string row_what(const SaveRow &r)
+{
+    std::string s = r.i.leader.empty() ? (r.dev < 0 ? std::string("PC save") : r.name) : r.i.leader;
+    std::string at = !r.i.detail.empty() ? r.i.detail : r.i.place;
+    return at.empty() ? s : s + ", " + at;
+}
+std::string row_note(const SaveRow &r)
+{
+    if (r.dev < 0 && !r.i.readable) return "PC save: " + (r.i.why.empty() ? std::string("it can't be loaded") : r.i.why);
+    std::string s = dev_name(r.dev);
+    if (!r.i.leader.empty()) s += ", " + r.i.leader + (r.i.level ? " level " + std::to_string(r.i.level) : std::string());
+    if (r.dev < 0 && r.i.saved) s += ", saved " + when_unix(r.i.saved);
+    if (r.dev >= 0 && r.date) {
+        u8 t[6];
+        saves::date_unpack(r.date, t);
+        s += ", saved " + when_text(1980 + t[0], t[1], t[2], t[3], t[4]);
+    }
+    return s + ", play time " + play_time(r.i.play_seconds);
+}
+
+void save_lists_scan(void)
+{
+    g_sl.rows.clear();
+    std::string dir = snap_dir();
+    std::error_code ec;
+    if (!dir.empty())
+        for (const auto &e : std::filesystem::directory_iterator(std::filesystem::u8path(dir), ec)) {
+            if (!e.is_regular_file(ec) || e.path().extension() != ".sf3pcsav") continue;
+            SaveRow r;
+            snap_read_info(e.path().u8string(), r.i);    // (one it can't read stays listed, its note says why: SL3)
+            r.i.path = e.path().u8string();
+            g_sl.rows.push_back(r);
+        }
+    std::stable_sort(g_sl.rows.begin(), g_sl.rows.end(), [](const SaveRow &a, const SaveRow &b) { return a.i.saved > b.i.saved; });
+    for (int d = 0; d < saves::NDEV; d++) {
+        if (!saves::present(d)) continue;
+        for (const saves::File &f : saves::dev(d).files) {
+            SaveRow r;
+            r.dev = d;
+            r.name.assign(f.name, strnlen(f.name, 11));
+            r.date = f.date;
+            snap_game_save_info(f.data, r.i);
+            g_sl.rows.push_back(r);
+        }
+    }
+}
+
+// the game's newest save (SL3: offered where a PC save can't be loaded); null: none
+const SaveRow *newest_game_save(void)
+{
+    const SaveRow *best = nullptr;
+    for (const SaveRow &r : g_sl.rows)
+        if (r.dev >= 0 && (!best || r.date > best->date)) best = &r;
+    return best;
+}
+
+std::string new_save_path(void)
+{
+    std::string dir = snap_dir();
+    if (dir.empty()) return "";
+    time_t t = time(nullptr);
+    struct tm lt;
+#ifdef _WIN32
+    localtime_s(&lt, &t);
+#else
+    localtime_r(&t, &lt);
+#endif
+    char b[64];
+    strftime(b, sizeof b, "pc_%Y%m%d_%H%M%S", &lt);
+    std::string p = dir + b + ".sf3pcsav";
+    std::error_code ec;
+    for (int k = 2; std::filesystem::exists(std::filesystem::u8path(p), ec); k++) p = dir + b + "_" + std::to_string(k) + ".sf3pcsav";
+    return p;
+}
+
+void save_page_fill(menu::Menu *mp, int pg, bool saving);
+
+// a save to PATH (empty: a new one) or a load from it, asked of the game thread; its outcome comes to the window's loop
+void snap_ask(menu::Menu *mp, int pg, int what, std::string path, const std::string &label)
+{
+    if (g_sl.pending) { mp->status = "Wait: the last one is still going"; return; }
+    if (latch_hold_state() != HOLD_SAFE) {
+        mp->status = "The game hasn't stopped at a point it can be saved yet: try again in a moment";
+        return;
+    }
+    if (what == SNAP_SAVE && path.empty()) path = new_save_path();
+    if (path.empty()) { mp->status = "No save folder"; return; }
+    (what == SNAP_SAVE ? snap_save_path : snap_load_path) = path;
+    g_sl.pending = what;
+    g_sl.page = pg;
+    g_sl.what = label;
+    mp->status = what == SNAP_SAVE ? "Saving..." : "Loading...";
+    latch_hold_do(what);
+}
+
+void save_page_fill(menu::Menu *mp, int pg, bool saving)
+{
+    save_lists_scan();
+    menu::Page &P = mp->pages[pg];
+    P.items.clear();
+    if (saving) {
+        menu::Item it;
+        it.label = "New save";
+        it.value = [] { return std::string("PC save"); };
+        it.change = [mp, pg](int d) { if (d == 0) snap_ask(mp, pg, SNAP_SAVE, "", "a new PC save"); };
+        it.enter_only = true;
+        it.note = "New save adds one at the top; choosing a save writes over it (asks first)";
+        P.items.push_back(it);
+    }
+    for (const SaveRow &r : g_sl.rows) {
+        menu::Item it;
+        it.icon = r.dev < 0 ? menu::ICON_PC : r.dev == saves::DEV_INTERNAL ? menu::ICON_INTERNAL : menu::ICON_CART;
+        it.label = r.i.leader.empty() ? (r.dev < 0 ? std::string("PC save") : r.name) : r.i.leader;
+        it.mid = !r.i.detail.empty() ? r.i.detail : r.i.place;
+        std::string pt = play_time(r.i.play_seconds), path = r.i.path, what = row_what(r);
+        it.value = [pt] { return pt; };
+        it.enter_only = true;
+        it.note = row_note(r);
+        if (r.dev < 0)
+            it.erase = [mp, pg, path, saving] {
+                mp->ask("Erase this PC save?", "It moves to the folder pc/deleted", [mp, pg, path, saving] {
+                    std::error_code ec;
+                    std::filesystem::path p = std::filesystem::u8path(path), d = p.parent_path() / "deleted";
+                    std::filesystem::create_directories(d, ec);
+                    std::filesystem::rename(p, d / p.filename(), ec);
+                    save_page_fill(mp, pg, saving);
+                    mp->status = ec ? "It could not be moved: " + ec.message() : std::string("Erased (in pc/deleted)");
+                });
+            };
+        else it.erase = [mp] { mp->status = "The game's own saves are erased in the game's own save menu"; };
+        if (saving) {
+            if (r.dev < 0)
+                it.change = [mp, pg, path, what](int d) {
+                    if (d == 0) mp->ask("Write over this save?", "The save there is replaced", [mp, pg, path, what] { snap_ask(mp, pg, SNAP_SAVE, path, what); });
+                };
+            else {
+                it.enabled = [] { return false; };
+                it.note += " (the game's own: saved in the game)";
+            }
+        } else if (r.dev < 0 && r.i.readable) {
+            it.change = [mp, pg, path, what](int d) {
+                if (d == 0) mp->ask("Load this save?", "Unsaved progress is lost", [mp, pg, path, what] { snap_ask(mp, pg, SNAP_LOAD, path, what); });
+            };
+        } else if (r.dev < 0) {
+            std::string why = r.i.why.empty() ? std::string("it can't be loaded") : r.i.why;
+            it.change = [mp, why](int d) {
+                if (d != 0) return;
+                const SaveRow *g = newest_game_save();
+                mp->status = "This save can't be loaded (" + why + ")." +
+                             (g ? " The game's newest save is " + row_what(*g) + " (" + dev_name(g->dev) + "): Continue on the title screen loads it"
+                                : std::string(" The game has no save of its own"));
+            };
+        } else {
+            it.change = [mp](int d) {
+                if (d == 0) mp->status = "The game's own saves load with Continue on the title screen (not from this menu yet)";
+            };
+        }
+        P.items.push_back(it);
+    }
+    if (P.items.empty()) {
+        menu::Item it;
+        it.label = "No saves yet";
+        it.enabled = [] { return false; };
+        P.items.push_back(it);
+    }
+    if (P.sel >= (int)P.items.size()) P.sel = (int)P.items.size() - 1;
+}
+
 struct MenuCtx {
     SDL_Window *win = nullptr;
     SDL_GPUDevice *dev = nullptr;
@@ -1879,10 +2088,12 @@ int cycle(int v, int d, int n) { return ((v + (d == 0 ? 1 : d)) % n + n) % n; }
 void menu_build(menu::Menu &m, MenuCtx c)
 {
     using menu::Item;
-    m.pages.assign(5, menu::Page());
+    m.pages.assign(7, menu::Page());
     m.pages.reserve(64);                       // (the Game folders are added below: the pages stay where they are)
-    enum { P_MAIN, P_TEXT, P_DISPLAY, P_SOUND, P_GAME };
-    m.pages[P_MAIN].title = "Options";
+    enum { P_MAIN, P_TEXT, P_DISPLAY, P_SOUND, P_GAME, P_SAVE, P_LOAD };
+    m.pages[P_MAIN].title = "Menu";
+    m.pages[P_SAVE].title = "Save";
+    m.pages[P_LOAD].title = "Load";
     m.pages[P_TEXT].title = "Text";
     m.pages[P_DISPLAY].title = "Display";
     m.pages[P_SOUND].title = "Sound";
@@ -1890,6 +2101,19 @@ void menu_build(menu::Menu &m, MenuCtx c)
     auto &M = m.pages[P_MAIN].items;
     menu::Menu *mp = &m;
     M.push_back({"Resume", {}, [mp](int d) { if (d == 0) mp->leave(); }, {}, "Back to the game"});
+    // (E1) Save and Load: whole-game PC saves, and the game's own saves listed with them
+    {
+        std::string why;
+        bool ok = snap_available(&why);
+        std::function<bool()> en = [ok] { return ok; };
+        M.push_back({"Save", {}, {}, en, ok ? "Save the whole game as a PC save, even mid-battle. Each save is a new entry" : "PC saves: " + why, P_SAVE});
+        M.push_back({"Load", {}, {}, en, ok ? "Load a PC save. The game's own saves are listed with them" : "PC saves: " + why, P_LOAD});
+        m.pages[P_SAVE].enter = [mp] { save_page_fill(mp, P_SAVE, true); };
+        m.pages[P_LOAD].enter = [mp] { save_page_fill(mp, P_LOAD, false); };
+        m.pages[P_SAVE].keys = "Enter: save  Del: erase  Esc: back";
+        m.pages[P_LOAD].keys = "Enter: load  Del: erase  Esc: back";
+        m.header = [] { SnapInfo i; std::string h; snap_info_now(i, &h); return h; };
+    }
     M.push_back({"Text", {}, {}, {}, "The text font", P_TEXT});
     M.push_back({"Display", {}, {}, {}, "Window, resolution, filters", P_DISPLAY});
     M.push_back({"Sound", {}, {}, {}, "The mixer's volumes", P_SOUND});
@@ -2243,7 +2467,8 @@ int frontend_run(const char *disc, void *(*start_game)(void))
             printf("sf3pc: options menu: %s: its rows are drawn without text\n", dirm.empty() ? "no install folder" : merr.c_str());
     }
     bool menu_dirty = false, menu_paused_before = false;
-    int menu_test = 0;                      // TEST --menu-at: 1 opened (a screenshot asked), 2 taken (the program ends)
+    int menu_test = 0;                      // TEST --menu-at: 1 opened, its keys going; 3 a screenshot asked; 2 taken (the program ends)
+    std::vector<std::string> menu_keyq;     // TEST --menu-at: the keys still to press
     std::vector<uint32_t> menu_img;
     auto menu_open = [&] {
         if (mnu.is_open()) return;
@@ -2267,6 +2492,26 @@ int frontend_run(const char *disc, void *(*start_game)(void))
     };
     while (!quit) {
         if (g_fatal_pending) { g_fatal_taken = true; fatal_box(win); }
+        if (g_sl.pending) {                             // (PC saves) the game thread's outcome
+            int r = latch_hold_outcome();
+            if (r >= 0) {
+                int pg = g_sl.page;
+                g_sl.pending = 0;
+                if (r == SNAP_SAVED) {
+                    printf("sf3pc: PC save made: %s (%s)\n", snap_save_path.c_str(), g_sl.what.c_str());
+                    if (mnu.is_open() && pg >= 0) { save_page_fill(&mnu, pg, true); mnu.pages[pg].sel = 1; }
+                    mnu.status = "Saved";
+                } else if (r == SNAP_LOADED) {
+                    printf("sf3pc: PC save loaded: %s (%s)\n", snap_load_path.c_str(), g_sl.what.c_str());
+                    g_ip.A.reset(); g_ip.B.reset(); g_ip.pair = false; g_ip.ip = enh::Interpolator();   // (no pair across the load)
+                    if (mnu.is_open()) menu_close();
+                } else {
+                    printf("sf3pc: PC %s failed: %s\n", r == SNAP_SAVE_FAILED ? "save" : "load", snap_error.c_str());
+                    mnu.status = std::string(r == SNAP_SAVE_FAILED ? "The save failed: " : "The load failed: ") + snap_error;
+                }
+                menu_dirty = redraw = rerender = true;
+            }
+        }
         Uint64 tl0 = SDL_GetPerformanceCounter();
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
@@ -2280,7 +2525,8 @@ int frontend_run(const char *disc, void *(*start_game)(void))
                     int a = b == SDL_GAMEPAD_BUTTON_DPAD_UP ? menu::UP : b == SDL_GAMEPAD_BUTTON_DPAD_DOWN ? menu::DOWN :
                             b == SDL_GAMEPAD_BUTTON_DPAD_LEFT ? menu::LEFT : b == SDL_GAMEPAD_BUTTON_DPAD_RIGHT ? menu::RIGHT :
                             b == SDL_GAMEPAD_BUTTON_SOUTH ? menu::OK :
-                            b == SDL_GAMEPAD_BUTTON_EAST || b == SDL_GAMEPAD_BUTTON_BACK ? menu::BACK : -1;
+                            b == SDL_GAMEPAD_BUTTON_EAST || b == SDL_GAMEPAD_BUTTON_BACK ? menu::BACK :
+                            b == SDL_GAMEPAD_BUTTON_WEST ? menu::ERASE : -1;
                     if (a >= 0) menu_act((menu::Action)a);
                 } else if (b == SDL_GAMEPAD_BUTTON_BACK && !input_owns_button(imp, b)) menu_open();
                 else input_pad_button_down(imp, b);
@@ -2312,6 +2558,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
                     else if (k == SDLK_RIGHT) a = menu::RIGHT;
                     else if (!e.key.repeat && (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE || k == SDLK_Z)) a = menu::OK;
                     else if (!e.key.repeat && (k == SDLK_ESCAPE || k == SDLK_BACKSPACE || k == SDLK_X)) a = menu::BACK;
+                    else if (!e.key.repeat && k == SDLK_DELETE) a = menu::ERASE;
                     if (a >= 0) { menu_act((menu::Action)a); break; }
                 }
                 if (!ctrl && !alt && !e.key.repeat && !mnu.is_open()) input_key_down(imp, e.key.scancode);
@@ -2356,12 +2603,22 @@ int frontend_run(const char *disc, void *(*start_game)(void))
             menu_open();
             std::stringstream ks(g_cl.menu_keys);
             std::string kname;
-            static const char *AN[6] = {"up", "down", "left", "right", "ok", "back"};
-            while (std::getline(ks, kname, ','))
-                for (int k = 0; k < 6; k++) if (kname == AN[k] && mnu.is_open()) mnu.act((menu::Action)k);
+            while (std::getline(ks, kname, ',')) menu_keyq.push_back(kname);
             printf("sf3pc: --menu-at: the menu at frame %u, keys %s\n", cur->frame, g_cl.menu_keys.c_str());
-            want_shot = true;
             menu_test = 1;
+        }
+        // (the keys one a pass; a PC save or load waited for; the game's thread given time to reach its safe point first)
+        static Uint64 menu_key_t = 0;
+        if (menu_test == 1 && !g_sl.pending && SDL_GetTicks() >= menu_key_t) {
+            if (menu_keyq.empty()) { want_shot = true; menu_test = 3; redraw = rerender = menu_dirty = true; }
+            else {
+                static const char *AN[7] = {"up", "down", "left", "right", "ok", "back", "erase"};
+                std::string kname = menu_keyq.front();
+                menu_keyq.erase(menu_keyq.begin());
+                for (int k = 0; k < 7; k++) if (kname == AN[k] && mnu.is_open()) menu_act((menu::Action)k);
+                printf("sf3pc: --menu-at: %s (%s)\n", kname.c_str(), mnu.status.c_str());
+                menu_key_t = SDL_GetTicks() + 150;
+            }
         }
         if (g_finish_why && !finishing) finishing = true;      // the run's end: draw what is left, then close
         // display lock: a present at every refresh; a new game frame is due at the first of each lock_k refreshes
@@ -2506,7 +2763,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
                                                  (int)(g_set.crt * 10 + 0.5f), g_set.mesh ? "_meshT" : "",
                                                  g_set.tex ? "_texf" : "", po.film ? "_film" : "");
             if (!save_target(dev, target, tw, th, path)) printf("sf3pc: screenshot failed: %s\n", path.c_str());
-            if (menu_test == 1) { menu_test = 2; quit = true; printf("sf3pc: --menu-at: %s\n", path.c_str()); }
+            if (menu_test == 3) { menu_test = 2; quit = true; printf("sf3pc: --menu-at: %s\n", path.c_str()); }
         }
         Uint64 nowt = SDL_GetTicks();
         if (nowt - last_title > 250) {

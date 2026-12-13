@@ -30,6 +30,7 @@
 // frame from the scene list's host array (runtime/video/scene: longer than the area -> FROM_HOST; the frontend turns the scene list on
 // with --sgl-limits 1).
 #include "sat.h"
+#include "snapshot.h"
 #include "addrplan.h"
 #include "units.h"
 #include <cstdio>
@@ -246,3 +247,6 @@ u32 sglbuf_dma_clip(u32 dst, u32 n)
     g_dma_drop_bytes += n - keep;
     return keep;
 }
+
+// (PC saves, snapshot.cpp) SGL's buffers moved for this 1ST
+void sglbuf_snap(SnapIO &io) { io.v(g_active); }

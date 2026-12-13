@@ -14,6 +14,7 @@
 // A routine with another calling convention (results in R4/R5, registers kept across the call) would need its own
 // shim: none is reached on the way to the title (the summary lists what ran).
 #include "sat.h"
+#include "snapshot.h"
 #include "onchip.h"
 #include "sh2.h"
 #include <cstdio>
@@ -230,6 +231,8 @@ u32 kept_call(u32 addr, u32 a, u32 b, u32 c, u32 d, u32 e, u32 f, u32 g, u32 h)
 // the game's soft reset (main.cpp's game_restart) left any kept code that was running, as the Saturn's jump to 1ST's
 // entry leaves whatever ran: the next call starts at depth 0 again (its stack from the PC stack, or the master's area)
 void kept_restart(void) { g_depth = 0; }
+// (PC saves, snapshot.cpp) kept code is running: its interpreted frames are on the game thread's stack (no safe point)
+bool kept_active(void) { return g_depth > 0; }
 
 // (--pc-vacated-watch) the master interpreter's PC while kept code runs (the instruction after the one running, or the hooked
 // address during a hook), 0 when none runs
@@ -243,4 +246,19 @@ void kept_report(FILE *f)
     for (auto &e : g_seen) fprintf(f, " %08X: %llu, %llu;", e.first, (unsigned long long)e.second.calls,
                                    (unsigned long long)e.second.steps);
     fprintf(f, "\n");
+}
+
+// (PC saves, snapshot.cpp) the kept entries' trampolines in the order they were first called (a host address the game's
+// frames hold for one must name the same entry after a load); kept code is never running at a safe point
+void kept_snap(SnapIO &io)
+{
+    io.v(g_nthunk);
+    if (g_nthunk < 0 || g_nthunk > NTHUNK) { io.bad = true; g_nthunk = 0; return; }
+    io.raw(g_thunk_addr, sizeof(u32) * (size_t)g_nthunk);
+    if (io.loading) {
+        g_thunk_of.clear();
+        for (int k = 0; k < g_nthunk; k++) g_thunk_of[g_thunk_addr[k]] = k;
+        g_depth = 0;
+        sh2_memory().invalidate_all();
+    }
 }

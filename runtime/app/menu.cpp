@@ -129,6 +129,14 @@ bool font_ok() { return F.ok; }
 bool Menu::act(Action a)
 {
     if (stack.empty()) return false;
+    if (prompt.on) {                                     // the question first: Left / Right choose, Enter answers, Esc is No
+        if (a == LEFT || a == RIGHT || a == UP || a == DOWN) prompt.yes = !prompt.yes;
+        else if (a == OK || a == BACK) {
+            prompt.on = false;
+            if (a == OK && prompt.yes && prompt.act) { auto f = prompt.act; f(); }
+        }
+        return !stack.empty();
+    }
     Page &p = pages[stack.back()];
     int n = (int)p.items.size();
     auto usable = [&](int i) { const Item &it = p.items[i]; return !it.enabled || it.enabled(); };
@@ -148,7 +156,8 @@ bool Menu::act(Action a)
             stack.push_back(it.page);
             pages[it.page].sel = pages[it.page].top = 0;
             status.clear();
-        } else if (it.change) {
+            if (pages[it.page].enter) pages[it.page].enter();
+        } else if (it.change && (a == OK || !it.enter_only)) {
             status.clear();
             it.change(a == LEFT ? -1 : a == RIGHT ? 1 : 0);
         }
@@ -157,6 +166,9 @@ bool Menu::act(Action a)
     case BACK:
         if (stack.size() == 1) leave();
         else { stack.pop_back(); status.clear(); }
+        break;
+    case ERASE:
+        if (n && p.items[p.sel].erase) { status.clear(); auto f = p.items[p.sel].erase; f(); }
         break;
     }
     return !stack.empty();
@@ -188,6 +200,8 @@ void draw(Menu &m, std::vector<uint32_t> &out, int w, int h)
         std::string title;
         for (size_t k = 0; k < m.stack.size(); k++) title += (k ? std::string("  ") + RARR + "  " : std::string()) + m.pages[m.stack[k]].title;
         text(cv, x0 + pad, y0 + 5 * DOT, title, SOFT);
+        std::string head = m.header ? m.header() : std::string();
+        if (!head.empty()) text(cv, x1 - pad - text_w(head), y0 + 5 * DOT, head, CHOSEN);
         cv.rect(x0 + pad, y0 + 5 * DOT + ROW, x1 - pad, y0 + 5 * DOT + ROW + DOT / 2 + 1, edge, 0.5f);
         // the rows
         const int ry0 = y0 + 8 * DOT + ROW, foot = 3 * ROW + 6 * DOT, rows = std::max(1, (y1 - foot - ry0) / ROW);
@@ -207,16 +221,40 @@ void draw(Menu &m, std::vector<uint32_t> &out, int w, int h)
                 size_t br = v.rfind(" (");
                 if (br != std::string::npos && br && v.back() == ')' &&
                     text_w(it.label) + text_w(v) + text_w(std::string(LARR) + "  " + RARR) + 6 * DOT > x1 - x0 - 2 * pad) v.resize(br);
-                if (chosen && on && it.change) v = std::string(LARR) + " " + v + " " + RARR;
+                if (chosen && on && it.change && !it.enter_only) v = std::string(LARR) + " " + v + " " + RARR;
             }
-            // the label, cut to leave the value its room (and a gap)
+            // (the save lists) the icon: a box with its letter (placeholders: the game's own icons, and the PC's the owner
+            // draws, are to come)
+            int lx = x0 + pad;
+            if (it.icon) {
+                static const Rgb ic[4] = {{0, 0, 0}, {0.45f, 0.9f, 0.5f}, {0.35f, 0.6f, 1.0f}, {1.0f, 0.62f, 0.25f}};
+                static const char *il[4] = {"", "P", "I", "C"};
+                int k = it.icon & 3, iy = y + DOT;
+                Rgb col = on ? ic[k] : Rgb{ic[k].r * 0.55f, ic[k].g * 0.55f, ic[k].b * 0.55f};
+                cv.rect(lx, iy, lx + 12 * DOT, iy + 12 * DOT, BLACK, 0.6f);
+                cv.rect(lx + DOT, iy + DOT, lx + 11 * DOT, iy + 11 * DOT, col, 0.95f);
+                text(cv, lx + (12 * DOT - text_w(il[k])) / 2, iy - DOT, il[k], BLACK);
+                lx += 16 * DOT;
+            }
+            // the label, cut to leave the value (and the middle column) its room (and a gap)
             std::string lab = it.label + (it.page >= 0 ? std::string("  ") + RARR : std::string());
-            int room = x1 - x0 - 2 * pad - (v.empty() ? 0 : text_w(v) + 6 * DOT);
+            const int midx = x0 + pad + 92 * DOT;
+            int right = !it.mid.empty() ? midx - 4 * DOT : x1 - pad - (v.empty() ? 0 : text_w(v) + 6 * DOT);
+            int room = right - lx;
             if (text_w(lab) > room) {
                 while (lab.size() > 1 && text_w(lab + "...") > room) lab.pop_back();
                 lab += "...";
             }
-            text(cv, x0 + pad, y + DOT, lab, c);
+            text(cv, lx, y + DOT, lab, c);
+            if (!it.mid.empty()) {
+                std::string mid = it.mid;
+                int mroom = x1 - pad - (v.empty() ? 0 : text_w(v) + 6 * DOT) - midx;
+                if (text_w(mid) > mroom) {
+                    while (mid.size() > 1 && text_w(mid + "...") > mroom) mid.pop_back();
+                    mid += "...";
+                }
+                text(cv, midx, y + DOT, mid, c);
+            }
             if (!v.empty()) text(cv, x1 - pad - text_w(v), y + DOT, v, c);
         }
         if (p.top > 0) text(cv, x1 - pad - text_w("\x82"), ry0 - ROW + DOT, "\x82", SOFT);
@@ -241,8 +279,23 @@ void draw(Menu &m, std::vector<uint32_t> &out, int w, int h)
             while (lines[k].size() > 1 && text_w(lines[k]) > wmax) lines[k].pop_back();
             text(cv, x0 + pad, fy + (int)k * ROW, lines[k], !m.status.empty() ? CHOSEN : SOFT);
         }
-        std::string keys = std::string("Enter: choose  ") + LARR + RARR + ": change  Esc: " + (m.stack.size() > 1 ? "back" : "close");
+        std::string keys = !p.keys.empty() ? p.keys :
+                           std::string("Enter: choose  ") + LARR + RARR + ": change  Esc: " + (m.stack.size() > 1 ? "back" : "close");
         text(cv, x0 + pad, fy + 2 * ROW, keys, GREY);
+        // the question over the page (the save lists): its two lines, Yes and No
+        if (m.prompt.on) {
+            const int bw = std::min(230 * DOT, x1 - x0 - 4 * DOT), bh = 3 * ROW + 10 * DOT, bx = (w - bw) / 2, by = (h - bh) / 2;
+            cv.rect(bx, by, bx + bw, by + bh, {0.04f, 0.06f, 0.2f}, 0.96f);
+            cv.rect(bx, by, bx + bw, by + DOT, edge, 1); cv.rect(bx, by + bh - DOT, bx + bw, by + bh, edge, 1);
+            cv.rect(bx, by, bx + DOT, by + bh, edge, 1); cv.rect(bx + bw - DOT, by, bx + bw, by + bh, edge, 1);
+            text(cv, bx + 8 * DOT, by + 5 * DOT, m.prompt.question, WHITE);
+            text(cv, bx + 8 * DOT, by + 5 * DOT + ROW, m.prompt.line, SOFT);
+            const int yy = by + 5 * DOT + 2 * ROW, xy = bx + 60 * DOT, xn = bx + 150 * DOT;
+            int sx = m.prompt.yes ? xy : xn;
+            cv.rect(sx - 3 * DOT, yy - DOT, sx + text_w(m.prompt.yes ? "Yes" : "No") + 3 * DOT, yy + ROW - 3 * DOT, {0.3f, 0.42f, 0.85f}, 0.55f);
+            text(cv, xy, yy, "Yes", m.prompt.yes ? CHOSEN : WHITE);
+            text(cv, xn, yy, "No", m.prompt.yes ? WHITE : CHOSEN);
+        }
     }
     out.resize((size_t)w * h);
     for (size_t i = 0; i < out.size(); i++) {

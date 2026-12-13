@@ -15,6 +15,7 @@
 // first signal after SSHON (its start code only sets its own registers before it waits, so the order is the Saturn's).
 // Its on-chip units are its own (onchip.h: division unit, DMA controller, FRT); everything else is the platform's bus.
 #include "sat.h"
+#include "snapshot.h"
 #include "onchip.h"
 #include "sh2.h"
 #include "sgltap.h"
@@ -202,4 +203,12 @@ void slave_report(void)
     if (g_cpu)
         printf("sf3pc: slave CPU: %llu runs, %llu instructions, PC 0x%08X\n", (unsigned long long)g_runs,
                (unsigned long long)g_cpu->steps, g_cpu->pc);
+}
+
+// (PC saves, snapshot.cpp) the slave's registers and run state, its cache's data array, its start and interrupt
+void slave_snap(SnapIO &io)
+{
+    g_cpu->snap(io);
+    io.arr(g_bus.cache_data);
+    io.v(g_started); io.v(g_start_pending); io.v(g_irq_pending);
 }

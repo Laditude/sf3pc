@@ -10,6 +10,7 @@
 // pc_enter also keeps the call trace (compared with the emulator's: pc/tools/boot_trace.py) and stops the run at a
 // chosen function's n-th entry with work RAM dumped (pc/tools/ramcmp.py).
 #include "sat.h"
+#include "snapshot.h"
 #include "frontend.h"
 #include <algorithm>
 #include <chrono>
@@ -32,6 +33,7 @@ static const u32 COST_CALL = 24, COST_IO = 8;
 static FILE *g_trace;
 static u32 g_ring[64];
 static u32 g_ring_n;
+static u32 g_stall_calls, g_stall_still;     // the stall check at each V-blank-in: the ring's count then, frames since it moved
 static u32 g_stop_addr, g_stop_nth, g_stop_seen;
 static char g_dump[512];
 static u32 g_max_frames;
@@ -241,7 +243,7 @@ static void line_start(void)
     }
     if (g_line == VBLANK_LINE) {                              // V-blank in
         g_frames++;
-        static u32 calls_then, still;
+        u32 &calls_then = g_stall_calls, &still = g_stall_still;
         extern u32 g_io_last_read;
         if (g_ring_n == calls_then && ++still >= 120)             // two seconds without a call: a poll that never ends
             fatal("no function entered for 120 frames (the last register read 0x%08X)", g_io_last_read);
@@ -257,6 +259,7 @@ static void line_start(void)
         cd_frame();                                           // the CD block's periodic status report
         { void trv_frame(void); trv_frame(); }                 // the active scenario's translation values (transl_values.cpp)
         harness_frame(g_frames);
+        { void snap_frame(u32); snap_frame(g_frames); }         // (PC saves, snapshot.cpp) its test's frames
         if (g_vdp2_dir) vdp2_dump(g_vdp2_dir, g_frames);
         pad_latch(g_frames);                                  // the pad the next frame's INTBACK answers report
         audio_frame(g_frames);                                // the sound's one call per frame (runtime/audio)
@@ -373,6 +376,7 @@ bool sched_in_irq(void) { return g_irq_depth > 0; }
 extern "C" void pc_enter(u32 addr)
 {
     if (g_slv_nat) { pc_cyc_pending += COST_CALL; return; }   // (the slave's C: counted to the slave, no trace or hooks)
+    if (g_snap_req) snap_point();                             // (PC saves: the window's or the test's request, snapshot.cpp)
     if (addr == g_seed_addr) harness_seed_entry();
     if (addr == g_seed2_addr) harness_seed2_entry();
     if (g_test_enter) g_test_enter(addr);                     // TEST HOOK
@@ -402,7 +406,17 @@ void sched_init(void) { g_cyc = 0; g_line = 0; g_t0 = std::chrono::steady_clock:
 extern "C" void pc_tick(void)
 {
     if (g_slv_nat) { pc_cyc_pending += 4; return; }
+    if (g_snap_req) snap_point();                             // (PC saves, snapshot.cpp)
     if (g_test_enter) g_test_enter(0);                        // TEST HOOK
     sched_cycles(4);
     irq_check();
+}
+
+// (PC saves, snapshot.cpp) the clock, the master's status register and GBR, the call ring (idle_skip, the stall check),
+// the interrupts' state, the counted work not yet on the clock and the budget's remainder
+void sched_snap(SnapIO &io)
+{
+    io.v(g_sr); io.v(g_frames); io.v(g_gbr); io.v(g_cyc); io.v(g_line);
+    io.arr(g_ring); io.v(g_ring_n); io.v(g_stall_calls); io.v(g_stall_still);
+    io.v(g_irq_depth); io.v(g_onchip_pending); io.v(pc_cyc_pending); io.v(g_budget_rem);
 }

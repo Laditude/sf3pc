@@ -23,6 +23,7 @@
 // original reached through disp_unit_fn): it tells the scene list where a command starts and ends (what the interpreter
 // path's watches on the dispatcher's loop tell) and the check which types a signal ran.
 #include "sat.h"
+#include "snapshot.h"
 #include "units.h"
 #include "onchip.h"
 #include "sgltap.h"
@@ -469,3 +470,11 @@ int sglnat_begin(bool sgltap_on_signal)
 }
 
 void sglnat_end(u64 steps, u64 ticks) { check_post(steps, ticks); }
+
+// (PC saves, snapshot.cpp) whether the slave's last start went native; after a load the hooks and the handlers' host
+// functions are found again in this run (decide)
+void sglnative_snap(SnapIO &io)
+{
+    io.v(g_first); io.v(g_ok);
+    if (io.loading && g_mode == 1 && g_ok) g_ok = decide();
+}

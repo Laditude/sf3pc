@@ -296,9 +296,24 @@ static void game_thread(void *)
 
 // the game's thread in the 64-bit build: a thread of its own with a large stack (the game's C, the platform under it,
 // and kept code with the host calls it makes nest deeply)
+// (13 Dec 2026, PC saves) with the fixed-address layout (m3/src/memmap.cpp) the game's C runs on a native stack at a fixed
+// address (snapshot.cpp copies it into a save, and puts it back in the next run where it was): the thread starts on a
+// small system stack and moves there at once (snapshot.cpp snap_stack_call); the restore's own stack is that area's
+// lowest MB
+static void game_thread_fixed(void *)
+{
+    size_t size;
+    u8 *lo = (u8 *)mem_game_stack(&size);
+    void snap_stack_call(void *top, void (*fn)(void *), void *arg, void *limit);
+    if (lo) snap_stack_call(lo + size, game_thread, NULL, lo);
+    else game_thread(NULL);
+}
+
 static void *start_game(void)
 {
-    return plat_thread_start(game_thread, NULL, 32u << 20);
+    size_t size;
+    bool fixed = mem_fixed() && mem_game_stack(&size);
+    return plat_thread_start(fixed ? game_thread_fixed : game_thread, NULL, fixed ? 1u << 20 : 32u << 20);
 }
 
 // TEST HOOK: a test entry linked into the program (tests/pc_funcdiff) sets this; it answers -1 for a command line

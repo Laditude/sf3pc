@@ -11,6 +11,7 @@
 //   LAST (the harness's count: frames from 1ST's entry), so the reads of the frames after them see them.
 // Opposite directions held together (possible on a keyboard, not on the pad) cancel.
 #include "frontend.h"
+#include "snapshot.h"
 #include <atomic>
 #include <cctype>
 #include <cstdio>
@@ -115,3 +116,6 @@ bool pad_script(const char *path, char *why, size_t n)
     fclose(f);
     return true;
 }
+
+// (PC saves, snapshot.cpp) the pad INTBACK answers with and the taps held for it
+void pad_snap(SnapIO &io) { io.arr(g_latched); io.arr(g_tap_hold); }

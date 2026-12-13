@@ -1,6 +1,7 @@
 // A save's PC-only unit state: see savewide.h. Nothing here runs a listing's way: a BUP_Read only remembers what it put
 // where; the planes are touched at pc_save_in (the game's x002_load, every real load) and nowhere else.
 #include "savewide.h"
+#include "snapshot.h"
 #include "saves.h"
 #include <cstdio>
 #include <cstdlib>
@@ -195,4 +196,16 @@ void pc_save_in(u32 buf)
         else fprintf(stderr, "sf3pc: savewide: pc_save_in(0x%08X): no file read there: zeros\n", buf);
     }
 }
+}
+
+// (PC saves, snapshot.cpp) the game's save files read into memory and its save buffers, with their wide parts
+void savewide_snap(SnapIO &io)
+{
+    for (std::vector<Ent> *v : {&g_reads, &g_outs}) {
+        u64 n = v->size();
+        io.v(n);
+        if (io.loading) { if (n > 4096) { io.bad = true; return; } v->resize((size_t)n); }
+        for (Ent &e : *v) { io.v(e.addr); io.v(e.len); io.v(e.seq); io.vec(e.snap); }
+    }
+    io.v(g_seq);
 }

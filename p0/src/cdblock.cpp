@@ -34,6 +34,7 @@
 // The BIOS isn't run: the CD block starts as the BIOS leaves it after the disc check (the disc authenticated, the
 // drive paused at the start of the data track, 2048-byte sectors, every filter and partition reset).
 #include "plat.h"
+#include "snapshot.h"
 #include "sat.h"
 #include <cstdio>
 #include <cstdlib>
@@ -858,4 +859,34 @@ void cd_report(void)
         printf(" partition %d: %d sectors (file %d from its sector %u);", p, (int)g.part[p].size(), id, in);
     }
     printf("\n");
+}
+
+// (PC saves, snapshot.cpp) the CD block whole: its registers and commands, the drive's place and timing, the filters,
+// partitions and sectors held, a transfer in progress, and the directory last read
+void cd_snap(SnapIO &io)
+{
+    io.v(g.hirq); io.v(g.hmask); io.arr(g.cr); io.arr(g.in); io.v(g.resp_pending); io.v(g.status); io.v(g.fad);
+    io.v(g.playing); io.v(g.audio); io.v(g.play_end); io.v(g.last_end); io.v(g.in_film); io.v(g.film_active);
+    io.v(g.repeat); io.v(g.file_read); io.v(g.audio_cyc); io.v(g.subq_cyc); io.v(g.data_cyc); io.v(g.film_delay);
+    io.v(g.dev_filter); io.v(g.last_part); io.arr(g.filt);
+    for (auto &q : g.part) {
+        std::vector<int> v(q.begin(), q.end());
+        io.vec(v);
+        if (io.loading) q.assign(v.begin(), v.end());
+    }
+    // the sectors held: those not free (a free slot's bytes are never read)
+    u64 ns = g.slot.size();
+    io.v(ns);
+    if (io.loading && ns != g.slot.size()) { io.bad = true; return; }
+    io.vec(g.free_slots);
+    std::vector<u8> held(g.slot.size(), 1);
+    for (int f : g.free_slots) if (f >= 0 && (size_t)f < held.size()) held[(size_t)f] = 0;
+    for (size_t k = 0; k < g.slot.size(); k++) if (held[k]) io.v(g.slot[k]);
+    io.v(g.get_len); io.v(g.put_len);
+    int xk = (int)g.xkind;
+    io.v(xk);
+    if (io.loading) g.xkind = (decltype(g.xkind))xk;
+    io.vec(g.xdata); io.v(g.xpos); io.v(g.xpart); io.vec(g.xsect); io.v(g.xdelete); io.v(g.xwords_done);
+    io.v(g.x_origin_file_pos); io.v(g.x_origin_file); io.v(g.scope_first);
+    io.vec(g_cdir);
 }
