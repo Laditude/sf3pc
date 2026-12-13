@@ -11,6 +11,7 @@
 //   LAST (the harness's count: frames from 1ST's entry), so the reads of the frames after them see them.
 // Opposite directions held together (possible on a keyboard, not on the pad) cancel.
 #include "frontend.h"
+#include "gamecopy.h"
 #include "snapshot.h"
 #include <atomic>
 #include <cctype>
@@ -55,9 +56,14 @@ void pad_latch(u32 frame)
             if (s.port == p && frame >= s.first && frame <= s.last) b |= s.bits;
         u16 macro_pad(int port);                    // --macro (macro.cpp, test only)
         b |= macro_pad(p);
+        u16 own;
+        if (gamecopy_pad(p, &own)) b = own;         // (SL6) the restart that loads a game save presses its own buttons
         g_latched[p] = clean(b);
     }
 }
+
+// (SL6, gamecopy.cpp) the buttons the pad answers with from now, before the next latch
+void pad_override_now(int port, u16 bits) { g_latched[port & 1] = clean((u16)(bits & PAD_ALL)); }
 
 u16 pad_parse_buttons(const char *s)
 {

@@ -26,7 +26,15 @@
 //   mem:N:K         at frame N a save in memory; frames N+1..N+K hashed; the save loaded; those frames again, compared
 //   save:N:K:FILE   at frame N a save to FILE, frames N+1..N+K hashed into FILE.hash; the run ends
 //   load:M:FILE     at frame M FILE loaded, then its frames compared with FILE.hash; the run ends with PASS or FAIL
+//   copy:N:K:DEV:NAME  (SL6) at frame N a PC copy of game save NAME on DEV (0 internal, 1 cartridge) asked for as the game's
+//                   save asks for it (gamecopy.cpp), frames N+1..N+K hashed into the copy's FILE.hash; the run ends
+//   reload:N:DEV:NAME  (SL6) at frame N the restart that loads game save NAME on DEV (gamecopy.cpp); PASS when it ends with
+//                   that save loaded and the game state's scene and leader the save's
+//
+// (SL6) A game save's PC copy (gamecopy.h) is made here too, at the first safe point after the game wrote the save
+// (SNAP_REQ_COPY): the same file with a first payload section "GSAV" (the tie: device, name, date, size, CRC-32, FNV-1a 64).
 #include "snapshot.h"
+#include "gamecopy.h"
 #include "sat.h"
 #include "saves.h"
 #include <algorithm>
@@ -78,6 +86,28 @@ int scenario_of_bank(int bank) { static const int sc[4] = {3, 1, 2, 4}; return s
 
 extern const unsigned sf3_trv_campaign;              // the build's campaign block (+1: the active bank), 0: none
 bool disp_unit_state(const char *suffix, bool *resident, bool *displaced);   // dispatch.cpp
+void disp_unit_id(uint32_t *count, uint64_t *hash);                           // dispatch.cpp (SL6)
+
+// ---- (SL6) the hashes a game save's copy is tied with ----
+uint32_t snap_crc32(const uint8_t *p, size_t n)
+{
+    static uint32_t t[256];
+    if (!t[1])
+        for (uint32_t i = 0; i < 256; i++) {
+            uint32_t v = i;
+            for (int k = 0; k < 8; k++) v = v & 1 ? 0xEDB88320u ^ (v >> 1) : v >> 1;
+            t[i] = v;
+        }
+    uint32_t c = ~0u;
+    for (size_t i = 0; i < n; i++) c = t[(c ^ p[i]) & 255] ^ (c >> 8);
+    return ~c;
+}
+uint64_t snap_fnv64(const uint8_t *p, size_t n)
+{
+    uint64_t x = 0xCBF29CE484222325ull;
+    for (size_t i = 0; i < n; i++) x = (x ^ p[i]) * 0x100000001B3ull;
+    return x;
+}
 
 const char *snap_place(int bank, int scene)
 {
@@ -380,14 +410,14 @@ struct Part { const char *name; void (*fn)(SnapIO &); };
 void sched_snap(SnapIO &), mem_snap(SnapIO &), io_snap(SnapIO &), disp_snap(SnapIO &), kept_snap(SnapIO &),
     slave_snap(SnapIO &), sglnative_snap(SnapIO &), onchip_snap(SnapIO &), bios_snap(SnapIO &), game_abi_snap(SnapIO &),
     switches_snap(SnapIO &), vdp1fb_snap(SnapIO &), pad_snap(SnapIO &), standin_snap(SnapIO &), sglbuf_snap(SnapIO &),
-    savewide_snap(SnapIO &), cd_snap(SnapIO &), sound_snap(SnapIO &);
+    savewide_snap(SnapIO &), cd_snap(SnapIO &), sound_snap(SnapIO &);   // (gamecopy_snap: gamecopy.h)
 // (switches before the units: residency's gates read them)
 static const Part snap_parts[] = {
     {"sched", sched_snap},       {"mem", mem_snap},           {"io", io_snap},           {"switches", switches_snap},
     {"disp", disp_snap},         {"kept", kept_snap},         {"slave", slave_snap},     {"sglnative", sglnative_snap},
     {"onchip", onchip_snap},     {"bios", bios_snap},         {"game_abi", game_abi_snap}, {"vdp1fb", vdp1fb_snap},
     {"pad", pad_snap},           {"standin", standin_snap},   {"sglbuf", sglbuf_snap},   {"savewide", savewide_snap},
-    {"cd", cd_snap},             {"sound", sound_snap},
+    {"cd", cd_snap},             {"sound", sound_snap},       {"gamecopy", gamecopy_snap},
 };
 // after a load: what this run keeps of its own and rebuilds (the scene list's tap starts afresh, as after a soft reset;
 // the translation values follow the campaign now in memory)
@@ -465,10 +495,51 @@ static void fill_head(FileHead &h)
     snprintf(h.detail, sizeof h.detail, "%s", snap_save_info.detail.c_str());
 }
 
-// the payload of a save just captured: the memory, the parts, the stack
-static void build_payload(std::vector<uint8_t> &pay)
+// (SL6) a game save's copy: its tie, the payload's first section (GSAV: "GSV1", device, name 12, date, size, CRC-32, FNV-1a)
+static void tie_section(std::vector<uint8_t> &pay, const SnapTie &t)
 {
     std::vector<uint8_t> body;
+    body.insert(body.end(), {'G', 'S', 'V', '1'});
+    put32(body, (uint32_t)t.dev);
+    body.insert(body.end(), t.name, t.name + 12);
+    put32(body, t.date);
+    put32(body, t.size);
+    put32(body, t.crc);
+    put64(body, t.fnv);
+    section(pay, "GSAV", body);
+}
+
+// (SL6) the run's setup: its code units (dispatch.cpp disp_unit_id), the section after a copy's tie (else the first).
+// A save made with other units (another install, disc or set of mods: the save folder is shared by default) is refused
+// before anything of the running game is replaced, and the lists say so (snap_read_info)
+static const char *SETUP_WHY = "made with another setup of the game (another install, disc or mods): it can't be loaded here";
+static void unit_section(std::vector<uint8_t> &pay)
+{
+    std::vector<uint8_t> body;
+    uint32_t n;
+    uint64_t h;
+    disp_unit_id(&n, &h);
+    body.insert(body.end(), {'U', 'N', 'T', '1'});
+    put32(body, n);
+    put64(body, h);
+    section(pay, "UNIT", body);
+}
+static bool unit_same(const uint8_t *b)              // (the section's 16 bytes)
+{
+    uint32_t n, n2;
+    uint64_t h, h2;
+    memcpy(&n, b + 4, 4);
+    memcpy(&h, b + 8, 8);
+    disp_unit_id(&n2, &h2);
+    return !memcmp(b, "UNT1", 4) && n == n2 && h == h2;
+}
+
+// the payload of a save just captured: the memory, the parts, the stack (a copy's tie first, then the setup)
+static void build_payload(std::vector<uint8_t> &pay, const SnapTie *tie = nullptr)
+{
+    std::vector<uint8_t> body;
+    if (tie) tie_section(pay, *tie);
+    unit_section(pay);
     u32 at, size;
     u8 *host;
     bool io;
@@ -566,8 +637,44 @@ bool snap_read_info(const std::string &path, SnapInfo &info)
     info.saved = h.saved;
     info.scenario = (int)h.scenario;
     info.why = head_why(h);
+    for (int k = 0; k < 2 && info.why.empty(); k++) {    // (SL6) the setup: the first section, or the one after a tie
+        uint8_t s[12 + 16];
+        f.read((char *)s, 12);
+        uint64_t len;
+        memcpy(&len, s + 4, 8);
+        if (f.gcount() != 12) break;
+        if (!memcmp(s, "GSAV", 4) && len < 4096) { f.seekg((std::streamoff)len, std::ios::cur); continue; }
+        if (memcmp(s, "UNIT", 4) || len != 16) break;
+        f.read((char *)s + 12, 16);
+        if (f.gcount() == 16 && !unit_same(s + 12)) info.why = SETUP_WHY;
+        break;
+    }
     info.readable = info.why.empty() && snap_available(nullptr);
     if (info.why.empty() && !info.readable) snap_available(&info.why);
+    return true;
+}
+
+bool snap_read_tie(const std::string &path, SnapTie &t)
+{
+    t = SnapTie();
+    std::ifstream f(fs::u8path(path), std::ios::binary);
+    FileHead h;
+    if (!f || !read_head(f, h)) return false;
+    uint8_t s[12 + 40];
+    f.read((char *)s, sizeof s);
+    uint64_t len;
+    memcpy(&len, s + 4, 8);
+    if (f.gcount() != (std::streamsize)sizeof s || memcmp(s, "GSAV", 4) || len != 40 || memcmp(s + 12, "GSV1", 4)) return false;
+    const uint8_t *b = s + 16;
+    uint32_t dev;
+    memcpy(&dev, b, 4);
+    t.dev = (int)dev;
+    memcpy(t.name, b + 4, 12);
+    t.name[11] = 0;
+    memcpy(&t.date, b + 16, 4);
+    memcpy(&t.size, b + 20, 4);
+    memcpy(&t.crc, b + 24, 4);
+    memcpy(&t.fnv, b + 28, 8);
     return true;
 }
 
@@ -592,6 +699,35 @@ static int do_save(const std::string &path)
     g_stack_img.clear();
     g_stack_img.shrink_to_fit();
     return write_file(path, pay, snap_error) ? SNAP_SAVED : SNAP_SAVE_FAILED;
+}
+
+// (SL6) a game save's PC copy, asked for when the game wrote that save (gamecopy.cpp): SNAP_SAVED, SNAP_SAVE_FAILED,
+// SNAP_GO (none asked for), or SNAP_LOADED when the capture returns into a loaded copy
+static std::string g_copy_path;                      // the last copy made (the test's file)
+// (the copy's path and tie are kept here, not in do_copy's frame: when a load returns into the capture, that frame is
+// the saved run's, and a string of its own there would free the saved run's memory on the way out)
+static std::string g_copy_to;
+static SnapTie g_copy_tie;
+static int do_copy(void)
+{
+    std::string &path = g_copy_to;
+    SnapTie &tie = g_copy_tie;
+    if (!gamecopy_take(path, tie)) return SNAP_GO;
+    if (!snap_available(&snap_error)) return SNAP_SAVE_FAILED;
+    snap_info_now(snap_save_info, nullptr);
+    if (snap_capture()) return SNAP_LOADED;
+    std::vector<uint8_t> pay;
+    build_payload(pay, &tie);
+    g_stack_img.clear();
+    g_stack_img.shrink_to_fit();
+    std::string name(tie.name, strnlen(tie.name, 11));
+    if (!write_file(path, pay, snap_error)) {
+        printf("sf3pc: the PC copy of game save %s could not be written: %s\n", name.c_str(), snap_error.c_str());
+        return SNAP_SAVE_FAILED;
+    }
+    g_copy_path = path;
+    printf("sf3pc: PC copy of game save %s made: %s\n", name.c_str(), path.c_str());
+    return SNAP_SAVED;
 }
 
 // a save in memory (the test): the payload kept
@@ -626,7 +762,10 @@ static int load_payload(const std::vector<uint8_t> &pay)
         if (len > n - i) return bad("a section's length");
         const uint8_t *b = d + i, *e = d + i + len;
         i += (size_t)len;
-        if (!memcmp(tag, "MEMR", 4)) {
+        if (!memcmp(tag, "UNIT", 4)) {                // (SL6) the setup: refused here, before anything is replaced
+            if (e - b != 16) return bad("its setup");
+            if (!unit_same(b)) { snap_error = std::string("this save was ") + SETUP_WHY; return SNAP_LOAD_FAILED; }
+        } else if (!memcmp(tag, "MEMR", 4)) {
             if (e - b < 9) return bad("a memory range");
             Mem m;
             memcpy(&m.at, b, 4);
@@ -755,6 +894,9 @@ static int g_t_pass;                                 // mem: 0 before the save, 
 static uint32_t g_t_bad, g_t_first_bad;
 static FILE *g_t_out;
 static int g_t_act;                                  // the safe point's work: 1 save (mem / file), 2 load (mem / file)
+static int g_t_dev;                                  // (SL6) copy / reload: the game save's device and name
+static char g_t_name[12];
+static uint32_t g_t_scene, g_t_leader;               // reload: the save's scene and leader
 
 static uint64_t frame_hash(void)
 {
@@ -781,7 +923,9 @@ static void test_init(void)
     if (sscanf(s.c_str(), "mem:%u:%u", &a, &b) == 2) g_t_mode = 1;
     else if (sscanf(s.c_str(), "save:%u:%u:%1023[^\n]", &a, &b, file) == 3) g_t_mode = 2;
     else if (sscanf(s.c_str(), "load:%u:%1023[^\n]", &a, file) == 2) g_t_mode = 3;
-    else { fprintf(stderr, "sf3pc: SF3PC_SNAP_TEST=%s: mem:N:K, save:N:K:FILE or load:M:FILE\n", e); exit(2); }
+    else if (sscanf(s.c_str(), "copy:%u:%u:%d:%11[^\n]", &a, &b, &g_t_dev, g_t_name) == 4) g_t_mode = 4;
+    else if (sscanf(s.c_str(), "reload:%u:%d:%11[^\n]", &a, &g_t_dev, g_t_name) == 3) g_t_mode = 5;
+    else { fprintf(stderr, "sf3pc: SF3PC_SNAP_TEST=%s: mem:N:K, save:N:K:FILE, load:M:FILE, copy:N:K:DEV:NAME or reload:N:DEV:NAME\n", e); exit(2); }
     g_t_n = a;
     g_t_k = b;
     g_t_file = file;
@@ -806,8 +950,40 @@ void snap_frame(uint32_t frame)
 {
     test_init();
     if (!g_t_mode) return;
+    if (g_t_mode == 5) {                             // (SL6) the restart that loads a game save
+        if (g_t_pass == 0 && frame == g_t_n) {
+            const saves::File *f = saves::op_find(g_t_dev, g_t_name);
+            std::string why;
+            if (!f || f->data.size() < 12 + 0x1A0) why = "no such game save";
+            else {
+                g_t_scene = (uint32_t)f->data[12 + 0x10] << 8 | f->data[12 + 0x11];
+                g_t_leader = f->data[12 + 0x100];
+                if (gamecopy_reload_start(g_t_dev, g_t_name, &why)) why.clear();
+            }
+            if (!why.empty()) { printf("sf3pc: snap test reload: FAIL (%s)\n", why.c_str()); sched_finish("snap test FAIL"); return; }
+            g_t_pass = 1;
+            return;
+        }
+        int st = g_t_pass == 1 ? gamecopy_reload_state() : RELOAD_IDLE;
+        if (st == RELOAD_DONE || st == RELOAD_FAILED) {
+            u32 gs = rd32(GS_PTR);
+            uint32_t scene = rd16(gs + 0x10), leader = rd8(gs + 0x100);
+            bool ok = st == RELOAD_DONE && scene == g_t_scene && leader == g_t_leader;
+            printf("sf3pc: snap test reload: %s (frame %u: %s; scene %u, the save's %u; leader %u, the save's %u)\n", ok ? "PASS" : "FAIL",
+                   frame, st == RELOAD_DONE ? "loaded" : gamecopy_reload_message().c_str(), scene, g_t_scene, leader, g_t_leader);
+            sched_finish(ok ? "snap test PASS" : "snap test FAIL");
+        }
+        return;
+    }
+    if (g_t_mode == 4 && g_t_pass == 0) {            // (SL6) a game save's copy, asked for as the game's save asks for it
+        if (frame == g_t_n && !gamecopy_test_copy(g_t_dev, g_t_name)) {
+            printf("sf3pc: snap test copy: FAIL (no such game save, or PC saves are off)\n");
+            sched_finish("snap test FAIL");
+        }
+        return;
+    }
     if (g_t_mode == 3) {
-        if (g_t_pass == 0 && frame == g_t_first_bad) { g_t_act = 2; g_snap_req = 1; g_t_first_bad = 0; return; }
+        if (g_t_pass == 0 && frame == g_t_first_bad) { g_t_act = 2; g_snap_req |= SNAP_REQ_HOLD; g_t_first_bad = 0; return; }
         if (g_t_pass == 1 && frame > g_t_n && frame <= g_t_n + g_t_k) {
             uint64_t h = frame_hash();
             if (h != g_t_hash[frame - g_t_n - 1] && !g_t_bad++) g_t_first_bad = frame;
@@ -819,22 +995,22 @@ void snap_frame(uint32_t frame)
         }
         return;
     }
-    if (g_t_pass == 0 && frame == g_t_n) { g_t_act = 1; g_snap_req = 1; return; }
+    if (g_t_pass == 0 && frame == g_t_n) { g_t_act = 1; g_snap_req |= SNAP_REQ_HOLD; return; }
     if (g_t_pass >= 1 && frame > g_t_n && frame <= g_t_n + g_t_k) {
         uint64_t h = frame_hash();
-        if (g_t_mode == 2) {
+        if (g_t_mode == 2 || g_t_mode == 4) {
             if (!g_t_out) g_t_out = fopen((g_t_file + ".hash").c_str(), "w");
             if (g_t_out) fprintf(g_t_out, "%u %016llx\n", frame, (unsigned long long)h);
             if (frame == g_t_n + g_t_k) {
                 if (g_t_out) fclose(g_t_out);
-                printf("sf3pc: snap test save: %s and %u frames' hashes written\n", g_t_file.c_str(), g_t_k);
+                printf("sf3pc: snap test %s: %s and %u frames' hashes written\n", g_t_mode == 4 ? "copy" : "save", g_t_file.c_str(), g_t_k);
                 sched_finish("snap test saved");
             }
             return;
         }
         if (g_t_pass == 1) {
             g_t_hash.push_back(h);
-            if (frame == g_t_n + g_t_k) { g_t_act = 2; g_snap_req = 1; }
+            if (frame == g_t_n + g_t_k) { g_t_act = 2; g_snap_req |= SNAP_REQ_HOLD; }
         } else {
             if (h != g_t_hash[frame - g_t_n - 1] && !g_t_bad++) g_t_first_bad = frame;
             if (frame == g_t_n + g_t_k) {
@@ -852,10 +1028,47 @@ bool sched_in_irq(void);                             // sched.cpp
 extern bool g_in_slave, g_slv_nat;                   // slave.cpp, sglnative.cpp
 bool snap_safe(void) { return !g_in_slave && !g_slv_nat && !sched_in_irq() && !kept_active(); }
 
+// the window's pause held at this safe point: a save or a load it asks for done here, until it lets the game go on
+static void hold_loop(int outcome)
+{
+    if (!g_fe_snap_hold) return;
+    int act = g_fe_snap_hold(outcome);
+    while (act != SNAP_GO) {
+        int r = act == SNAP_SAVE ? do_save(snap_save_path) : act == SNAP_LOAD ? do_load(snap_load_path) : SNAP_HELD;
+        act = g_fe_snap_hold(r);
+    }
+}
+
+// (SL6) a capture made outside the window's and the test's own calls (a game save's copy) returned into a loaded save:
+// the one who asked for the load is told here, as its own capture would have told it
+static void loaded_here(void)
+{
+    if (g_t_mode) {
+        g_t_pass = g_t_mode == 3 ? 1 : 2;
+        printf("sf3pc: snap test: loaded\n");
+        return;
+    }
+    hold_loop(SNAP_LOADED);
+}
+
 void snap_point(void)
 {
     if (!snap_safe()) return;                        // (asked again at the next entry)
+    int req = g_snap_req;
     g_snap_req = 0;
+    if (req & SNAP_REQ_COPY) {                       // (SL6) the game has just written a save: its PC copy, now
+        int r = do_copy();
+        if (r == SNAP_LOADED) { loaded_here(); return; }
+        if (r == SNAP_SAVED && g_t_mode == 4 && g_t_pass == 0) {
+            g_t_file = g_copy_path;
+            g_t_pass = 1;
+            printf("sf3pc: snap test: copy made %s\n", g_t_file.c_str());
+        } else if (r == SNAP_SAVE_FAILED && g_t_mode == 4) {
+            printf("sf3pc: snap test: the copy failed: %s\n", snap_error.c_str());
+            sched_finish("snap test FAIL");
+        }
+    }
+    if (!(req & SNAP_REQ_HOLD)) return;
     if (g_t_act) {                                   // the test's work
         int act = g_t_act, r;
         g_t_act = 0;
@@ -867,12 +1080,7 @@ void snap_point(void)
         sched_finish("snap test FAIL");
         return;
     }
-    if (!g_fe_snap_hold) return;
-    int act = g_fe_snap_hold(SNAP_HELD);
-    while (act != SNAP_GO) {
-        int r = act == SNAP_SAVE ? do_save(snap_save_path) : act == SNAP_LOAD ? do_load(snap_load_path) : SNAP_HELD;
-        act = g_fe_snap_hold(r);
-    }
+    hold_loop(SNAP_HELD);
 }
 
 #else   // the 32-bit M2 build: no PC saves
@@ -880,9 +1088,10 @@ void snap_point(void)
 void snap_stack_call(void *, void (*fn)(void *), void *arg, void *) { fn(arg); }
 bool snap_available(std::string *why) { if (why) *why = "PC saves need the 64-bit program"; return false; }
 bool snap_read_info(const std::string &path, SnapInfo &info) { info = SnapInfo(); info.path = path; info.why = "PC saves need the 64-bit program"; return false; }
+bool snap_read_tie(const std::string &, SnapTie &t) { t = SnapTie(); return false; }
 std::string snap_dir(void) { return ""; }
 void snap_frame(uint32_t) {}
-void snap_point(void) { g_snap_req = 0; }
+void snap_point(void) { g_snap_req = 0; std::string p; SnapTie t; gamecopy_take(p, t); }
 bool snap_safe(void) { return false; }
 
 #endif

@@ -56,9 +56,28 @@ struct SnapInfo {
     std::string why;                        // when not readable: why (shown on the row's note)
 };
 
-// the game thread's safe point (sched.cpp pc_enter / pc_tick): a request from the window (or a test) is served there
+// the game thread's safe point (sched.cpp pc_enter / pc_tick): a request from the window (or a test) is served there.
+// Bits: SNAP_REQ_HOLD the window's pause or a test's save / load; SNAP_REQ_COPY a game save's PC copy (gamecopy.cpp: the
+// game has just written a save). Set and cleared on the game thread only
+enum { SNAP_REQ_HOLD = 1, SNAP_REQ_COPY = 2 };
 extern volatile int g_snap_req;
 void snap_point(void);
+
+// (SL6, gamecopy.h) a game save's PC copy: the game save it was made with, the copy file's first payload section ("GSAV");
+// a load skips it, so the copy is an ordinary PC save
+struct SnapTie {
+    int dev = -1;                           // saves::DEV_INTERNAL / DEV_CART
+    char name[12] = {};                     // the Saturn file name (11, NUL-padded)
+    uint32_t date = 0, size = 0, crc = 0;   // its packed date, its size, CRC-32 of its bytes
+    uint64_t fnv = 0;                       // FNV-1a (64) of its bytes
+    bool same(const SnapTie &o) const
+    {
+        return dev == o.dev && !memcmp(name, o.name, 11) && date == o.date && size == o.size && crc == o.crc && fnv == o.fnv;
+    }
+};
+bool snap_read_tie(const std::string &path, SnapTie &t);    // false: not a copy (no GSAV section) or not readable
+uint32_t snap_crc32(const uint8_t *p, size_t n);
+uint64_t snap_fnv64(const uint8_t *p, size_t n);
 
 // the window's side: called on the game thread at the safe point while the game is held there; it returns what to do
 // next (SNAP_GO: carry on; SNAP_SAVE / SNAP_LOAD: snap_save_path / snap_load_path) and is called again with the outcome

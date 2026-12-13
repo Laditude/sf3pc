@@ -274,6 +274,8 @@ void restart_from_bios(void)
     sched_restart();                      // no interrupt in service: the handlers left behind never return
     kept_restart();                       // no kept code running: its interpreted frames are left behind too
     sgltap_restart();                     // no scene list holds: the old game's lists are not what VDP1 will draw
+    void gamecopy_restarted(void);
+    gamecopy_restarted();                 // (SL6) the restart that loads a game save from the Esc menu: Start alone from here
     pc_ssp = g_entry_ssp;                 // the C's escaping slots of the frames left behind
     __builtin_longjmp(g_entry_jb, 1);
 }

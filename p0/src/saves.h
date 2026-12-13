@@ -99,8 +99,9 @@ s32 op_stat(int d, u32 size, u32 out[6]);           // total size, total blocks,
 s32 op_write(int d, File &f, u8 mode);              // mode 0: over a file of the same name; else BUP_FOUND
 s32 op_delete(int d, const char *name11);
 const File *op_find(int d, const char *name11);     // exact name; null: none (or no device)
-s32 op_dir(int d, const char *prefix, u32 room, std::vector<u8> &entries);   // 34 bytes an entry; count, or -count
-                                                    // when more files match than `room`
+s32 op_dir(int d, const char *prefix, u32 room, std::vector<u8> &entries,    // 34 bytes an entry; count, or -count
+           bool (*hidden)(int d, const File &f) = nullptr);                 // when more files match than `room`; files
+                                                    // `hidden` answers true for are left out (SL6, gamecopy.cpp's restart)
 s32 op_format(int d);
 void dir_entry(const File &f, u32 block, u8 out[34]);
 std::vector<u8> render(const std::vector<File> &files, u32 block, u32 blocks);   // a device's image (raw), the files

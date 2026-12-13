@@ -14,6 +14,7 @@
 #include "sat.h"
 #include "saves.h"
 #include "savewide.h"
+#include "gamecopy.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -57,7 +58,14 @@ void ensure_loaded(void)
 
 // BUP_SelPart(device, partition): 0 (measured: for every device and partition, even one that isn't there)
 s32 bup_selpart(u32 d, u32 part) { (void)d; (void)part; return 0; }
-s32 bup_format(u32 d) { return op_format((int)d); }
+s32 bup_format(u32 d)
+{
+    std::vector<std::string> names;                        // (SL6) their PC copies go with them
+    if (present((int)d)) for (const File &f : dev((int)d).files) names.push_back(std::string(f.name, 11));
+    s32 r = op_format((int)d);
+    if (r == BUP_OK) for (const std::string &n : names) gamecopy_deleted((int)d, n.c_str());
+    return r;
+}
 
 // BUP_Stat(device, size, BupStat *): total size, total blocks, block size, free size, free blocks, files of size
 s32 bup_stat(u32 d, u32 size, u32 st)
@@ -88,7 +96,10 @@ s32 bup_write(u32 d, u32 dir, u32 data, u32 mode)
     f.data.resize(n);
     for (u32 i = 0; i < n; i++) f.data[i] = rd8(data + i);
     f.record = savewide_write(data, n);                    // the wide key (a save's PC-only unit state); "": the default record
-    return op_write((int)d, f, (u8)mode);
+    s32 r = op_write((int)d, f, (u8)mode);
+    if (r == BUP_OK) gamecopy_written((int)d, f);          // (SL6) a save the game just made gets its PC copy
+    else gamecopy_written(-1, File());                     // (a failed write still takes the save's arm)
+    return r;
 }
 
 s32 bup_read(u32 d, u32 name, u32 data)
@@ -101,6 +112,7 @@ s32 bup_read(u32 d, u32 name, u32 data)
     for (size_t i = 0; i < f->data.size(); i++) wr8(data + (u32)i, f->data[i]);
     code_written(data, (u32)f->data.size());
     savewide_read(data, (u32)f->data.size(), f->record);   // remembered only: the planes are filled at the game's x002_load
+    gamecopy_read((int)d, n);                              // (SL6) the restart that loads a game save: the chosen file read?
     return BUP_OK;
 }
 
@@ -108,7 +120,9 @@ s32 bup_delete(u32 d, u32 name)
 {
     char n[12];
     name_of(name, n);
-    return op_delete((int)d, n);
+    s32 r = op_delete((int)d, n);
+    if (r == BUP_OK) gamecopy_deleted((int)d, n);          // (SL6) its PC copy goes with it
+    return r;
 }
 
 // BUP_Dir(device, name, room, BupDir *): the files whose names start with name, in the order they sit on the device,
@@ -119,7 +133,7 @@ s32 bup_dir(u32 d, u32 name, u32 room, u32 tb)
     char n[12];
     name_of(name, n);
     std::vector<u8> e;
-    s32 r = op_dir((int)d, n, room & 0xFFFF, e);
+    s32 r = op_dir((int)d, n, room & 0xFFFF, e, gamecopy_dir_hidden);   // (SL6: the restart's chosen save alone)
     for (size_t k = 0; k < e.size() / 34; k++)
         for (u32 i = 0; i < 34; i++) wr8(tb + 36 * (u32)k + i, e[34 * k + i]);
     return r;
