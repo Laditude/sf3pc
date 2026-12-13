@@ -1055,6 +1055,89 @@ std::string font_pack_dir()
     return (p.parent_path() / "derived" / "fontpack").string();
 }
 
+// ---- (13 Dec 2026) the Synchronology's switch emblem, large (SF3Sync decomp/include/sync_emblem.h; the owner's EM10 B) ----
+// While the game's overlay shows an emblem (FrameOut::emblem: its picture + 1), the window draws the install's large picture of it
+// over the frame, in the overlay's place (the Escape menu's, which goes first): banks/emblem_4x.bin beside the folder in use
+// (tools/installer/banks.py EMBLEM_PC_FILE; SF3Sync tools/decomp/emblem_build.py pc_file: "EM4X", then big-endian u16 version 1,
+// count, width, height, then each picture's RGB rows; 1280 x 896: the film's still frames averaged and enlarged 4x with Lanczos).
+// U = width / 320 dots a 1x dot: the Saturn's 320 x 224 picture is rows 8-231 of NBG0's bitmap, so the large one starts 8 x U rows
+// down, the rest of the frame black; NBG0's colour offset (the overlay's fades: CLOFEN bit 0, CLOFSL bit 0 picks B, 9-bit signed
+// values) is added to every dot and clamped as VDP2 adds it, the image made again when the offset changes. Without the file (an
+// install made before it, or a damaged one) the Saturn's picture shows as the game draws it.
+namespace {
+struct EmblemPics {
+    bool tried = false;
+    int n = 0, w = 0, h = 0, up = 0;
+    std::vector<uint8_t> rgb;               // n pictures of w x h RGB
+};
+EmblemPics g_emb;
+std::vector<uint32_t> g_emb_img;            // the overlay's image (0xAABBGGRR, opaque)
+uint64_t g_emb_key = 0;                     // what the overlay holds of the emblem (0: not the emblem: the menu's, or nothing)
+
+bool emblem_load()
+{
+    if (g_emb.tried) return g_emb.n > 0;
+    g_emb.tried = true;
+    if (g_folder_dir.empty()) return false;
+    namespace fs = std::filesystem;
+    fs::path p = fs::path(g_folder_dir).lexically_normal();
+    if (p.filename().empty()) p = p.parent_path();
+    const std::string path = (p.parent_path() / "banks" / "emblem_4x.bin").string();
+    FILE *f = fopen(path.c_str(), "rb");
+    if (!f) return false;
+    uint8_t h[12];
+    bool ok = fread(h, 1, 12, f) == 12 && !memcmp(h, "EM4X", 4) && (h[4] << 8 | h[5]) == 1;
+    const int n = h[6] << 8 | h[7], w = h[8] << 8 | h[9], hh = h[10] << 8 | h[11];
+    ok = ok && n > 0 && w >= 320 && w % 320 == 0 && hh == 224 * (w / 320);
+    if (ok) {
+        g_emb.rgb.resize((size_t)n * w * hh * 3);
+        ok = fread(g_emb.rgb.data(), 1, g_emb.rgb.size(), f) == g_emb.rgb.size();
+    }
+    fclose(f);
+    if (!ok) {
+        g_emb.rgb.clear();
+        printf("sf3pc: %s: not the switch emblem's pictures this program reads: the game's own emblem shows\n", path.c_str());
+        return false;
+    }
+    g_emb.n = n; g_emb.w = w; g_emb.h = hh; g_emb.up = w / 320;
+    return true;
+}
+}
+
+// the large emblem into the renderer's overlay for the frame CUR (its picture, NBG0's colour offset, the frame's size BW x BH);
+// uploaded only when one of those changed. false: none (no file, or not a picture it has): the overlay is not drawn
+static bool emblem_overlay(GpuRenderer &g, const FrameOut *cur, int bw, int bh)
+{
+    if (!cur->emblem || !emblem_load() || cur->emblem > g_emb.n) return false;
+    const std::vector<u8> &r = cur->snap.vdp2_regs;
+    auto reg = [&](int o) { return (int)(r[o] << 8 | r[o + 1]); };
+    int off[3] = {0, 0, 0};
+    if (r.size() >= 0x120 && (reg(0x110) & 1)) {
+        const int base = (reg(0x112) & 1) ? 0x11A : 0x114;
+        for (int c = 0; c < 3; c++) { const int v = reg(base + 2 * c) & 0x1FF; off[c] = v >= 256 ? v - 512 : v; }
+    }
+    const uint64_t key = 1ull | (uint64_t)cur->emblem << 1 | (uint64_t)(off[0] & 0x1FF) << 9 | (uint64_t)(off[1] & 0x1FF) << 18
+                       | (uint64_t)(off[2] & 0x1FF) << 27 | (uint64_t)(bw & 0x3FFF) << 36 | (uint64_t)(bh & 0x3FFF) << 50;
+    if (key == g_emb_key) return true;
+    uint8_t lut[3][256];
+    for (int c = 0; c < 3; c++)
+        for (int v = 0; v < 256; v++) lut[c][v] = (uint8_t)std::min(255, std::max(0, v + off[c]));
+    const int u = g_emb.up, W = bw * u, H = bh * u, y0 = 8 * u;
+    const uint32_t black = 0xFF000000u | lut[0][0] | (uint32_t)lut[1][0] << 8 | (uint32_t)lut[2][0] << 16;
+    g_emb_img.assign((size_t)W * H, black);
+    const uint8_t *src = g_emb.rgb.data() + (size_t)(cur->emblem - 1) * g_emb.w * g_emb.h * 3;
+    const int cw = std::min(W, g_emb.w);
+    for (int y = 0; y < g_emb.h && y0 + y < H; y++) {
+        const uint8_t *s = src + (size_t)y * g_emb.w * 3;
+        uint32_t *d = g_emb_img.data() + (size_t)(y0 + y) * W;
+        for (int x = 0; x < cw; x++, s += 3)
+            d[x] = 0xFF000000u | lut[0][s[0]] | (uint32_t)lut[1][s[1]] << 8 | (uint32_t)lut[2][s[2]] << 16;
+    }
+    if (!g.set_overlay(g_emb_img.data(), (uint32_t)W, (uint32_t)H)) { g_emb_key = 0; return false; }
+    g_emb_key = key;
+    return true;
+}
+
 // the text font as STYLE (0 the original; fontpk::load's 1-5): the pack loaded (or dropped); with a pack the window's texture service
 // is on (its 24-bit plane carries the glyphs' colours and coverage). false: the original font (the reason printed)
 bool font_apply(int style);
@@ -2678,6 +2761,9 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         }
         menu_dirty = false;
         po.overlay = mnu.is_open();
+        if (po.overlay) g_emb_key = 0;                  // (the menu's image is the overlay's now)
+        else if (cur->emblem)                           // the switch emblem, large (EM10 B)
+            po.overlay = emblem_overlay(g, cur, g.base_w > 0 ? g.base_w : 320, g.base_h > 0 ? g.base_h : 240);
         if (g_set.film_scaler && cur->film) {       // the film scaler: only while a film plays, only over its picture
             po.film = true;
             po.film_mode = g_set.film_scaler;

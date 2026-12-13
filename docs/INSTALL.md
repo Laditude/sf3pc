@@ -184,6 +184,20 @@ The text banks are made once, with the edition's form of the items' descriptions
 - **An install without the file** keeps its banks' form, drawn properly whatever the row says. The launcher's plan asks for setup when the
   profile wants another form, or the resistance icons where the banks have none (`core.setup_differs`).
 
+### The switch emblem's large pictures (13 Dec 2026, branch `r4-emblem`; SF3Sync's `SYNC_EMBLEM`, catalog `sync-emblem`)
+
+At each Synchronology switch the game's overlay (SF3Sync `decomp/s3/emblem.c`, the file `_EMBLEM.BIN`) shows the emblem of the force
+switched to, 320 x 224. The PC draws a 1280 x 896 one over it (the owner's EM10 B: the film's still frames averaged, enlarged 4x with
+Lanczos).
+- **The banks step** runs the builder with `EMBLEM_PC=1` (`banks.builder_env`): SF3Sync's emblem step (`tools/decomp/emblem_build.py`)
+  then also writes `emblem_4x.bin` beside the root's `_EMBLEM.BIN` (`BANKS/emblem_s3`, never on the disc), made from the player's
+  Scenario 1 disc (or the Premium Disc), about 10 MB. `banks.compose` copies it to `FOLDER/banks/emblem_4x.bin`; the record's
+  `banks.emblem_pc` names it. The file's unit is `ov_emblem` (its CRC over the first `EMBLEM_CODE` = 0x1000 bytes, what X002 loads).
+- **The program**: the overlay sets `sf3_pc_emblem_show` (the picture + 1) while it shows one (`p0/src/game_abi.cpp`); the latch hands it
+  to the window (`FrameOut::emblem`), which draws the large picture in the overlay's place, NBG0's colour offset added as VDP2 adds it
+  (`runtime/app/frontend.cpp emblem_overlay`). The Escape menu goes first.
+- **An install without the file** shows the game's own 320 x 224 emblem.
+
 ### The translation's engine values (27 Nov 2026, branch `trv`; SF3Sync 22800530, `docs/TRANSLATION_CHANGES.md`)
 
 The translation patcher changes 19 menu constants (columns and offsets, in X003, X011, X017 and X032) that the English text
