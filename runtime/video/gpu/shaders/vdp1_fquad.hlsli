@@ -389,7 +389,10 @@ void fquad_cmd(Cmd c, int tx0, int ty0, uint gi)
 {
     float2 A = float2(asfloat(c.xa), asfloat(c.ya)), B = float2(asfloat(c.xb), asfloat(c.yb));
     float2 C = float2(asfloat(c.xc), asfloat(c.yc)), D = float2(asfloat(c.xd), asfloat(c.yd));
-    float2 lo = min(min(A, B), min(C, D)), hi = max(max(A, B), max(C, D));
+    // (13 Dec 2026, review) a seam polygon's band reaches SEAM_DOTS past its corners' box: without the margin a tile its band reaches
+    // was skipped (a crack along the tile line)
+    float mg = (c.flags & F_SEAM) != 0 ? SEAM_DOTS * (float)p_scale : 0.0f;
+    float2 lo = min(min(A, B), min(C, D)) - mg, hi = max(max(A, B), max(C, D)) + mg;
     if (hi.x < (float)tx0 || lo.x > (float)(tx0 + TILE - 1) || hi.y < (float)ty0 || lo.y > (float)(ty0 + TILE - 1)) return;
     for (uint d0 = gi; d0 < TP; d0 += TN) {
         int2 px = int2(tx0 + (int)(d0 % TILE), ty0 + (int)(d0 / TILE));

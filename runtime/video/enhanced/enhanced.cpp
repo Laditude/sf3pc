@@ -346,7 +346,7 @@ int pick_lead(const Poly &p, const scene::Rec &r)
 
 }  // namespace
 
-void build_list(const scene::SceneFrame &f, const Frame &fr, List &out, const std::vector<s32> *partner_in)
+void build_list(const scene::SceneFrame &f, const Frame &fr, List &out, const std::vector<s32> *partner_in, const std::vector<const Poly *> *ref)
 {
     using scene::Rec;
     out.polys.clear();
@@ -400,7 +400,11 @@ void build_list(const scene::SceneFrame &f, const Frame &fr, List &out, const st
         if (partner[it.poly] >= 0 && out.polys.size() < 65535) {
             used_rec = partner[it.poly];
             const Rec &r = f.recs[partner[it.poly]];
-            lead = pick_lead(p, r);
+            // (13 Dec 2026, review) an in-between polygon is t of the way from its record's moment: moved further than its own size, every
+            // order fits the record's points equally and the first won (a small polygon at the window's edge mirrored for a refresh). Its
+            // record's own frame's polygon picks the order instead (the order A's, or B's, own picture used)
+            const Poly *rp = ref && ref->size() == fr.polys.size() ? (*ref)[it.poly] : nullptr;
+            lead = pick_lead(rp ? *rp : p, r);
             memcpy(m, r.w, 32);
             u32 ctl = (u32)(r.w[0] << 8 | r.w[1]);
             put16(m + 0x0C, ctl);                           // the integer vertices are not needed: the original control word

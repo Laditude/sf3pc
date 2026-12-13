@@ -174,6 +174,7 @@ private:
     std::vector<int> a_index_;              // per A entry seq (when small): its index in A, else -1
     std::vector<std::vector<u32>> drawn_a_, drawn_b_;    // per A / B entry index: the polygon numbers its own frame drew (in order)
     std::vector<char> drawn_a_ok_, drawn_b_ok_;          // ... and whether its records pair with them (count equal)
+    std::vector<std::vector<u32>> where_a_, where_b_;    // ... and each one's place in fra_ / frb_ ->polys (build: the corner order)
     std::vector<unsigned char> b_usable_;   // per B record: 1 A's VDP1 memory serves it as B's does, 0 not (or not looked at)
     std::vector<s32> b_rec_at_;             // per B record: where the last build put it in out_.recs (-1: not yet)
     std::vector<int> b_grda_;               // per B record: the CMDGRDA of A's Gouraud table with the same colours to use instead (-1: its own)

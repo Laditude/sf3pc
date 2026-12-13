@@ -132,8 +132,11 @@ struct List {
     u32 paired = 0, unpaired = 0;           // polygons with / without an exact record partner
     u32 exact = 0;                          // exact records passed through
 };
-// `partner`, when given (SG8), is each polygon's record in f.recs (or -1) instead of the by-count pairing
-void build_list(const scene::SceneFrame &f, const Frame &fr, List &out, const std::vector<s32> *partner = nullptr);
+// `partner`, when given (SG8), is each polygon's record in f.recs (or -1) instead of the by-count pairing. `ref`, when given (13 Dec
+// 2026): per polygon, the same polygon in its record's own frame (null: itself); the corner order is picked against it, since an
+// in-between polygon stands at another moment than its record
+void build_list(const scene::SceneFrame &f, const Frame &fr, List &out, const std::vector<s32> *partner = nullptr,
+                const std::vector<const Poly *> *ref = nullptr);
 
 // The platform's hook (p0/src/sgltap.cpp, at each frame's close): when the enhanced renderer is on, the front end runs and the frame
 // is kept (a few frames back) for the window's thread, which takes it by the scene frame's serial. enhanced_on() false: nothing runs.

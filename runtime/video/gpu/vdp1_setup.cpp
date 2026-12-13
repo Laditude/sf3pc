@@ -396,7 +396,9 @@ struct Builder {
         tx0 = bb[4 * r] / T; tx1 = bb[4 * r + 2] / T;
         const u32 *c = &f.cmds[r * CMD_WORDS];
         if (c[C_KIND] != K_QUAD && c[C_KIND] != K_FQUAD) return;
-        const double mg = (c[C_FLAGS] & (F_EDGEFAT | F_SIDEFAT)) ? (double)S : 0.0;      // the shifted edge lines reach S dots further
+        const double mg = (c[C_FLAGS] & (F_EDGEFAT | F_SIDEFAT)) ? (double)S             // the shifted edge lines reach S dots further
+                        : (c[C_KIND] == K_FQUAD && (c[C_FLAGS] & F_SEAM)) ? (double)SEAM_DOTS * S  // (13 Dec 2026, review) the seam band
+                        : 0.0;                                                           // (past the 1.5 dots from 5x up)
         double ylo = ty * T - 1.5 - mg, yhi = ty * T + T + 0.5 + mg;
         double px[4], py[4];
         for (int i = 0; i < 4; i++) { px[i] = (s32)c[C_XA + 2 * i]; py[i] = (s32)c[C_YA + 2 * i]; }

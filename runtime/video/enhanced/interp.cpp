@@ -269,19 +269,28 @@ int rec_served(const scene::Rec &r, const u8 *va, const u8 *vb, size_t n)
     return 0;
 }
 
-// per entry index: the polygon numbers its own float frame drew (ascending), and whether its records pair with them (one each)
-void drawn_lists(const Frame *F, const std::vector<Entry> &E, std::vector<std::vector<u32>> &out, std::vector<char> &ok)
+// per entry index: the polygon numbers its own float frame drew (ascending), and whether its records pair with them (one each); `where`:
+// each one's place in F->polys
+void drawn_lists(const Frame *F, const std::vector<Entry> &E, std::vector<std::vector<u32>> &out, std::vector<char> &ok,
+                 std::vector<std::vector<u32>> &where)
 {
     out.assign(E.size(), {});
     ok.assign(E.size(), 0);
+    where.assign(E.size(), {});
     if (!F) return;
     u32 mx = 0;
     for (const Entry &e : E) mx = std::max(mx, e.seq);
     std::vector<int> at(std::min<size_t>((size_t)mx + 1, (size_t)1 << 22), -1);
     for (size_t i = 0; i < E.size(); i++) if (E[i].seq < at.size()) at[E[i].seq] = (int)i;
-    for (const Poly &p : F->polys) if (p.entry < at.size() && at[p.entry] >= 0) out[at[p.entry]].push_back(p.index);
+    std::vector<std::vector<std::pair<u32, u32>>> got(E.size());
+    for (size_t q = 0; q < F->polys.size(); q++) {
+        const Poly &p = F->polys[q];
+        if (p.entry < at.size() && at[p.entry] >= 0) got[at[p.entry]].emplace_back(p.index, (u32)q);
+    }
     for (size_t i = 0; i < E.size(); i++) {
-        std::sort(out[i].begin(), out[i].end());
+        std::sort(got[i].begin(), got[i].end());
+        out[i].reserve(got[i].size()); where[i].reserve(got[i].size());
+        for (const auto &g : got[i]) { out[i].push_back(g.first); where[i].push_back(g.second); }
         ok[i] = E[i].kind == scene::OBJECT && E[i].mesh.mesh && out[i].size() == E[i].rec_count;
     }
 }
@@ -764,8 +773,8 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
     pr_.zoom = zoom_;
 
     // ---- the polygons each list's own frame drew (the record pairing), and what B adds before it is A ----
-    drawn_lists(fra_.get(), EA, drawn_a_, drawn_a_ok_);
-    drawn_lists(frb_.get(), EB, drawn_b_, drawn_b_ok_);
+    drawn_lists(fra_.get(), EA, drawn_a_, drawn_a_ok_, where_a_);
+    drawn_lists(frb_.get(), EB, drawn_b_, drawn_b_ok_, where_b_);
     {
         u32 mx = 0;
         for (const Entry &e : EA) mx = std::max(mx, e.seq);
@@ -1084,6 +1093,11 @@ const scene::SceneFrame &Interpolator::build(float t, const Reader &rd, Frame &f
         return out_;
     }
     std::vector<s32> partner(fr.polys.size(), -1);
+    std::vector<const Poly *> ref(fr.polys.size(), nullptr);    // (13 Dec 2026) each polygon in its record's own frame (build_list)
+    auto own = [](const Frame *F, const std::vector<std::vector<u32>> &W, int e, size_t pos) -> const Poly * {
+        if (!F || e < 0 || (size_t)e >= W.size() || pos >= W[e].size() || W[e][pos] >= F->polys.size()) return nullptr;
+        return &F->polys[W[e][pos]];
+    };
     if (!fra_) {
         for (Entry &e : out_.entries) if (e.kind == scene::OBJECT) e.rec_count = 0;
         partner_dropped_ = 0;
@@ -1109,7 +1123,11 @@ const scene::SceneFrame &Interpolator::build(float t, const Reader &rd, Frame &f
                 if (ia < 0 || !drawn_a_ok_[ia]) continue;   // unpaired in A's own picture: the front end's attributes, as there
                 const std::vector<u32> &LA = drawn_a_[ia];
                 auto pos = std::lower_bound(LA.begin(), LA.end(), p.index);
-                if (pos != LA.end() && *pos == p.index) { partner[k] = (s32)(e.rec_first + (u32)(pos - LA.begin())); continue; }
+                if (pos != LA.end() && *pos == p.index) {
+                    partner[k] = (s32)(e.rec_first + (u32)(pos - LA.begin()));
+                    ref[k] = own(fra_.get(), where_a_, ia, (size_t)(pos - LA.begin()));
+                    continue;
+                }
                 jb = pair_b_[ia];
             }
             if (jb >= 0 && (size_t)jb < drawn_b_ok_.size() && drawn_b_ok_[jb]) {
@@ -1130,6 +1148,7 @@ const scene::SceneFrame &Interpolator::build(float t, const Reader &rd, Frame &f
                         }
                         if ((size_t)b_rec_at_[rb] < b_mem_.size() && b_mem_[(size_t)b_rec_at_[rb]]) from_b_mem_++;
                         partner[k] = b_rec_at_[rb];
+                        ref[k] = own(frb_.get(), where_b_, jb, (size_t)(pos - LB.begin()));
                         from_b_++;
                         continue;
                     }
@@ -1150,7 +1169,7 @@ const scene::SceneFrame &Interpolator::build(float t, const Reader &rd, Frame &f
             fr.split = split;
         }
     }
-    build_list(out_, fr, L, fra_ ? &partner : nullptr);
+    build_list(out_, fr, L, fra_ ? &partner : nullptr, fra_ ? &ref : nullptr);
     return out_;
 }
 
