@@ -45,6 +45,7 @@
 #include "menu.h"
 #include "snapshot.h"
 #include "saves.h"
+#include "gamecopy.h"
 #include <functional>
 #include "sgltap.h"
 #include <memory>
@@ -1871,19 +1872,27 @@ namespace {
 // ---- (13 Dec 2026, E1; the owner's answers SL1-SL4; the picture approved 13 Dec) the Save and Load pages: whole-game
 // PC saves (p0/src/snapshot.cpp, as many as wanted, newest first) and the game's own saves (internal memory, cartridge)
 // on one list with icons. A PC save is made or loaded on the game thread at its safe point (video_latch.cpp holds a pause
-// there); writing over one asks first (SL2); one this program can't load stays listed and says why (SL3). The game's own
-// saves are listed only: written and erased in the game's menus, and loaded with Continue on the title screen
+// there); writing over one asks first (SL2); one this program can't load stays listed and says why, offering the game's
+// newest save (SL3). The game's own saves are written and erased in the game's menus; (SL6, 13 Dec 2026: one save bank)
+// they load from the Load page too: one the game saved on this program loads its PC copy at once, any other by a restart
+// the program drives by itself behind a black screen (p0/src/gamecopy.cpp)
 struct SaveRow {
     SnapInfo i;
     int dev = -1;                   // -1 a PC save, else saves::DEV_INTERNAL / DEV_CART
     std::string name;               // a game save's file name
     uint32_t date = 0;              // a game save's date (the BIOS's packed minutes)
+    std::string copy, copy_why;     // (SL6) a game save's usable PC copy (empty: none, and why)
 };
 struct SaveLists {
     std::vector<SaveRow> rows;      // the PC saves newest first, then the game's (internal, cartridge)
     int pending = 0;                // SNAP_SAVE / SNAP_LOAD asked of the game thread, its outcome not in yet
     int page = -1;                  // the page that asked
     std::string what;               // what it is ("Synbios, Saraband church")
+    // (SL6) the restart that loads a game save: asked for on the Load page (the window's loop starts it and closes the
+    // menu), then running (the screen black)
+    bool reload_go = false, reloading = false;
+    int reload_dev = -1;
+    std::string reload_name;
 } g_sl;
 
 std::string play_time(uint32_t s) { char b[24]; snprintf(b, sizeof b, "%u:%02u", s / 3600, s / 60 % 60); return b; }
@@ -1943,7 +1952,9 @@ void save_lists_scan(void)
     for (int d = 0; d < saves::NDEV; d++) {
         if (!saves::present(d)) continue;
         for (const saves::File &f : saves::dev(d).files) {
+            if (!gamecopy_is_save(f.data)) continue;   // (SL6) the saves the game loads (not SF3GLOBAL, the secret file)
             SaveRow r;
+            r.copy = gamecopy_usable(d, f, &r.copy_why);
             r.dev = d;
             r.name.assign(f.name, strnlen(f.name, 11));
             r.date = f.date;
@@ -1982,11 +1993,31 @@ std::string new_save_path(void)
 }
 
 void save_page_fill(menu::Menu *mp, int pg, bool saving);
+void snap_ask(menu::Menu *mp, int pg, int what, std::string path, const std::string &label);
+
+// (SL6) a game save loaded from the Load page: its PC copy at once, else the restart (the window's loop starts it)
+void game_save_load(menu::Menu *mp, int pg, const SaveRow &r)
+{
+    std::string what = row_what(r);
+    // (a copy is loaded at the game's safe point; a pause held at the V-blank instead takes the restart)
+    if (!r.copy.empty() && latch_hold_state() == HOLD_SAFE) { snap_ask(mp, pg, SNAP_LOAD, r.copy, what); return; }
+    if (g_sl.pending || g_sl.reloading) { mp->status = "Wait: the last one is still going"; return; }
+    g_sl.reload_go = true;
+    g_sl.reload_dev = r.dev;
+    g_sl.reload_name = r.name;
+    g_sl.what = what;
+    g_sl.page = pg;
+    mp->status = "Loading...";
+}
+std::string game_save_line(const SaveRow &r)
+{
+    return r.copy.empty() ? "Unsaved progress is lost. The game restarts to load it (a short black screen)" : "Unsaved progress is lost";
+}
 
 // a save to PATH (empty: a new one) or a load from it, asked of the game thread; its outcome comes to the window's loop
 void snap_ask(menu::Menu *mp, int pg, int what, std::string path, const std::string &label)
 {
-    if (g_sl.pending) { mp->status = "Wait: the last one is still going"; return; }
+    if (g_sl.pending || g_sl.reloading) { mp->status = "Wait: the last one is still going"; return; }
     if (latch_hold_state() != HOLD_SAFE) {
         mp->status = "The game hasn't stopped at a point it can be saved yet: try again in a moment";
         return;
@@ -2051,16 +2082,19 @@ void save_page_fill(menu::Menu *mp, int pg, bool saving)
             };
         } else if (r.dev < 0) {
             std::string why = r.i.why.empty() ? std::string("it can't be loaded") : r.i.why;
-            it.change = [mp, why](int d) {
+            it.change = [mp, pg, why](int d) {             // (SL3 A) the game's newest save offered in its place
                 if (d != 0) return;
                 const SaveRow *g = newest_game_save();
-                mp->status = "This save can't be loaded (" + why + ")." +
-                             (g ? " The game's newest save is " + row_what(*g) + " (" + dev_name(g->dev) + "): Continue on the title screen loads it"
-                                : std::string(" The game has no save of its own"));
+                if (!g) { mp->status = "This save can't be loaded (" + why + "). The game has no save of its own"; return; }
+                SaveRow gr = *g;
+                mp->ask("Load the game's newest save instead?",
+                        row_what(gr) + " (" + dev_name(gr.dev) + ")", [mp, pg, gr] { game_save_load(mp, pg, gr); });
+                mp->status = "This save can't be loaded (" + why + ")";
             };
         } else {
-            it.change = [mp](int d) {
-                if (d == 0) mp->status = "The game's own saves load with Continue on the title screen (not from this menu yet)";
+            SaveRow gr = r;                                 // (SL6) the game's own: its PC copy, or the restart
+            it.change = [mp, pg, gr](int d) {
+                if (d == 0) mp->ask("Load this save?", game_save_line(gr), [mp, pg, gr] { game_save_load(mp, pg, gr); });
             };
         }
         P.items.push_back(it);
@@ -2107,7 +2141,8 @@ void menu_build(menu::Menu &m, MenuCtx c)
         bool ok = snap_available(&why);
         std::function<bool()> en = [ok] { return ok; };
         M.push_back({"Save", {}, {}, en, ok ? "Save the whole game as a PC save, even mid-battle. Each save is a new entry" : "PC saves: " + why, P_SAVE});
-        M.push_back({"Load", {}, {}, en, ok ? "Load a PC save. The game's own saves are listed with them" : "PC saves: " + why, P_LOAD});
+        // (SL6) Load lists every save, the game's own too: they load here even where PC saves are off (by the restart)
+        M.push_back({"Load", {}, {}, {}, ok ? "Load any save: the PC saves and the game's own" : "Load the game's own saves (PC saves: " + why + ")", P_LOAD});
         m.pages[P_SAVE].enter = [mp] { save_page_fill(mp, P_SAVE, true); };
         m.pages[P_LOAD].enter = [mp] { save_page_fill(mp, P_LOAD, false); };
         m.pages[P_SAVE].keys = "Enter: save  Del: erase  Esc: back";
@@ -2471,7 +2506,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
     std::vector<std::string> menu_keyq;     // TEST --menu-at: the keys still to press
     std::vector<uint32_t> menu_img;
     auto menu_open = [&] {
-        if (mnu.is_open()) return;
+        if (mnu.is_open() || g_sl.reloading) return;   // (SL6: not while the restart that loads a game save runs)
         menu_paused_before = g_ctl.paused;
         g_ctl.paused = true;
         mnu.open();
@@ -2508,6 +2543,38 @@ int frontend_run(const char *disc, void *(*start_game)(void))
                 } else {
                     printf("sf3pc: PC %s failed: %s\n", r == SNAP_SAVE_FAILED ? "save" : "load", snap_error.c_str());
                     mnu.status = std::string(r == SNAP_SAVE_FAILED ? "The save failed: " : "The load failed: ") + snap_error;
+                }
+                menu_dirty = redraw = rerender = true;
+            }
+        }
+        if (g_sl.reload_go) {                           // (SL6) the restart that loads a game save: started, the menu closed
+            g_sl.reload_go = false;
+            char nm[12] = {};
+            memcpy(nm, g_sl.reload_name.data(), std::min<size_t>(11, g_sl.reload_name.size()));
+            std::string why;
+            if (!gamecopy_reload_start(g_sl.reload_dev, nm, &why)) mnu.status = "The save can't be loaded: " + why;
+            else {
+                g_sl.reloading = true;
+                sound_set_volume(0, 0);                 // (the black screen is silent too)
+                if (mnu.is_open()) menu_close();
+            }
+            menu_dirty = redraw = rerender = true;
+        }
+        if (g_sl.reloading) {                           // (SL6) its end: the picture back, or the menu saying what happened
+            int st = gamecopy_reload_state();
+            if (st == RELOAD_DONE || st == RELOAD_FAILED) {
+                g_sl.reloading = false;
+                sound_set_volume(0, g_set.vol[0]);
+                g_ip.A.reset(); g_ip.B.reset(); g_ip.pair = false; g_ip.ip = enh::Interpolator();   // (no pair across the load)
+                if (st == RELOAD_DONE) printf("sf3pc: game save loaded by the restart (%s)\n", g_sl.what.c_str());
+                else {
+                    menu_open();
+                    int pg = g_sl.page;
+                    if (mnu.is_open() && pg >= 0 && pg < (int)mnu.pages.size()) {
+                        mnu.stack.push_back(pg);
+                        if (mnu.pages[pg].enter) mnu.pages[pg].enter();
+                    }
+                    mnu.status = "The save couldn't be loaded: " + gamecopy_reload_message();
                 }
                 menu_dirty = redraw = rerender = true;
             }
@@ -2609,7 +2676,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         }
         // (the keys one a pass; a PC save or load waited for; the game's thread given time to reach its safe point first)
         static Uint64 menu_key_t = 0;
-        if (menu_test == 1 && !g_sl.pending && SDL_GetTicks() >= menu_key_t) {
+        if (menu_test == 1 && !g_sl.pending && !g_sl.reload_go && !g_sl.reloading && SDL_GetTicks() >= menu_key_t) {
             if (menu_keyq.empty()) { want_shot = true; menu_test = 3; redraw = rerender = menu_dirty = true; }
             else {
                 static const char *AN[7] = {"up", "down", "left", "right", "ok", "back", "erase"};
@@ -2678,6 +2745,17 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         }
         menu_dirty = false;
         po.overlay = mnu.is_open();
+        // (SL6) the restart that loads a game save runs behind a black screen: the overlay, opaque black (the menu draws
+        // its own image again when it next opens: menu_open marks it so)
+        static bool veil_set = false;
+        if (gamecopy_reload_veiled() || (g_sl.reloading && gamecopy_reload_state() == RELOAD_RUNNING)) {
+            if (!veil_set) {
+                int bw = g.base_w > 0 ? g.base_w : 320, bh = g.base_h > 0 ? g.base_h : 224;
+                menu_img.assign((size_t)bw * 2 * bh * 2, 0xFF000000u);
+                veil_set = g.set_overlay(menu_img.data(), (uint32_t)bw * 2, (uint32_t)bh * 2);
+            }
+            po.overlay = veil_set;
+        } else if (veil_set) { veil_set = false; menu_dirty = true; }
         if (g_set.film_scaler && cur->film) {       // the film scaler: only while a film plays, only over its picture
             po.film = true;
             po.film_mode = g_set.film_scaler;
