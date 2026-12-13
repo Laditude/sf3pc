@@ -425,8 +425,9 @@ class Story:
                     self.say('the Campaign select is up' + (f' (a VDP snapshot: shots)' if self.a.shots else ''))
                     if self.a.shots: self.shot('campsel')
                 if f_list is None and one_room:
-                    # (taps stop the moment the list is seen: its first press chooses)
-                    b = {'A'} if f % 40 in range(20, 24) else set()
+                    # (taps stop the moment the list is seen: its first press chooses). (13 Dec 2026) UP between them: in the
+                    # all-in-one the menu's cursor starts on Load when any save exists (SF3Sync x1dream.c), UP picks Begin
+                    b = {'A'} if f % 40 in range(20, 24) else {'UP'} if f_menu is not None and f % 40 in range(4, 8) else set()
                 elif f_list is None:
                     b = {'START'} if f > 900 and f % 120 in range(60, 64) and (sc, en) != (1, 1) else set()
                 else:
