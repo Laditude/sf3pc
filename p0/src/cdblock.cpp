@@ -254,10 +254,9 @@ void transfer_end(void)
     if (g.xkind == Cd::X_SECTORS) {
         if (g.xdelete) {
             std::deque<int> &q = g.part[g.xpart];
-            for (int s : g.xsect) {
-                for (size_t i = 0; i < q.size(); i++) if (q[i] == s) { q.erase(q.begin() + i); break; }
-                free_slot(s);
-            }
+            for (int s : g.xsect)       // (13 Dec 2026, review) freed only if still in the partition: one a command emptied
+                for (size_t i = 0; i < q.size(); i++)     // meanwhile (0x48, 0x62) was freed there, and twice on the free list
+                    if (q[i] == s) { q.erase(q.begin() + i); free_slot(s); break; }     // two sectors would share its slot
         }
     }
     g.xwords_done = g.xpos / 2;

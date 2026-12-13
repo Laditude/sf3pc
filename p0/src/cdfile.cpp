@@ -666,8 +666,8 @@ bool disc_open(const char *path, char *why, size_t n)
         std::string dir = slash == std::string::npos ? std::string() : p.substr(0, slash + 1);
         char line[1024];
         std::string cur_file;
-        bool file_added = false;
-        u32 file_lba0 = 0, pregap_total = 0;
+        bool file_added = false, file_indexed = false;
+        u32 file_lba0 = 0;
         int cur_track = -1;
         bool cur_audio = false;
         u32 cur_size = 2352;
@@ -679,19 +679,23 @@ bool disc_open(const char *path, char *why, size_t n)
                 if (!a || !b) continue;
                 if (file_added) file_lba0 = g_files.back()->lba0 + g_files.back()->sectors;
                 cur_file = dir + std::string(a + 1, b);
-                file_added = false;
+                file_added = file_indexed = false;
             } else if (!strncmp(q, "TRACK ", 6)) {
                 cur_track = atoi(q + 6);
                 cur_audio = strstr(q, "AUDIO") != 0;
                 cur_size = strstr(q, "/2048") ? 2048 : 2352;
                 if (!file_added) {
-                    if (!add_file(cur_file, cur_size, cur_size == 2352 ? 16 : 0, file_lba0 + pregap_total, why, n)) { fclose(c); return false; }
+                    if (!add_file(cur_file, cur_size, cur_size == 2352 ? 16 : 0, file_lba0, why, n)) { fclose(c); return false; }
                     file_added = true;
                 }
             } else if (!strncmp(q, "PREGAP ", 7)) {
-                pregap_total += msf(q + 7);
-                g_files.back()->lba0 += msf(q + 7);
+                // (13 Dec 2026, review) a pregap (sectors the file doesn't hold) before a file's first track moves that file, and the
+                // next files with it (file_lba0 follows its end). One between two tracks of a file is left out: a file is one run
+                // of sectors here, and moving it took its data track away (no ISO 9660 volume); the tracks after it then sit that
+                // many sectors earlier than on the disc, as in a cue without the line. (It was also counted twice for the next files.)
+                if (!file_indexed && file_added) g_files.back()->lba0 += msf(q + 7);
             } else if (!strncmp(q, "INDEX 01 ", 9) && cur_track > 0) {
+                file_indexed = true;
                 g_tracks.push_back({cur_track, cur_audio, g_files.back()->lba0 + msf(q + 9), (int)g_files.size() - 1});
             }
         }

@@ -141,7 +141,7 @@ u32 g_latency_ms = 80, g_device_frames = 512;
 const char *g_wav_path;
 double g_wav_seconds;
 const char *g_record_dir;
-int g_vol[VOLS] = {100, 100, 100, 100, 100};
+int g_vol[VOLS] = {100, 100, 100, 100, 100, 100, 100};    // (13 Dec 2026, review) all seven: Menu and Battle were 0 in runs without the window
 bool g_gains_on;
 // what the command line gave (--audio-latency, --vol's keys, --fast-forward): the window's settings from sf3pc.ini
 // (sound_set_output, sound_set_volume, sound_set_fast_forward, applied after the command line was read) leave them

@@ -6,6 +6,11 @@
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 namespace app {
 
@@ -95,9 +100,21 @@ bool ini_update(const std::string &path, const std::map<std::string, std::string
         for (auto &e : sec_end) if (e.second >= it->second + 1 && e.first != s) e.second++;
         it->second++;
     }
-    std::ofstream o(path, std::ios::binary);
-    if (!o) return false;
-    for (auto &l : lines) o << l << "\n";
+    // (13 Dec 2026, review) written beside it and renamed over it: a crash or a full disk mid-write left an empty file (the saves
+    // folder and the profile's banks lost)
+    const std::string tmp = path + ".tmp";
+    {
+        std::ofstream o(tmp, std::ios::binary);
+        if (!o) return false;
+        for (auto &l : lines) o << l << "\n";
+        o.flush();
+        if (!o) { o.close(); std::remove(tmp.c_str()); return false; }
+    }
+#ifdef _WIN32
+    if (!MoveFileExA(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) { std::remove(tmp.c_str()); return false; }
+#else
+    if (std::rename(tmp.c_str(), path.c_str()) != 0) { std::remove(tmp.c_str()); return false; }
+#endif
     return true;
 }
 

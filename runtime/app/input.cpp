@@ -138,7 +138,13 @@ void input_frame(InputMap *m)
     u16 bits = 0;
     int n = 0;
     const bool *ks = SDL_GetKeyboardState(&n);
-    if (!(SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_ALT)))     // (Ctrl and Alt make hotkeys, not pad presses)
+    // (Ctrl and Alt make hotkeys, not pad presses; 13 Dec 2026, review: but a Ctrl or Alt key bound to a pad button is that button)
+    SDL_Keymod own = 0;
+    for (auto &k : m->keys)
+        if (k.first < n && ks[k.first])
+            own |= k.first == SDL_SCANCODE_LCTRL ? SDL_KMOD_LCTRL : k.first == SDL_SCANCODE_RCTRL ? SDL_KMOD_RCTRL
+                 : k.first == SDL_SCANCODE_LALT ? SDL_KMOD_LALT : k.first == SDL_SCANCODE_RALT ? SDL_KMOD_RALT : 0;
+    if (!((SDL_GetModState() & ~own) & (SDL_KMOD_CTRL | SDL_KMOD_ALT)))
         for (auto &k : m->keys)
             if (k.first < n && ks[k.first]) bits |= k.second;
     for (auto &p : m->pads) {

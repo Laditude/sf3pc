@@ -29,6 +29,7 @@ TARGETS = {
         llvm='{tools}/llvm-mingw-20261117/llvm-mingw-20261117-ucrt-x86_64/bin',
         cc32='i686-w64-mingw32-clang.exe', cxx32='i686-w64-mingw32-clang++.exe',
         cc64='x86_64-w64-mingw32-clang.exe', cxx64='x86_64-w64-mingw32-clang++.exe',
+        windres='x86_64-w64-mingw32-windres.exe',      # (13 Dec 2026, review) the program's manifest: runtime/app/sf3pc64.rc
         front_args=[], back_args=[],
         triple='x86_64-w64-windows-gnu', datalayout=DL_WIN,
         sdl='{tools}/SDL3-3.4.20/SDL3-3.4.20/x86_64-w64-mingw32',

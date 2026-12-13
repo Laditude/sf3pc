@@ -644,8 +644,9 @@ def link(a, out, env, g, t0, info, nopt, nunits=None):
     sdl_inc = os.path.join(gpub.SDL, 'include')
     # the renderer's objects are compiled again only when runtime/video or the shaders changed (its embedded shaders
     # make gpu_renderer.cpp slow to compile)
-    vid_t = max([os.path.getmtime(os.path.join(d, f)) for d in (os.path.join(vid, 'gpu'), os.path.join(vid, 'ref'))
-                 for f in os.listdir(d) if os.path.isfile(os.path.join(d, f))]
+    # (13 Dec 2026, review) and runtime/video/enhanced, whose headers (fpoly.h) the renderer includes
+    vid_t = max([os.path.getmtime(os.path.join(d, f)) for d in (os.path.join(vid, 'gpu'), os.path.join(vid, 'ref'), os.path.join(vid, 'enhanced'))
+                 if os.path.isdir(d) for f in os.listdir(d) if os.path.isfile(os.path.join(d, f))]
                 + [os.path.getmtime(os.path.join(gen, 'shaders_gen.h'))])
     if os.path.isdir(tests): plat += [os.path.join(tests, f) for f in sorted(os.listdir(tests)) if f.endswith('.cpp')]
 
@@ -678,7 +679,17 @@ def link(a, out, env, g, t0, info, nopt, nunits=None):
                             rt=(os.path.join(out, 'rt'), os.path.join(out, 'sf3_opts.h')) if rt_on else None)
     exe = os.path.join(out, 'sf3pc64' + p0.EXE)
     rsp = os.path.join(out, 'link.rsp')
-    rc, txt = run([*CXX64, '-o', exe, '@' + rsp, *pobjs, *dobjs, *g, os.path.join(gpub.SDL, p0.T['sdl_implib']),
+    # (13 Dec 2026, review) the manifest (Windows: the UTF-8 code page, runtime/app/sf3pc64.manifest) as a resource object
+    robjs = []
+    if p0.T.get('windres'):
+        wr = os.path.join(p0.LLVM, p0.T['windres']) if p0.LLVM else p0.T['windres']
+        rcf = os.path.join(REPO, 'runtime', 'app', 'sf3pc64.rc')
+        ro = os.path.join(out, 'obj', 'sf3pc64_res.o')
+        os.makedirs(os.path.dirname(ro), exist_ok=True)
+        rc, txt = run([wr, '-I', os.path.dirname(rcf), '-i', rcf, '-o', ro], env=env)
+        if rc: raise SystemExit('the manifest resource failed:\n' + txt[-4000:])
+        robjs = [ro]
+    rc, txt = run([*CXX64, '-o', exe, '@' + rsp, *pobjs, *dobjs, *robjs, *g, os.path.join(gpub.SDL, p0.T['sdl_implib']),
                    *p0.T['link_flags']], env=env)
     if rc: raise SystemExit('link failed:\n' + txt[-4000:])
     shutil.copy2(os.path.join(gpub.SDL, p0.T['sdl_runtime']), out)

@@ -35,7 +35,7 @@ struct PlatFault {
     const void *pc;          // where
     bool has_addr;           // an access fault with the address it touched
     bool write;
-    unsigned long addr;
+    uintptr_t addr;                     // (13 Dec 2026, review: unsigned long is 32 bits on Win64)
 };
 // from now on a fault calls report (which prints), then the process ends as the system does it
 void plat_fault_handler(void (*report)(const PlatFault &));

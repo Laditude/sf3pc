@@ -41,7 +41,7 @@ static LONG WINAPI on_exception(EXCEPTION_POINTERS *e)
     f.pc = r->ExceptionAddress;
     f.has_addr = r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r->NumberParameters >= 2;
     f.write = f.has_addr && r->ExceptionInformation[0];
-    f.addr = f.has_addr ? (unsigned long)r->ExceptionInformation[1] : 0;
+    f.addr = f.has_addr ? (uintptr_t)r->ExceptionInformation[1] : 0;
     g_report(f);
     return EXCEPTION_EXECUTE_HANDLER;
 }

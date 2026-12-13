@@ -200,7 +200,7 @@ static int device_arg(const char *s)
 static void on_fault(const PlatFault &f)
 {
     fprintf(stderr, "sf3pc: exception %08lX at %p", f.code, f.pc);
-    if (f.has_addr) fprintf(stderr, " (%s 0x%08lX)", f.write ? "write" : "read", f.addr);
+    if (f.has_addr) fprintf(stderr, " (%s %p)", f.write ? "write" : "read", (void *)f.addr);
     fprintf(stderr, "\n");
     trace_last(24);
     fflush(stderr);

@@ -6,6 +6,9 @@
 #include <ctime>
 #include <filesystem>
 #include <system_error>
+#ifdef _WIN32
+#include <io.h>                         // _commit, _fileno (container_write)
+#endif
 
 namespace fs = std::filesystem;
 
@@ -214,6 +217,9 @@ bool container_write(const std::string &path, const File &f, int d, std::string 
     if (!o) { err = "cannot write " + tmp; return false; }
     bool ok = fwrite(b.data(), 1, b.size(), o) == b.size();
     ok = fflush(o) == 0 && ok;
+#ifdef _WIN32
+    ok = _commit(_fileno(o)) == 0 && ok;    // (13 Dec 2026, review) on the disk before the rename: a power cut after it kept the name, not the data
+#endif
     ok = fclose(o) == 0 && ok;
     if (!ok) { err = "cannot write " + tmp; return false; }
     std::error_code ec;
@@ -378,6 +384,17 @@ s32 op_write(int d, File &f, u8 mode)
         if (old) for (u16 b : old->blocks) v.used[b] = 1;
         return BUP_WRITE_PROTECT;
     }
+    // (13 Dec 2026, review) the same save in a container of another name (one moved back from deleted/) goes to deleted/: left there,
+    // it could load first at the next start and the new one be left out
+    if (old && !old->path.empty()) {
+        std::error_code ec;
+        bool same = fs::equivalent(upath(old->path), upath(f.path), ec);
+        if (!ec && !same) {
+            File was = *old;
+            std::string e2;
+            if (!commit_delete(d, was, e2)) fprintf(stderr, "sf3pc: saves: %s\n", e2.c_str());
+        }
+    }
     if (old) *old = f;
     else v.files.push_back(f);
     v.sort();
@@ -489,10 +506,8 @@ bool commit_delete(int d, const File &f, std::string &err)
     std::string base = file_name_for(f.name);
     std::string dst = to + base.substr(0, base.size() - 7) + "." + stamp + ".sf3sav";
     fs::rename(upath(f.path), upath(dst), ec);
-    if (ec) {
-        fs::remove(upath(f.path), ec);
-        if (ec) { err = "cannot remove " + f.path + ": " + ec.message(); return false; }
-    }
+    // (13 Dec 2026, review) a save that can't be moved stays (it was removed for good)
+    if (ec) { err = "cannot move " + f.path + " to " + dst + ": " + ec.message(); return false; }
     return true;
 }
 

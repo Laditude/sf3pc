@@ -91,6 +91,8 @@ struct CmdLine {
     int interp_zoom = 1;                    // SG8 (test): --interp-zoom 0, a focal change is a cut (phase 3)
     float interp_zoom_limit = 0;            // SG8 (test): --interp-zoom-limit F, the focal factor above which a change is a cut
     int interp_enter = 1;                   // SG8 (test): --interp-enter 0, objects entering the view come with the next pair (phase 3)
+    int interp_hold = 1;                    // (13 Dec 2026, review) an in-between refresh that would leave polygons out keeps the last picture
+                                            // (--interp-hold 0: drawn with the holes, as before)
     int interp_vdp2 = 1;                    // SG8 (test): --interp-vdp2 0, VDP2's planes move only with their own steps (phase 3)
     float interp_vdp2_limit = 0;            // SG8 (test): --interp-vdp2-limit D, the scroll move (dots) above which a plane cuts
     std::string interp_log;                 // SG8 (test): --interp-log FILE
@@ -925,6 +927,21 @@ void interp_plan(FrameOut *cur, int sub, int per)
         return;
     }
     t = std::max(0.0, t);
+    P.sw_vdp1 = P.sw_scene = true;
+    auto t0 = std::chrono::steady_clock::now();
+    P.scene = &P.ip.build((float)t, sgltap_enh_reader(), P.fr, P.L);
+    P.build_us += (u64)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+    P.build_n++;
+    // (13 Dec 2026, review: the owner's one-refresh flicker in towns and on the world map) the in-between list leaves out the polygons A
+    // didn't draw that A's VDP1 memory can't serve, and the objects coming into view whose records it can't (interp.cpp); drawn, the
+    // backdrop showed through them for this refresh while the camera turned. Such a refresh keeps the last picture instead (the
+    // monotonic rule's freeze, above): the scene list is built first for that, the VDP2 mix after it. Only a refresh between A and B
+    // (t > 0): the one at t = 0 always draws A, so a run of such pairs plays at the game's own rate instead of standing still
+    if (g_cl.interp_hold && t > 1e-6 && (P.ip.dropped() || P.ip.pair().entering_left)) {
+        P.sw_vdp1 = P.sw_scene = false; P.sw_slot = nullptr; P.scene = nullptr;
+        P.freeze = true; P.freezes++;
+        return;
+    }
     // phase 4: the scroll planes t of the way from their places at A's V-blank to B's (written into the drawn V-blank's state for this draw;
     // a plane whose move is larger than its limit keeps that V-blank's own place). The A-position check keeps every place as the V-blank's own.
     // A cut pair (the 3D drawn as A) leaves the planes at the V-blank's own places too, as before.
@@ -943,11 +960,6 @@ void interp_plan(FrameOut *cur, int sub, int per)
             for (int k = 0; k < 5; k++) P.v2_layers[k][P.v2res.layer[k] & 3]++;
         }
     }
-    P.sw_vdp1 = P.sw_scene = true;
-    auto t0 = std::chrono::steady_clock::now();
-    P.scene = &P.ip.build((float)t, sgltap_enh_reader(), P.fr, P.L);
-    P.build_us += (u64)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
-    P.build_n++;
     P.active = true; P.t = (float)t;
     P.interp_refreshes++;
 }
@@ -1778,6 +1790,7 @@ int frontend_arg(int argc, char **argv, int i)
     if (a == "--interp-zoom" && v) { g_cl.interp_zoom = atoi(n); return 2; }
     if (a == "--interp-zoom-limit" && v) { g_cl.interp_zoom_limit = (float)atof(n); return 2; }
     if (a == "--interp-enter" && v) { g_cl.interp_enter = atoi(n); return 2; }
+    if (a == "--interp-hold" && v) { g_cl.interp_hold = atoi(n); return 2; }
     if (a == "--interp-vdp2" && v) { g_cl.interp_vdp2 = atoi(n); return 2; }
     if (a == "--interp-vdp2-limit" && v) { g_cl.interp_vdp2_limit = (float)atof(n); return 2; }
     if (a == "--window-sync" && v) { g_cl.window_sync = atoi(n); return 2; }
@@ -2216,7 +2229,8 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         g_ctl.paused = menu_paused_before;
         latch_wake();
         menu_dirty = redraw = rerender = true;
-        save_settings(cfg, win);            // (the menu's choices are kept at once, whatever save_on_exit says)
+        if (!g_cl.no_save) save_settings(cfg, win);    // (the menu's choices are kept at once, whatever save_on_exit says; not with
+                                                       // --no-save: 13 Dec 2026, review)
     };
     auto menu_act = [&](menu::Action a) {
         if (!mnu.act(a)) menu_close();
