@@ -76,6 +76,10 @@ launcher.over.item.rename-characters.summary	Rename the characters in a window o
 launcher.over.msg.plan.developer_includes_planned	The game includes {count} changes still planned, not finished: {list}.
 launcher.over.msg.rename.no_bank	The install's room text (X5DREAM) could not be read: the install may be damaged (setup checks it).
 launcher.over.msg.rename.no_disc	This install has no room text (X5DREAM) to read the names and the font from: setup installs it.
+launcher.over.ui.app.build_failed	The game stopped with an error
+launcher.over.ui.app.build_finished	Game closed
+launcher.over.ui.app.build_stopped	Game stopped
+launcher.over.ui.app.building_minutes_seconds	Game running {minutes}:{seconds}
 launcher.over.ui.app.the_builder_s_server_isn_t	The launcher isn't answering. Start it again and reload this page.
 launcher.over.ui.build.build_the_image	Launch the game
 launcher.over.ui.build.building	Running...
