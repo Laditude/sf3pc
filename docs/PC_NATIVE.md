@@ -727,8 +727,16 @@ used from the field menu. No stop, crash or hang of the PC in any of it, apart f
 - `x002_recompute` reads `x002_skill_entry(id)[1]` with no entry (address 1: the BIOS's 0x00, the PC's 0: no change).
 
 **BIOS-area reads** (`--low-log` over every story stretch and M2's battle runs): X012's null slot reads 0x50 only (0x51
-not met, no read in 0x23-0x4E from X012); the other reads are the cases above, plus X014's `x014_ramp_of`
-(0x4C), `sgl_gour_shade` (0x20021-0x6003E, battle 9) and `x022_set_color_base` (0x0C-0x14), unexplained so far.
+not met, no read in 0x23-0x4E from X012); the other reads are the cases above, plus the Proserpina summon's (0x4C, the last
+function entered X014's `x014_ramp_of`; below), `sgl_gour_shade` (0x20021-0x6003E, battle 9) and `x022_set_color_base`
+(0x0C-0x14), unexplained so far.
+
+**The Proserpina summon (0x4C), fixed 13 Dec 2026.** EFFECT.BIN block 58 (`e58_grid_step`) sends its grid's colours to the near
+side model's colour table (model +76), and there is no near side model while the grid rises. The Saturn reads its BIOS's word at
+0x4C, 0x2000, and writes the colours to 0x25C10000. The PC read 0 and wrote them over the start of VDP1's drawing list: nothing
+VDP1 draws (both fighters, the names and HP, the grid, the creature) showed until the scene was over. In R3 and R4 at every cast
+(`tools/p5_media/effects.py` fires 120 and 121; seen in the recorded game story_ch7). On the PC the block now uses the near
+side's own table, 0xFE00, until the creature is there. A read of the BIOS's area can matter even when the game goes on.
 
 **Comparisons with Beetle** (the same rules on both, `--compare`; M2's rule): the town walk above (equal past every
 talk); chapter 2's start to battle 5 (PC 17,922 / Beetle 19,641), chapter 4's Aspia story to battle 14 (40,407 /
