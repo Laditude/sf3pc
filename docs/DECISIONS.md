@@ -646,3 +646,12 @@ setup-step switches take the decomp's new BUILD_DATA_SWITCHES beside BUILD_STEP_
   round 18 M1 (a), "the setup window you install with becomes the launcher", and round 22 A1, one app: the unified
   builder/installer is also the launcher (after the install it opens ready to Launch the profile in use). The old SF3PC
   setup and launcher windows are retired. The editors stay a separate suite.
+
+## 13 Dec 2026, the lead's sheet (SL1-SL7, Save and Load in the Escape menu)
+- **SL1-SL4** (built in 7c1dba8): the answers of the lead's sheet, archived in Work\incoming\lead_questions_2026-12-12\answers_5.
+- **SL5 / SL6: one save bank.** SL6 "A) - the goal is to have a unified save bank that's easily accessible to the player whichever
+  menu they're loading from, regardless of how it's achieved." Built (merge of r4-sl6): each game save made on the PC gets a PC
+  copy tied to that exact file and loads at once from the Load page; a game save without a usable copy (made elsewhere, before this
+  version, after an update, or with another setup) loads by a restart the program drives itself (docs/SAVES.md).
+- **SL7: the game's own lists stay as they are** (A): the Escape menu's Load page is the one full list; Continue on the title
+  screen and the file menu show only the game's saves.
