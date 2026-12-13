@@ -236,7 +236,6 @@ pcapp.install.folder	Install folder
 pcapp.install.folder_pick	Choose where to install
 pcapp.install.install	Install
 pcapp.install.install_again	Install again for the {edition}
-pcapp.install.install_time	Set when the game is installed: {names}. They are made from your discs by the install, so a profile that changes them needs the install made again.
 pcapp.install.installed	Installed
 pcapp.install.installing	Installing…
 pcapp.install.kind_per_user	Per user

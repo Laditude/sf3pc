@@ -141,7 +141,6 @@ function newView(st, el) {
   const folderIn = h('input', { class: 'input mono', value: I.folder, 'aria-label': t('pcapp.install.folder'), dataset: { pc: 'folder' },
     onchange: e => { I.folder = e.target.value.trim(); I.touched = true; draw(el); } });
   const tick = (on, label, fn) => h('label', { class: 'check', style: { marginRight: '14px' } }, h('input', { type: 'checkbox', checked: on, onchange: e => fn(e.target.checked) }), label);
-  const items = (st.install_time && st.install_time.items) || [];
   return h('div', { dataset: { pc: 'install-new' } },
     again ? h('div', { class: 'callout info', dataset: { pc: 'install-again-note' }, style: { marginBottom: '14px' } }, icon('refresh'),
       h('div', null, h('p', null, t('pcapp.install.again_text', { edition: tplName(want), have: tplName(haveEdition(st)), folder: st.install.folder || '' })),
@@ -179,8 +178,6 @@ function newView(st, el) {
           ? h('div', null, tick(I.shortcuts.desktop, t('pcapp.install.shortcut_desktop'), v => { I.shortcuts.desktop = v; }),
               tick(I.shortcuts.startmenu, t('pcapp.install.shortcut_startmenu'), v => { I.shortcuts.startmenu = v; }))
           : tick(I.noDefault, t('pcapp.install.no_default'), v => { I.noDefault = v; }))),
-    items.length ? h('div', { class: 'callout info', style: { marginTop: '14px' } }, icon('info'),
-      h('div', null, h('p', null, t('pcapp.install.install_time', { names: items.map(x => x.name || x.id).join(', ') })))) : null,
     h('div', { style: { display: 'grid', gap: '8px', marginTop: '14px', maxWidth: '520px' } },
       h('button', { class: 'btn btn-primary btn-big', type: 'button', disabled: running || reasons.length > 0, dataset: { pc: 'install' },
         onclick: () => install(el, st, go_) }, running && jobOf('install') ? [h('span', { class: 'spinner' }), t('pcapp.install.installing')] : [icon('box'), t('pcapp.install.install')]),
