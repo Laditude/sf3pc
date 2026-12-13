@@ -1156,6 +1156,15 @@ LAYOUT_DIRS = []                   # --layouts: more folders of layout records (
 
 
 # ---- step 5: the record -------------------------------------------------------------------------------------------
+def players(rel):
+    """(13 Dec 2026, review) a path of the launcher's or the profiles', not the install's: the launcher's own folder (launcher/), the
+    profiles' banks (banks-<id>/, profdata.py) and saves folders (saves-<id>/, pcapp core.new_saves), and temporary files (*.tmp,
+    a profile written while a job runs). Check files counted them as changed after normal play"""
+    top = rel.split('/', 1)[0]
+    return (rel.startswith('launcher/') or (('/' in rel) and (top.startswith('banks-') or top.startswith('saves-')))
+            or rel.endswith('.tmp'))
+
+
 def hash_tree(folder):
     files = {}
     for root, dirs, names in os.walk(folder):
@@ -1163,7 +1172,7 @@ def hash_tree(folder):
         for n in sorted(names):
             p = os.path.join(root, n)
             rel = os.path.relpath(p, folder).replace('\\', '/')
-            if rel in (RECORD, shared.LOCK) or rel.endswith('.part') or rel.startswith(PLAYER_DIRS + WORK_DIRS) or rel in PLAYER_FILES: continue
+            if rel in (RECORD, shared.LOCK) or rel.endswith('.part') or rel.startswith(PLAYER_DIRS + WORK_DIRS) or rel in PLAYER_FILES or players(rel): continue
             if rel.startswith('pipeline/from_disc/') and '.tmp' in rel.split('/')[2]: continue    # (a running prepare's)
             files[rel] = dict(size=os.path.getsize(p), sha1=sha1_file(p))
     return files
@@ -1465,6 +1474,7 @@ def make_shortcuts(folder, places, desktop_dir=None, startmenu_dir=None):
     made through the Windows shell (WScript.Shell). Returns the .lnk paths made; a problem is said, not raised (the install is
     done: a shortcut is a convenience)"""
     if isinstance(places, str): places = [x.strip() for x in places.split(',') if x.strip()]
+    folder = shared.plain_path(folder)          # (13 Dec 2026, review) never the \\?\ form (work_folder's above 100 characters)
     bad = [x for x in places if x not in SHORTCUT_PLACES]
     if bad: raise SystemExit(f'--shortcut: {", ".join(bad)} is not one of {", ".join(SHORTCUT_PLACES)}')
     exe = os.path.join(os.path.abspath(folder), PROGRAM_FILES[0])
@@ -1841,6 +1851,9 @@ def upgrade_run(a, folder):
     # that says "--no-banks" in the waiting step's reason). A banks step that failed is tried again, its reason is not turned into "waiting"
     no_banks = bool(getattr(a, 'no_banks', False)) or bool(rec['no_banks'] if 'no_banks' in rec else '--no-banks' in (steps.get('banks') or {}).get('why', ''))
     had_pipeline = any(k.startswith('pipeline:') for k in steps)       # (before the redone steps go: an install with the pipeline keeps it)
+    # (13 Dec 2026, review) and an install that now has Scenarios 1 and 2 takes it, as a new install with them does (setup_core.install_args:
+    # S1 or S2 ticked runs the pipeline and the banks step): without it their banks were never made and the record said up to date
+    if any(s in here for s in ('S1', 'S2')): had_pipeline = True
     for n in redo: del steps[n]
     steps['identify'] = dict(state='done', ended=now(), inputs=step_sig(rec, 'identify'))
     save_record(folder, rec)
@@ -2040,6 +2053,7 @@ def verify(a):
     rec = load_record(folder)
     if not rec: raise SystemExit(f'{folder}: no {RECORD}')
     have = hash_tree(folder)
+    rec['files'] = {k: v for k, v in rec['files'].items() if not players(k)}     # (a record made before players(): not the install's)
     missing = sorted(set(rec['files']) - set(have))
     changed = sorted(k for k in rec['files'] if k in have and have[k] != rec['files'][k])
     extra = sorted(set(have) - set(rec['files']))

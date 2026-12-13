@@ -205,6 +205,12 @@ def sync_art(src, dst, dry=False):
 
 
 def main():
+    # (13 Dec 2026, review) the log in UTF-8, as sf3install.main's: started from sf3pc-launcher.exe, stdout is a file in the Windows
+    # code page (python -I ignores PYTHONUTF8), and a path with a letter outside it (the user's folder) stopped the launcher at its
+    # first message. The builder's server runs in this process (runpy, below), so it is covered too
+    for stream in (sys.stdout, sys.stderr):
+        try: stream.reconfigure(encoding='utf-8', errors='backslashreplace')
+        except (AttributeError, ValueError): pass
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0], allow_abbrev=False)
     ap.add_argument('--port', type=int, default=PORT, help=f'the app\'s port (default {PORT})')
     ap.add_argument('--open', metavar='ADDRESS', help=f'the page address to open (default: {LAUNCH} on PC with an install, else {HOME})')

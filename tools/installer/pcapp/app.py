@@ -531,7 +531,9 @@ def r_install(m, b, q):
         if any(s in (b.get('discs') or {}) for s in setup_core.BANKS_SLOTS):
             why = edition_text(b['template'])
             if why: raise RuntimeError(why)
-    args = setup_core.install_args(b, program(), os.environ.get('SF3PC_INSTALL_POINTER'))
+    # (13 Dec 2026, review) this setup's program, as Update takes (r_update): program() is the open install's own, which a newer
+    # setup's "Install again" copied
+    args = setup_core.install_args(b, setup_core.program() or program(), os.environ.get('SF3PC_INSTALL_POINTER'))
     folder = args[1]
 
     def done(job, r):
