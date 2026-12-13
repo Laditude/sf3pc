@@ -74,8 +74,14 @@ PC_LEFT_OUT = set()
 PC_BUILDER_SWITCHES = ('BANK_SYNC',)
 ID_FLAGS = ('BANK_FILE_S3', 'BANK_FILE_S1', 'BANK_FILE_S2', 'BANK_FILE_PD', 'CAMPSEL_FILE', 'SPEC_BLOCK_FILE',
             'MON_BANK_FILE', 'FILM_OPEN_N', 'FILM_OPEN_ID0', 'FILM_OPEN_ID1', 'FILM_OPEN_ID2', 'FILM_LOGO_N',
-            'FILM_LOGO_ID0', 'FILM_LOGO_ID1', 'FILM_LOGO_ID2', 'BPREP_FILE')
+            'FILM_LOGO_ID0', 'FILM_LOGO_ID1', 'FILM_LOGO_ID2', 'BPREP_FILE', 'EMBLEM_FILE')
 BPREP_CODE = 0x4000                # the battle preparation screen's file: its code's part (battle_prep.h BPREP_CODE_BYTES), the pictures after it
+# (13 Dec 2026) the Synchronology's switch emblem (SF3Sync decomp/include/sync_emblem.h): _EMBLEM.BIN's code part (EMBLEM_CODE_BYTES,
+# what X002 loads), and the PC's large pictures (EM10 B: the film's still frames averaged and enlarged 4x, 1280 x 896), which the
+# builder's emblem step writes beside the file with EMBLEM_PC=1 (never on the disc) and the install keeps beside layout.txt, where
+# the window reads them (runtime/app/frontend.cpp emblem_overlay)
+EMBLEM_CODE = 0x1000
+EMBLEM_PC_FILE = 'emblem_4x.bin'
 
 
 def sha1(b): return hashlib.sha1(b).hexdigest()
@@ -188,9 +194,10 @@ def builder_env(data, tmp):
     recorded PD_PORTRAITS on (132 switches) and no S1/S2/S3 install found its record (131), 9 Dec 2026. SF3_TEXT_ALSO (12 Dec 2026):
     the lines of the mods that start off (TEXT_ALSO) go into every install's text banks: the program runs them as switches, and
     without their lines the Blacksmith's menu read "?". SF3_ITEM_TEXT_ALT (12 Dec 2026): the items' texts in every form beside the
-    banks' own (item_text_table), and the element icons in every install's banks """
+    banks' own (item_text_table), and the element icons in every install's banks. EMBLEM_PC (13 Dec 2026): the switch emblem's step also writes the PC's large pictures
+    (EMBLEM_PC_FILE) """
     return dict(os.environ, SF3SYNC_BUILDER_DATA=data, PYTHONDONTWRITEBYTECODE='1', TMP=tmp, TEMP=tmp, TMPDIR=tmp, SF3_NO_DEV_DISCS='1',
-                SF3_TEXT_ALSO=','.join(TEXT_ALSO), SF3_ITEM_TEXT_ALT='1')
+                SF3_TEXT_ALSO=','.join(TEXT_ALSO), SF3_ITEM_TEXT_ALT='1', EMBLEM_PC='1')
 
 
 ITEM_TEXT, ITEM_TEXT_HEAD = 'itemtext.txt', 'sf3-itemtext 1'     # INSTALL/banks/itemtext.txt (p0/src/itemtext.cpp reads it)
@@ -882,6 +889,7 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
                             blocks.append((s_[1:], src, at - 0x06078000, end - at))
                     unit = 'ov_campsel' if e['stage'] == 'campsel' else 'ov_bestiary'
                 if name == '_BPREP.BIN': unit = 'ov_bprep'
+                if name == '_EMBLEM.BIN': unit = 'ov_emblem'
         out[lba] = dict(src=src, unit=unit, key=key)
     if set(guide) - guided: raise RuntimeError(f'the Scenario 1 Town Guide: no scene file laid out for {sorted(set(guide) - guided)}')
     if guided: stats['S1 town file with the Town Guide\'s places'] = len(guided)
@@ -996,7 +1004,7 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
         f = out[lba]
         if not f['unit']: continue
         p = os.path.join(bdir, *f['src'].split('/'))
-        n = BPREP_CODE if f['unit'] == 'ov_bprep' else f['size']
+        n = BPREP_CODE if f['unit'] == 'ov_bprep' else EMBLEM_CODE if f['unit'] == 'ov_emblem' else f['size']
         if p not in crc: crc[p] = zlib.crc32(open(p, 'rb').read(n))
         lines.append(f'UNIT {f["unit"]} {f["lba"]} 0 {n} {crc[p]:08X}')
     for nm, src, off, size in blocks:
@@ -1006,6 +1014,14 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
     sf = os.path.join(work, 'bankfiles', 's1_functions.json')
     aliases = {int(k, 16): int(v) for k, v in json.load(open(sf, encoding='utf-8')).items()} if os.path.isfile(sf) else {}
     lines += [f'ALIAS {k:08X} {v:08X}' for k, v in sorted(aliases.items())]
+    # the switch emblem's large pictures (EMBLEM_PC_FILE), from the root's emblem step (banks_build.py: BANKS/emblem_s3)
+    emb = None
+    if any(f['unit'] == 'ov_emblem' for f in out.values()):
+        emb = os.path.join(work, 'emblem_s3', EMBLEM_PC_FILE)
+        if not os.path.isfile(emb): emb = None
+    emp = os.path.join(bdir, EMBLEM_PC_FILE)
+    if emb: write_file(emp, open(emb, 'rb').read())
+    elif os.path.isfile(emp): os.remove(emp)          # (an earlier run's: not these banks')
     table, parts = item_text_table(work)
     itp = os.path.join(bdir, ITEM_TEXT)
     if table: write_file(itp, table)
@@ -1016,6 +1032,9 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
                                    f'-> banks/{ITEM_TEXT}' if table else 'the banks\' own form only'))
     say(f'  banks: {len(dirs)} directories ({", ".join(p or "root" for p in names)}), {len(out)} files; '
         + ', '.join(f'{v} {k}' for k, v in sorted(stats.items())))
+    if any(f['unit'] == 'ov_emblem' for f in out.values()):
+        say('  switch emblem: ' + (f'the large pictures -> banks/{EMBLEM_PC_FILE} ({os.path.getsize(emp):,} bytes)' if emb else
+                                   'no large pictures from the builder (the window shows the 320 x 224 emblem)'))
     say(f'  ids: {", ".join(f"{k} {v}" for k, v in sorted(ids.items()))}; {len(sw)} switches ({", ".join(left) or "none"} '
         f'compile-time here)')
     say('  bank files\' directory tables: ' + ('; '.join(rebaked) + ' (the install\'s places written in)' if rebaked else
@@ -1025,5 +1044,6 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
                 dirs={p or 'root': dict(entries=len(dirs[p]['recs']), lba=dir_at[p]) for p in names},
                 banks={'0': 'root', '1': 'S1', '2': 'S2'}, ids=ids, switches=sw, switches_compile_time=left, switches_left_out=left_out,
                 dir_tables=rebaked, item_text=dict(file='banks/' + ITEM_TEXT, texts=parts) if table else None,
+                emblem_pc=('banks/' + EMBLEM_PC_FILE) if emb else None,
                 files={f['key']: dict(src=f['src'], lba=f['lba'], size=f['size'], unit=f['unit']) for f in out.values()},
                 stats=stats)

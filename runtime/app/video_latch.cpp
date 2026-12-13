@@ -52,6 +52,8 @@ FrameOut *Handover::take(int timeout_ms)
     return &slot[r];
 }
 
+extern "C" u32 sf3_pc_emblem_show;            // (p0/src/game_abi.cpp) the switch emblem on screen: its picture + 1, 0 none
+
 namespace {
 
 struct V1Copy {
@@ -66,8 +68,11 @@ struct V1Copy {
 // (picture and the film's own black bars): the area is the frame. X049 draws each picture as VDP1 textures in a
 // 240 x 110 area at (40, 20) of the 1x frame, with the credits' text on VDP2 below it (measured on the clips' frames:
 // the output's differences with the scaler on cover exactly that rectangle). Nothing outside the area is touched.
+// (13 Dec 2026) And the Synchronology's switch emblem: the picture the game's overlay shows (sf3_pc_emblem_show), for the window's
+// large picture.
 void film_state(FrameOut *o)
 {
+    o->emblem = (u8)(sf3_pc_emblem_show < 256 ? sf3_pc_emblem_show : 0);
     o->film = rd8(0x06024600) == 2;
     if (!o->film) return;
     if (rd8(0x060FFC1B) == 1) {

@@ -50,8 +50,9 @@ STAMP = 'sf3pc_profile_data.json'  # what a profile's folder was made from (make
 GROWTH = ('GROWTH_RANDOMIZER', 'GROWTH_METHOD', 'GROWTH_LEVEL_CAP', 'GROWTH_PROMO_CAP', 'GROWTH_SCOPE')
 # build-step switches whose files the PC never takes (banks.compose: EFFECT.BIN is S3's own, the program's units are the effects)
 NO_PC_DATA = {'EFFECTS_FROM_C'}
-# build-data switches whose files are only missing when the install was made without them (a profile with the mod off runs as well with them)
-FILE_ONLY = {'BATTLE_PREP', 'RESISTANCE_ICONS'}
+# build-data switches whose files are only missing when the install was made without them (a profile with the mod off runs as well with them;
+# SYNC_EMBLEM, 13 Dec 2026: the switch emblem's file and the PC's large pictures)
+FILE_ONLY = {'BATTLE_PREP', 'RESISTANCE_ICONS', 'SYNC_EMBLEM'}
 # switches whose files every install has in each form since 12 Dec 2026 (banks.item_text_table): only an older install is short of them
 ITEM_TEXT = {'WEAPON_TEXT', 'RESISTANCE_ICONS'}
 ROGAN = 'ROGAN_JOINS'
