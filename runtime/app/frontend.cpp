@@ -91,8 +91,10 @@ struct CmdLine {
     int interp_zoom = 1;                    // SG8 (test): --interp-zoom 0, a focal change is a cut (phase 3)
     float interp_zoom_limit = 0;            // SG8 (test): --interp-zoom-limit F, the focal factor above which a change is a cut
     int interp_enter = 1;                   // SG8 (test): --interp-enter 0, objects entering the view come with the next pair (phase 3)
-    int interp_hold = 1;                    // (13 Dec 2026, review) an in-between refresh that would leave polygons out keeps the last picture
-                                            // (--interp-hold 0: drawn with the holes, as before)
+    int interp_hold = 0;                    // TEST (--interp-hold 1): an in-between refresh that leaves polygons out keeps the last picture (a stutter:
+                                            // not for players, the owner 13 Dec 2026; B's memory draws them instead, interp_b_mem)
+    int interp_b_mem = 1;                   // (13 Dec 2026) the in-between pictures draw the polygons A's VDP1 memory can't serve from B's memory
+                                            // (enh::InterpParams::b_mem); --interp-b-mem 0: left out, as before
     int interp_vdp2 = 1;                    // SG8 (test): --interp-vdp2 0, VDP2's planes move only with their own steps (phase 3)
     float interp_vdp2_limit = 0;            // SG8 (test): --interp-vdp2-limit D, the scroll move (dots) above which a plane cuts
     std::string interp_log;                 // SG8 (test): --interp-log FILE
@@ -790,7 +792,8 @@ struct InterpPath {
     enh::Vdp2MixResult v2res;
     bool v2mixed = false;
     u64 v2_layers[5][4] = {};               // per layer NBG0-3, RBG0: refreshes off / still / moved / cut
-    u64 zoom_pairs = 0, reused = 0, rebased = 0, entering = 0, replaced = 0, replaced_kept = 0, entering_left = 0, b_recs = 0, b_recs_usable = 0, from_b = 0, dropped = 0;
+    u64 zoom_pairs = 0, reused = 0, rebased = 0, entering = 0, replaced = 0, replaced_kept = 0, entering_left = 0, b_recs = 0, b_recs_usable = 0, from_b = 0, dropped = 0,
+        entering_b_mem = 0, from_b_mem = 0;     // (13 Dec 2026) objects and polygons drawn from B's memory
     u32 last_slot = 0;
     bool freeze = false, moment_valid = false;      // this refresh repeats the last picture (the moment would go backwards)
     double moment = 0, last_moment = 0;
@@ -805,6 +808,9 @@ struct InterpPath {
 } g_ip;
 
 bool interp_wanted() { return g_set.frame_rate > 30 && g_set.sgl_enhanced; }
+// (13 Dec 2026) B's VDP1 memory for this refresh's draw (the copy kept as the list became B), when the refresh is an in-between one and
+// the records it takes from B may read it (--interp-b-mem); null otherwise
+const u8 *interp_b_vram() { return g_ip.active && g_ip.scene && g_cl.interp_b_mem && g_ip.vb.vram.size() == 0x80000 ? g_ip.vb.vram.data() : nullptr; }
 
 // the enhanced frame for a scene frame: the marker list and its float polygons
 bool enhanced_prepare(FrameOut *f, enh::List &L, std::shared_ptr<const enh::Frame> &fr)
@@ -853,11 +859,12 @@ void interp_new_frame(FrameOut *f)
     P.ip.params.zoom = g_cl.interp_zoom;
     P.ip.params.zoom_limit = g_cl.interp_zoom_limit;
     P.ip.params.enter = g_cl.interp_enter;
+    P.ip.params.b_mem = g_cl.interp_b_mem;
     const bool vram_ok = !P.va.vram.empty() && P.va.vram.size() == P.vb.vram.size();
     const enh::InterpPair &pr = P.ip.set_pair(P.A, P.B, P.fr_a, P.fr_b, vram_ok ? P.va.vram.data() : nullptr, vram_ok ? P.vb.vram.data() : nullptr,
                                               vram_ok ? P.vb.vram.size() : 0);
     P.zoom_pairs += pr.zoom; P.entering += pr.entering; P.b_recs += pr.b_recs; P.b_recs_usable += pr.b_recs_usable;
-    P.replaced += pr.replaced; P.reused += pr.reused; P.rebased += pr.rebased; P.replaced_kept += pr.replaced_kept; P.entering_left += pr.entering_left;
+    P.replaced += pr.replaced; P.reused += pr.reused; P.rebased += pr.rebased; P.replaced_kept += pr.replaced_kept; P.entering_left += pr.entering_left; P.entering_b_mem += pr.entering_b_mem;
     P.objects += pr.objects; P.matched += pr.matched; P.statics += pr.statics; P.interpolated += pr.interpolated; P.jumped += pr.jumped; P.unmatched += pr.unmatched;
     P.points += pr.points; P.polys += pr.polys_total; P.polys_interp += pr.polys_interp; P.fallback += pr.fallback;
     P.sprites += pr.sprites; P.sprites_matched += pr.sprites_matched; P.sprites_moved += pr.sprites_moved; P.sprites_far += pr.sprites_far;
@@ -869,12 +876,12 @@ void interp_new_frame(FrameOut *f)
     if (P.log)
         fprintf(P.log, "P frame=%u serial=%u..%u vblanks=%u..%u span=%u objects=%u matched=%u interp=%u jumped=%u unmatched=%u points=%u fallback=%u "
                         "polys=%u/%u cut=%d%s%s maxmove=%.1f maxdeg=%.1f statics=%u cam=%d caminl=%u cammove=%.1f camdeg=%.2f sprites=%u spr_matched=%u spr_moved=%u spr_far=%u "
-                        "focal=%d..%d fkinds=%u zoom=%d reused=%u rebased=%u enter=%u replaced=%u rkept=%u enter_left=%u brecs=%u/%u gmoved=%u bfail=%u,%u,%u\n",
+                        "focal=%d..%d fkinds=%u zoom=%d reused=%u rebased=%u enter=%u replaced=%u rkept=%u enter_left=%u brecs=%u/%u gmoved=%u bfail=%u,%u,%u enter_bmem=%u\n",
                 f->frame, pr.serial_a, pr.serial_b, P.vb_a, P.vb_b, P.span, pr.objects, pr.matched, pr.interpolated, pr.jumped, pr.unmatched,
                 pr.points, pr.fallback, pr.polys_interp, pr.polys_total, pr.cut ? 1 : 0, pr.cut ? " why=" : "", pr.why, pr.max_move, pr.max_degrees,
                 pr.statics, pr.cam_known ? 1 : 0, pr.cam_inliers, pr.cam_move, pr.cam_degrees, pr.sprites, pr.sprites_matched, pr.sprites_moved, pr.sprites_far,
                 pr.focal_a, pr.focal_b, pr.focal_kinds, pr.zoom ? 1 : 0, pr.reused, pr.rebased, pr.entering, pr.replaced, pr.replaced_kept, pr.entering_left, pr.b_recs_usable, pr.b_recs, pr.b_gouraud_moved,
-                pr.b_fail_tex, pr.b_fail_lut, pr.b_fail_gouraud);
+                pr.b_fail_tex, pr.b_fail_lut, pr.b_fail_gouraud, pr.entering_b_mem);
 }
 
 // the VDP2 ring's slot for the V-blank `want`: the newest one not after it (else the oldest after it); null when the ring is empty
@@ -1024,10 +1031,11 @@ void interp_report()
         if (P.v2_layers[k][1] + P.v2_layers[k][2] + P.v2_layers[k][3])
             v2 += fmt(" %s still %llu moved %llu cut %llu;", LN[k], (unsigned long long)P.v2_layers[k][1], (unsigned long long)P.v2_layers[k][2], (unsigned long long)P.v2_layers[k][3]);
     snprintf(b, sizeof b, "sf3pc: interpolation, phase 4: zoom pairs %llu; map objects whose object data holds another block %llu, the same block re-based %llu; entering objects %llu (left out %llu); B's versions replacing A's %llu (A's kept %llu); records of B looked at %llu, "
-                          "served by A's memory %llu); polygons drawn with B's records %llu, left out %llu; VDP2 planes:%s\n",
+                          "served by A's memory %llu); polygons drawn with B's records %llu (from B's memory %llu; objects %llu), left out %llu; VDP2 planes:%s\n",
              (unsigned long long)P.zoom_pairs, (unsigned long long)P.reused, (unsigned long long)P.rebased, (unsigned long long)P.entering, (unsigned long long)P.entering_left, (unsigned long long)P.replaced, (unsigned long long)P.replaced_kept,
              (unsigned long long)P.b_recs, (unsigned long long)P.b_recs_usable,
-             (unsigned long long)P.from_b, (unsigned long long)P.dropped, v2.empty() ? " none moved" : v2.c_str());
+             (unsigned long long)P.from_b, (unsigned long long)P.from_b_mem, (unsigned long long)P.entering_b_mem, (unsigned long long)P.dropped,
+             v2.empty() ? " none moved" : v2.c_str());
     printf("%s", b);
     if (P.log) { fprintf(P.log, "T %s", b + 7); fclose(P.log); P.log = nullptr; }
 }
@@ -1157,12 +1165,15 @@ void hd_bind(FrameOut *f, const enh::List &L)
     scene::TexCfg cfg = H.cfg;
     // SG8: an interpolated refresh's list names the records of its own scene list (A's, and those of B it draws: phase 4)
     const scene::SceneFrame &S = (g_ip.active && g_ip.scene) ? *g_ip.scene : *f->scene;
+    const u8 *bv = interp_b_vram();
+    const std::vector<char> &bm = g_ip.ip.b_mem();
     for (size_t i = 0; i < L.polys.size() && i < L.src_rec.size(); i++) {
         s32 r = L.src_rec[i];
         if (r < 0 || (size_t)r >= S.recs.size()) continue;
         scene::TexHandle h;
         H.polys++;
-        if (!H.svc.bind(S.recs[r].w, vram, cram, cfg, h) || !h.host_id) continue;
+        const u8 *v = bv && (size_t)r < bm.size() && bm[(size_t)r] ? bv : vram;     // (13 Dec 2026: a record read from B's memory, b_mem)
+        if (!H.svc.bind(S.recs[r].w, v, cram, cfg, h) || !h.host_id) continue;
         H.textured++;
         auto &e = H.kc[h.key];
         e.first++; e.second = (u32)h.w << 16 | h.h;
@@ -1205,6 +1216,23 @@ void enhanced_apply(FrameOut *f, RenderOptions &o)
     class_hand_over(f, g_enh.list.cls);
     o.fpolys = g_enh.list.polys.data();
     o.nfpolys = (u32)g_enh.list.polys.size();
+    // (13 Dec 2026, the owner's one-refresh flicker) an in-between refresh: the records the builder took from B that A's VDP1 memory does
+    // not serve (Interpolator::b_mem) read their textures, colour tables and Gouraud tables from B's own memory, the renderer's second copy
+    // (data only: the marker's words are the list's). The copy goes up on every in-between refresh, so the buffer keeps its size
+    if (const u8 *bv = interp_b_vram()) {
+        o.vram_copies.assign(1, bv);
+        const std::vector<char> &bm = g_ip.ip.b_mem();
+        const enh::List &L = g_enh.list;
+        if (!bm.empty())
+            for (u32 k = 0; k + 1 < L.slots; k++) {
+                const u8 *c = &L.bytes[(size_t)k * 32];
+                if ((vdpref::be16(c) & 15) != 12) continue;
+                u32 idx = vdpref::be16(c + 0x1E);
+                if (idx >= L.src_rec.size()) continue;
+                s32 r = L.src_rec[idx];
+                if (r >= 0 && (size_t)r < bm.size() && bm[(size_t)r]) o.cmd_copy[k * 32] = std::make_pair(1, true);
+            }
+    }
     enhanced_extras(f, g_enh.list, o, g_set.sgl_persp, g_set.sgl_color24, true);
     g_enh.drawn++;
 }
@@ -1791,6 +1819,7 @@ int frontend_arg(int argc, char **argv, int i)
     if (a == "--interp-zoom-limit" && v) { g_cl.interp_zoom_limit = (float)atof(n); return 2; }
     if (a == "--interp-enter" && v) { g_cl.interp_enter = atoi(n); return 2; }
     if (a == "--interp-hold" && v) { g_cl.interp_hold = atoi(n); return 2; }
+    if (a == "--interp-b-mem" && v) { g_cl.interp_b_mem = atoi(n); return 2; }
     if (a == "--interp-vdp2" && v) { g_cl.interp_vdp2 = atoi(n); return 2; }
     if (a == "--interp-vdp2-limit" && v) { g_cl.interp_vdp2_limit = (float)atof(n); return 2; }
     if (a == "--window-sync" && v) { g_cl.window_sync = atoi(n); return 2; }
@@ -2419,7 +2448,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         if (rerender && !g_cl.dump_dir.empty()) dump_frame(cur);   // TEST (r23): the frame as the renderer had it
         if (rerender) interp_swap_out(cur);
         if ((rerender || ip_frozen) && interp_wanted()) {
-            if (ip_act) { g_ip.from_b += g_ip.ip.from_b(); g_ip.dropped += g_ip.ip.dropped(); }
+            if (ip_act) { g_ip.from_b += g_ip.ip.from_b(); g_ip.dropped += g_ip.ip.dropped(); g_ip.from_b_mem += g_ip.ip.from_b_mem(); }
             if (g_ip.log) {
                 char v2[8] = "-";
                 if (g_ip.v2mixed) { for (int k = 0; k < 5; k++) v2[k] = "-smc"[g_ip.v2res.layer[k] & 3]; v2[5] = 0; }

@@ -775,6 +775,8 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
     b_usable_.assign(b_->recs.size(), 0);
     b_grda_.assign(b_->recs.size(), -1);
     b_rec_at_.assign(b_->recs.size(), -1);
+    have_b_mem_ = vram_b && vram_n;
+    const bool bm = params.b_mem && have_b_mem_ && !params.pair_old;
     if (params.enter && !params.pair_old && !pr_.cut && fra_ && frb_ && vram_a && vram_b && vram_n) {
         // the entering objects: an object of B with no partner whose submitter also draws objects the camera explains (the map's blocks),
         // drawn after the A entry that the B object before it pairs with (so the push order is B's as far as A has it)
@@ -869,9 +871,12 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
                 for (int k = 0; k < 3; k++) { double d = r[k] - lone_c[n][k]; d2 += d * d; }
                 if (d2 < best) { best = d2; rep = i; }
             }
-            // drawn only whole: every record of the polygons B drew for it served by A's memory (no object with holes)
-            bool whole = drawn_b_ok_[j];
-            for (u32 k = 0; k < EB[j].rec_count && whole; k++) whole = look(EB[j].rec_first + k);
+            // drawn only whole: every record of the polygons B drew for it served by A's memory (no object with holes). (13 Dec 2026)
+            // With B's memory (bm) every record serves: those A's memory does not serve read B's (b_mem); each is still looked at
+            bool whole = drawn_b_ok_[j], served = whole;
+            for (u32 k = 0; k < EB[j].rec_count && whole && (served || bm); k++) served = look(EB[j].rec_first + k) && served;
+            if (!bm) whole = served;
+            else if (whole && !served) pr_.entering_b_mem++;
             if (rep >= 0) {
                 if (!whole) { pr_.replaced_kept++; continue; }      // A's version stays for the pair
                 lone_used[rep] = 1;
@@ -899,6 +904,8 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
 
 const scene::SceneFrame &Interpolator::build(float t, const Reader &rd, Frame &fr, List &L)
 {
+    b_mem_.clear(); from_b_mem_ = 0;
+    const bool bm = params.b_mem && have_b_mem_ && !params.pair_old;
     const double t_real = std::clamp((double)t, 0.0, 1.0);
     // the entries moved u of the way (u = t_real: the refresh's real geometry)
     auto place = [&](double u) {
@@ -1110,12 +1117,18 @@ const scene::SceneFrame &Interpolator::build(float t, const Reader &rd, Frame &f
                 auto pos = std::lower_bound(LB.begin(), LB.end(), p.index);
                 if (pos != LB.end() && *pos == p.index) {
                     u32 rb = b_->entries[jb].rec_first + (u32)(pos - LB.begin());
-                    if (rb < b_usable_.size() && b_usable_[rb]) {
+                    if (rb < b_usable_.size() && (b_usable_[rb] || bm)) {
                         if (b_rec_at_[rb] < 0) {
                             b_rec_at_[rb] = (s32)out_.recs.size();
                             out_.recs.push_back(b_->recs[rb]);
-                            if (b_grda_[rb] >= 0) set16(out_.recs.back(), 14, b_grda_[rb]);     // (A's table with the same colours)
+                            if (b_usable_[rb]) {
+                                if (b_grda_[rb] >= 0) set16(out_.recs.back(), 14, b_grda_[rb]);     // (A's table with the same colours)
+                            } else {                        // (13 Dec 2026) read from B's own memory, as B drew it (b_mem)
+                                b_mem_.resize(out_.recs.size(), 0);
+                                b_mem_.back() = 1;
+                            }
                         }
+                        if ((size_t)b_rec_at_[rb] < b_mem_.size() && b_mem_[(size_t)b_rec_at_[rb]]) from_b_mem_++;
                         partner[k] = b_rec_at_[rb];
                         from_b_++;
                         continue;

@@ -61,6 +61,10 @@ struct InterpParams {
     float zoom_limit = 0;                   // a focal change larger than this factor (B's over A's or A's over B's) is a cut. 0: the default
     int zoom = 1;                           // TEST (--interp-zoom 0): every focal change is a cut (phase 3)
     int enter = 1;                          // TEST (--interp-enter 0): objects of B with no partner come with the next pair (phase 3)
+    // (13 Dec 2026, the owner's one-refresh flicker) a polygon A did not draw, or an object coming into view, whose B record reads what
+    // A's VDP1 memory does not hold, is drawn from B's own memory (the renderer's second copy: b_mem() names such records) instead of
+    // being left out. TEST (--interp-b-mem 0): left out, as before
+    int b_mem = 1;
 };
 
 // VDP2's scroll planes between two V-blanks' states (phase 4). The registers are VDP2's 0x120 bytes (Saturn byte order), the
@@ -112,7 +116,9 @@ struct InterpPair {
     u32 rebased = 0;                        // ... whose rewritten points stand where A's stood: the same block, standing still
     u32 replaced = 0;                       // objects of B with no partner near an object of A with none (the game swapped its object data): B's version drawn in between
     u32 replaced_kept = 0;                  // ... of them, A's version kept (a record of B's is not served by A's memory)
-    u32 entering_left = 0;                  // entering objects left out: a record of theirs is not served by A's memory
+    u32 entering_left = 0;                  // entering objects left out: B's own picture did not list their polygons (and with b_mem off: a
+                                            // record of theirs is not served by A's memory)
+    u32 entering_b_mem = 0;                 // entering (or replacing) objects drawn with records read from B's memory (b_mem)
     u32 b_recs = 0, b_recs_usable = 0;      // B's records looked at for those polygons; of them the ones A's VDP1 memory serves
     u32 b_fail_tex = 0, b_fail_lut = 0, b_fail_gouraud = 0;    // ... the others: what differs in A's memory
     u32 b_gouraud_moved = 0;                // served records whose Gouraud table is A's table with the same colours (another address)
@@ -137,6 +143,11 @@ public:
     u32 dropped() const { return partner_dropped_; }
     // the polygons the last build() drew with B's records (entering blocks, and polygons of matched objects A did not draw)
     u32 from_b() const { return from_b_; }
+    // (13 Dec 2026) of those, the polygons whose records read B's VDP1 memory, not A's (params.b_mem); and per record of the last build's
+    // scene list, 1 for such a record (the list may be shorter than the records: the rest are 0). The front end has the renderer read
+    // those records' textures, colour tables and Gouraud tables from B's memory
+    u32 from_b_mem() const { return from_b_mem_; }
+    const std::vector<char> &b_mem() const { return b_mem_; }
 private:
     struct Pose { double s[3]; double q[4]; double t[3]; bool ok; double err[9]; };   // err: the matrix's 3x3 less the one its pose composes to (9.26)
     struct SpriteMove { u32 rec_a; int d[8]; int key_a, key_b; bool moves; };   // A's record, the move of each coordinate word 6-13, the keys
@@ -150,7 +161,9 @@ private:
     double cam_r_[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}, cam_t_[3] = {0, 0, 0}, cam_q_[4] = {1, 0, 0, 0};
     std::vector<SpriteMove> smoves_;
     std::vector<std::pair<u32, std::pair<double, double>>> sprite_follow_;   // unmatched sprite records of A and the common move of their group
-    u32 partner_dropped_ = 0, from_b_ = 0;
+    u32 partner_dropped_ = 0, from_b_ = 0, from_b_mem_ = 0;
+    std::vector<char> b_mem_;               // per record of out_: read from B's memory (b_mem())
+    bool have_b_mem_ = false;               // set_pair had B's VDP1 memory (the front end draws with it)
     std::shared_ptr<const Frame> frb_;
     s32 focal_a_ = 0, focal_b_ = 0;
     bool zoom_ = false;
