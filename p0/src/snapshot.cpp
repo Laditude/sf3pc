@@ -86,6 +86,7 @@ int scenario_of_bank(int bank) { static const int sc[4] = {3, 1, 2, 4}; return s
 
 extern const unsigned sf3_trv_campaign;              // the build's campaign block (+1: the active bank), 0: none
 bool disp_unit_state(const char *suffix, bool *resident, bool *displaced);   // dispatch.cpp
+void disp_unit_id(uint32_t *count, uint64_t *hash);                           // dispatch.cpp (SL6)
 
 // ---- (SL6) the hashes a game save's copy is tied with ----
 uint32_t snap_crc32(const uint8_t *p, size_t n)
@@ -508,11 +509,37 @@ static void tie_section(std::vector<uint8_t> &pay, const SnapTie &t)
     section(pay, "GSAV", body);
 }
 
-// the payload of a save just captured: the memory, the parts, the stack (a copy's tie first)
+// (SL6) the run's setup: its code units (dispatch.cpp disp_unit_id), the section after a copy's tie (else the first).
+// A save made with other units (another install, disc or set of mods: the save folder is shared by default) is refused
+// before anything of the running game is replaced, and the lists say so (snap_read_info)
+static const char *SETUP_WHY = "made with another setup of the game (another install, disc or mods): it can't be loaded here";
+static void unit_section(std::vector<uint8_t> &pay)
+{
+    std::vector<uint8_t> body;
+    uint32_t n;
+    uint64_t h;
+    disp_unit_id(&n, &h);
+    body.insert(body.end(), {'U', 'N', 'T', '1'});
+    put32(body, n);
+    put64(body, h);
+    section(pay, "UNIT", body);
+}
+static bool unit_same(const uint8_t *b)              // (the section's 16 bytes)
+{
+    uint32_t n, n2;
+    uint64_t h, h2;
+    memcpy(&n, b + 4, 4);
+    memcpy(&h, b + 8, 8);
+    disp_unit_id(&n2, &h2);
+    return !memcmp(b, "UNT1", 4) && n == n2 && h == h2;
+}
+
+// the payload of a save just captured: the memory, the parts, the stack (a copy's tie first, then the setup)
 static void build_payload(std::vector<uint8_t> &pay, const SnapTie *tie = nullptr)
 {
     std::vector<uint8_t> body;
     if (tie) tie_section(pay, *tie);
+    unit_section(pay);
     u32 at, size;
     u8 *host;
     bool io;
@@ -610,6 +637,18 @@ bool snap_read_info(const std::string &path, SnapInfo &info)
     info.saved = h.saved;
     info.scenario = (int)h.scenario;
     info.why = head_why(h);
+    for (int k = 0; k < 2 && info.why.empty(); k++) {    // (SL6) the setup: the first section, or the one after a tie
+        uint8_t s[12 + 16];
+        f.read((char *)s, 12);
+        uint64_t len;
+        memcpy(&len, s + 4, 8);
+        if (f.gcount() != 12) break;
+        if (!memcmp(s, "GSAV", 4) && len < 4096) { f.seekg((std::streamoff)len, std::ios::cur); continue; }
+        if (memcmp(s, "UNIT", 4) || len != 16) break;
+        f.read((char *)s + 12, 16);
+        if (f.gcount() == 16 && !unit_same(s + 12)) info.why = SETUP_WHY;
+        break;
+    }
     info.readable = info.why.empty() && snap_available(nullptr);
     if (info.why.empty() && !info.readable) snap_available(&info.why);
     return true;
@@ -665,10 +704,14 @@ static int do_save(const std::string &path)
 // (SL6) a game save's PC copy, asked for when the game wrote that save (gamecopy.cpp): SNAP_SAVED, SNAP_SAVE_FAILED,
 // SNAP_GO (none asked for), or SNAP_LOADED when the capture returns into a loaded copy
 static std::string g_copy_path;                      // the last copy made (the test's file)
+// (the copy's path and tie are kept here, not in do_copy's frame: when a load returns into the capture, that frame is
+// the saved run's, and a string of its own there would free the saved run's memory on the way out)
+static std::string g_copy_to;
+static SnapTie g_copy_tie;
 static int do_copy(void)
 {
-    std::string path;
-    SnapTie tie;
+    std::string &path = g_copy_to;
+    SnapTie &tie = g_copy_tie;
     if (!gamecopy_take(path, tie)) return SNAP_GO;
     if (!snap_available(&snap_error)) return SNAP_SAVE_FAILED;
     snap_info_now(snap_save_info, nullptr);
@@ -719,7 +762,10 @@ static int load_payload(const std::vector<uint8_t> &pay)
         if (len > n - i) return bad("a section's length");
         const uint8_t *b = d + i, *e = d + i + len;
         i += (size_t)len;
-        if (!memcmp(tag, "MEMR", 4)) {
+        if (!memcmp(tag, "UNIT", 4)) {                // (SL6) the setup: refused here, before anything is replaced
+            if (e - b != 16) return bad("its setup");
+            if (!unit_same(b)) { snap_error = std::string("this save was ") + SETUP_WHY; return SNAP_LOAD_FAILED; }
+        } else if (!memcmp(tag, "MEMR", 4)) {
             if (e - b < 9) return bad("a memory range");
             Mem m;
             memcpy(&m.at, b, 4);

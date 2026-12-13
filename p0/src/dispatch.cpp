@@ -689,6 +689,20 @@ void disp_snap(SnapIO &io)
     for (Unit &u : g_units) { io.v(u.resident); io.v(u.displaced); }
 }
 
+// (PC saves, SL6) this run's code units: how many, and an FNV-1a 64 of their names in order. A PC save loads only where
+// they are the same (disp_snap keeps each unit's state by its place in the list; another install, disc or set of mods
+// has other units): snapshot.cpp's UNIT section
+void disp_unit_id(uint32_t *count, uint64_t *hash)
+{
+    uint64_t x = 0xCBF29CE484222325ull;
+    for (const Unit &u : g_units) {
+        for (const char *c = u.u->name; *c; c++) x = (x ^ (uint8_t)*c) * 0x100000001B3ull;
+        x = x * 0x100000001B3ull;                // (the names' ends)
+    }
+    *count = (uint32_t)g_units.size();
+    *hash = x;
+}
+
 // (PC saves' list, snapshot.cpp snap_info_now) whether a unit whose name ends in SUFFIX (e.g. "_x007", any bank's) is
 // resident, or was and lost it to another load
 bool disp_unit_state(const char *suffix, bool *resident, bool *displaced)
