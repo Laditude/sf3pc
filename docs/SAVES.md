@@ -205,7 +205,7 @@ lists load: version word 0xF31x, 0xF32x or 0xF33x; not SF3GLOBAL or the secret f
   (0 internal, 1 cartridge) as the game's save does, and hashes frames N+1..N+K into the copy's `FILE.hash` (then `load:M:FILE`
   on the copy compares them); `reload:N:DEV:NAME` starts the restart at frame N and passes when it ends with that save
   loaded (the game state's scene and leader the save's).
-- **Not built: the game's own lists showing PC saves** (the title's Continue, Gabriel's room's Load): question SL7 (what it
+- **Not built: the game's own lists showing PC saves** (the title screen's Continue and the game's file menu): question SL7 (what it
   would take: a made-up file in the game's directory for each PC save, a story save built from its memory for the list's
   line, the load caught and the PC save loaded instead, the game kept from saving "into" it; the game's list holds 20 files a
   device and 80 in all; a PC icon there is the decomp's art).
