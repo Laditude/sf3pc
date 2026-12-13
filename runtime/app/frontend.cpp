@@ -1999,8 +1999,9 @@ void snap_ask(menu::Menu *mp, int pg, int what, std::string path, const std::str
 void game_save_load(menu::Menu *mp, int pg, const SaveRow &r)
 {
     std::string what = row_what(r);
-    // (a copy is loaded at the game's safe point; a pause held at the V-blank instead takes the restart)
-    if (!r.copy.empty() && latch_hold_state() == HOLD_SAFE) { snap_ask(mp, pg, SNAP_LOAD, r.copy, what); return; }
+    // (a copy is loaded at the game's safe point, as a PC save; a pause that had to hold at the V-blank instead, where no
+    // PC save loads, takes the restart; one not held yet says to try again in a moment, as a PC save's load does)
+    if (!r.copy.empty() && latch_hold_state() != HOLD_VBLANK) { snap_ask(mp, pg, SNAP_LOAD, r.copy, what); return; }
     if (g_sl.pending || g_sl.reloading) { mp->status = "Wait: the last one is still going"; return; }
     g_sl.reload_go = true;
     g_sl.reload_dev = r.dev;
