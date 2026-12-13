@@ -189,6 +189,12 @@ lists load: version word 0xF31x, 0xF32x or 0xF33x; not SF3GLOBAL or the secret f
 - **Used only while it is that save.** The Load page uses a copy when the file of that device and name has the same date,
   size and hashes, and the copy is this build's (SL3): a file written over by another means (an import, the file menu, an
   older build), a save made on a Saturn or an emulator, one made before this version, or any program update: no copy.
+- **Made with this setup.** Every PC save, a copy too, carries the run's setup in a section `UNIT` (after a copy's tie,
+  else first): the code units' number and an FNV-1a 64 of their names in order. The save folder is shared by default, and
+  a save made with another install, disc or set of mods has other units (the part `disp` keeps each unit's state by its
+  place in the list): such a save is listed as one that can't be loaded ("made with another setup of the game") and a
+  load of it is refused before anything of the running game is replaced. A game save whose copy is refused, or fails to
+  load for any other reason, loads by the restart instead.
 - **Without a usable copy: a restart the program drives by itself.** The game's own soft reset, pressed by the program (A+B+C
   for 6 frames, then Start with them: 1ST's frame interrupt runs the reset a scene armed, or the BIOS's reset, which the PC
   takes to the same place, SR1), with Start then kept held: X002's main loop takes its Soft Reset Reload branch (the

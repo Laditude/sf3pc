@@ -1893,6 +1893,8 @@ struct SaveLists {
     bool reload_go = false, reloading = false;
     int reload_dev = -1;
     std::string reload_name;
+    int copy_dev = -1;              // (SL6) the load asked for is this game save's PC copy: if it fails, the restart
+    std::string copy_name;
 } g_sl;
 
 std::string play_time(uint32_t s) { char b[24]; snprintf(b, sizeof b, "%u:%02u", s / 3600, s / 60 % 60); return b; }
@@ -2001,7 +2003,11 @@ void game_save_load(menu::Menu *mp, int pg, const SaveRow &r)
     std::string what = row_what(r);
     // (a copy is loaded at the game's safe point, as a PC save; a pause that had to hold at the V-blank instead, where no
     // PC save loads, takes the restart; one not held yet says to try again in a moment, as a PC save's load does)
-    if (!r.copy.empty() && latch_hold_state() != HOLD_VBLANK) { snap_ask(mp, pg, SNAP_LOAD, r.copy, what); return; }
+    if (!r.copy.empty() && latch_hold_state() != HOLD_VBLANK) {
+        snap_ask(mp, pg, SNAP_LOAD, r.copy, what);
+        if (g_sl.pending == SNAP_LOAD) { g_sl.copy_dev = r.dev; g_sl.copy_name = r.name; }
+        return;
+    }
     if (g_sl.pending || g_sl.reloading) { mp->status = "Wait: the last one is still going"; return; }
     g_sl.reload_go = true;
     g_sl.reload_dev = r.dev;
@@ -2023,6 +2029,7 @@ void snap_ask(menu::Menu *mp, int pg, int what, std::string path, const std::str
         mp->status = "The game hasn't stopped at a point it can be saved yet: try again in a moment";
         return;
     }
+    g_sl.copy_dev = -1;                             // (a game save's copy: game_save_load marks it after this)
     if (what == SNAP_SAVE && path.empty()) path = new_save_path();
     if (path.empty()) { mp->status = "No save folder"; return; }
     (what == SNAP_SAVE ? snap_save_path : snap_load_path) = path;
@@ -2541,10 +2548,18 @@ int frontend_run(const char *disc, void *(*start_game)(void))
                     printf("sf3pc: PC save loaded: %s (%s)\n", snap_load_path.c_str(), g_sl.what.c_str());
                     g_ip.A.reset(); g_ip.B.reset(); g_ip.pair = false; g_ip.ip = enh::Interpolator();   // (no pair across the load)
                     if (mnu.is_open()) menu_close();
+                } else if (r == SNAP_LOAD_FAILED && g_sl.copy_dev >= 0) {
+                    // (SL6) a game save's PC copy that didn't load (refused before anything was replaced): the save
+                    // loads by the restart instead
+                    printf("sf3pc: the PC copy of game save %s didn't load (%s): the restart instead\n", g_sl.copy_name.c_str(), snap_error.c_str());
+                    g_sl.reload_go = true;
+                    g_sl.reload_dev = g_sl.copy_dev;
+                    g_sl.reload_name = g_sl.copy_name;
                 } else {
                     printf("sf3pc: PC %s failed: %s\n", r == SNAP_SAVE_FAILED ? "save" : "load", snap_error.c_str());
                     mnu.status = std::string(r == SNAP_SAVE_FAILED ? "The save failed: " : "The load failed: ") + snap_error;
                 }
+                g_sl.copy_dev = -1;
                 menu_dirty = redraw = rerender = true;
             }
         }
