@@ -430,7 +430,7 @@ void dir_entry(const File &f, u32 block, u8 e[34])
     e[32] = (u8)(b >> 8); e[33] = (u8)b;
 }
 
-s32 op_dir(int d, const char *prefix, u32 room, std::vector<u8> &out)
+s32 op_dir(int d, const char *prefix, u32 room, std::vector<u8> &out, bool (*hidden)(int d, const File &f))
 {
     out.clear();
     if (!present(d)) return 0;
@@ -439,6 +439,7 @@ s32 op_dir(int d, const char *prefix, u32 room, std::vector<u8> &out)
     s32 n = 0;
     for (const File &f : v.files) {
         if (strncmp(f.name, prefix, len)) continue;
+        if (hidden && hidden(d, f)) continue;
         if ((u32)n < room) {
             u8 e[34];
             dir_entry(f, v.g.block, e);

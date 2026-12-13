@@ -1,6 +1,7 @@
 // A save's PC-only unit state: see savewide.h. Nothing here runs a listing's way: a BUP_Read only remembers what it put
 // where; the planes are touched at pc_save_in (the game's x002_load, every real load) and nowhere else.
 #include "savewide.h"
+#include "gamecopy.h"
 #include "snapshot.h"
 #include "saves.h"
 #include <cstdio>
@@ -175,6 +176,7 @@ void pc_save_out(u32 buf)
     for (size_t i = g_outs.size(); i-- > 0;) if (g_outs[i].addr == buf) g_outs.erase(g_outs.begin() + (long)i);
     g_outs.push_back(Ent{buf, 1, ++g_seq, live()});
     if (logging()) fprintf(stderr, "sf3pc: savewide: pc_save_out(0x%08X)%s\n", buf, all_zero(g_outs.back().snap) ? " (all zeros)" : "");
+    gamecopy_save_out();                            // (SL6) the next BUP_Write is a save the game made: it gets a PC copy
 }
 
 // the game's x002_load: the file read into the buffer containing buf gives the elements; none (a Saturn save, an import, an
@@ -195,6 +197,7 @@ void pc_save_in(u32 buf)
                           have ? "restored" : "no wide key: zeros", buf == best->addr ? "" : " (buf inside the data area)");
         else fprintf(stderr, "sf3pc: savewide: pc_save_in(0x%08X): no file read there: zeros\n", buf);
     }
+    gamecopy_loaded();                              // (SL6) the restart that loads a game save: its load came
 }
 }
 

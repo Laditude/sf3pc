@@ -261,6 +261,7 @@ static void line_start(void)
         harness_frame(g_frames);
         { void snap_frame(u32); snap_frame(g_frames); }         // (PC saves, snapshot.cpp) its test's frames
         if (g_vdp2_dir) vdp2_dump(g_vdp2_dir, g_frames);
+        { void gamecopy_frame(u32); gamecopy_frame(g_frames); }   // (SL6) the restart that loads a game save: its buttons, its time
         pad_latch(g_frames);                                  // the pad the next frame's INTBACK answers report
         audio_frame(g_frames);                                // the sound's one call per frame (runtime/audio)
         if (g_fe_vblank_in) g_fe_vblank_in(g_frames);         // the window: the frame's snapshot, pacing

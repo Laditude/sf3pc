@@ -189,9 +189,9 @@ void on_vblank_in(u32 frame)
     // still running at the next V-blank (no safe point came) holds here, as before (no PC save then)
     if (g_hold_ok < 0) g_hold_ok = snap_available(nullptr);
     if (!g_ctl.paused) g_hold_tries = 0;
-    else if (g_hold_ok && g_hold_tries++ == 0) g_snap_req = 1;
+    else if (g_hold_ok && g_hold_tries++ == 0) g_snap_req |= SNAP_REQ_HOLD;
     else {
-        g_snap_req = 0;
+        g_snap_req &= ~SNAP_REQ_HOLD;               // (a game save's PC copy asked for stays asked: SL6)
         g_hold_at = HOLD_VBLANK;
         while (g_ctl.paused && !g_ctl.quit) {
             std::unique_lock<std::mutex> lk(g_park_m);
