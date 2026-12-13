@@ -151,7 +151,7 @@ as the BIOS counts them), and one cartridge image has 8 bytes of its header over
 A PC save holds the whole running game, at any moment, mid-battle and in combat scenes included: the Saturn's memory,
 every part of the platform that keeps game state outside it, and the game thread's native stack. They are files in the
 save folder's `pc\` (`pc_YYYYMMDD_HHMMSS.sf3pcsav`), as many as wanted; one erased from the menu moves to `pc\deleted\`.
-The game's own saves (above) are unchanged and listed beside them.
+The game's own saves (above) are unchanged and listed beside them (and load from there too: the next section).
 
 - **Where it is made.** At the game's safe point: a function entry or loop of the game's C (`sched.cpp` pc_enter /
   pc_tick) outside interrupt handlers, kept SH-2 code and the slave. A pause (the menu) holds the game thread there
@@ -166,5 +166,46 @@ The game's own saves (above) are unchanged and listed beside them.
   checked. A load checks every section before it changes anything.
 - **Another build's save** stays listed and says it can't be loaded (the owner's SL3 A); the game's newest save is named.
 - **Test switch** `SF3PC_SNAP_TEST`: `mem:N:K` (a save in memory at frame N, frames N+1..N+K hashed, the save loaded, the
-  same frames compared), `save:N:K:FILE` and `load:M:FILE` (across two runs).
-- Not built: loading the game's own saves from the menu (they load with Continue on the title screen; question SL5).
+  same frames compared), `save:N:K:FILE` and `load:M:FILE` (across two runs); `copy:N:K:DEV:NAME` and `reload:N:DEV:NAME`
+  below.
+
+## The game's saves in the Load page (one save bank, SL6, 13 Dec 2026)
+
+The owner's SL6 "A)": "the goal is to have a unified save bank that's easily accessible to the player whichever menu
+they're loading from". The Escape menu's Load page lists the PC saves and the game's own saves (only the files the game's
+lists load: version word 0xF31x, 0xF32x or 0xF33x; not SF3GLOBAL or the secret file), and loads any of them. Code:
+`p0/src/gamecopy.cpp` (the copies, the restart), `snapshot.cpp` (the copy's capture), `runtime/app/frontend.cpp` (the page).
+
+- **A PC copy of each save the game makes.** Every save the player makes in play runs X002's `x002_save` (export 30), whose
+  PC branch calls `pc_save_out` once the data is in its buffer, then X032's `x032_save_write`, which writes the file
+  through BUP_Write and verifies it (the priests' and the HQ's "save here?", the lost battle's save menu, the file menu's
+  save into a new file). The file menu's copies, SF3GLOBAL and the secret file have no `pc_save_out`. So `pc_save_out` arms
+  and the next BUP_Write that writes a game save asks for a copy (`SNAP_REQ_COPY`), made at the game's next safe point: the
+  game is then between the write and its verify, so a copy loaded later goes on from there, the save's message and jingle
+  included. It is a PC save with a first payload section `GSAV` (a load skips it): the tie, {device, name, packed date,
+  size, CRC-32, FNV-1a 64} of the bytes written. It lives in `pc/game/<internal|cartridge>/<NAME>.sf3pcsav` (the PC save
+  list reads `pc/` alone, so a copy never shows as a PC save of its own); the next save of that file replaces it; when the
+  game erases the file (BUP_Delete, Format) the copy moves to `pc/game/deleted/<device>/`.
+- **Used only while it is that save.** The Load page uses a copy when the file of that device and name has the same date,
+  size and hashes, and the copy is this build's (SL3): a file written over by another means (an import, the file menu, an
+  older build), a save made on a Saturn or an emulator, one made before this version, or any program update: no copy.
+- **Without a usable copy: a restart the program drives by itself.** The game's own soft reset, pressed by the program (A+B+C
+  for 6 frames, then Start with them: 1ST's frame interrupt runs the reset a scene armed, or the BIOS's reset, which the PC
+  takes to the same place, SR1), with Start then kept held: X002's main loop takes its Soft Reset Reload branch (the
+  original's in S2, S3 and the PD) and loads "the newest save" (X032 export 17's list, export 25), then starts its place as
+  Continue does. While it runs, BUP_Dir leaves out every other game save, so the chosen one is the newest; the switch
+  SOFT_RESET_RELOAD, which that branch needs for S1's saves, is on and put back after. The program's buttons replace the
+  player's (`pad.cpp`); Start alone from the reset on (all four held after it would reset again). It ends at `x002_load`'s
+  `pc_save_in` after the chosen file was read; the screen stays black (the menu's overlay, opaque) and the sound silent
+  from the press to 20 frames after that load. If the game doesn't take the reset within 2 s, or the save doesn't load
+  within 20 s of it (it doesn't read: the game goes on to its title), the buttons, the list and the switch are put back and
+  the menu opens on the Load page saying so.
+- **SL3 A.** A PC save that can't be loaded offers the game's newest save ("Load the game's newest save instead?").
+- **Test switches** (`SF3PC_SNAP_TEST`, test only): `copy:N:K:DEV:NAME` asks at frame N for a copy of game save NAME on DEV
+  (0 internal, 1 cartridge) as the game's save does, and hashes frames N+1..N+K into the copy's `FILE.hash` (then `load:M:FILE`
+  on the copy compares them); `reload:N:DEV:NAME` starts the restart at frame N and passes when it ends with that save
+  loaded (the game state's scene and leader the save's).
+- **Not built: the game's own lists showing PC saves** (the title's Continue, Gabriel's room's Load): question SL7 (what it
+  would take: a made-up file in the game's directory for each PC save, a story save built from its memory for the list's
+  line, the load caught and the PC save loaded instead, the game kept from saving "into" it; the game's list holds 20 files a
+  device and 80 in all; a PC icon there is the decomp's art).

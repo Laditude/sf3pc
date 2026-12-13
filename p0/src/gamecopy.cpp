@@ -68,7 +68,7 @@ int g_rphase;                       // 1 A+B+C, 2 A+B+C+Start, 3 Start held afte
 u32 g_rt;                           // frames in the phase
 int g_rdev;
 char g_rname[12];
-bool g_rread, g_rloaded;            // the last BUP_Read gave the chosen file; x002_load followed it
+bool g_rread, g_rloaded;            // the chosen file was read (the list's read, then the load's); x002_load followed it
 int *g_rswitch, g_rswitch_was;      // SOFT_RESET_RELOAD, set for the restart (S1's saves), and what it was
 std::string g_rmsg;
 
@@ -258,12 +258,15 @@ void gamecopy_restarted(void)
     // next answer may come before the next latch
     g_rphase = 3;
     g_rt = 0;
+    g_rread = false;                                // (only the restarted game's reads count)
     pad_override_now(0, PAD_START);
 }
 
 void gamecopy_read(int dev, const char *name11)
 {
-    if (g_rstate.load() == RELOAD_RUNNING) g_rread = chosen(dev, name11);
+    // (the list holds the chosen save alone, so a load after its read is its load: any read the unified save's own
+    // loading makes in between doesn't matter)
+    if (g_rstate.load() == RELOAD_RUNNING && chosen(dev, name11)) g_rread = true;
 }
 
 void gamecopy_loaded(void)
