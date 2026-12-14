@@ -376,6 +376,7 @@ def check():
     for f in lfiles:
         src = open(f, encoding='utf-8').read()
         lused |= set(re.findall(r"""\bt\(\s*['"]([a-z0-9_.]+)['"]""", src)) | set(re.findall(r'data-t(?:-[a-z-]+)?="([a-z0-9_.]+)"', src))
+        lused |= set(re.findall(r"""['"]((?:pcapp|launcher)\.chip\.[a-z0-9_]+)['"]""", src))     # (a job's chip words: result.chip)
     lused |= {'launcher.call.' + x for x in set(launcher.SATURN_ONLY_CALLS.values())} | {'launcher.nav.title'}
     lused -= {'launcher.call.'}
     over = {k for k in have if k.startswith(launcher.OVER_PREFIX)}

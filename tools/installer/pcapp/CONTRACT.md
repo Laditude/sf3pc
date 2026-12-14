@@ -263,6 +263,11 @@ It reads the file again when it changes.
 - **over:** the `launcher.over.<builder key>` rows, keyed by the builder key. When `platform` is `'pc'`, the page's `t(key)` looks here first.
 - **own:** the PC's own keys (`launcher.*` and `pcapp.*`). Their names never clash with the builder's.
 - **Not in `own`:** setup's `ui.*` and `msg.*` keys, which do clash. The Install tab (phase 2) has its own `pcapp.install.*` keys.
+- **The job chip** (14 Dec 2026): the page's chip (SF3Sync `static/js/main.js` jobChip) takes a job's own words from its
+  `result.chip`, `{running, done, stopped, failed}` as wording keys, and the builder's words when a job has none. pcapp's jobs
+  set it: the game `launcher.chip.*` (core.py `GAME_CHIP`), the installer's jobs `pcapp.chip.<kind>` while they run and
+  `pcapp.job.done` / `cancelled` / `failed` after (app.py `CHIP_RUNNING`, `CHIP_END`). An `over` row would rename the chip for
+  every job, which is why the builder's `ui.app.build*` keys have none.
 - **The builder's `/api/wording` answer** (one-app-1a): the builder's map with `own` merged in, and `over` as a top-level
   `over` object. The page applies `over` only while `platform` is `pc`, so `t()` switches with no second call.
 

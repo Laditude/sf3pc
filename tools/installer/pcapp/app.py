@@ -365,6 +365,13 @@ def run_tool(job, args, r):
 DAMAGED = re.compile(r'^  (missing|changed): (.+)$')       # (sf3install verify's lines: a file of the record missing or changed)
 
 
+# (14 Dec 2026, the lead's R5 FAULT 1) the header's job chip names the job: the page reads result.chip's wording keys
+# (SF3Sync tools/builder/static/js/main.js jobChip; the builder's own words when a job has none). The game's are core.py's.
+CHIP_RUNNING = {'identify': 'pcapp.chip.identify', 'install': 'pcapp.chip.install', 'update': 'pcapp.chip.update',
+                'verify': 'pcapp.chip.verify', 'saves-plan': 'pcapp.chip.saves', 'saves-import': 'pcapp.chip.saves'}
+CHIP_END = {'done': 'pcapp.job.done', 'stopped': 'pcapp.job.cancelled', 'failed': 'pcapp.job.failed'}
+
+
 def tool_job(kind, args, title, done=None):
     """a job on the RUNNER running sf3install.py ARGS; DONE(job, r) when it ended with exit code 0 (else the job fails), or
     DONE handles every exit code itself when it is given as (fn, True). -> the job's snapshot"""
@@ -372,7 +379,7 @@ def tool_job(kind, args, title, done=None):
 
     def run(job):
         r = setup_core.new_result(kind)
-        r.update(rc=None, damaged=[], install=None, profile=None)
+        r.update(rc=None, damaged=[], install=None, profile=None, chip=dict(CHIP_END, running=CHIP_RUNNING[kind]))
         publish(job, r)
         rc = run_tool(job, args, r)
         if rc and not any_rc: raise B['Failed'](t('pcapp.msg.run_failed', title=title, rc=rc))

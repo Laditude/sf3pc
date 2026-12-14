@@ -4,6 +4,10 @@ launcher.call.emulator	set up an emulator
 launcher.call.play	test-play disc images
 launcher.call.scenes	jump to a scene in an emulator
 launcher.call.tools	start the builder's tools
+launcher.chip.game_closed	Game closed
+launcher.chip.game_failed	The game stopped with an error
+launcher.chip.game_running	Game running {minutes}:{seconds}
+launcher.chip.game_stopped	Game stopped
 launcher.confirm.profile	Profile
 launcher.confirm.requirements	This launch
 launcher.confirm.saves	Saves folder
@@ -76,10 +80,6 @@ launcher.over.item.rename-characters.summary	Rename the characters in a window o
 launcher.over.msg.plan.developer_includes_planned	The game includes {count} changes still planned, not finished: {list}.
 launcher.over.msg.rename.no_bank	The install's room text (X5DREAM) could not be read: the install may be damaged (setup checks it).
 launcher.over.msg.rename.no_disc	This install has no room text (X5DREAM) to read the names and the font from: setup installs it.
-launcher.over.ui.app.build_failed	The game stopped with an error
-launcher.over.ui.app.build_finished	Game closed
-launcher.over.ui.app.build_stopped	Game stopped
-launcher.over.ui.app.building_minutes_seconds	Game running {minutes}:{seconds}
 launcher.over.ui.app.the_builder_s_server_isn_t	The launcher isn't answering. Start it again and reload this page.
 launcher.over.ui.build.build_the_image	Launch the game
 launcher.over.ui.build.building	Running...
@@ -184,6 +184,11 @@ msg.quit_busy	Setup is still working. Closing it now would stop the install: wai
 msg.running_here	An install is running in {folder} (process {pid}). Wait for it to end, or close it, then try again.
 msg.server_answered	Setup's server answered {status}.
 msg.server_gone	Setup's helper stopped. Close this window and start sf3pc-launcher.exe (or sf3pc-setup.cmd) again: it carries on where it stopped.
+pcapp.chip.identify	Identifying discs {minutes}:{seconds}
+pcapp.chip.install	Installing {minutes}:{seconds}
+pcapp.chip.saves	Saves {minutes}:{seconds}
+pcapp.chip.update	Updating {minutes}:{seconds}
+pcapp.chip.verify	Checking the install {minutes}:{seconds}
 pcapp.common.browse	Browse…
 pcapp.common.cancel	Cancel
 pcapp.common.gb	{n} GB

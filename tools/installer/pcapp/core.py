@@ -1411,6 +1411,12 @@ def use_profile(pid):
     return prof
 
 
+# (14 Dec 2026, the lead's R5 FAULT 1) the game's words for the header's job chip (the page reads result.chip, SF3Sync
+# tools/builder/static/js/main.js jobChip): d7cf8a1's "Game running" texts, now only for the game, not for every PC job
+GAME_CHIP = {'running': 'launcher.chip.game_running', 'done': 'launcher.chip.game_closed', 'stopped': 'launcher.chip.game_stopped',
+             'failed': 'launcher.chip.game_failed'}
+
+
 def launch(body):
     """plans the profile's selection, writes its switches file and sf3pc.ini's direct-start keys, and starts the program as
     the builder's job (its output in the log pane). {ok, job, command} or {ok: false, reasons}"""
@@ -1435,12 +1441,13 @@ def launch(body):
     names = t('launcher.log.names_program') if program_switches() else t('launcher.log.names_options_h')
 
     def run(job):
+        # (folder: the log's Show button opens it; chip: the header's job chip names the game from the start, 14 Dec 2026)
+        job.result = {'profile': prof['id'], 'switches': path, 'folder': saves, 'chip': GAME_CHIP}
         own_data(prof, p, say=lambda line: job.say(line, 'out'))       # (the profile's own data first, when it needs it)
         remember(prof, path, banks)
         job.say(t('launcher.log.starting', name=prof.get('name'), on=len(on), off=len(off)))
         job.say(names)
         job.say(' '.join(f'"{a}"' if ' ' in a else a for a in args), 'out')
-        job.result = {'profile': prof['id'], 'switches': path, 'folder': saves}     # (folder: the log's Show button opens it)
         record_launch(prof, on, off)               # (the profile's last launch: the New game warning compares with it)
         rc = job.run(args, cwd=cwd, env={FRONT: '1'})           # (its window in front when it shows: FRONT above)
         if rc: raise B['Failed'](t('launcher.log.ended_with', rc=rc))

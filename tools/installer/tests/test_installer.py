@@ -1581,6 +1581,21 @@ def t37_launcher(inst):
     env = {k: v for k, v in os.environ.items() if not k.startswith('PYTHON')}
     r = subprocess.run([sys.executable, '-I', '-B', os.path.join(gui, 'server.py'), 'check', '--export', root], capture_output=True, text=True, env=env)
     check(37, 'the wording check passes (the launcher\'s keys; its overrides name builder keys)', r.returncode == 0, (r.stdout + r.stderr).strip()[-200:])
+    # (14 Dec 2026, R5 FAULT 1) the job chip: each PC job names its own words in result.chip (the game's in core.py, the
+    # installer's jobs' in app.py), every key is in the wording and its mirror, and no builder chip key is overridden for all
+    pc = os.path.join(os.path.abspath(inst), 'pcapp')
+    chip = set()
+    for n in ('core.py', 'app.py'):
+        chip |= set(re.findall(r"""['"]((?:pcapp|launcher)\.chip\.[a-z0-9_]+|pcapp\.job\.(?:done|cancelled|failed))['"]""",
+                               open(os.path.join(pc, n), encoding='utf-8').read()))
+    wtxt = dict(ln.rstrip('\n').split('\t', 1) for ln in open(os.path.join(gui, 'text', 'wording.txt'), encoding='utf-8') if '\t' in ln)
+    sys.path.insert(0, os.path.abspath(inst))
+    wx = {r[0].strip(): r[2] for r in importlib.import_module('pcapp.words').read_xlsx(os.path.join(gui, 'text', 'wording.xlsx'))}
+    want = {'launcher.chip.game_running', 'pcapp.chip.install', 'pcapp.chip.update', 'pcapp.chip.verify', 'pcapp.chip.identify'}
+    check(37, 'the job chip: the game and each installer job name their own words, all in wording.xlsx and wording.txt',
+          want <= chip and all(k in wtxt and k in wx for k in chip), str(sorted(k for k in chip if k not in wtxt or k not in wx) or sorted(want - chip)))
+    check(37, 'and the builder\'s chip words are not overridden for every PC job',
+          not any(k.startswith('launcher.over.ui.app.build') for k in list(wtxt) + list(wx)))
     F = fresh('launcher37')
     stub = synth_launcher_install(F, ['SCENARIO_BANKS'])
     p = subprocess.Popen([sys.executable, '-I', '-B', os.path.join(gui, 'server.py'), 'launcher', '--install', F, '--no-open', '--export', root,
