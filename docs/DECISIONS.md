@@ -655,3 +655,14 @@ setup-step switches take the decomp's new BUILD_DATA_SWITCHES beside BUILD_STEP_
   version, after an update, or with another setup) loads by a restart the program drives itself (docs/SAVES.md).
 - **SL7: the game's own lists stay as they are** (A): the Escape menu's Load page is the one full list; Continue on the title
   screen and the file menu show only the game's saves.
+
+## 13-14 Dec 2026, the decomp's question sheet: the Synchronology's switch emblem (relayed by the lead)
+
+- **EM10 (13 Dec, ~22:50).** "B), frames averaged lanczos 4x": the PC shows a 1280 x 896 emblem made at install from the
+  player's film (each emblem's still frames averaged, enlarged 4x with Lanczos, no other filter); the Saturn keeps its
+  320 x 224 picture. Built: [INSTALL.md](INSTALL.md) "The switch emblem's large pictures".
+- **EM11 A (14 Dec).** The waterfall's retry switch (battle 10 lost, back to Scenario 1) shows the emblem too.
+- **EM12 A (14 Dec).** The PC keeps its black wait after the emblem (about 1.1 s), so the next scene's song, which the PC's
+  instant loads would start at once, doesn't cut the dong.
+- **EM13 B (14 Dec).** On the PC the dong follows the Effects volume, not the Music slider (runtime/audio/sound.cpp
+  emblem_watch). On the Saturn only Mute silences it (EM6 A); on the PC Master and Mute act on it as on every sound.

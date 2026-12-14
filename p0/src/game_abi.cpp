@@ -35,6 +35,10 @@ u32 sf3_pc_song_out = 0;
 // (13 Dec 2026) the Synchronology's switch emblem on screen (SF3Sync decomp/s3/emblem.c): its picture + 1, 0 none; the window draws
 // the install's large picture over the frame while it is set (runtime/app/frontend.cpp emblem_overlay)
 u32 sf3_pc_emblem_show = 0;
+// (14 Dec 2026, the owner's EM13 B) the switch emblem's tune is being started: set by the overlay right before it queues the song
+// start on player 0 (cleared by it when that could not be queued); the sound takes it with the next song start on player 0 the
+// driver takes, and counts player 0 as effects until the one after (runtime/audio/sound.cpp emblem_watch)
+u32 sf3_pc_emblem_tune = 0;
 // (wide ids phase 4, 46b; decomp/include/pc_sizes.h) the table sizes the game reads by name, set before the game starts
 // (main.cpp: --pc-size NAME=V, or --pc-objects / --pc-view-blocks / --pc-fx-slots-own). 0 = the game's own value. PLACEHOLDERS:
 // what the PC ships is the owner's choice (the SF3PC question sheet, rows S3 and P3); today every default is 0
@@ -137,5 +141,5 @@ extern "C" bool pc_size_set(const char *name, unsigned long v)
 void game_abi_snap(SnapIO &io)
 {
     io.v(sf3_pc_caller_r13); io.v(sgl_cap_points); io.v(sgl_cap_polys); io.v(pc_model_polys);
-    io.v(sf3_pc_title_out); io.v(sf3_pc_song_out); io.v(sf3_pc_emblem_show);
+    io.v(sf3_pc_title_out); io.v(sf3_pc_song_out); io.v(sf3_pc_emblem_show); io.v(sf3_pc_emblem_tune);
 }

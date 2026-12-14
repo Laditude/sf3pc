@@ -25,6 +25,21 @@
 // gain is applied where its output enters the direct send and the effect DSP (Scsp::set_slot_gain), so the DSP's echo
 // follows its sources; at 100 % the chip's arithmetic is untouched. Master is a gain on the final mix.
 //
+// The Synchronology's switch emblem's 'dong' (14 Dec 2026, the owner's EM13 B: it follows the Effects volume, not Music) is a
+// one-note song SF3Sync's overlay (decomp/s3/emblem.c tune) starts on song player 0 with the music's own banks (tone bank 2,
+// SEQ bank 3: the same command 01 bytes a scene's song can have), so nothing in the driver's records tells it from music. The
+// overlay says it: sf3_pc_emblem_tune (p0/src/game_abi.cpp) is set right before it queues that song start, and cleared by it
+// when the start could not be queued. Here (emblem_watch, before each pass of the driver's main loop) the blocks the pass will
+// take are read by the driver's own rule (decomp/drv68k top.c main_loop_pass: unless 0x4E1 bit 7 is set and 0x4E0 bit 7 clear,
+// every block at 0x700 with a code is dispatched in that pass, and the game's thread can't write between): the first command 01
+// for player 0 taken while the flag is set is the tune's (with the library locked, SND_LOCK, no other song start can be queued
+// between: the overlay has stopped the music and waited for the queue before), and it takes the flag. From then player 0's
+// slots count as EFFECTS (g_vol[EFFECTS], not the fast-forward share g_game_music) until the next command 01 for player 0 the
+// driver takes: the next scene's song (on the PC after the overlay's wait for the tune's ring and 1ST's song_rings), whose start
+// first stops the player (lv3.c player_command), so the tune's notes are gone as player 0 is music again. Not a timer: the
+// driver's taking of the two song starts. The fast-forward copy leaves the tune's start (it would play it as its music during
+// a crossover). Master and the game's Mute (command 82: the chip's MVOL 0) act on it as on everything.
+//
 // Fast forward (the window's Tab, held; [audio] fast_forward = music, the default): the game, and with it the driver
 // it talks to, runs faster than real time, so its music would come in pieces at the game's speed. That driver stays
 // as it is (the game waits on it, and the movie library paces its pictures by it): it takes every command at the same
@@ -61,6 +76,7 @@
 #include <thread>
 
 void standin_power(bool on);                              // sound_standin.cpp: the fallback for an unknown driver
+extern "C" u32 sf3_pc_emblem_tune;                        // p0/src/game_abi.cpp: the switch emblem's tune is being started
 void standin_line(u32 cycles);
 void standin_report(void);
 
@@ -249,6 +265,24 @@ void players_classify()
     g_pl_ctx = ctx;
 }
 
+// (14 Dec 2026, EM13 B) the switch emblem's tune on song player 0 (the file's head): from the song start the driver takes while
+// sf3_pc_emblem_tune is set to the next song start on player 0
+bool g_emb_p0;                          // player 0 plays the tune: its slots are EFFECTS
+int g_emb_blk = -1;                     // this pass: the block of the tune's start (the fast-forward copy leaves it), -1 none
+void emblem_watch()
+{
+    g_emb_blk = -1;
+    const u8 *o = sat_ptr(RAM + 0x4E0);
+    if ((o[1] & 0x80) && !(o[0] & 0x80)) return;          // the pass takes no block (the host filling them: top.c)
+    const u8 *b = sat_ptr(RAM + 0x700);
+    for (int k = 0; k < 8; k++, b += 16) {
+        if (b[0] != 0x01 || b[2] != 0) continue;           // command 01 (cmd_song_start) for player 0
+        g_emb_p0 = sf3_pc_emblem_tune != 0;
+        g_emb_blk = g_emb_p0 ? k : -1;
+        sf3_pc_emblem_tune = 0;
+    }
+}
+
 // each slot's gain by its owner (the file's head says how they are told apart)
 void groups_apply()
 {
@@ -266,7 +300,7 @@ void groups_apply()
                 grp = sa >= FILM_RING && sa < FILM_RING_END ? FILMS : VOICE;
             } else {
                 int pl = rd16(rec + 6) >> 9;
-                grp = pl <= 1 ? MUSIC : pl < 8 ? g_pl_grp[pl] : EFFECTS;
+                grp = pl == 0 && g_emb_p0 ? EFFECTS : pl <= 1 ? MUSIC : pl < 8 ? g_pl_grp[pl] : EFFECTS;
             }
         }
         u32 q = gain_q12(g_vol[grp]);
@@ -706,6 +740,7 @@ void copy_after_pass()
     u32 n = 0;
     for (int k = 0; k < 8; k++) {
         const u8 *b = g_copy.cmd + 16 * k;
+        if (k == g_emb_blk) continue;                     // the switch emblem's tune: the game's driver plays it, as an effect
         if (!b[0] || !copy_wants(b)) continue;
         if (ff) {
             g_copy.skipped++;
@@ -974,6 +1009,7 @@ void sound_power(bool on)
         drv::reset();
         g_resets++;
         g_cpu = Cpu::driver;
+        g_emb_p0 = false;                                 // (the players start stopped: no tune)
     } else if (idle_program()) {
         g_cpu = Cpu::idle;
     } else {
@@ -1014,6 +1050,7 @@ void sound_line(u32 cycles)
     if (drv_on) {
         irq_take();
         if (g_rec) record_commands();
+        emblem_watch();
         if (g_copy.on) copy_before_pass();
         drv::pass();
         if (g_rec) record_after_pass();
@@ -1433,7 +1470,7 @@ void sound_snap(SnapIO &io)
     if (have != (g_scsp != nullptr)) { io.bad = true; return; }
     if (g_scsp) io.raw((void *)g_scsp, sizeof *g_scsp);
     io.v(g_timer_a); io.v(g_timer_b); io.v(g_cpu); io.v(g_acc); io.v(g_main_irq); io.v(g_game_music);
-    io.arr(g_pl_id); io.arr(g_pl_grp); io.v(g_pl_ctx);
+    io.arr(g_pl_id); io.arr(g_pl_grp); io.v(g_pl_ctx); io.v(g_emb_p0);
     drv::State s;
     drv::state_get(s);
     bool drv = s.data != nullptr;

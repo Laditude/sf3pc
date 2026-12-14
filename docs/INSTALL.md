@@ -197,6 +197,10 @@ Lanczos).
   to the window (`FrameOut::emblem`), which draws the large picture in the overlay's place, NBG0's colour offset added as VDP2 adds it
   (`runtime/app/frontend.cpp emblem_overlay`). The Escape menu goes first.
 - **An install without the file** shows the game's own 320 x 224 emblem.
+- **The dong** (14 Dec 2026, the owner's EM13 B) follows the Effects volume, not Music: the overlay sets `sf3_pc_emblem_tune` as it
+  queues the tune's song start on song player 0, and the sound counts player 0 as effects from that start, as the driver takes it,
+  to the next song start on player 0 (`runtime/audio/sound.cpp emblem_watch`; its head has the proof). After the picture the
+  screen stays black until the tune nears its end (about 1.1 s, EM12 A). See [DECISIONS.md](DECISIONS.md) EM10-EM13.
 
 ### The translation's engine values (27 Nov 2026, branch `trv`; SF3Sync 22800530, `docs/TRANSLATION_CHANGES.md`)
 
