@@ -12,6 +12,7 @@ import { h, clear, icon, t, toast, store, get, post, pick, api, go, keep, refres
 
 // (the rows' order, both views: Scenario 1, 2, 3, the Premium Disc; the owner, 14 Dec 2026, R5. What is installed: toInstall)
 const SLOTS = ['S1', 'S2', 'S3', 'PD'];
+const slotRank = s => (SLOTS.includes(s) ? SLOTS.indexOf(s) : SLOTS.length);
 const SLOT_NAME = { S1: () => t('pcapp.slot.s1'), S2: () => t('pcapp.slot.s2'), S3: () => t('pcapp.slot.s3'), PD: () => t('pcapp.slot.pd') };
 // setup's own sizes (the installer's estimates, gui/static/app.js EST): Scenario 3 alone, and all three with the banks
 const EST = { s3: { final: 0.45e9, peak: 0.5e9 }, all: { final: 3.3e9, peak: 4.5e9 } };
@@ -249,7 +250,10 @@ function installedView(st, el) {
           h('span', { class: 'badge ok' }, t('pcapp.install.installed'))),
         h('dl', { class: 'kv' },
           h('dt', null, t('pcapp.install.folder')), h('dd', { class: 'mono small' }, inst.folder || ''),
-          h('dt', null, t('pcapp.install.scenarios')), h('dd', null, (inst.slots || []).map(s => (SLOT_NAME[s] || (() => s))()).join(', ')),
+          // (in SLOTS' order, as the table below: the install's record lists them as setup took them, Scenario 3 first; a slot
+          // SLOTS doesn't know comes last. The owner, 14 Dec 2026, R5)
+          h('dt', null, t('pcapp.install.scenarios')), h('dd', null, [...(inst.slots || [])].sort((a, b) => slotRank(a) - slotRank(b))
+            .map(s => (SLOT_NAME[s] || (() => s))()).join(', ')),
           haveEdition(st) ? [h('dt', null, t('pcapp.install.edition')), h('dd', { dataset: { pc: 'install-edition' } }, tplName(haveEdition(st)))] : null,
           h('dt', null, t('pcapp.install.program')), h('dd', { class: 'mono small' }, inst.program || '')),
         h('div', { class: 'card-foot' },
