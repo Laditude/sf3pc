@@ -181,6 +181,32 @@ double rot_degrees(const double *qa, const double *qb)
     return 2 * std::acos(std::min(1.0, d)) * 180.0 / PI;
 }
 
+// (R7, P26: the owner's S1 battle 2, the Masked Priest's Tornado at 60 fps) the translation of a move p' = R p + t taken u of the way
+// as a screw: R turns by an angle about an axis n; the move is that turn about the line along n through the point c with
+// (I - R) c = t's part across n (c = (t_across + cot(angle / 2) n x t_across) / 2), and a slide t_along along n. u of the way it is
+// (I - Ru) c + u t_along, Ru the turn u of the way (the caller's slerp). A camera circling a point (the combat cameras around a
+// fighter) keeps that point where it is in between; the translation in proportion (u t, before) put the in-between view on the
+// chord, the whole picture off to one side by up to |t| x angle / 8 (the Tornado: 52 units and 42 degrees a picture, about 5
+// units: the Priest drawn about 10 dots aside in every in-between picture). With no turn (a pan) the two are the same; the
+// difference from u t is at most |t| x angle / 8 in between, so a small turn read in a pan moves nothing visibly.
+void screw_t(const double q0[4], const double t[3], double u, const double Ru[9], double o[3])
+{
+    const double sg = q0[0] < 0 ? -1.0 : 1.0;                 // the short way, as slerp() takes it
+    const double w = sg * q0[0], v[3] = {sg * q0[1], sg * q0[2], sg * q0[3]};
+    const double s = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);     // sin(angle / 2)
+    const double half = std::atan2(s, w);                    // angle / 2
+    if (s < 1e-9 || half < 1e-6) { for (int k = 0; k < 3; k++) o[k] = t[k] * u; return; }
+    const double n[3] = {v[0] / s, v[1] / s, v[2] / s};
+    const double along = n[0] * t[0] + n[1] * t[1] + n[2] * t[2];
+    double ac[3], c[3], rc[3];
+    for (int k = 0; k < 3; k++) ac[k] = t[k] - along * n[k];
+    const double nx[3] = {n[1] * ac[2] - n[2] * ac[1], n[2] * ac[0] - n[0] * ac[2], n[0] * ac[1] - n[1] * ac[0]};
+    const double cot = std::cos(half) / std::sin(half);
+    for (int k = 0; k < 3; k++) c[k] = 0.5 * (ac[k] + cot * nx[k]);
+    mulv(Ru, c, rc);
+    for (int k = 0; k < 3; k++) o[k] = c[k] - rc[k] + u * along * n[k];
+}
+
 FILE *trace()      // TEST: SF3PC_INTERP_TRACE=FILE lists each matched pair: list serial, entry, submitter, object data, move, rotation, plain matrices
 {
     static FILE *f = getenv("SF3PC_INTERP_TRACE") ? fopen(getenv("SF3PC_INTERP_TRACE"), "w") : nullptr;
@@ -448,21 +474,17 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
             c.inliers = n;
             c.unique = u;
         }
-        // (R6, P25: the owner's S1 battle 2 bridge at 60 fps) first the objects whose look is the only one of its kind: on a row of
-        // look-alikes (a bridge's planks, crates in a line) a move off by one block explains as many of the row as the true move, and one
-        // more when a block comes into view at one end as another leaves at the other; with few objects that put the true move out of the
-        // 10% below, and the row was drawn half a block off in the in-between picture. The off-by-one move explains none of the unique
-        // objects, so the candidates within 10% of the most unique objects explained go on; a scene with none (only look-alikes) as before
-        u32 best_u = 0;
-        for (const Cam &c : cs) best_u = std::max(best_u, c.unique);
-        auto in_u = [&](const Cam &c) { return best_u == 0 || (double)c.unique >= best_u * 0.9; };
+        // (R6, P25) the choice is R5's again: preferring the candidates that explain the most objects of a look of their own (r6
+        // e7418bc) changed no pair on the battle map of the owner's S1 battle 2 at 60 fps (window runs A and B, 14 Dec) but 218 pairs
+        // of its combat scenes, nearly all for the worse: a fighter's parts are each of a look of their own, and the move of one
+        // fighter was taken for the camera's (docs/SGL_PATH.md 9.31). P25 stays open; Cam::unique is still counted (the log's camuniq)
         // the most objects explained; among those within 10% of it the move nearest the last pair's (a steady camera), else the smallest
         u32 best_n = 0;
-        for (const Cam &c : cs) if (in_u(c)) best_n = std::max(best_n, c.inliers);
+        for (const Cam &c : cs) best_n = std::max(best_n, c.inliers);
         const Cam *pick = nullptr;
         double pick_score = 1e300;
         for (const Cam &c : cs) {
-            if (!in_u(c) || (double)c.inliers < best_n * 0.9) continue;
+            if ((double)c.inliers < best_n * 0.9) continue;
             double dd = 0;
             for (int k = 0; k < 3; k++) { double d = c.t[k] - (prev_cam_ ? prev_cam_t_[k] : 0.0); dd += d * d; }
             double ang = 0;
@@ -967,13 +989,13 @@ const scene::SceneFrame &Interpolator::build(float t, const Reader &rd, Frame &f
     out_ = *a_;                                     // (the entries, records and state of A; textures bound later by the caller)
     meshes_.clear();
     if (t_real > 0) {
-        // the camera at u: a rotation from the identity towards D and the translation in proportion
+        // the camera at u: a rotation from the identity towards D and (R7, P26) the translation of D's screw u of the way
         static const double ID[4] = {1, 0, 0, 0};
         double q[4];
         slerp(ID, cam_q_, u, q);
         Aff Dt;
         quat_to_rot(q, Dt.R);
-        for (int k = 0; k < 3; k++) Dt.t[k] = cam_t_[k] * u;
+        screw_t(cam_q_, cam_t_, u, Dt.R, Dt.t);
         const bool cam_moves = cam_t_[0] != 0 || cam_t_[1] != 0 || cam_t_[2] != 0 || cam_q_[0] != 1;
         for (size_t i = 0; i < out_.entries.size(); i++) {
             Entry &e = out_.entries[i];

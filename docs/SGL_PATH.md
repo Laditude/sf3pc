@@ -1907,3 +1907,31 @@ stays at A's place (`sprites_text_held`, `spr_held` in the log). A window that s
 the two rows of four and the unique block give the move 26 units (one block off, 8 explained) and the row step moves the 3
 glyphs; with this code the move is the true 6 units (7 explained, 1 unique) and the 3 glyphs are held; a scene of look-alikes only
 (ten blocks, nothing entering) and glyphs sliding 4 dots sideways come out as before.
+
+### 9.31 60 fps: the in-between camera as a screw; 9.30's camera rule withdrawn (R6, 14 Dec 2026)
+
+**P26, S1 battle 2, the Masked Priest's Tornado at 60 fps: "odd frames appearing and he also seems to stutter from side to
+side".** Two window runs of the owner's S1 battle 2 (AI against AI, the owner's settings, `--interp-log`, the traces), R5's program
+and r6's, played the same game (the list serials equal at all 14,245 pairs). The Tornado's camera circles the Priest by 20 to 42.7
+degrees a picture for about 120 pictures. Every pair's interval was 2 V-blanks (no holds, no freezes: not the pacing), no object
+turned more than 160 degrees in a picture, and the spell's sprites were all paired near (not the particles). The in-between
+camera was the cause: `place` turned it by the slerp of D's rotation and moved it by u of D's translation, which for a camera
+circling a point puts the in-between view on the chord of the circle. The whole 3D picture is then off to one side by up to
+|t| x angle / 8 (the Tornado: 52 units and 42 degrees a picture, about 5 units): in the screenshots at 1920 x 1440 the Priest stood
+at the same place in the game's pictures and about 58 px (10 Saturn dots) to the right in each in-between one, a jitter at 30 Hz.
+*Fix* (`interp.cpp` `screw_t`): the translation u of the way is the screw of D: the turn about D's own axis through the point c
+with (I - R) c = t's part across the axis (c = (t_across + cot(angle / 2) n x t_across) / 2), and the slide along the axis in
+proportion: (I - Ru) c + u t_along. A circling camera keeps its centre in place; a pan (no turn) is as before; the difference from
+u t is at most |t| x angle / 8, so a small turn read during a pan moves nothing visibly. Objects' own moves are as before (a
+spinning object that also flies straight would curve as a screw). *Not yet*: RBG0 (the combat floor) is still mixed word by word
+(`vdp2_mix`), so in between it is turned less than the models by up to cos(angle / 2); turning it by the camera's rotation is R7.
+*Checks* (SYNTHETIC unit test of `build` at t = 0.5, hand-made scene lists: the SF3PC scratch r6issues/itest26): eight objects of
+their own looks, the camera circling the point 150 units ahead by 40 degrees: R5's code drew that point 9.05 units off, this code
+0.00; a pan of 20 units is half way in both.
+
+**9.30's P25 camera rule withdrawn.** In the same two runs the rule changed the camera at no pair of the battle map (the owner's
+bridge case did not come up with the AI moving) and at 218 pairs of the combat scenes: at 180 a camera explaining fewer objects
+than R5's, and at 110 the largest move left unexplained grew by 5 units or more (it never shrank by 5). A fighter's parts are
+each of a look of their own, so the move of one fighter (9 parts) was taken for the camera's where R5 read a still camera from
+18 objects. The choice is R5's again; `Cam::unique` is still counted (`camuniq`). P25 stays open for a rule that weighs how well
+each candidate explains all the objects.
