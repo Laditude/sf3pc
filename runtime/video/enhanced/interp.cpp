@@ -199,6 +199,7 @@ struct Cam {
     double R[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
     double t[3] = {0, 0, 0};
     u32 inliers = 0;
+    u32 unique = 0;                         // (R6, P25) of them: objects whose look (object data) is the only one of its kind in A and in B
     bool known = false;
 };
 
@@ -233,6 +234,27 @@ void sprite_words(u16 ctrl, int &first_pos, u8 &pos_mask, u8 &size_mask)
     else if (cmd == 1 && zp != 0) { pos_mask = 0x03; size_mask = 0x0C; }        // the zoom point, then the size
     else if (cmd == 1) pos_mask = 0x33;                     // xa ya, xc yc (two vertices)
     else pos_mask = 0xFF;                                   // the four corners
+}
+
+// (R6, P24) a glyph of X003's text (colour mode 1, a look-up table; 16 x 14 dots: the test runtime/app/fontpack.cpp makes)
+bool text_glyph(const scene::Rec &r)
+{
+    const u16 pmod = w16(r, 2), size = w16(r, 5);
+    return ((pmod >> 3) & 7) == 1 && ((size >> 8) & 0x3F) * 8 == 16 && (size & 0xFF) == 14;
+}
+
+// (R6, P24) a move of whole text rows: every place word's x unchanged, every y by the same multiple of 16 dots (not 0)
+bool row_step(const int d[SPR_WORDS], u8 mask)
+{
+    int dy = 0;
+    bool any = false;
+    for (int k = 0; k < SPR_WORDS; k++) {
+        if (!((mask >> k) & 1)) continue;
+        if (!(k & 1)) { if (d[k]) return false; continue; }
+        if (!any) { dy = d[k]; any = true; }
+        else if (d[k] != dy) return false;
+    }
+    return any && dy != 0 && dy % 16 == 0;
 }
 
 // ---- B's records drawn with A's VDP1 memory ----
@@ -332,6 +354,14 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
         auto it = cand.find(key_of(EB[j]));
         if (it != cand.end()) candb[j] = &it->second;
     }
+    // (R6, P25) the objects whose look is the only one of its kind in both lists: a move that is off by one block of a row of look-alikes
+    // explains none of them (below, the camera's choice)
+    std::vector<char> unique_b(EB.size(), 0);
+    {
+        std::map<Key, u32> nb;
+        for (size_t j = 0; j < EB.size(); j++) if (is_object(EB[j])) nb[key_of(EB[j])]++;
+        for (size_t j = 0; j < EB.size(); j++) if (candb[j] && candb[j]->size() == 1 && nb[key_of(EB[j])] == 1) unique_b[j] = 1;
+    }
 
     // ---- the camera: the one rigid move that the objects which stand still in the world share ----
     Cam cam;
@@ -385,14 +415,14 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
         cs.push_back(Cam());                            // no move at all
         if (prev_cam_) { Cam c; c.t[0] = prev_cam_t_[0]; c.t[1] = prev_cam_t_[1]; c.t[2] = prev_cam_t_[2]; cs.push_back(c); }
         for (Cam &c : cs) {
-            u32 n = 0;
+            u32 n = 0, u = 0;
             // (9.25) the candidate's translation is refined to what the objects it explains say: the median over them of B's place less the
             // rotated A's (a candidate that explains an object within the tolerance, 0.75 unit, may stand that far from where the object really
             // went: a still scene was drawn with a camera drifting by the tolerance, every in-between picture off the two real ones). Twice,
             // the second time with the objects the refined move explains.
             for (int pass = 0; pass < 3; pass++) {
                 std::vector<std::pair<double, double>> dv[3];      // (value, weight)
-                n = 0;
+                n = 0; u = 0;
                 for (size_t j = 0; j < EB.size(); j++) {
                     if (!candb[j]) continue;
                     for (int i : *candb[j]) {
@@ -402,6 +432,7 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
                         const double z = std::max(std::fabs(MA[i].t[2]), 1.0), wt = 1.0 / (z * z);       // (9.28) as the eye sees it: a near object's place counts by its dots
                         for (int k = 0; k < 3; k++) dv[k].push_back({MB[j].t[k] - p[k], wt});
                         n++;
+                        u += unique_b[j];
                         break;
                     }
                 }
@@ -415,14 +446,23 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
                 }
             }
             c.inliers = n;
+            c.unique = u;
         }
+        // (R6, P25: the owner's S1 battle 2 bridge at 60 fps) first the objects whose look is the only one of its kind: on a row of
+        // look-alikes (a bridge's planks, crates in a line) a move off by one block explains as many of the row as the true move, and one
+        // more when a block comes into view at one end as another leaves at the other; with few objects that put the true move out of the
+        // 10% below, and the row was drawn half a block off in the in-between picture. The off-by-one move explains none of the unique
+        // objects, so the candidates within 10% of the most unique objects explained go on; a scene with none (only look-alikes) as before
+        u32 best_u = 0;
+        for (const Cam &c : cs) best_u = std::max(best_u, c.unique);
+        auto in_u = [&](const Cam &c) { return best_u == 0 || (double)c.unique >= best_u * 0.9; };
         // the most objects explained; among those within 10% of it the move nearest the last pair's (a steady camera), else the smallest
         u32 best_n = 0;
-        for (const Cam &c : cs) best_n = std::max(best_n, c.inliers);
+        for (const Cam &c : cs) if (in_u(c)) best_n = std::max(best_n, c.inliers);
         const Cam *pick = nullptr;
         double pick_score = 1e300;
         for (const Cam &c : cs) {
-            if ((double)c.inliers < best_n * 0.9) continue;
+            if (!in_u(c) || (double)c.inliers < best_n * 0.9) continue;
             double dd = 0;
             for (int k = 0; k < 3; k++) { double d = c.t[k] - (prev_cam_ ? prev_cam_t_[k] : 0.0); dd += d * d; }
             double ang = 0;
@@ -438,6 +478,7 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
     rot_to_quat(cam.R, cam_q_);
     pr_.cam_known = cam.known;
     pr_.cam_inliers = cam.inliers;
+    pr_.cam_unique = cam.unique;
     pr_.cam_move = (float)std::sqrt(dot3(cam.t, cam.t));
     pr_.cam_degrees = (float)rot_degrees(cam_q_, std::array<double, 4>{1, 0, 0, 0}.data());
     prev_cam_ = cam.known;
@@ -724,6 +765,11 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
             }
             mv.key_a = ra.key(); mv.key_b = rb.key();
             mv.moves |= mv.key_a != mv.key_b;
+            // (R6, P24: the owner's "Levelup text lines appear to jump up/down") the game moves a message window's lines a whole row in one
+            // picture (X014's message: the bottom line up 16 dots, decomp s3/x014.c x014_message); drawn between, the line stood halfway
+            // between the rows for a refresh, a place the game never shows. Text glyphs on such a step stay at A's place; a window that
+            // slides keeps its text moving with it (that is no whole-row step)
+            if (mv.moves && text_glyph(ra) && text_glyph(rb) && row_step(mv.d, pm | sm)) { mv.moves = false; pr_.sprites_text_held++; }
             if (mv.moves) { smoves_.push_back(mv); pr_.sprites_moved++; }
             if (sprite_trace()) fprintf(sprite_trace(), "%u g%u rec %u->%u (%d,%d)->(%d,%d) key %04X->%04X\n", pr_.serial_b, y.group, x.rec, y.rec, x.cx, x.cy, y.cx, y.cy, mv.key_a, mv.key_b);
         }

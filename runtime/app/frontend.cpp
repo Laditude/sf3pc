@@ -879,11 +879,11 @@ void interp_new_frame(FrameOut *f)
     if (P.pair && !pr.cut) P.pairs_used++;
     if (P.log)
         fprintf(P.log, "P frame=%u serial=%u..%u vblanks=%u..%u span=%u objects=%u matched=%u interp=%u jumped=%u unmatched=%u points=%u fallback=%u "
-                        "polys=%u/%u cut=%d%s%s maxmove=%.1f maxdeg=%.1f statics=%u cam=%d caminl=%u cammove=%.1f camdeg=%.2f sprites=%u spr_matched=%u spr_moved=%u spr_far=%u "
+                        "polys=%u/%u cut=%d%s%s maxmove=%.1f maxdeg=%.1f statics=%u cam=%d caminl=%u camuniq=%u cammove=%.1f camdeg=%.2f sprites=%u spr_matched=%u spr_moved=%u spr_far=%u spr_held=%u "
                         "focal=%d..%d fkinds=%u zoom=%d reused=%u rebased=%u enter=%u replaced=%u rkept=%u enter_left=%u brecs=%u/%u gmoved=%u bfail=%u,%u,%u enter_bmem=%u\n",
                 f->frame, pr.serial_a, pr.serial_b, P.vb_a, P.vb_b, P.span, pr.objects, pr.matched, pr.interpolated, pr.jumped, pr.unmatched,
                 pr.points, pr.fallback, pr.polys_interp, pr.polys_total, pr.cut ? 1 : 0, pr.cut ? " why=" : "", pr.why, pr.max_move, pr.max_degrees,
-                pr.statics, pr.cam_known ? 1 : 0, pr.cam_inliers, pr.cam_move, pr.cam_degrees, pr.sprites, pr.sprites_matched, pr.sprites_moved, pr.sprites_far,
+                pr.statics, pr.cam_known ? 1 : 0, pr.cam_inliers, pr.cam_unique, pr.cam_move, pr.cam_degrees, pr.sprites, pr.sprites_matched, pr.sprites_moved, pr.sprites_far, pr.sprites_text_held,
                 pr.focal_a, pr.focal_b, pr.focal_kinds, pr.zoom ? 1 : 0, pr.reused, pr.rebased, pr.entering, pr.replaced, pr.replaced_kept, pr.entering_left, pr.b_recs_usable, pr.b_recs, pr.b_gouraud_moved,
                 pr.b_fail_tex, pr.b_fail_lut, pr.b_fail_gouraud, pr.entering_b_mem);
 }

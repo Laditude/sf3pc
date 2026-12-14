@@ -3,7 +3,7 @@
 From SF3Sync's data/first_person_view_scenes.csv (the project's own names for every scene: disc, bank, scene, map, place,
 kind, reason). Run again when that table changes:
 
-    python tools/places/gen_places.py D:/SF3Sync/wt/cfg/data/first_person_view_scenes.csv
+    python tools/places/gen_places.py SF3SYNC/data/first_person_view_scenes.csv   (SF3SYNC: an SF3 Decomp checkout or export)
 """
 import csv
 import os

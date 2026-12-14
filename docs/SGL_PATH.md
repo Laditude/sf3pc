@@ -1879,3 +1879,31 @@ Two faults of the in-between pictures (t = 0.5) of 9.18-9.21; the pictures at t 
 *9.28 (S3 13.4 15849, 15851).* The refine of 9.25 took the median over all explained objects; the far backdrop (depth ~220, 1.5 dots per unit) set a 0.5 unit move, which near objects (depth ~25, 14 dots per unit) take as 7 dots, while they really moved 0.76 dots from A to C (PDUMP of V-blanks 15846-15852: objects 47-78 stood 3.5 dots off both exact pictures; with the refine off they stood on A). Fix: the refine takes the weighted median, weight 1/z^2 (z = the object's depth in A), so the places count as the eye sees them.
 *9.29 (S2 battle 1 17289-17309, a fast camera swing).* The objects' matrices stand up to 0.04 off square (columns' dot products to 0.044), so B's matrix times the inverse of A's is no rotation: the voting kept only pairs within 0.05 of one and the candidate carried the skew (about 5 units of place error at depth 130). The pair 8186 found 7 statics of 41 (the other crates became movers with no pose, element-wise lerp, in-between pictures with the crates 75 dots off). Fix: the tolerance is 0.12 and the candidate's rotation is the nearest rotation (quaternion from B's over A's, normalised).
 *Numbers* (flagged in-between pictures: the grey change beyond the neighbours over 1.5; before = main ec698e1, after = this tree, same six runs): S3 13.4 10 -> 2 of 8,294; S3 4.1 48 -> 1 of 8,328; S3 22.1 78 -> 3 of 8,113; S1 battle 1 92 -> 3 of 17,060; S2 battle 1 31 -> 5 of 10,655; PD special 1 3 -> 1 of 6,649. The 15 left (13.4 13811, 18785; 4.1 13343; 22.1 9552, 9554, 18364; S1 31318, 31731, 32197; S2 15865, 15877, 17309, 17820, 18032; PD 11322) have the in-between picture further from both exact pictures (dab, dbc 5-50) than they are from each other (dac 2-37): the numbers fit fades and effects blending (kind 4), not displaced geometry; they were not looked at picture by picture except 22.1 18364, a game fade (9.25 first measurement). The "ground areas" fault seen in S2 17289-17309 was the camera estimate of 9.29.
+
+### 9.30 60 fps: a camera one block off on rows of look-alikes; message lines held on a row step (R6, 14 Dec 2026)
+
+Two of the owner's R5 reports (Work/runs/playtest_issues.md P25, P24), found by reading the code; the window runs that measure them
+on the game wait for the owner (the plan: the SF3PC scratch notes r6issues/P25_P26.md).
+
+**P25, S1 battle 2 (the Docking Pier), 60 fps: "camera glitches" moving down the bridge, "crates appear for a frame or two at places
+they shouldn't be".** The camera's candidates (9.19, 9.25) are scored by the objects they explain, and among those within 10 % of the
+best the one nearest the last pair's move is taken. On a row of look-alikes (one object data: a bridge's planks, crates in a line) a
+move off by one block explains as many of the row as the true move, and one more for each row when the camera moves along it (a
+block comes into view at the far end as one leaves at the near end). With few objects that puts the true move outside the 10 %: two
+rows of four and one block of its own look give 8 for the move one block off and 7 for the true one (7 < 7.2). The row's blocks were
+then paired with their neighbours and drawn half a block off in the in-between picture, while the other objects stood right.
+*Fix* (`interp.cpp` set_pair): each candidate also counts the objects it explains whose look is the only one of its kind in A and in
+B (`Cam::unique`; a move off by one block explains none of them). The candidates within 10 % of the most such objects go on to the
+rule as before; a scene with none (only look-alikes) is chosen as before. `--interp-log` shows the count (`camuniq`).
+
+**P24, the level-up message, 60 fps: "Levelup text lines appear to jump up/down".** X014's message window (decomp s3/x014.c
+`x014_message`) moves its bottom line up a whole row, 16 dots, in one picture, and types the new line under it. The glyphs are
+the same sprites before and after, so they were paired and the in-between picture showed the line halfway between the two rows, a
+place the game never shows. *Fix* (`interp.cpp`, the sprites): a matched pair of X003 text glyphs (colour mode 1, 16 x 14 dots:
+the test `runtime/app/fontpack.cpp` makes) whose move is a whole-row step (no x move, every y by the same multiple of 16, not 0)
+stays at A's place (`sprites_text_held`, `spr_held` in the log). A window that slides moves its text as before.
+
+*Checks* (SYNTHETIC unit test of `set_pair`, hand-made scene lists, not a game state: the SF3PC scratch r6/itest): with R5's code
+the two rows of four and the unique block give the move 26 units (one block off, 8 explained) and the row step moves the 3
+glyphs; with this code the move is the true 6 units (7 explained, 1 unique) and the 3 glyphs are held; a scene of look-alikes only
+(ten blocks, nothing entering) and glyphs sliding 4 dots sideways come out as before.

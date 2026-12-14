@@ -99,9 +99,11 @@ struct InterpPair {
     u32 sprites = 0;                        // B's textured sprite records (types 24 / 28 and 40)
     u32 sprites_matched = 0;                // with a partner in A
     u32 sprites_moved = 0;                  // matched and drawn at another place or depth than A's at some t
+    u32 sprites_text_held = 0;              // (R6, P24) matched text glyphs on a whole-row step: drawn at A's place
     u32 sprites_far = 0;                    // no partner, but look-alikes exist in A (all farther than the limit or out of order)
     u32 sprites_unmatched = 0;              // no partner
     u32 cam_inliers = 0;                    // the objects the camera explains exactly (position and orientation)
+    u32 cam_unique = 0;                     // (R6, P25) of them: the objects whose look is the only one of its kind in A and in B
     bool cam_known = false;
     bool cut = false;                       // the whole pair is drawn as A
     const char *why = "";                   // the cut's reason ("" when none)
