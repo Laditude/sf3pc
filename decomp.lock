@@ -5,8 +5,11 @@
 # Earlier: 2ec84d52 (release R4, 13 Dec 2026), 51b8d468 (release R3, 12 Dec 2026), 982dcdc8 (release R2, 11 Dec 2026),
 # c4854df3 (release R1, 11 Dec 2026), 3ef8f4eb (tag pc-pin-3, 10 Dec 2026), 6697646e (tag pc-pin-2, 9 Dec 2026),
 # 0cdec33c (tag pc-pin-1, 4 Dec 2026).
-# checked-with and reference: added when R5's reference replays have run.
-commit b146848fdc94e221454c6699c13e1d6ffbaa43bb
+# R5: the reference replays ran on exe35 (SF3PC ffa3b1b, built on b146848f, whose game C 40f8398d keeps: 40f8398d changes
+# tools/builder only). R5's program, exe36, is built from checked-with: it differs from exe35 only in the Escape menu's quit row.
+commit 40f8398d0ac42a6c4838189159546ca05a8f052a
 release R5
-base b146848fdc94e221454c6699c13e1d6ffbaa43bb
+base 40f8398d0ac42a6c4838189159546ca05a8f052a
+checked-with 8432e98
+reference ref_r5.json ref_r5_us.json
 moved 2026-12-14

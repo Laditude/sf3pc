@@ -2505,7 +2505,7 @@ is tagged; `decomp.lock` lists them.
 | R2 | 982dcdc8 | d3c2609 | 11 Dec | `ref_cand5.json` (86 runs: 78 PASS, 8 WARN, R1's WARNs) and `ref_cand5_us.json` (3 PASS): against R1's, 85 identical, 0 differ, soft_reset_held new; the US set 3 identical |
 | R3 | 51b8d468 | 4f4a7b9 | 12 Dec | 63 recorded games replayed: 47 identical, 16 differ, and the 16 are identical at `--cpu-budget 16` (timing) |
 | R4 | 2ec84d52 | 15191fb | 13 Dec | R4's TESTING.txt: "All 63 recorded games replayed on this program; one fault you can see, in R3 too: the Proserpina summon" (fixed in SF3 Decomp 394c3a79) |
-| R5 | b146848f | this commit | - | pending: the main set (63), p6b (5) and US (3) on R5's program; the P6 runs are not replayed (they run their own prebuilt programs) |
+| R5 | 40f8398d | this commit | - | `ref_r5.json` (68 runs: the main set's 63, 60 PASS and 3 WARN; p6b's 5 PASS) and `ref_r5_us.json` (3 PASS), on exe35 (SF3PC ffa3b1b, built on b146848f, whose game C 40f8398d keeps; 40f8398d changes tools/builder only); the P6 runs are not replayed (they run their own prebuilt programs). Against R4's 63: none worse, story_ch7's FAULT gone, story_ch6 WARN with story_ch6_dormant's known read; 26 identical, 37 differ: timing from intended changes (below). R5's program is exe36 (8432e98): from exe35 the program changes only in the Escape menu's quit row (the other commits between change the installer's page and wording, which are not in the program); on exe36 three of the runs replay the same (spell 300 and battle 4.1 equal; church_save's game save equal, its PC copy holds the build's hash and the program's stack, docs/SAVES.md) |
 
 - *p6b_s3_battle1 from pin 3 to R1: timing, not logic.* On pin 3 the run lost battle 1 (44.2 at 34,706, end 35,306); on
   R1 it won it (43.5 at 38,014, end 38,614). Both reach the battle at the same frame (4.1 at 25,066). The cause is the
@@ -2520,6 +2520,16 @@ is tagged; `decomp.lock` lists them.
   owner's parity rule (different random outcomes from timing are fine) R1's result is the reference, and R2's run ends
   the same (38,614). Only runs that take an install's Definitive switches (the p6b and US sets, the setups' play
   checks) can move this way. The analysis: WorkingFiles/sf3pc/p6bdiff/HANDOVER.md.
+- *R5 against R4: timing from intended changes, not logic* (14 Dec 2026, the lead's question). wide79_syn_spell300_ai
+  on R4's program and R5's: the same 3,310 logic states in the same order (`p0/tools/lockstep_pc.py compare`); only at
+  frames 2213-2214 R4 sets and clears event-flag byte 0x06030FE8 bit 0x40 once more, and the end state is equal.
+  `--trace`: the first 23,079,962 calls agree; in X012's path search (`x012_step_cost`) R5's V-blank comes 9 calls
+  earlier, and the calls meet again 23 later. `--profile`: the master's counted work (sched.cpp) is equal to within 8
+  cycles in 995 million, but 13 functions entered as often count other cycles, in code edited between the pins: X012's
+  `x012_ai_magic` / `x012_ai_wander` zero their frames on the PC (3df986d2), `x012_hurt_first`'s Heal-order check
+  (d25e3660), `x002_main`'s Battle Prep and switch-emblem hooks (86382e45, d9518feb, 11b5ba4e, 36f22674). So the frame
+  ends move. battle_s4_1_ch1_01 (won on R4, lost on R5) the same way: its states part only in how frames group them,
+  until at R5's frame 18,062 the game frame counter (0x06029A18) is one ahead; from there the AI's course differs.
 
 ## 29. The speckled combat backdrop: X014's queued palette at a CPU budget above 1 (2 Dec 2026, branch `speckle`)
 

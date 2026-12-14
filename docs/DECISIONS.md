@@ -666,3 +666,12 @@ setup-step switches take the decomp's new BUILD_DATA_SWITCHES beside BUILD_STEP_
   instant loads would start at once, doesn't cut the dong.
 - **EM13 B (14 Dec).** On the PC the dong follows the Effects volume, not the Music slider (runtime/audio/sound.cpp
   emblem_watch). On the Saturn only Mute silences it (EM6 A); on the PC Master and Mute act on it as on every sound.
+
+## 14 Dec 2026, in chat (relayed by the lead): the Premium Disc's other content after R5
+
+- **The owner:** "Schedule the non-video, non-combat content of the PD for after R5". This refines 27 Nov 2026, round 6
+  ("the PC waits for the main session's PD recipe; no PC-only entry"): the PD's content that is neither film nor combat
+  (its menus, galleries, text, music and data) is scheduled for after release R5, as the first R6 item on the lead's
+  NEXT_SETUP.md. Nothing of it is built before R5 is handed over.
+- **The first step after R5 is read-only:** an inventory of that content, giving for each piece whether the Saturn's
+  Definitive already carries it and what the PC install would need to take it. The lead splits the work after it.
