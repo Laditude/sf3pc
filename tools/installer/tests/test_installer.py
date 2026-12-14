@@ -377,6 +377,28 @@ def t11_stamp(inst):
         json.dump(dict(stamp, build='normal', layout_sha1=None), open(sp, 'w'))
         r = banks.run_builder(F, {}, SCRATCH, quiet, io.StringIO(), stamp)
         check(11, 'a stamp of the same inputs still keeps the image', r[2].get('kept') is True)
+        sig = getattr(banks, 'shop_sig', None)
+        if sig:                                           # (SF3Sync's Extended shop lists, 14 Dec 2026: the owner's workbook is an input)
+            wb = os.path.join(F, 'shops.xlsx')
+            open(wb, 'wb').write(b'one')
+            os.environ[banks.SHOP_ENV] = wb
+            try:
+                try:
+                    r = banks.run_builder(F, {}, SCRATCH, quiet, io.StringIO(), stamp)
+                    what = 'kept' if r[2].get('kept') else 'built'
+                except RuntimeError: what = 'RuntimeError'
+                check(11, 'a shop inventories workbook given: the stamp differs, the builder runs (the stand-in fails it)', what == 'RuntimeError', what)
+                one = sig(os.environ)
+                open(wb, 'wb').write(b'two')
+                check(11, 'the workbook changed: its stamp entry changes', sig(os.environ) != one and set(one) == {'shop_inventories'})
+            finally:
+                del os.environ[banks.SHOP_ENV]
+            check(11, 'no workbook: no stamp entry (an older stamp still matches)', sig(os.environ) == {})
+            json.dump(dict(stamp, build='normal', layout_sha1=None), open(sp, 'w'))
+            r = banks.run_builder(F, {}, SCRATCH, quiet, io.StringIO(), stamp)
+            check(11, 'no workbook: the stamp of the same inputs keeps the image again', r[2].get('kept') is True)
+        else:
+            check(11, 'the shop inventories workbook in the stamp (not in this tree)', False)
         wr = getattr(banks, 'write_stamp', None)
         if wr:
             wr(sp, dict(b=2))

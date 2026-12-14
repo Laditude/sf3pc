@@ -409,6 +409,21 @@ def run_preflight(folder, discs, root, say, log, tick=None, template=TEMPLATE):
     return p.returncode == 0, problems
 
 
+SHOP_ENV = 'SF3_SHOP_INVENTORIES'
+
+
+def shop_sig(env):
+    """the owner's shop inventories workbook the builder reads (SF3Sync's Extended shop lists, 14 Dec 2026: SF3_SHOP_INVENTORIES,
+    passed on by builder_env) as a stamp entry, {} without one (so a stamp made before it still matches): a changed workbook is a
+    new build, as a changed disc is"""
+    p = env.get(SHOP_ENV) or ''
+    if not p: return {}
+    try:
+        with open(p, 'rb') as f: return {'shop_inventories': sha1(f.read())}
+    except OSError:
+        return {'shop_inventories': 'missing ' + os.path.basename(p)}
+
+
 def run_builder(folder, discs, root, say, log, stamp=None, progress=None, decomp_sha1=None, extra_layouts=(), template=TEMPLATE):
     """SF3Sync's builder, TEMPLATE (`definitive`, the all-in-one: S3, S1, S2 and the layer; or another edition of its recipe,
     the Base's `base-edition`), from the pipeline's discs (the
@@ -416,7 +431,8 @@ def run_builder(folder, discs, root, say, log, stamp=None, progress=None, decomp
     made: the same key, so the builder takes it as it is), into FOLDER/pipeline/banks. Data-only with a layout record,
     else normal with the SH-2 compiler (choose_build; the module's text); a normal build also writes its layout record
     beside the image (`--record-layout`: a bundle can carry it). An image there built from the same inputs (STAMP: the
-    discs' content hashes, the pipeline's tools and decomp, and how it was built) is kept. PROGRESS(step, done, total,
+    discs' content hashes, the pipeline's tools and decomp, how it was built, and the owner's shop inventories workbook when
+    SF3_SHOP_INVENTORIES names one: shop_sig) is kept. PROGRESS(step, done, total,
     text) (the window's stages) is told each of the builder's stages as it starts: its own plain-English line, counted
     against BUILD_STAGES (about; it grows past it, never shows more done than total). -> (the image's .cue, its record,
     how: choose_build's dict with the run's facts)"""
@@ -431,7 +447,7 @@ def run_builder(folder, discs, root, say, log, stamp=None, progress=None, decomp
     else:
         how = choose_build(root, env, discs, decomp_sha1, extra_layouts, say, template)
     say(f"  the builder's run: {how['mode']}: {how['why']}")
-    stamp = stamp and dict(stamp, build=how['mode'], layout_sha1=how['layout_sha1'])
+    stamp = stamp and dict(stamp, build=how['mode'], layout_sha1=how['layout_sha1'], **shop_sig(env))
     cue, recp = built_image(out)
     sp = os.path.join(out, STAMP)
     if stamp and cue and read_stamp(sp) == stamp:
