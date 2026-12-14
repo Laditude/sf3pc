@@ -7,7 +7,7 @@ Facts and trade-offs, **not legal advice**. Nothing here says what is or is not 
 Models **A and C** are chosen; **B is dropped**. The owner's reasoning: B adds a new point of failure (a local
 compile of about 456,000 lines on unusual machines) and a toolchain to the download, and distributes the same
 derived material as C. A and C can both be offered: a binary release for players, and source for those who build.
-The repository is private for now and may open near an open beta.
+The repository has been public since 8 Dec 2026.
 
 ## What a running SF3PC needs
 

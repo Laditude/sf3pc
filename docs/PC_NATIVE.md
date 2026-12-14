@@ -2495,6 +2495,32 @@ discs and run with its own program, gives the same 8 results: logic and full-log
   owner's discs passed p6b_s1_battle1 (36,706), p6b_s2_save (3,340) and p6b_s3_battle1 (35,306). That holds for the
   owner-us discs and for the original discs with the translation's Patches folder.
 
+**The pins of the releases (11-14 Dec 2026).** From release R1 on, each release's setup is built from an SF3 Decomp
+commit the lead names (Work/runs/SHARED_PROCESS.md: the lead names the pin and runs the acceptance check). None of them
+is tagged; `decomp.lock` lists them.
+
+| Release | SF3 Decomp | SF3PC | Handed over | Reference replays |
+|---|---|---|---|---|
+| R1 | c4854df3 | 731970f | 11 Dec | `ref_cand4.json`, `ref_cand4_us.json` (WorkingFiles/sf3pc/cand3e) |
+| R2 | 982dcdc8 | d3c2609 | 11 Dec | `ref_cand5.json` (86 runs: 78 PASS, 8 WARN, R1's WARNs) and `ref_cand5_us.json` (3 PASS): against R1's, 85 identical, 0 differ, soft_reset_held new; the US set 3 identical |
+| R3 | 51b8d468 | 4f4a7b9 | 12 Dec | 63 recorded games replayed: 47 identical, 16 differ, and the 16 are identical at `--cpu-budget 16` (timing) |
+| R4 | 2ec84d52 | 15191fb | 13 Dec | R4's TESTING.txt: "All 63 recorded games replayed on this program; one fault you can see, in R3 too: the Proserpina summon" (fixed in SF3 Decomp 394c3a79) |
+| R5 | b146848f | this commit | - | pending: the main set (63), p6b (5) and US (3) on R5's program; the P6 runs are not replayed (they run their own prebuilt programs) |
+
+- *p6b_s3_battle1 from pin 3 to R1: timing, not logic.* On pin 3 the run lost battle 1 (44.2 at 34,706, end 35,306); on
+  R1 it won it (43.5 at 38,014, end 38,614). Both reach the battle at the same frame (4.1 at 25,066). The cause is the
+  Definitive's switch set, not the game C: R1's layout record (layout-definitive-0a727561dcab-e0886a9c6823, 135
+  switches) adds FIRST_PERSON_VIEW, MENU_SMART_TARGET and SOFT_RESET_RELOAD to pin 3's 132 (the owner's 10 Dec
+  decisions). FIRST_PERSON_VIEW adds calls to every frame that draws the field or the battle map (X005 `x005_fp_input`
+  and `x005_fp_view`, X006's call of X003 `x003_fpv_sky`), while the view itself stays off. MENU_SMART_TARGET turns on
+  `X007_TIGHT` (decomp/s3/x007.c), X007's room-saving rewrites: they visit the same units in the same order with the
+  same tests, but their counted cycles differ. On the PC the switch's own X012 test is not compiled (CONFIG_PAGE is
+  compile-time 0). With both on, battle 1's set-up ends one V-blank earlier (frame 25,462), the AI draws other random
+  numbers, and the force wins. SOFT_RESET_RELOAD acts only after a soft reset, which the run never does. Under the
+  owner's parity rule (different random outcomes from timing are fine) R1's result is the reference, and R2's run ends
+  the same (38,614). Only runs that take an install's Definitive switches (the p6b and US sets, the setups' play
+  checks) can move this way. The analysis: WorkingFiles/sf3pc/p6bdiff/HANDOVER.md.
+
 ## 29. The speckled combat backdrop: X014's queued palette at a CPU budget above 1 (2 Dec 2026, branch `speckle`)
 
 Handover: `Work/runs/agents/2026-12-02_speckle_handover.md`; scratch `Work/sf3pc/v2/speckle/` (pictures there, not committed).

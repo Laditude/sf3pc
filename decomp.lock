@@ -1,10 +1,12 @@
 # The SF3 Decomp commit this SF3PC builds its game C from (the pin). docs/ARCHITECTURE.md, "Shape".
 # Build from it: export the commit (git archive) to a folder and set SF3SYNC_ROOT to that folder.
 # The pin moves only after the checks on the new commit pass (docs/DECISIONS.md, 3 Dec 2026, round 15, S8).
-# Earlier: 6697646e (tag pc-pin-2, 9 Dec 2026), 0cdec33c (tag pc-pin-1, 4 Dec 2026). docs/PC_NATIVE.md section 28, "The third pin".
-commit 3ef8f4eb7718b2af00d2624ddc30ce34f108928f
-tag pc-pin-3
-base 3ef8f4eb7718b2af00d2624ddc30ce34f108928f
-moved 2026-12-10
-checked-with 1671339
-reference ref_cand3e.json ref_cand3e_us.json
+# Since release R1 each release's pin is named by the lead, with no tag: docs/PC_NATIVE.md section 28, "The pins of the releases".
+# Earlier: 2ec84d52 (release R4, 13 Dec 2026), 51b8d468 (release R3, 12 Dec 2026), 982dcdc8 (release R2, 11 Dec 2026),
+# c4854df3 (release R1, 11 Dec 2026), 3ef8f4eb (tag pc-pin-3, 10 Dec 2026), 6697646e (tag pc-pin-2, 9 Dec 2026),
+# 0cdec33c (tag pc-pin-1, 4 Dec 2026).
+# checked-with and reference: added when R5's reference replays have run.
+commit b146848fdc94e221454c6699c13e1d6ffbaa43bb
+release R5
+base b146848fdc94e221454c6699c13e1d6ffbaa43bb
+moved 2026-12-14
