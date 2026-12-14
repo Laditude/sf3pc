@@ -1912,22 +1912,35 @@ glyphs; with this code the move is the true 6 units (7 explained, 1 unique) and 
 
 **P26, S1 battle 2, the Masked Priest's Tornado at 60 fps: "odd frames appearing and he also seems to stutter from side to
 side".** Two window runs of the owner's S1 battle 2 (AI against AI, the owner's settings, `--interp-log`, the traces), R5's program
-and r6's, played the same game (the list serials equal at all 14,245 pairs). The Tornado's camera circles the Priest by 20 to 42.7
-degrees a picture for about 120 pictures. Every pair's interval was 2 V-blanks (no holds, no freezes: not the pacing), no object
-turned more than 160 degrees in a picture, and the spell's sprites were all paired near (not the particles). The in-between
-camera was the cause: `place` turned it by the slerp of D's rotation and moved it by u of D's translation, which for a camera
-circling a point puts the in-between view on the chord of the circle. The whole 3D picture is then off to one side by up to
-|t| x angle / 8 (the Tornado: 52 units and 42 degrees a picture, about 5 units): in the screenshots at 1920 x 1440 the Priest stood
-at the same place in the game's pictures and about 58 px (10 Saturn dots) to the right in each in-between one, a jitter at 30 Hz.
+and r6's, played the same game (the list serials equal at all 14,245 pairs). The Tornado spins its target (Tiger) where he stands,
+20 to 42.7 degrees a picture for about 120 pictures, while the real camera hardly moves: the magic circle on the floor turns well
+under 10 degrees a picture (71 to 76 % of its line pixels stay in place between the game's pictures; the same picture turned by
+10 degrees keeps 46 %), and the Priest stands at the same place on the screen. The camera reading took Tiger's 20 parts, the
+largest group moving together, for the world (`statics=20 caminl=20`), so the camera read turns about Tiger's upright axis, and
+the Priest, still on the screen, moves by himself against it: 55 to 74 units a picture on a circle of about 88 units about that
+axis (the trace). Every pair's interval was 2 V-blanks (no holds, no freezes: not the pacing). Two things put the in-between
+picture off: `place` turned the in-between camera by the slerp of D's rotation but moved it by u of D's translation, which for a
+turn about an axis puts the view on the chord (up to |t| x angle / 8: 52 units and 42 degrees, about 5 units), and the Priest's
+own move is interpolated on its chord too (about 6 units towards Tiger in the middle). In the window's screenshots (1280 x 960)
+the Priest stood 32 to 62 px to the right of the middle of the game's two pictures in each in-between one (48 to 93 px at 1920,
+8 to 15 Saturn dots), a jitter at 30 Hz.
 *Fix* (`interp.cpp` `screw_t`): the translation u of the way is the screw of D: the turn about D's own axis through the point c
 with (I - R) c = t's part across the axis (c = (t_across + cot(angle / 2) n x t_across) / 2), and the slide along the axis in
-proportion: (I - Ru) c + u t_along. A circling camera keeps its centre in place; a pan (no turn) is as before; the difference from
-u t is at most |t| x angle / 8, so a small turn read during a pan moves nothing visibly. Objects' own moves are as before (a
-spinning object that also flies straight would curve as a screw). *Not yet*: RBG0 (the combat floor) is still mixed word by word
-(`vdp2_mix`), so in between it is turned less than the models by up to cos(angle / 2); turning it by the camera's rotation is R7.
-*Checks* (SYNTHETIC unit test of `build` at t = 0.5, hand-made scene lists: the SF3PC scratch r6issues/itest26): eight objects of
+proportion: (I - Ru) c + u t_along. What turns about an axis keeps that axis in place; a pan (no turn) is as before; the difference
+from u t is at most |t| x angle / 8, so a small turn read during a pan moves nothing visibly. Objects' own moves are as before (a
+spinning object that also flies straight would curve as a screw).
+*Checks*: SYNTHETIC unit test of `build` at t = 0.5 (hand-made scene lists: the SF3PC scratch r6issues/itest26): eight objects of
 their own looks, the camera circling the point 150 units ahead by 40 degrees: R5's code drew that point 9.05 units off, this code
-0.00; a pan of 20 units is half way in both.
+0.00; a pan of 20 units is half way in both. The third window run (R6's program, the same game): the camera choice equal to R5's at
+all 14,245 pairs; the in-between pose alone differs (the polygons it culls: `drop` / `fromb` at 209 refreshes, 208 of them at
+pairs whose camera turns 0.5 degrees or more; freezes 76 in both). Tiger now stands still in the in-between pictures; the Priest
+14 to 29 px (1280 x 960) right of the middle, half of before. The floor (RBG0, still mixed word by word) does not pulse: the
+circle's right and far edges in the in-between pictures are a median 0.5 to 6 px (1280 x 960) from the middle of the game's.
+*Not yet* (R7): the rest of the Priest's offset, and his shadow, drawn 218 to 252 px right and 76 to 98 px up (1280 x 960; 58 to
+68 Saturn dots) of its place in both game pictures in every in-between picture of 28357 to 28363 (R5's program the same): both are
+moves interpolated against the camera read from Tiger's spin. The cause is the camera choice (P25: a rule that weighs how well
+each camera explains all the objects would take the still camera here); interpolating a moving object in the frame where it turns
+less (the world's or the camera's) would also keep both in place.
 
 **9.30's P25 camera rule withdrawn.** In the same two runs the rule changed the camera at no pair of the battle map (the owner's
 bridge case did not come up with the AI moving) and at 218 pairs of the combat scenes: at 180 a camera explaining fewer objects
