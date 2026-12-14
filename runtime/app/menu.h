@@ -47,6 +47,10 @@ struct Menu {
     std::vector<Page> pages;                    // pages[0]: the first
     std::vector<int> stack;                     // the pages opened, the last on top; empty: closed
     std::string status;                         // a line at the foot over the notes (e.g. what a change did)
+    // (14 Dec 2026, R5) while a row's change runs: the status line as it was before the change cleared it, so a row can
+    // ask "did my last press arm me?" (Quit the game's second Enter). Moving, Left/Right, Back and pages clear status
+    // first, so they disarm it
+    std::string prev_status;
     std::function<std::string()> header;        // (E1) the title bar's right end, e.g. "Battle 3  Turn 4" (empty: none)
     Prompt prompt;
     void ask(const std::string &q, const std::string &line, std::function<void()> act)

@@ -2247,7 +2247,9 @@ void menu_build(menu::Menu &m, MenuCtx c)
     bool *quit = c.quit;
     M.push_back({"Quit the game", {}, [quit, mp](int d) {
         if (d != 0) return;
-        if (mp->status == "Press Enter again to quit (unsaved progress is lost)") *quit = true;
+        // (14 Dec 2026, R5) the line as it stood before this press: Menu::act clears status before the change runs, so
+        // reading status here never saw the first press and the second Enter armed it again
+        if (mp->prev_status == "Press Enter again to quit (unsaved progress is lost)") *quit = true;
         else mp->status = "Press Enter again to quit (unsaved progress is lost)";
     }, {}, "Close SF3PC (save in the game first)"});
 

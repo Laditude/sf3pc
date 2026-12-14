@@ -158,6 +158,7 @@ bool Menu::act(Action a)
             status.clear();
             if (pages[it.page].enter) pages[it.page].enter();
         } else if (it.change && (a == OK || !it.enter_only)) {
+            prev_status = status;               // (the row may read it: menu.h)
             status.clear();
             it.change(a == LEFT ? -1 : a == RIGHT ? 1 : 0);
         }
