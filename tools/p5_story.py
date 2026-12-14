@@ -901,7 +901,7 @@ class Story:
 
     def run_plan(self, plan):
         """the plan's steps (';'): actor N (walk there, talk), cell XX (walk there, C: a counter's or an altar's menu
-        stays open), exit [N] (walk onto exit cell N, else the nearest, and into the next room), press BUTTONS [GAP]
+        stays open), exit [N] (walk onto exit cell N, else the nearest, and into the next room), goto X Z [ANGLE], press BUTTONS [GAP]
         (a menu press once the text is typed: hold 3 frames), hold BUTTONS N (held together for N frames at once, no wait
         first: the soft reset is "hold A+B+C 10; hold A+B+C+START 4", Start kept down with "... START 600"), wait N, idle,
         shot NAME, note TEXT"""
@@ -952,6 +952,14 @@ class Story:
                 self.idle_wait()
                 self.say(f'  {step}: now scene {self.scene()}')
                 self.events.append(dict(step=step, frame=self.h.frame, result=f'scene {self.scene()}'))
+            elif kind == 'goto':                               # goto X Z [ANGLE]: walk to the point (the reach grid), then face
+                g = arg.split()                                # ANGLE (hex, the leader's +8 angle) if given
+                ok = self.walk_to((float(g[0]), float(g[1])))
+                if len(g) > 2: self.face(int(g[2], 16))
+                L = self.lead() or {}
+                res = f'reached {ok}, at {round(L.get("x", 0), 1)},{round(L.get("z", 0), 1)} facing {L.get("a", 0):#06x}'
+                self.say(f'  {step}: {res}')
+                self.events.append(dict(step=step, frame=self.h.frame, result=res))
             elif kind == 'note': self.say(f'  note: {arg}')
             elif kind == 'poke':                               # TEST: poke ADDR HEXBYTES: the bytes written at once, in the
                 a_, _, hx = arg.partition(' ')                 # Saturn's byte order (a test's own write, the log says so; wide ids:
@@ -988,6 +996,17 @@ class Story:
                 self.idle_wait()
                 L = self.lead() or {}
                 self.say(f'  {step}: now scene {self.scene()}, the leader at {round(L.get("x", 0))},{round(L.get("z", 0))}')
+            elif kind == 'scene':                              # TEST: scene S [E]: scene S entry E asked for (Story.goto: the
+                s_, _, e_ = arg.partition(' ')                 # scene's warp word rewritten, or X002's mode 999): SYNTHETIC
+                how = self.goto(int(s_), int(e_ or 1))
+                for _ in range(900):
+                    if self.scene() != sc and V.is_idle(self.rv): break
+                    self.tick()
+                self.idle_wait()
+                L = self.lead() or {}
+                self.say(f'  {step}: SYNTHETIC scene request ({how}): now scene {self.scene()}, the leader at '
+                         f'{round(L.get("x", 0))},{round(L.get("z", 0))}')
+                self.events.append(dict(step=step, frame=self.h.frame, result=f'synthetic request ({how}): scene {self.scene()}'))
             elif kind == 'back':                               # out of the menus and the text, to the idle field
                 self.talk(press=False)
                 self.say(f'  back: idle in scene {self.scene()}')

@@ -894,9 +894,11 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
                 src = '../S3/' + name; count('S3 file')
             else:
                 src = put(dpath, name, data); count('the bank tools\' file')
-                if e and e.get('map') and (e['stage'] == 'campsel' or 'bestiary' in e['stage']):
+                if e and e.get('map') and (e['stage'] == 'campsel' or ('bestiary' in e['stage'] and name.upper().endswith('X004.BIN'))):
                     # (an overlay linked normally at 0x06078000: the Campaign select, a Bestiary) its data block, which the
-                    # program's unit of the overlay names at a place of its own (units.py's block area)
+                    # program's unit of the overlay names at a place of its own (units.py's block area). (R6, 14 Dec 2026)
+                    # The Bestiary's stage also holds the HQ map built with it (_SM00AF.MPD, _2M0129.MPD): no code, no
+                    # unit (docs/PC_NATIVE.md); only the overlay's own file (X004.BIN, _S1X004.BIN, _S2X004.BIN) is one
                     syms = {s: int(a, 16) for a, t_, s in (ln.split() for ln in open(os.path.join(work, e['map']), encoding='utf-8')
                                                            if len(ln.split()) == 3)}
                     for s_, at in syms.items():
