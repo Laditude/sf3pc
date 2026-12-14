@@ -10,7 +10,8 @@
 import { h, clear, icon, t, toast, store, get, post, pick, api, go, keep, refreshState, pcNow, call, follow, jobOf, jobRunning, jobLastLine,
          loadCurrent, updateBody, sizeText, errorText, baseOf, FILL } from './common.js';
 
-const SLOTS = ['S3', 'S1', 'S2', 'PD'];
+// (the rows' order, both views: Scenario 1, 2, 3, the Premium Disc; the owner, 14 Dec 2026, R5. What is installed: toInstall)
+const SLOTS = ['S1', 'S2', 'S3', 'PD'];
 const SLOT_NAME = { S1: () => t('pcapp.slot.s1'), S2: () => t('pcapp.slot.s2'), S3: () => t('pcapp.slot.s3'), PD: () => t('pcapp.slot.pd') };
 // setup's own sizes (the installer's estimates, gui/static/app.js EST): Scenario 3 alone, and all three with the banks
 const EST = { s3: { final: 0.45e9, peak: 0.5e9 }, all: { final: 3.3e9, peak: 4.5e9 } };
@@ -211,7 +212,8 @@ function installedView(st, el) {
   const rows = SLOTS.map(s => {
     const d = (st.discs || {})[s] || {}, p = pageD[s], u = (upd.discs || {})[s];
     return h('tr', { dataset: { slot: s } }, h('td', null, h('b', null, SLOT_NAME[s]())),
-      h('td', null, d.installed ? (d.summary || d.path) : h('span', { class: 'muted' }, t('pcapp.install.not_installed'))),
+      // (the Premium Disc says why it isn't installed, linked or not: it joins the install later, the owner's 28 Nov decision; 14 Dec 2026, R5)
+      h('td', null, d.installed ? (d.summary || d.path) : h('span', { class: 'muted' }, s === 'PD' ? t('pcapp.install.pd_later') : t('pcapp.install.not_installed'))),
       h('td', null, p && p.state === 'ok' ? (p.summary || p.path) : h('span', { class: 'muted' }, p ? p.message || '' : '')),
       h('td', null, u ? h('span', { class: 'badge warn' }, t('pcapp.install.will_update')) : d.installed && p && p.state === 'ok' ? h('span', { class: 'badge ok' }, t('pcapp.install.same')) : null));
   });
