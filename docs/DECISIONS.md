@@ -302,6 +302,66 @@ with a typed folder path) and copies the portable folder; a native Linux install
 
 **The Linux release format.** "a)": a tar.gz with a launcher script, a portable folder as on Windows.
 
+## 1 Dec 2026, round 9 (the sheet; archive sf3pc_questions_answers_9_archive.xlsx; Work/sf3pc/answers_9.md)
+
+- **Where the PC's own game C lives (S1).** "Can you advise on what you think the best structure should be overall for our
+  repo and various projects? I'll think over it." Advice was given and the row became round 10's S1 (below), which round
+  13's S5 later replaced (three repositories, the PC building from a pinned commit of SF3 Decomp).
+- **The PC's own data structures (S2).** The owner: "Ultimately we want everything replicated on PC only as a proof, once
+  that proof is established we have freedom to test against the PC proof and allow the PC and Saturn both to specialise."
+  Read as (a), in steps: the PC first replicates the Saturn as its proof; once that is proven, the PC's own recordings are
+  the reference and both platforms specialise. No regular merging of the decomp's code until more mods are made and tested.
+- **PC sizes (S3): "A) sounds good".** Fixed sizes in the PC build, at the largest useful size; no setting and nothing asked
+  at install. A cap that changes what is seen or how the game plays is asked one by one.
+- **The depot's and the deals' count of one item (P1): "B) 99, it doesn't affect game balancing in any way so it's
+  fine."** On the PC the depot and the deals shop keep up to 99 of every item. (The question said the Saturn keeps at most
+  15; the game's code keeps 9 of an ordinary item and 99 of an item with row flag 0x80: X026 `x026_depot_full`, X002
+  `x002_count_set`.) Not built yet: it waited for where the PC's C lives (settled 3 Dec, round 13's S5). Planned as the
+  first PC item after R6, under `PLATFORM_PC` in the shared C.
+- **The polygon budget for new combat models (P2): "A) sounds good".** No fixed budget for PC-only models: any size the PC
+  build holds, and the PC reports a model's polygon count when it loads it. A model meant for Saturn builds too is still
+  checked against 512 by the Saturn builder.
+- **How much of a field map the PC draws (P3): "A) but I can only see a tiny difference in lighting that is only
+  noticable as a comparison imo. Any issues with 12 or even 16/any advantages, once the issue is fixed?"** 8 blocks for now,
+  chosen again with widescreen. The lighting difference the owner saw is real: above 8 blocks the metal parts of battle
+  models (helmets, armour) are drawn darker, a second fault beside the map patches drawn into the black bars.
+- **Where a new class's data comes from (D1).** The owner asked whether this was a chance to restructure classes and
+  promotions with conditional promotions; answered in round 10 (D1, D2).
+
+## 1 Dec 2026, round 10 (the sheet; archive sf3pc_questions_answers_10_archive.xlsx; Work/sf3pc/answers_10.md)
+
+- **The repositories overall (S1): "a), agreed - though use 'SF3PC-decomp' instead of '-game'."** Three repositories, the
+  PC's game C in a new private SF3PC-decomp. Replaced on 3 Dec by round 13's S5 (no SF3PC-decomp; SF3 Decomp holds both
+  platforms' C).
+- **Where a new class's data comes from (D1): "A) sounds good", with the owner's sketch of a promotion schema.** Each mod
+  that adds classes carries its own class data, loaded at start, so a mod can be switched on or off without installing
+  again. The sketch: requirements of level and tier, of stats and of a held item (by parent mod and item id, in a given
+  equipment slot, used up on promotion), the stat gains and the weapon types (a set or added), and a promotion screen that
+  lists the paths when more than one is open. Refined in Work/sf3pc/promotions_proposal.md; its open choices were D3 and D4.
+- **Promotions with conditions (D2): "I realise that you've anticipated here what I said in my previous answer. A) is
+  good".** A table of promotion rules in the class data (PC only, after the proof): each rule names the class it starts
+  from, the class it leads to and its conditions; when more than one fits, the church lists them and the player picks.
+- **The enhanced 3D and HD packs (R1).** The owner saw only colour changes. They are the test packs' deliberate red and
+  blue swap, and the enhanced 3D is all 3D, not combat scenes only; kept open (rounds 11-14).
+- **Texture filtering and the 2D sprites (R2): "A)".** Texture filtering for 3D textures and backgrounds only; characters,
+  text and windows stay sharp.
+- **Textures on surfaces seen at a steep angle above 1x (R3): "A)".** Windows, the HUD and sprites pick the Saturn's
+  texels; 3D surfaces (walls, floors) are sampled finely.
+- **Mipmaps for HD packs at 1x (R4): "A)".** None for 1x packs: a same-size replacement draws exactly as the texture it
+  replaces.
+
+## 1 Dec 2026, round 11 (the sheet; archive sf3pc_questions_answers_11_archive.xlsx; Work/sf3pc/answers_11.md)
+
+- **Promotions, where each fact lives (D3): "a) agreed, but I thought this was way already established? Can you check
+  with the decomp agent on how data files overrides for modding were organised".** (a): three linked sheets, Classes,
+  Character classes and Promotion rules, every reference a pair of parent and id; aligned with the mod data design the
+  decomp had already set (overrides, the catalog, Template, Base, Reference tables, switches, Presets, Options).
+- **The church list and paths not met yet (D4): "b)".** Only the paths whose conditions are met are listed: no greyed
+  paths, no "shown before met" column.
+- **The enhanced 3D and HD packs (R1).** "I can see differences but I don't understand which is which ... I need to be
+  able to switch between individual images - side by sides aren't useful." Comparisons since are one labelled picture at
+  a time, flipped between OFF and ON. Kept open (rounds 12-14).
+
 ## 2 Dec 2026, in chat (the PC's game-C base; the overnight graphics tour)
 
 **The game C the PC builds from.** "b)": the PC keeps the 1 Dec export (SF3Sync 431d4a4f) plus only the ship-deck fix
@@ -485,6 +545,12 @@ PC (a note says so; "none" still works); the builder's other items stay as they 
 install lacks shown with the reason, the Developer Template tick, the voice language per profile, Stop in the game log);
 starting sf3pc64.exe directly uses the last profile through sf3pc.ini (`[run] opts`, `[saves] folder`).
 
+## 9 Dec 2026, round 20: the launcher (the sheet; archive sf3pc_questions_answers_20_archive.xlsx; Work/sf3pc/answers_20.md)
+
+- **Switches that need a new game (L7): "A)".** The Mods page warns when a switch that takes full effect only from a new
+  game (the program's "New game" class, 145 of the 221 switches then) differs from the profile's last launch, and names
+  it. Built in launcher phase 5.
+
 ## 10 Dec 2026, round 22: the owner's notes after play (the sheet; archive sf3pc_questions_answers_22_archive.xlsx)
 
 The owner's notes from a few minutes of play and the builder page (a list of 47 rows) were split between this project
@@ -607,6 +673,13 @@ setup-step switches take the decomp's new BUILD_DATA_SWITCHES beside BUILD_STEP_
   read from "Agreed, with both, we can sort out what's in the menu later" and is withdrawn: **the PC's in-game options
   menu holds every option the program can change safely during play** (its switch classes Live and On load), in the
   Config page's concept B look; the Saturn's holds the options of the mods its build has.
+
+## 10 Dec 2026, round 30 (the sheet saved 22:37; archive sf3pc_questions_answers_30_archive.xlsx)
+
+- **The Japanese English font on the PC (FT3): "A)".** Two entries in the PC's Text Font list: Japanese English (its own
+  pixels) and Japanese English Smooth (drawn smoothly at the screen's size, as Smooth is). Made at install from a linked
+  Japanese disc, like the other fonts; without one it is not offered. Its look is the decomp's JF1 (below); the pictures
+  were approved later on the lead's sheet (12 Dec, FT4).
 
 ## 10 Dec 2026, the decomp's sheet (relayed by the decomp session)
 
