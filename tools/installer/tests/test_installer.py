@@ -4083,7 +4083,15 @@ def t57_page(b, url, w, items, has_base, reason, http):
         pd_pc = b.wait(pd_js, 20)
         b.js("(async () => { const { store } = await import('/static/js/store.js'); store.setTemplate('definitive', 'saturn'); })()")
         pd_sat = b.wait("(async () => { const x = await %s; return x && x.platform === 'saturn' ? x : null; })()" % pd_js.strip(), 20)
-        t57_choose(b, 'definitive')
+        # back on the PC card: the Saturn card's plan (store.refreshPlan, 120 ms after the switch) can go out after the switch with
+        # platform 'pc' and the Saturn's selection, and its answer passes t57_choose's wait (template and launch) while the profile is still
+        # being read (store.enterPc); the profile's own plan replaces it a moment later. Wait for the profile's selection, then the page's
+        # own planNow for it, so the checks below read the PC's plan (15 Dec 2026, the final R6 run: the Link step's step.launch read
+        # "6 of the chosen changes are planned" from that answer, the Review step's a moment later was right)
+        t57_choose(b, 'definitive', wait_plan=False)
+        b.wait("(async () => { const { store } = await import('/static/js/store.js'); if (store.platform !== 'pc' || store._pcLoading) return false;"
+               " await store.planNow(); const p = store.currentPlan(); return !!(p && 'launch' in p); })()", 30)
+        time.sleep(0.3)
         check(57, "page: the Link step's Premium Disc field: on the PC card \"Not installed yet\" (ui.link.pd_later_pc), on the Saturn's Definitive card \"Needed by\" it",
               pd_pc and pd_sat and pd_pc['platform'] == 'pc' and pd_pc['tag'] == pd_pc['later'] and pd_sat['tag'] == pd_sat['needed']
               and pd_sat['needed'] != pd_pc['later'], (pd_pc, pd_sat))
