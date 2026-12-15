@@ -10,7 +10,8 @@
 //   step.launch       launch.js     a small Launch beside Previous / Next on every step: the same flow (launchFlow)
 //   confirm.rows      launch.js     the confirm pop-up's PC rows
 //   config.pc         config.js     the Config page's PC-only rows, read and written in sf3pc.ini (/api/pc/config)
-//   config.next       next.js       Next on the Config page: the profile's name, its dated copy, back to Build
+//   config.next       next.js       Next on the Config page: the profile's name, its dated copy, back to Build (ctx.next given:
+//                                   the wizard's Config step, on to Review)
 
 import { mountInstall } from './install.js';
 import { mountProfiles, mountHeader } from './profiles.js';

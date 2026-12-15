@@ -346,6 +346,7 @@ pcapp.msg.run_failed	{title} stopped with code {rc}: the log above says why.
 pcapp.msg.token	This call needs the page's own token: reload the page.
 pcapp.next.copy	A copy is always saved as {name}.
 pcapp.next.go	Continue to Build
+pcapp.next.go_review	Continue to Review
 pcapp.next.keep	Keep editing
 pcapp.next.name	Profile name (optional)
 pcapp.next.next	Next
