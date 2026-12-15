@@ -3330,8 +3330,9 @@ def t53_child(inst, root, work, lplan_file):
     recd = core.record()
     same = {'settings': {'discs': dict(recd['discs']), 'patch_folder': recd['sources']['translation']['path']}}
     u0, u1 = o['state'](same)['update'], o['state']({'settings': {'discs': dict(recd['discs'], S3=img), 'patch_folder': cues}})['update']
-    out(u0 == {'needed': False, 'discs': {}, 'translation': None, 'program': None} and u1['needed'] and u1['discs'] == {'S3': {'page': img, 'install': recd['discs']['S3']}}
-        and u1['translation'] == {'page': cues, 'install': recd['sources']['translation']['path'], 'why': 'path'},
+    out(u0 == {'needed': False, 'discs': {}, 'translation': None, 'program': None, 'notes': []} and u1['needed'] and u1['discs'] == {'S3': {'page': img, 'install': recd['discs']['S3']}}
+        and u1['translation'] == {'page': cues, 'install': recd['sources']['translation']['path'], 'why': 'path'}
+        and u1['notes'] == ['pcapp.install.update_needed'],
         "state's update: nothing when the page's discs and translation folder are the install's; another image or folder: needed, naming them", (u0, u1))
     rf = os.path.join(F, 'sf3pc_install.json')
     rj = json.load(open(rf, encoding='utf-8'))
@@ -3342,7 +3343,7 @@ def t53_child(inst, root, work, lplan_file):
     json.dump(rj, open(rf, 'w', encoding='utf-8'))
     os.utime(rf, None)
     u3 = o['state']({'settings': {'discs': dict(recd['discs']), 'patch_folder': up}})['update']
-    out(u3 == {'needed': False, 'discs': {}, 'translation': None, 'program': None},
+    out(u3 == {'needed': False, 'discs': {}, 'translation': None, 'program': None, 'notes': []},
         "...the page naming the folder above the install's Patches folder: nothing (the same translation)", u3)
     # R3 (11 Dec 2026): a portable install whose own program is not this setup's (an R2 install, the R3 setup folder): Update offered,
     # naming both, and Update gives the engine this setup's program (it was the install's own, so the install kept its old program)
@@ -3352,12 +3353,21 @@ def t53_child(inst, root, work, lplan_file):
     with open(own, 'ab') as f: f.write(b'R2 program')
     mine = setup_core.program()
     u4 = o['state'](same)['update']
+    # (the record names up's Patches folder here: the page's settings with that folder change nothing else)
+    u6 = o['state']({'settings': {'discs': dict(recd['discs']), 'patch_folder': up}})['update']
+    u5 = o['state']({'settings': {'discs': dict(recd['discs'], S3=img), 'patch_folder': up}})['update']
     if had: open(own, 'wb').write(keepb)
     else: os.remove(own)
     appsrc = open(app.__file__, encoding='utf-8').read()
     out((not mine or (u4['needed'] and u4['program'] == {'page': mine, 'install': own})) and core.portable()
         and "exe = setup_core.program() or program()" in appsrc,
         "...a portable install whose program is not this setup's: needed, naming both; Update gives the engine this setup's program (R3)", (mine, u4))
+    # (15 Dec 2026, R5's "found, not fixed") the note above Update names the program when only the program differs, not the discs
+    wk = words.wording()
+    out(not mine or (u6['notes'] == ['pcapp.install.update_program'] and u5['notes'] == ['pcapp.install.update_needed', 'pcapp.install.update_program_also']
+                     and all(wk.get(k) for k in ('pcapp.install.update_program', 'pcapp.install.update_program_also'))
+                     and 'upd.notes' in open(os.path.join(os.path.dirname(app.__file__), 'static', 'js', 'install.js'), encoding='utf-8').read()),
+        "...the note above Update: the program alone says the program (not 'Your discs or the translation differ'); with another disc too, both", (u6.get('notes'), u5.get('notes')))
     rj['sources']['translation']['path'] = cues
     json.dump(rj, open(rf, 'w', encoding='utf-8'))
     os.utime(rf, (time.time() - 3600, time.time() - 3600))

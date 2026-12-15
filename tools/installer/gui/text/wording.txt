@@ -299,6 +299,8 @@ pcapp.install.translation	Translation
 pcapp.install.up_to_date	The install was made from the discs and the translation on the Link step.
 pcapp.install.update	Update
 pcapp.install.update_needed	Your discs or the translation differ from the ones the install was made from. Update makes again what depends on them; the rest is kept. Launch does it first too ("Update and Launch").
+pcapp.install.update_program	Your discs or the translation differ from the ones the install was made from. Update makes again what depends on them; the rest is kept. Launch does it first too ("Update and Launch").	This setup's program differs from the install's. Update copies it into the install and makes again only what it makes differently; your saves and settings are kept. Launch does it first too ("Update and Launch").	Install tab, the note above Update when only the program differs (pcapp app.update_offer notes)
+pcapp.install.update_program_also	Your discs or the translation differ from the ones the install was made from. Update makes again what depends on them; the rest is kept. Launch does it first too ("Update and Launch").	This setup's program differs from the install's too: Update copies it in as well.	Install tab, the note above Update: a second line when the program differs as well as the discs or the translation
 pcapp.install.updated	The install is up to date.
 pcapp.install.where_sub	The install folder, and what else SF3PC writes.
 pcapp.install.where_title	Where

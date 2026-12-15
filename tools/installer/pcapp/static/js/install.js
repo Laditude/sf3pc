@@ -276,7 +276,8 @@ function installedView(st, el) {
       h('tbody', null, rows))),
     upd.needed
       ? h('div', { class: 'callout warn', style: { marginTop: '12px' } }, icon('refresh'),
-          h('div', null, h('p', null, t('pcapp.install.update_needed')),
+          // (the note names the reasons there are: the discs or translation, the program, or both; 15 Dec 2026)
+          h('div', null, ((upd.notes && upd.notes.length) ? upd.notes : ['pcapp.install.update_needed']).map(k => h('p', null, t(k))),
             h('p', null, h('button', { class: 'btn btn-primary', type: 'button', disabled: running, dataset: { pc: 'update' }, onclick: () => update(el, updateBody(upd)) }, icon('refresh'), t('pcapp.install.update')))))
       : h('p', { class: 'small muted', style: { marginTop: '8px' } }, icon('check'), ' ', t('pcapp.install.up_to_date'),
           ' ', h('a', { href: '#build/link' }, t('pcapp.install.change_discs'))),

@@ -235,7 +235,9 @@ def update_offer(st=None):
     would change in the install: {needed, discs {slot: {page, install}}, translation {page, install, why: path or newer} or
     null, program {page, install} or null}; null with no install. needed: the Install tab offers Update, and Launch reads
     "Update and Launch" (the page's). program: a portable install whose own program is not this setup's (a newer setup folder:
-    its Update copies this setup's program in and redoes what its pipeline makes differently, R3, 11 Dec 2026)"""
+    its Update copies this setup's program in and redoes what its pipeline makes differently, R3, 11 Dec 2026). notes: the
+    wording keys of the note above Update, for the reasons there are (15 Dec 2026, R5's "found, not fixed": with only the
+    program newer the note said the discs or the translation differ)"""
     if not installed_here(): return None
     s = (st or {}).get('settings') if isinstance(st, dict) else None
     if not isinstance(s, dict): s = B['app_paths'].load_settings()
@@ -256,7 +258,9 @@ def update_offer(st=None):
         except OSError: made = None
         if made and newer_than(tr, made): translation = {'page': page or tr, 'install': tr, 'why': 'newer'}
     prog = program_offer()
-    return {'needed': bool(discs or translation or prog), 'discs': discs, 'translation': translation, 'program': prog}
+    notes = (['pcapp.install.update_needed'] if discs or translation else []) + \
+            ([('pcapp.install.update_program_also' if discs or translation else 'pcapp.install.update_program')] if prog else [])
+    return {'needed': bool(discs or translation or prog), 'discs': discs, 'translation': translation, 'program': prog, 'notes': notes}
 
 
 _SHA = {}

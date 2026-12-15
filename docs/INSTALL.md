@@ -1409,7 +1409,11 @@ files' `onescreen/PC_PARTS.md`. The contract both sides build to is `tools/insta
   - the page names another image or folder;
   - files in the install's translation folder changed after the install was made.
 
-  The Install tab then offers Update, and Launch reads "Update and Launch".
+  The Install tab then offers Update, and Launch reads "Update and Launch". A portable install whose own program differs
+  from this setup's (R3) is offered Update too. `notes` (15 Dec 2026) are the wording keys of the note above Update, one for
+  each reason there is: `pcapp.install.update_needed` for the discs or the translation, `pcapp.install.update_program` when
+  only the program differs, and `pcapp.install.update_program_also` beside the first. Before this, a program-only update
+  said the discs or the translation differ (R5's "found, not fixed").
 - The plan with the Developer Template box off (D5 (b)):
   - The planned Core, locked and template items that the install's banks hold (setup built them) are present, so the
     default Definitive launches.
