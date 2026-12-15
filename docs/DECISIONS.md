@@ -748,3 +748,39 @@ setup-step switches take the decomp's new BUILD_DATA_SWITCHES beside BUILD_STEP_
   NEXT_SETUP.md. Nothing of it is built before R5 is handed over.
 - **The first step after R5 is read-only:** an inventory of that content, giving for each piece whether the Saturn's
   Definitive already carries it and what the PC install would need to take it. The lead splits the work after it.
+
+## 15 Dec 2026, round 32 (relayed by the lead; Work/sf3pc/answers_32.md)
+
+- **AC1, the Link step's sentence about the discs:** "A)": two sentences by the install's state. Before an install: "No game
+  is installed yet. Setup installs it from your own discs; this list then shows them." After an install: the sentence as today.
+- **AC2, the Escape menu's foot line:** "C)": two lines; for the rows whose name needs them, the whole name only, the sentence
+  left out.
+
+## 15 Dec 2026, round 33, the last on the PC sheet (the sheet; archive sf3pc_questions_answers_33_archive.xlsx; Work/sf3pc/answers_33.md)
+
+- **One question file:** the owner: "A, one file for all questions between all agents, different sheets". PC questions go on
+  the PC tab of the owner's one question file from now on.
+- **CR1, the outside review's items:** "A), B as well if that's simply a cost of token usage." All the agreed items:
+  - the comments (1, 2, 6d, 6e, 6f);
+  - mem_add refusing an address range already in use (6c);
+  - the test-only memory checks (6a, 6b);
+  - the test-only --window-sync wait without a busy loop (3);
+  - frontend.cpp split into smaller files with no behaviour difference (4), done when no release branch has open
+    frontend.cpp changes.
+- **P29, the flyover's missing grass:** "A)". The PC's map window is 16 x 16 blocks (pc_view_blocks 16) from the next setup.
+- **W0, PC widescreen:** "A)". Next for the PC after R6. The view window (P29) goes with it.
+- **P1b, the depot's 99:** "A)". Every edition except Base. Base keeps the original 9.
+- **FR1, Frame Rate in Base:** "A), provided that Base can be changed with no issue to the 60fps."
+  - Base starts at Frame Rate 30 with the Saturn's drawing. The other editions start at 60 with the enhanced 3D. The enhanced
+    3D row says it is on while Frame Rate is above 30.
+  - The condition: the launcher writes Base's starting value only while the key holds what the launcher wrote last (as quick
+    enemy turns), and the Frame Rate row stays open in every edition. So a player who sets 60 in Base keeps it, drawn as in
+    the other editions.
+- **PD1:** "A)". The Special Battles come with the combat item.
+- **PD2:** "A)". The movie select comes with the films item. Until then, its Mode Select panel is grey.
+- **PD3:** "A), I thought PD was decompiled? I don't want to create extra work when we only really need the assets/scenes/
+  battles and menu interactions as far as I'm aware". The PD reaches the PC through the Definitive's own Premium Disc recipe,
+  and the Extras entry opens the PD's Mode Select. The PD's code is already C. The recipe that builds it from the owner's disc
+  (assets, scenes, battles, menu interactions) is the main project's work.
+- **IC1, the game window's icon:** "A)". The game window gets the app icon, the same picture as the launcher's, from the same
+  files.
