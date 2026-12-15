@@ -266,20 +266,29 @@ void draw(Menu &m, std::vector<uint32_t> &out, int w, int h)
         const int fy = y1 - foot + 2 * DOT;
         cv.rect(x0 + pad, fy - 2 * DOT, x1 - pad, fy - 2 * DOT + DOT / 2 + 1, edge, 0.5f);
         std::string note = !m.status.empty() ? m.status : p.items.empty() ? "" : p.items[p.sel].note;
-        // (15 Dec 2026, R5's "found, not fixed": five Game rows read "Sound driver: command 10 and the ..." and the like) a chosen
-        // row whose label its row cuts: the foot's note starts with the label in full
-        if (m.status.empty() && !cut_name.empty()) note = cut_name + (note.empty() ? std::string() : ". " + note);
-        // the note in two lines at most, broken at spaces to the panel's width (a word wider than it is cut)
-        std::vector<std::string> lines(1);
+        // the note broken at spaces to the panel's width (a word wider than it is cut)
         const int wmax = x1 - x0 - 2 * pad;
-        for (size_t a = 0; a < note.size();) {
-            size_t b = note.find(' ', a);
-            if (b == std::string::npos) b = note.size();
-            std::string word = note.substr(a, b - a), cand = lines.back().empty() ? word : lines.back() + " " + word;
-            if (text_w(cand) <= wmax || lines.back().empty()) lines.back() = cand;
-            else lines.push_back(word);
-            a = b + 1;
-        }
+        auto wrap = [&](const std::string &s) {
+            std::vector<std::string> ls(1);
+            for (size_t a = 0; a < s.size();) {
+                size_t b = s.find(' ', a);
+                if (b == std::string::npos) b = s.size();
+                std::string word = s.substr(a, b - a), cand = ls.back().empty() ? word : ls.back() + " " + word;
+                if (text_w(cand) <= wmax || ls.back().empty()) ls.back() = cand;
+                else ls.push_back(word);
+                a = b + 1;
+            }
+            return ls;
+        };
+        std::vector<std::string> lines;
+        // (15 Dec 2026, R5's "found, not fixed": five Game rows read "Sound driver: command 10 and the ..." and the like) a chosen
+        // row whose label its row cuts: the foot's note starts with the label in full. (R6's acceptance check, the owner's AC2 C)
+        // when the label and the note don't fit the two lines together, the label in full alone: the note is left out
+        if (m.status.empty() && !cut_name.empty()) {
+            lines = wrap(cut_name + (note.empty() ? std::string() : ". " + note));
+            if (lines.size() > 2) lines = wrap(cut_name);
+        } else lines = wrap(note);
+        // two lines at most
         if (lines.size() > 2) { lines.resize(2); lines[1] += "..."; }
         for (size_t k = 0; k < lines.size(); k++) {
             while (lines[k].size() > 1 && text_w(lines[k]) > wmax) lines[k].pop_back();
