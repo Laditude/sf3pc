@@ -45,6 +45,10 @@ u32 sf3_pc_emblem_tune = 0;
 u32 pc_objects = 0;          // X005's object pool: 0 = 80, at most 256
 u32 pc_view_blocks = 0;      // the field map's window, blocks across: 0 = 8, 1 to 16 (above 8: see pc_atlas.cpp, the atlas room)
 u32 pc_fx_slots_own = 0;     // 0 = the game fills the effect slot tables at each models_init, 1 = the platform's data
+// (15 Dec 2026, P1b A; SF3 Decomp pc_sizes.h PC_DEPOT_MOST) the most of one item without a rare byte in the depot and the deals: 0 (and
+// below 9) the Saturn's 9, up to 99. main.cpp sets 99 at a play start unless sf3pc.ini's [run] depot_most (the launcher writes 9 for the
+// Base editions) or --pc-size depot_most=N says otherwise; other starts keep the Saturn's 9 (the reference runs)
+u32 sf3_pc_depot_most = 0;
 // (12 Dec 2026, the icon pack) PC_ICON_TEX(src, w, h): a menu icon's image, w x h bytes at src, about to be uploaded: noted for the
 // window's smooth icons (runtime/app/iconpack.cpp)
 void iconpk_note(const u8 *bytes, u32 w, u32 h);
@@ -135,6 +139,7 @@ extern "C" bool pc_size_set(const char *name, unsigned long v)
     if (!strcmp(name, "objects") || !strcmp(name, "pc_objects")) { pc_objects = (u32)v; return v <= 0xFFFF; }
     if (!strcmp(name, "view_blocks") || !strcmp(name, "pc_view_blocks")) { pc_view_blocks = (u32)v; return v <= 0xFFFF; }
     if (!strcmp(name, "fx_slots_own") || !strcmp(name, "pc_fx_slots_own")) { pc_fx_slots_own = (u32)v; return v <= 1; }
+    if (!strcmp(name, "depot_most") || !strcmp(name, "sf3_pc_depot_most")) { sf3_pc_depot_most = (u32)v; return v <= 99; }
     return false;
 }
 

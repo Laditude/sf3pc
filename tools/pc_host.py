@@ -116,6 +116,18 @@ class PcHost:
             self._ended()
             return bytes(n)
 
+    def call(self, addr, *args):
+        """(SYNTHETIC, test only) the game's function at ADDR (an ORIG address of a resident module) called between frames with up to
+        four arguments (harness.cpp's `f`): its result (s32), or None when it is not resident"""
+        if not self._cmd('f %X %s' % (addr, ' '.join('%X' % (a & 0xFFFFFFFF) for a in (list(args) + [0, 0, 0, 0])[:4]))): return None
+        try:
+            tag, ln = struct.unpack('<2I', self._readn(8))
+            found, r = struct.unpack('<Ii', self._readn(ln))
+            return r if found else None
+        except PcEnded:
+            self._ended()
+            return None
+
     def write(self, addr, data):
         self._cmd(f'w {addr:X} {bytes(data).hex()}')
         for a, ln, o in self._offs:                          # the snapshot follows the write

@@ -215,11 +215,15 @@ void harness_logic(const char *path, const char *ranges)
 //   s RANGES       the watched ranges (ADDR:LEN, hex, comma-separated)
 //   d PREFIX       work RAM and the VDP snapshot now (PREFIX.l.bin, .h.bin, .vdps: as --dump-at)
 //   v PATH         the VDP snapshot alone (a screenshot to render: runtime/video's vdpreplay)
+//   f ADDR A0..A3  (15 Dec 2026, SYNTHETIC) the game's function at ADDR (an ORIG address of a resident module) called now with up to four
+//                  arguments (hex): "RCTL", u32 8, u32 1 (found; 0 not resident, nothing called), s32 its result; logged to the
+//                  program's output ("sf3pc: SYNTHETIC call"). A test's own act, as `w`: the game never makes the call here
 //   q              the run ends here ("frames done")
 // End of input ends the run as `q`. The game's time is the counted clock throughout: a stop costs no game time, so a
 // controlled run is the run a script giving the same presses at the same frames would make.
 static FILE *g_ctl_out;
 static u32 g_ctl_next = 1;
+void *disp_unit_fn(u32 a);                           // dispatch.cpp
 static std::vector<std::pair<u32, u32>> g_ctl_watch;
 
 static void ranges_parse(const char *p, std::vector<std::pair<u32, u32>> &out)
@@ -294,6 +298,19 @@ static void control_stop(u32 frame)
             break;
         }
         case 's': ranges_parse(line + 1, g_ctl_watch); break;
+        case 'f': {
+            u32 a = strtoul(line + 1, &e, 16);
+            s32 v[4] = {0, 0, 0, 0};
+            for (int i = 0; i < 4; i++) v[i] = (s32)strtoul(e, &e, 16);
+            void *fn = disp_unit_fn(a);
+            s32 r = fn ? ((s32 (*)(s32, s32, s32, s32))fn)(v[0], v[1], v[2], v[3]) : 0;
+            printf("sf3pc: SYNTHETIC call 0x%08X(%X, %X, %X, %X) at frame %u: %s %d\n", a, (u32)v[0], (u32)v[1], (u32)v[2], (u32)v[3], frame,
+                   fn ? "returned" : "not resident, not called", (int)r);
+            u32 h2[4] = {0x4C544352u, 8, fn ? 1u : 0u, (u32)r};      // "RCTL"
+            fwrite(h2, 4, 4, g_ctl_out);
+            fflush(g_ctl_out);
+            break;
+        }
         case 'd': {
             char *p = line + 1;
             while (*p == ' ') p++;

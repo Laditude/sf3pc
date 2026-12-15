@@ -96,8 +96,13 @@ and a reader that doesn't know the key ignores it:
 
 `"wide": {"spells_unit": "<base64 of 240 bytes>", "classes_unit": "<base64 of 60 bytes>"}`
 
-One entry per kind (`savewide.cpp`'s table, one line a kind: name, the plane's address, bytes per unit); the bytes are the
-plane's elements of the save's 60 characters. The planes are indexed by the record's address, (record - 0x0602BAA0) / 0xB0,
+One entry per kind (`savewide.cpp`'s table, one line a kind: name, the first byte kept, how many); the unit kinds' bytes are
+the plane's elements of the save's 60 characters. (15 Dec 2026, P1b A: 99 of one item in the depot and the deals, PC_NATIVE.md
+section 35) Six more kinds keep the count planes, 512 bytes each: `depot_counts`, `deals_counts` and `store0_counts` to
+`store3_counts` (SF3 Decomp pc_sizes.h `PC_SZ_DEPOT_COUNTS` 0x2479A000, `_DEALS_COUNTS`, `_STORE_COUNTS`), a byte per item id:
+the count when it is 10 or more of an item without a rare byte (the 256-byte table holds 9), else 0. A game that never keeps
+more than 9 of an item writes no such kind. A PC save (`.sf3pcsav`) made before them holds the unit kinds only: they are read
+with the new kinds as zeros. The planes are indexed by the record's address, (record - 0x0602BAA0) / 0xB0,
 so character c (x002.c CHAR_REC(c) = 0x06033BE0 + 0xB0 c) is index 188 + c: spells_unit = plane 0 of the spells' window
 0x23100000, elements (188 + c) x 4 + slot (752-991: the high byte of a spell id); classes_unit = plane 0 of the classes' window
 0x23200000, bytes 188-247 (the high byte of the record's +0x78 class; wide ids phase 9). Monsters (indices 128-187) are

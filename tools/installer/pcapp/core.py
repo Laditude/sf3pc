@@ -1465,6 +1465,21 @@ def remember_frame_rate(ini, tpl):
     return remember_start(ini, 'video.frame_rate', frame_rate_value(tpl), 'fps_written', 'launcher.log.fps_kept', ('60',))
 
 
+# (P1b A, the owner 15 Dec 2026, DECISIONS.md rounds 9 and 33: "B) 99, it doesn't affect game balancing in any way so it's fine";
+# P1b "A)", every edition except Base) the most of one item the depot and the deals keep: the Base editions start at the original's 9,
+# every other edition at the program's default, 99 (p0/src/main.cpp PC_DEPOT_MOST_PLAY). A starting value: a value the player sets in
+# sf3pc.ini by hand stays
+def depot_most_value(tpl):
+    """sf3pc.ini's [run] depot_most for a profile of template TPL: '9' in a Base edition, '' (the program's default, 99) else"""
+    return '9' if base_of(get_catalog(), tpl) in BASE_EDITIONS else ''
+
+
+def remember_depot_most(ini, tpl):
+    """[run] depot_most of the profile's edition (depot_most_value) into sf3pc.ini (remember_start; DATA/launcher.json
+    depot_written)"""
+    return remember_start(ini, 'run.depot_most', depot_most_value(tpl), 'depot_written', 'launcher.log.depot_kept')
+
+
 # (IC1 A, the owner 15 Dec 2026, DECISIONS.md round 33) the game window gets the app icon, the same picture as the launcher's, from
 # the same files: the setup's art\app-icon.ico (front.py copies the setup's art into the builder's data folder at each start) is
 # put beside the program as art\app-icon.ico, which the program sets as its window's icon (runtime/app/frontend.cpp
@@ -1497,8 +1512,8 @@ def remember(prof, path, banks=None, template=None):
     its saves (empty when that is the program's own default, so the usual folder stays the default; another folder in full:
     the program takes a relative one as the working folder's). Every other line of the file stays. A path the ini can't hold
     (a # starts a comment there) is left out, said in the console. TEMPLATE (the plan's): [run] quick_enemy_turns of its
-    edition (remember_quick_turns) and [video] frame_rate (remember_frame_rate, FR1); the program reads them in play, so a
-    launch and a direct start alike"""
+    edition (remember_quick_turns), [video] frame_rate (remember_frame_rate, FR1) and [run] depot_most (remember_depot_most, P1b);
+    the program reads them in play, so a launch and a direct start alike"""
     ini = ini_path()
     if not ini: return None
     st = launcher_state()
@@ -1515,6 +1530,7 @@ def remember(prof, path, banks=None, template=None):
     if template:
         vals.update(remember_quick_turns(ini, template))
         vals.update(remember_frame_rate(ini, template))
+        vals.update(remember_depot_most(ini, template))
     ini_update(ini, vals)
     place_icon(ini)
     return ini

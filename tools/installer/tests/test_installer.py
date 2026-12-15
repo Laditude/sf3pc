@@ -3233,6 +3233,24 @@ def t53_child(inst, root, work, lplan_file):
         and "# the defaults file's line" in open(fini, encoding='utf-8').read(),
         "frame rate into sf3pc.ini: the defaults file's 60 -> Base 30; Definitive empty (60); Base 30; a 60 set by hand in Base kept "
         "through a relaunch and Definitive; emptied by hand, Base 30 again; the key's comment kept", steps)
+    # (15 Dec 2026, P1b A, the owner's rounds 9 and 33) the depot's most of one item: 9 for a Base edition's profile, empty (the program's
+    # 99) for the others; a value the player sets by hand stays through relaunches and edition changes
+    dm = {x: core.depot_most_value(x) for x in tpls}
+    out(dm and all(v == ('9' if core.base_of(cat, x) in ('base-edition', 'base') else '') for x, v in dm.items())
+        and dm.get('base-edition') == '9' and dm.get('definitive') == '',
+        'depot most per edition: 9 in the Base editions, empty (99) in the others', dm)
+    dini = os.path.join(work, 'depot_check.ini')
+    open(dini, 'w', encoding='utf-8').write('[run]\ndepot_most =            # the defaults file\'s line\n')
+    steps = []
+    for tpl, hand in (('base-edition', None), ('definitive', None), ('base', None), ('base', '50'), ('definitive', None), ('enhanced', '')):
+        if hand is not None: core.ini_update(dini, {'run.depot_most': hand})
+        w_ = core.remember_depot_most(dini, tpl)
+        core.ini_update(dini, w_)
+        steps.append((tpl, hand, w_, core.ini_read(dini).get('run.depot_most', '')))
+    out([x[3] for x in steps] == ['9', '', '9', '50', '50', ''] and steps[3][2] == {} and steps[4][2] == {}
+        and "# the defaults file's line" in open(dini, encoding='utf-8').read(),
+        "depot most into sf3pc.ini: Base 9, Definitive empty, Base 9; a 50 set by hand kept through Base and Definitive; emptied by "
+        "hand, the edition's again (Enhanced: empty); the key's comment kept", steps)
     # (15 Dec 2026, IC1 A, the owner's round 33) the game window's icon: the builder's art\app-icon.ico (front.py's copy of the
     # setup's art) is put beside the program as art\app-icon.ico at each launch, again when it changes; none when the setup has
     # none. A stand-in .ico made here (never the owner's art)

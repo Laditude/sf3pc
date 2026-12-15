@@ -2183,6 +2183,21 @@ int frontend_quick_turns_ini(void)
     return n;
 }
 
+// (P1b A) sf3pc.ini's [run] depot_most for play (p0/src/main.cpp; headless runs don't read it): the most of one item the depot and the
+// deals keep, 9 to 99 (the launcher writes 9 for the Base editions), or -1 when the key is missing or empty (99 then)
+int frontend_depot_most_ini(void)
+{
+    std::string cfg = g_cl.config.empty() ? exe_dir() + "sf3pc.ini" : g_cl.config;
+    Ini ini;
+    ini.load(cfg);
+    int n = ini.geti("run.depot_most", -1);
+    if (n != -1 && (n < 9 || n > 99)) {
+        fprintf(stderr, "sf3pc: sf3pc.ini's depot_most is 9 to 99, not %d: the default is used\n", n);
+        n = -1;
+    }
+    return n;
+}
+
 // the default save folder: SDL's per-user preference path + "saves" (%APPDATA%\SF3Sync\SF3PC\saves on Windows; SDL
 // creates the folder, so it is asked for only when the game first uses its saves)
 std::string frontend_saves_default(void)

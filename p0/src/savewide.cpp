@@ -11,24 +11,34 @@
 
 namespace {
 
-// ---- the table: the unit planes of the wide ids that hold save state (docs/WIDE_IDS.md) ----------------------------
-// name: the key in the "wide" object; plane: the plane's address; per: bytes of one unit. The planes are indexed by the record's
+// ---- the table: the planes of the wide ids that hold save state (docs/WIDE_IDS.md) ---------------------------------
+// name: the key in the "wide" object; base: the first byte kept; bytes: how many. The unit planes are indexed by the record's
 // address, (record - 0x0602BAA0) / 0xB0 (wide_spells.h PC_SPELL_REC0): the save's 60 characters (x002.c CHAR_REC(c) =
 // 0x06033BE0 + 0xB0 c) are indices 188-247, the kept bytes; monsters (128-187) are refilled at each battle's set-up and the
 // scratch record (0x06030EF0) lies off the grid (the main session, 30 Nov). Adding a kind (the items' in phase 8) is one line.
-struct Kind { const char *name; u32 plane; u32 per; u32 base; };
+// (15 Dec 2026, P1b A) the depot's and the deals' count planes (SF3 Decomp pc_sizes.h PC_SZ_DEPOT_COUNTS, x002.c PC_COUNTS): a byte
+// per item id 0-511, the count when it is 10 or more of an item without a rare byte, else 0; the live depot's, the live deals' and the
+// bank layer's four stores' (banks.c). All 0 in a game that never keeps more than 9 of an item: no key, the record it wrote before
+struct Kind { const char *name; u32 base; u32 bytes; };
 const u32 UNITS = 60;
 const u32 CHAR0 = (0x06033BE0u - 0x0602BAA0u) / 0xB0u;        // 188: the first character's index
+const u32 COUNTS = 0x2479A000u, COUNTS_BYTES = 0x10000u, COUNTS_USED = 512;   // PC_SZ_DEPOT_COUNTS, PC_SZ_COUNTS_BYTES, _USED
 const Kind KINDS[] = {
-    {"spells_unit", 0x23100000u /* PC_IDX_SPELLS sub-block 0, SPELL_PL_UNIT */, 4, 0x23100000u + CHAR0 * 4},   // index * 4 + slot: a spell id's hi byte
-    {"classes_unit", 0x23200000u /* PC_IDX_CLASSES sub-block 0 (wide ids phase 9) */, 1, 0x23200000u + CHAR0},  // index: the hi byte of +0x78's class
+    {"spells_unit", 0x23100000u /* PC_IDX_SPELLS sub-block 0, SPELL_PL_UNIT */ + CHAR0 * 4, UNITS * 4},   // index * 4 + slot: a spell id's hi byte
+    {"classes_unit", 0x23200000u /* PC_IDX_CLASSES sub-block 0 (wide ids phase 9) */ + CHAR0, UNITS},    // index: the hi byte of +0x78's class
+    {"depot_counts", COUNTS, COUNTS_USED},                                   // PC_SZ_DEPOT_COUNTS
+    {"deals_counts", COUNTS + COUNTS_BYTES, COUNTS_USED},                    // PC_SZ_DEALS_COUNTS
+    {"store0_counts", COUNTS + 2 * COUNTS_BYTES, COUNTS_USED},               // PC_SZ_STORE_COUNTS, store 0-3
+    {"store1_counts", COUNTS + 3 * COUNTS_BYTES, COUNTS_USED},
+    {"store2_counts", COUNTS + 4 * COUNTS_BYTES, COUNTS_USED},
+    {"store3_counts", COUNTS + 5 * COUNTS_BYTES, COUNTS_USED},
 };
 static_assert(CHAR0 == 188, "the characters' records start at index 188");
 
 size_t total(void)
 {
     size_t n = 0;
-    for (const Kind &k : KINDS) n += (size_t)UNITS * k.per;
+    for (const Kind &k : KINDS) n += k.bytes;
     return n;
 }
 
@@ -90,7 +100,7 @@ Snap parse_record(const std::string &rec)
     snap.assign(total(), 0);
     size_t at = 0;
     for (const Kind &k : KINDS) {
-        size_t n = (size_t)UNITS * k.per;
+        size_t n = k.bytes;
         std::string key = std::string("\"") + k.name + "\"";
         size_t p = obj.find(key);
         if (p != std::string::npos) {
@@ -114,7 +124,7 @@ std::string make_record(const Snap &s)
     std::string w;
     size_t at = 0;
     for (const Kind &k : KINDS) {
-        size_t n = (size_t)UNITS * k.per;
+        size_t n = k.bytes;
         bool z = true;
         for (size_t i = 0; i < n; i++) if (s[at + i]) { z = false; break; }
         if (!z) w += std::string(w.empty() ? "" : ", ") + "\"" + k.name + "\": \"" + b64enc(&s[at], n) + "\"";
@@ -137,7 +147,7 @@ Snap live(void)
     Snap s(total());
     size_t at = 0;
     for (const Kind &k : KINDS) {
-        size_t n = (size_t)UNITS * k.per;
+        size_t n = k.bytes;
         for (size_t i = 0; i < n; i++) s[at + i] = rd8(k.base + (u32)i);
         at += n;
     }
@@ -188,7 +198,7 @@ void pc_save_in(u32 buf)
     bool have = best && best->snap.size() == total();
     size_t at = 0;
     for (const Kind &k : KINDS) {
-        size_t n = (size_t)UNITS * k.per;
+        size_t n = k.bytes;
         for (size_t i = 0; i < n; i++) wr8(k.base + (u32)i, have ? best->snap[at + i] : 0);
         at += n;
     }
@@ -208,7 +218,11 @@ void savewide_snap(SnapIO &io)
         u64 n = v->size();
         io.v(n);
         if (io.loading) { if (n > 4096) { io.bad = true; return; } v->resize((size_t)n); }
-        for (Ent &e : *v) { io.v(e.addr); io.v(e.len); io.v(e.seq); io.vec(e.snap); }
+        for (Ent &e : *v) {
+            io.v(e.addr); io.v(e.len); io.v(e.seq); io.vec(e.snap);
+            // (P1b A) a PC save made before the count planes holds the unit kinds only: the kinds added since follow them, as zeros
+            if (io.loading && !e.snap.empty() && e.snap.size() < total()) e.snap.resize(total(), 0);
+        }
     }
     io.v(g_seq);
 }

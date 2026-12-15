@@ -2947,3 +2947,29 @@ again when the source changed. The window itself is checked in R7's acceptance.
     never reach a release.
   - Check: R7's program built with the flag ran the Synchronology flyover (`--campsel sync --until 7`) to the end with
     no stop, and its in-between totals equal the game program's.
+
+## 35. 99 of one item in the depot and the deals (15 Dec 2026, branch `r7`; SF3 Decomp branch `depot99-pc-r7`)
+
+The owner's answers: P1 "B) 99, it doesn't affect game balancing in any way so it's fine" (round 9) and P1b "A)" (round 33):
+every edition except Base keeps 99 of one item in the depot and the deals; Base keeps the original's 9. The game's side is
+shared C under `PLATFORM_PC` (SF3 Decomp docs/PC_SIZES.md section 7): the 256-byte tables stay the Saturn's view (a nibble up
+to 9, a rare item's byte up to 99), and a count of 10 or more of an item without a rare byte is in a count plane of the
+extension region, with 9 in the table. The program's side:
+
+- **The most.** `sf3_pc_depot_most` (`game_abi.cpp`; the game reads it through `pc_sizes.h` `PC_DEPOT_MOST`, 9 to 99): a play
+  start takes sf3pc.ini's `[run] depot_most`, else 99 (`main.cpp` `PC_DEPOT_MOST_PLAY`); other starts keep the Saturn's 9, so
+  the reference runs are the Saturn's; `--pc-size depot_most=N` sets it on the command line. `--play-settings` prints it. An
+  ini value outside 9 to 99 is said on stderr and the default used (`frontend.cpp` `frontend_depot_most_ini`).
+- **The Base editions.** The launcher writes `[run] depot_most` the way it writes quick enemy turns and the frame rate
+  (section 34): `9` for a Base edition's profile, empty (99) for the others; a value set by hand stays (`core.py`
+  `depot_most_value`, `remember_depot_most`; `launcher.json`'s `depot_written`, `launcher.log.depot_kept`). Test 53.
+- **A count above the most is not cut.** A game saved with 50 of an item and played on with 9 keeps its 50: X002 refuses
+  only a raise past both (as at the Saturn's cap), and the HQ's full test counts 50 as full.
+- **The save.** The count planes are six more kinds of the save's wide key (SAVES.md "The wide key"; `savewide.cpp`), written
+  only when a count is above 9 and zeros at a load without them, so a Saturn save, an import or an older PC save loads as
+  before. A save with 12 of an item, read by a program from before, shows 9.
+- **Checks** (`tools/saves/depot_check.py`, SYNTHETIC calls of the game's own X002 exports between frames by the harness's
+  new control command `f`, `pc_host.call`; the player's S2 save at Saraband's church, the church's Save and Load): the
+  depot to 99 and refused at 100, the rare byte to 99, the deals to 99; the container round trip (planes restored, not
+  merged); with the most 9 a count of 96 is kept and the next raise refused; the player's container loads every plane as
+  0; R7's program from before reads 9. `savewide_check.py` S A B for the unit kinds.

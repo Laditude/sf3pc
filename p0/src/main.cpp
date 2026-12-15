@@ -64,6 +64,7 @@
 #include <vector>
 #include "plat.h"
 extern "C" u32 pc_view_blocks;
+extern "C" u32 sf3_pc_depot_most;                                // game_abi.cpp (P1b A)
 extern "C" bool pc_size_set(const char *, unsigned long);   // game_abi.cpp: --pc-size (wide ids phase 4)
 
 void sched_frames(u32 n, const char *vdp2_dir);
@@ -82,6 +83,7 @@ std::string frontend_run_banks_ini(void);                         // sf3pc.ini's
 int frontend_update_ini(void);                                    // --update-ini: sf3pc.ini's missing settings added (-1: not asked)
 int frontend_cpu_budget_ini(void);                                // sf3pc.ini's [run] cpu_budget (-1: none, empty)
 int frontend_quick_turns_ini(void);                               // sf3pc.ini's [run] quick_enemy_turns (-1: none, empty)
+int frontend_depot_most_ini(void);                                // sf3pc.ini's [run] depot_most (-1: none, empty)
 void frontend_start_refused(const char *why);                     // a play start refused before the game: the message in a box
 void frontend_no_boxes(void);                                     // --play-settings (TEST): those messages in the console only
 int frontend_display_rates(void);                                 // --display-rates (the launcher, F3): the displays' refresh rates as JSON
@@ -103,6 +105,10 @@ static const int CPU_BUDGET_PLAY = 4;
 // none (--pc-view-blocks, --pc-size view_blocks): 16. The game's own 8 leaves far ground the camera sees undrawn, the sea under the
 // map showing (the Synchronology's opening flyover, S3's ship 43.4). Headless runs keep the game's own 8 unless given.
 static const u32 PC_VIEW_BLOCKS_PLAY = 16;
+// (P1b A, the owner 15 Dec 2026, DECISIONS.md rounds 9 and 33: 99 of one item in the depot and the deals in every edition but Base) a play
+// start's depot most when the command line gives none (--pc-size depot_most) and sf3pc.ini's [run] depot_most is empty: 99. The launcher
+// writes 9 for the Base editions. Headless runs keep the Saturn's 9 unless given (SF3 Decomp pc_sizes.h PC_DEPOT_MOST)
+static const u32 PC_DEPOT_MOST_PLAY = 99;
 #ifndef SF3PC_VERSION
 #define SF3PC_VERSION "sf3pc (unknown build)"
 #endif
@@ -340,6 +346,7 @@ int main(int argc, char **argv)
     bool cart_check = false, layout = false, headless = false, window = false, test_out = false;
     bool play_settings = false;                               // --play-settings (TEST)
     bool view_given = false;                                  // --pc-view-blocks or --pc-size view_blocks on the command line
+    bool depot_given = false;                                 // --pc-size depot_most on the command line
     std::string saves_dir, export_path, export_fmt, rtc, pointer_arg, install_dir, trv_dir, wc_file, itx_file;
     bool no_trv = false;
     std::vector<std::pair<bool, const char *>> opt_args;      // --opt / --opts in order (a file: true)
@@ -424,6 +431,7 @@ int main(int argc, char **argv)
             else nm = nm.substr(5);
             for (auto &c : nm) if (c == '-') c = '_';
             if (nm == "view_blocks" || nm == "pc_view_blocks") view_given = true;
+            if (nm == "depot_most" || nm == "sf3_pc_depot_most") depot_given = true;
             if (!pc_size_set(nm.c_str(), strtoul(val.c_str(), 0, 0))) { fprintf(stderr, "sf3pc: --pc-size: unknown name or value out of range: %s=%s\n", nm.c_str(), val.c_str()); return 1; }
             i++;
         }
@@ -681,6 +689,10 @@ int main(int argc, char **argv)
     if (budget < 0 && play) budget = frontend_cpu_budget_ini();
 #endif
     if (quick < 0 && play) quick = frontend_quick_turns_ini();
+    if (!depot_given && play) {                               // (P1b A) sf3pc.ini's [run] depot_most, else 99
+        int n = frontend_depot_most_ini();
+        sf3_pc_depot_most = n < 0 ? PC_DEPOT_MOST_PLAY : (u32)n;
+    }
     if (hd_pack && !play) { void texrep_pack(const char *); texrep_pack(hd_pack); }    // (SG3b: the counting service; the window's runs: frontend.cpp)
     if (quick < 0) quick = play ? 1 : 0;
     quick_turns_set(quick);
@@ -709,8 +721,8 @@ int main(int argc, char **argv)
     // (15 Dec 2026, TEST) --play-settings: the settings a play start resolved above from the command line and sf3pc.ini
     // ([run] quick_enemy_turns: the launcher's 0 in a Base edition; cpu_budget), printed; the program ends before the window
     if (play_settings) {
-        printf("sf3pc: play settings: %s, quick enemy turns %d, CPU budget %d, view window %u blocks\n", play ? "a play start" : "not a play start (headless or a test run)",
-               quick, budget, pc_view_blocks ? pc_view_blocks : 8u);
+        printf("sf3pc: play settings: %s, quick enemy turns %d, CPU budget %d, view window %u blocks, depot most %u\n", play ? "a play start" : "not a play start (headless or a test run)",
+               quick, budget, pc_view_blocks ? pc_view_blocks : 8u, sf3_pc_depot_most < 9 ? 9u : (sf3_pc_depot_most > 99 ? 99u : sf3_pc_depot_most));
         return 0;
     }
     if (play) return frontend_run(disc, start_game);

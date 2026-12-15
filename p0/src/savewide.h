@@ -3,7 +3,8 @@
 // The game C (decomp/include/wide_ids.h) calls pc_save_out(buf) when X002's x002_save has the file's data in buf, and
 // pc_save_in(buf) at the end of x002_load, after the 60 character records are unpacked. The platform keeps the unit planes'
 // elements of the 60 characters (plane indices 188-247; the table in savewide.cpp: one line a kind) in the save's container, as the "wide" key of its mod
-// record, keyed by the buffer the game reads into (BUP_Read) and writes from (BUP_Write).
+// record, keyed by the buffer the game reads into (BUP_Read) and writes from (BUP_Write). (15 Dec 2026, P1b A) The same key carries the
+// depot's and the deals' count planes (99 of one item; SF3 Decomp pc_sizes.h PC_SZ_DEPOT_COUNTS), a kind each.
 #pragma once
 #include "sat.h"
 #include <string>
