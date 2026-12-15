@@ -1123,7 +1123,8 @@ console, the game log and the switches file.
 changed) or launched, the launcher writes its switches file and two keys of `sf3pc.ini` beside the program: `[run] opts` (that
 file) and `[saves] folder` (the profile's folder; empty when it is the program's own default, so the usual folder stays the
 default). `[run] launcher_saves` marks the folder it wrote. A profile that can't be launched on the install leaves the ini as
-it was. The file is written by the program's own rules (`runtime/app/ini.cpp` `ini_update`, mirrored by `launcher.py`
+it was. It also writes `[run] quick_enemy_turns`: `0` for a Base edition's profile, empty (on in play) for the others; a
+value the player typed there is kept (PC_NATIVE.md, "Quick enemy turns"). The file is written by the program's own rules (`runtime/app/ini.cpp` `ini_update`, mirrored by `launcher.py`
 `ini_update`): every other line, key and comment is kept, a missing key goes at the end of its section. The program's in-game
 settings write only their own keys the same way, re-reading the file first, so neither loses the other's keys. The usual saves
 folder (the ini's own, else the program's default) is recorded in `launcher.json` before the first write.

@@ -13,7 +13,8 @@
 // off, goes on to the game's C. What a skipped wait would have run is the frame's own work only (1ST's level 0x100
 // jobs, SGL's frame synch and drawing, the pad's edges): the game's frame counter and SGL's random state step fewer
 // times, so a battle's later random draws come out otherwise (the drift the timing rule allows), and nothing else
-// differs. Off by default for headless runs and tests (the later Base profile turns it off).
+// differs. Off by default for headless runs and tests; in play the launcher writes sf3pc.ini's [run] quick_enemy_turns = 0
+// for a Base edition's profile (tools/installer/pcapp/core.py quick_turns_value), so Base plays with it off.
 #include "sat.h"
 #include <cstdio>
 #include <cstdlib>

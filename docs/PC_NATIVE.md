@@ -1036,6 +1036,17 @@ later Base profile, with the timing parity rule that a change whose only effect 
 **Default:** on in play (`--quick-enemy-turns` over the ini's key over 1); off for every headless run, the tests and
 the nightly (the command line only). The program prints `quick enemy turns on` when it is on.
 
+**The Base editions (15 Dec 2026).** The launcher writes the key whenever a profile is used or launched
+(`tools/installer/pcapp/core.py`, `quick_turns_value` and `remember_quick_turns`, called from `remember`): `0` when the
+profile's edition is a Base one (the templates `base-edition` and `base`), empty for every other edition (Definitive,
+the standalones and Enhanced: the program's default, on). Both start paths read it: the launcher's Launch and starting
+`sf3pc64.exe` directly, which takes the last profile through `sf3pc.ini`. A value the player typed into the key is kept
+(the launcher remembers its own last value in `launcher.json`'s `quick_written` and logs `launcher.log.quick_kept`).
+The check: `sf3pc64.exe INSTALL --config INI --play-settings` prints what a play start resolves (`play settings: a play
+start, quick enemy turns N, CPU budget N`) and stops before any window (a refused start goes to the console, not a
+message box). On R6's test program: key `0` gives 0, empty 1, `1` 1, no key 1, and a `--headless` start 0. The
+launcher side is test 53's two quick-turns checks.
+
 **What is skipped.** `p0/src/quickturns.cpp`: the platform takes 1ST's frame wait (`s1st_frame_wait`, 0x060111C0) as
 its own function (`disp_hle`, as the CD's GFS copy is) and asks who called it. Only a wait of 1 frame made from inside
 `x012_ai_set_points` (0x06070688, its first act), `x012_ai_choose` (0x06077DA8, before each strategy class it tries)

@@ -3189,6 +3189,26 @@ def t53_child(inst, root, work, lplan_file):
     else:
         st, c = R('/api/pc/config', 'POST', {'vol_music': 55})
         out(st == 409 and not os.path.isfile(ini), 'config: a builder without PC rows: every key refused (409), nothing written', (st, c))
+    # (15 Dec 2026, the lead's audit item 4; the owner's round 3 answer 6) quick enemy turns: sf3pc.ini's [run] quick_enemy_turns
+    # is 0 for a Base edition's profile and empty (the program's default, on in play) for every other edition; a value the player
+    # set by hand stays, and the launcher's own value is replaced when the edition changes
+    tpls = sorted(x for x, m_ in cat.items.items() if m_.get('kind') == 'template')
+    eds = {x: core.quick_turns_value(x) for x in tpls}
+    out(eds and all(v == ('0' if core.base_of(cat, x) in ('base-edition', 'base') else '') for x, v in eds.items())
+        and eds.get('base-edition') == '0' and eds.get('base') == '0' and eds.get('definitive') == '' and eds.get('enhanced', '') == '',
+        'quick enemy turns per edition: 0 in the Base editions, empty (on) in the others', eds)
+    qini = os.path.join(work, 'quick_check.ini')
+    open(qini, 'w', encoding='utf-8').write('[run]\nquick_enemy_turns =     # a comment\n')
+    steps = []
+    for tpl, hand in (('base-edition', None), ('definitive', None), ('base', None), ('base', '1'), ('definitive', None), ('enhanced', '')):
+        if hand is not None: core.ini_update(qini, {'run.quick_enemy_turns': hand})
+        w_ = core.remember_quick_turns(qini, tpl)
+        core.ini_update(qini, w_)
+        steps.append((tpl, hand, w_, core.ini_read(qini).get('run.quick_enemy_turns', '')))
+    out([x[3] for x in steps] == ['0', '', '0', '1', '1', ''] and steps[3][2] == {} and steps[4][2] == {}
+        and '# a comment' in open(qini, encoding='utf-8').read(),
+        "quick enemy turns into sf3pc.ini: Base 0, Definitive empty, Base 0; a 1 set by hand kept through Base and Definitive; "
+        "emptied by hand, the edition's again (Enhanced: empty); the key's comment kept", steps)
     st, lg = R('/api/pc/log', q={'file': ['install.log'], 'lines': ['2']})
     out(st == 200 and lg['folder'] == os.path.join(F, 'logs') and [x['name'] for x in lg['files']] == ['install.log'] and lg['file'] == {'name': 'install.log', 'lines': ['two', 'three']}
         and lg['job_log_file'] == os.path.join(F, 'logs', 'install.log') and R('/api/pc/log', q={'file': ['..\\x.log']})[0] == 409,

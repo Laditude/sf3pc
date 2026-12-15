@@ -1359,13 +1359,40 @@ def ini_rel(ini, path):
     return r if r not in (None, '.') else path
 
 
-def remember(prof, path, banks=None):
+# (15 Dec 2026, the lead's audit item 4; the owner's round 3 answer 6, Work/sf3pc/answers_3.md: quick enemy turns "should be
+# default on. It shouldn't be active in the Base version") the Base editions' templates: the purist Base of the whole disc and
+# Base (Scenario 3). Their profiles run with quick enemy turns off; every other template (Definitive, its standalones, the
+# Enhanced preset on it) keeps the program's default, on in play (p0/src/main.cpp)
+BASE_EDITIONS = ('base-edition', 'base')
+
+
+def quick_turns_value(tpl):
+    """sf3pc.ini's [run] quick_enemy_turns for a profile of template TPL: '0' in a Base edition, '' (the program's default) else"""
+    return '0' if base_of(get_catalog(), tpl) in BASE_EDITIONS else ''
+
+
+def remember_quick_turns(ini, tpl):
+    """[run] quick_enemy_turns of the profile's edition (quick_turns_value) into sf3pc.ini, unless the player has set the key
+    by hand: the launcher writes it only while it holds what the launcher wrote last (DATA/launcher.json quick_written) or
+    nothing. ({key: value} to write: none when kept)"""
+    want = quick_turns_value(tpl)
+    have = ini_read(ini).get('run.quick_enemy_turns', '')
+    last = launcher_state().get('quick_written', '')
+    if have not in ('', last):
+        log(t('launcher.log.quick_kept', value=have))
+        return {}
+    if want != last: write_state(quick_written=want)
+    return {'run.quick_enemy_turns': want}
+
+
+def remember(prof, path, banks=None, template=None):
     """the direct start (sf3pc64.exe with no --opts) runs this profile: sf3pc.ini's [run] opts names its switches file
     (relative to the ini's folder when inside it: ini_rel), [run] banks its own data's folder (BANKS, the install's
     banks-<profile>, relative to the install as the program reads it; none: empty, the install's banks/) and [saves] folder
     its saves (empty when that is the program's own default, so the usual folder stays the default; another folder in full:
     the program takes a relative one as the working folder's). Every other line of the file stays. A path the ini can't hold
-    (a # starts a comment there) is left out, said in the console"""
+    (a # starts a comment there) is left out, said in the console. TEMPLATE (the plan's): [run] quick_enemy_turns of its
+    edition (remember_quick_turns); the program reads it in play, so a launch and a direct start alike"""
     ini = ini_path()
     if not ini: return None
     st = launcher_state()
@@ -1379,6 +1406,7 @@ def remember(prof, path, banks=None):
     bad = [k for k, v in vals.items() if '#' in v]
     for k in bad:
         log(t('launcher.log.ini_hash', key=k, path=vals.pop(k)))
+    if template: vals.update(remember_quick_turns(ini, template))
     ini_update(ini, vals)
     return ini
 
@@ -1405,7 +1433,7 @@ def use_profile(pid):
     prof = get_profile(pid)
     try:
         p, path, _ = prepare(prof)
-        if path: remember(prof, path, own_data(prof, p))
+        if path: remember(prof, path, own_data(prof, p), p.get('template'))
     except Exception as e:                # (the profile is in use either way; the console says why the ini wasn't written)
         log(t('launcher.log.ini_not_written', error=str(e)))
     return prof
@@ -1444,7 +1472,7 @@ def launch(body):
         # (folder: the log's Show button opens it; chip: the header's job chip names the game from the start, 14 Dec 2026)
         job.result = {'profile': prof['id'], 'switches': path, 'folder': saves, 'chip': GAME_CHIP}
         own_data(prof, p, say=lambda line: job.say(line, 'out'))       # (the profile's own data first, when it needs it)
-        remember(prof, path, banks)
+        remember(prof, path, banks, p.get('template'))
         job.say(t('launcher.log.starting', name=prof.get('name'), on=len(on), off=len(off)))
         job.say(names)
         job.say(' '.join(f'"{a}"' if ' ' in a else a for a in args), 'out')

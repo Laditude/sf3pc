@@ -29,6 +29,7 @@ launcher.log.moved	This install was moved from {old}: its records name {folder} 
 launcher.log.names_options_h	The program can't list its switches (an older program): the names were checked against options.h.
 launcher.log.names_program	Switch names checked against the program's own list.
 launcher.log.no_switch_list	{program} can't list its switches (a program older than --list-switches): the switch names are checked against options.h instead.
+launcher.log.quick_kept	sf3pc.ini's [run] quick_enemy_turns is {value}, set by hand: kept. (The launcher writes 0 there for a Base edition's profile and leaves it empty for the others.)
 launcher.log.starting	Starting the game with the profile "{name}": {on} switches on, {off} back to their default.
 launcher.log.title	SF3PC: {name}
 launcher.msg.discs_are_setup	The discs and the translation are the install's: setup changes them.

@@ -81,6 +81,7 @@ int frontend_update_ini(void);                                    // --update-in
 int frontend_cpu_budget_ini(void);                                // sf3pc.ini's [run] cpu_budget (-1: none, empty)
 int frontend_quick_turns_ini(void);                               // sf3pc.ini's [run] quick_enemy_turns (-1: none, empty)
 void frontend_start_refused(const char *why);                     // a play start refused before the game: the message in a box
+void frontend_no_boxes(void);                                     // --play-settings (TEST): those messages in the console only
 #endif
 extern "C" const char *sf3_opt_conflict(void);                    // the build's opts.cpp: the message of a dropped #error check that holds, else 0
 bool sound_option(int argc, char **argv, int *i);                 // runtime/audio/sound.cpp: its options
@@ -330,6 +331,7 @@ int main(int argc, char **argv)
     const char *disc = 0, *dump = "pc", *vdp2 = 0, *dump_at = 0, *logic_log = 0, *logic = "";
     u32 stop = 0, nth = 1, frames = 0;
     bool cart_check = false, layout = false, headless = false, window = false, test_out = false;
+    bool play_settings = false;                               // --play-settings (TEST)
     std::string saves_dir, export_path, export_fmt, rtc, pointer_arg, install_dir, trv_dir, wc_file, itx_file;
     bool no_trv = false;
     std::vector<std::pair<bool, const char *>> opt_args;      // --opt / --opts in order (a file: true)
@@ -445,6 +447,7 @@ int main(int argc, char **argv)
             if (!pad_script(argv[++i], why, sizeof why)) { fprintf(stderr, "sf3pc: %s\n", why); return 1; }
         }
         else if (!strcmp(argv[i], "--headless")) headless = true;
+        else if (!strcmp(argv[i], "--play-settings")) play_settings = true;   // TEST: a play start's settings printed, no window
         else if (!strcmp(argv[i], "--window")) window = true;
         else if (sound_option(argc, argv, &i)) {}        // runtime/audio/sound.cpp: --audio, --wav, --vol, ...
 #ifdef SF3PC_FRONTEND
@@ -502,6 +505,9 @@ int main(int argc, char **argv)
         printf("sf3pc: check-install: ok: this program starts %s\n", check_install);
         return 0;
     }
+#ifdef SF3PC_FRONTEND
+    if (play_settings) frontend_no_boxes();                   // (a check: no message box, nothing on screen)
+#endif
     if (!mem_init(why, sizeof why)) { fprintf(stderr, "sf3pc: %s\n", why); mem_report(); return 1; }
     if (vacated_watch) { void vw_enable(void); vw_enable(); }   // (before anything is loaded: the watch sees every load)
     if (layout) mem_report();
@@ -679,6 +685,12 @@ int main(int argc, char **argv)
         rtc_set_start(y, mo, d, h, mi, s);
     }
 #ifdef SF3PC_FRONTEND
+    // (15 Dec 2026, TEST) --play-settings: the settings a play start resolved above from the command line and sf3pc.ini
+    // ([run] quick_enemy_turns: the launcher's 0 in a Base edition; cpu_budget), printed; the program ends before the window
+    if (play_settings) {
+        printf("sf3pc: play settings: %s, quick enemy turns %d, CPU budget %d\n", play ? "a play start" : "not a play start (headless or a test run)", quick, budget);
+        return 0;
+    }
     if (play) return frontend_run(disc, start_game);
 #endif
     (void)headless; (void)window; (void)test_out;

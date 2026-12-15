@@ -1803,8 +1803,12 @@ int frontend_update_ini(void)
 // (2 Dec 2026, bankguard) a play start refused before the game runs (p0/src/main.cpp: the install could not be opened,
 // e.g. its scenario files are of another version than the program): the reason in a box, as the console closes with
 // the program; no window is open yet (main thread, before frontend_run)
+static bool g_no_boxes;            // --play-settings (TEST, p0/src/main.cpp): a refused start said in the console only
+void frontend_no_boxes(void) { g_no_boxes = true; }
+
 void frontend_start_refused(const char *why)
 {
+    if (g_no_boxes) { fprintf(stderr, "sf3pc: the game cannot start: %s\n", why); return; }
     std::string t = std::string("The game cannot start:\n\n") + why;
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "SF3PC", t.c_str(), nullptr);
 }
