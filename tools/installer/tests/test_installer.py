@@ -4071,6 +4071,24 @@ def t57_page(b, url, w, items, has_base, reason, http):
         check(57, 'page: the one app\'s page loads with the PC page modules', False)
         return
     t57_choose(b, 'definitive')
+    # (15 Dec 2026, R5's "found, not fixed" (3); SF3Sync r6 1572d975) the Link step's Premium Disc field: on a PC card "Not installed yet"
+    # (ui.link.pd_later_pc: the install adds the PD later), on the Saturn's card of the same edition "Needed by <edition>" as before
+    if b'pd_later_pc' in (http('/static/js/build/link.js')[1] or b''):
+        b.js("location.hash = '#build/link'")
+        pd_js = '''(async () => {
+          const W = await import('/static/js/wording.js'); const { store } = await import('/static/js/store.js');
+          const i = document.querySelector('[data-k="disc:PD"]'), f = i && i.closest('.lf'), g = f && f.querySelector('.lf-label .badge');
+          return g ? { tag: g.textContent.trim(), platform: store.platform, later: W.t('ui.link.pd_later_pc'),
+                       needed: W.t('ui.link.needed_by_name', { name: (store.templateItem() || {}).name }) } : null; })()'''
+        pd_pc = b.wait(pd_js, 20)
+        b.js("(async () => { const { store } = await import('/static/js/store.js'); store.setTemplate('definitive', 'saturn'); })()")
+        pd_sat = b.wait("(async () => { const x = await %s; return x && x.platform === 'saturn' ? x : null; })()" % pd_js.strip(), 20)
+        t57_choose(b, 'definitive')
+        check(57, "page: the Link step's Premium Disc field: on the PC card \"Not installed yet\" (ui.link.pd_later_pc), on the Saturn's Definitive card \"Needed by\" it",
+              pd_pc and pd_sat and pd_pc['platform'] == 'pc' and pd_pc['tag'] == pd_pc['later'] and pd_sat['tag'] == pd_sat['needed']
+              and pd_sat['needed'] != pd_pc['later'], (pd_pc, pd_sat))
+    else:
+        check(57, "page: the Link step's Premium Disc field on PC (not checked: this export's link.js has no ui.link.pd_later_pc, SF3Sync r6 1572d975)", True)
     word = w.get('pcapp.step.launch')
     if page_step:
         s1 = b.wait(T57_STEP_JS, 20)
