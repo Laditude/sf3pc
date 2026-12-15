@@ -1289,7 +1289,7 @@ def new_game_issue(p, cat, prof=None):
     """the owner's L7 (a): one warning in plan P when a switch the program classes New game (--list-switches: it takes full
     effect only from a new game) differs between the plan and the profile's last launch (on or off, or another value), naming
     the mods that set those switches (item_of). Nothing for a profile never launched, for an older program (no classes), or
-    when only Live or On load switches differ. Launch doesn't pause on it (`pause: false`, PATCHES' pause.js)"""
+    when only Live or On load switches differ. Launch doesn't pause on it (`pause: false`: the builder's pause.js leaves it out)"""
     prof = prof or current()
     last = last_launch(prof['id'])
     if last is None: return None

@@ -21,7 +21,7 @@ import { mountConfigPc, prefetchConfig } from './config.js';
 import { mountNext } from './next.js';
 import { refreshState } from './common.js';
 
-export const version = 1;
+export const version = 2;      // (R7) 2: config.next takes ctx.next (the wizard's Config step mounts it in place of its own Next)
 
 const POINTS = {
   'tab.install': mountInstall,

@@ -130,13 +130,9 @@ PATCHES = {
          "      } }, icon('disc'), ' ', t('launcher.link.change_in_setup'))), h('div', { class: 'lf-detail' }, t('launcher.link.change_in_setup_help'))),\n"
          "      h('hr', { class: 'wiz-rule' }),\n"),
     ],
-    # L7 (a): the warning about New game switches changed since the profile's last launch (new_game_issue, `pause: false`) is
-    # the Mods page's, never Launch's pause: the builder's pause has no "launch anyway", and Launch is how a player who means
-    # the change starts the new game that takes it in full. Every other warning pauses as before
-    'js/build/pause.js': [
-        ("const warnings = plan => plan.issues.filter(x => x.level === 'warn').map(",
-         "const warnings = plan => plan.issues.filter(x => x.level === 'warn' && x.pause !== false).map("),
-    ],
+    # (L7 (a): the warning about New game switches changed since the profile's last launch, new_game_issue's `pause: false`, is
+    # the Mods page's, never Launch's pause. Since R7 the builder's own pause.js leaves out a warning with pause false (SF3 Decomp
+    # 53a58198), so the one app, which serves the builder's file as it is, has it too; this table's replacement of it is gone)
 }
 # what of the builder's static tree is served (its stylesheet, icon and modules; nothing else of SF3SYNC_ROOT)
 BUILDER_DIRS = ('js/', 'css/', 'img/')

@@ -1845,8 +1845,8 @@ def t41_launcher_direct(inst):
         served = lambda rel: (lhttp(url, '/static/' + rel)[2] or b'').decode('utf-8')
         orig = lambda rel: open(os.path.join(bstatic, *rel.split('/')), encoding='utf-8').read()
         ok_all = all(served(rel) == lm.patched(orig(rel), rel) and served(rel) != orig(rel) for rel in lm.PATCHES)
-        check(46, "the builder's view.js, bars.js, link.js and pause.js are served with the launcher's replacements, each matching once (PATCHES)",
-              ok_all and sorted(lm.PATCHES) == ['js/build/bars.js', 'js/build/link.js', 'js/build/pause.js', 'js/build/view.js'], str(sorted(lm.PATCHES)))
+        check(46, "the builder's view.js, bars.js and link.js are served with the launcher's replacements, each matching once (PATCHES; pause.js the builder's own since R7)",
+              ok_all and sorted(lm.PATCHES) == ['js/build/bars.js', 'js/build/link.js', 'js/build/view.js'], str(sorted(lm.PATCHES)))
         v = served('js/build/view.js')
         check(46, 'L4: four steps (Link, Mods, Review, Launch): no Test-play step, nothing imports playstep.js',
               "id: 'play'" not in v and 'playstep.js' not in v and all(f"id: '{x}'" in v for x in ('link', 'mods', 'review', 'build'))
@@ -2504,8 +2504,9 @@ def t49_new_game(inst):
               and name_a in wa[0]['text'] and all(n in wa[0]['text'] for n in a_sw), str(wa)[:300])
         check(49, f'a Live switch changed ({b}: {", ".join(sorted(b_sw))}): no warning', not ngi(plan(sel_b)))
         pause = (lhttp(url, '/static/js/build/pause.js')[2] or b'').decode('utf-8')
-        check(49, "Launch doesn't pause on it (pause: false; pause.js served with that one filter); the other warnings pause as before",
-              bool(wa) and wa[0].get('pause') is False and "plan.issues.filter(x => x.level === 'warn' && x.pause !== false)" in pause)
+        check(49, "Launch doesn't pause on it (pause: false; the builder's pause.js, served as it is, has that one filter); the other warnings pause as before",
+              bool(wa) and wa[0].get('pause') is False and "plan.issues.filter(x => x.level === 'warn' && x.pause !== false)" in pause
+              and pause == open(os.path.join(root, 'tools', 'builder', 'static', 'js', 'build', 'pause.js'), encoding='utf-8').read())
         ok, got = launch(sel_a)
         check(49, 'a new launch updates the record: the mod launched, no warning; the plan without it warns again',
               ok and all(got.get(n) == '1' for n in a_sw) and not ngi(plan(sel_a)) and len(ngi(plan(sel))) == 1, str(sorted(got))[:200])
@@ -3685,8 +3686,12 @@ def t55_page_modules(inst):
         check(55, "/pc/js/main.js and every module it imports are served as JavaScript (pcapp's own: %d; the page's: %d); every module the manifest names is one of them"
               % (sum(1 for u in seen if u.startswith('/pc/')), sum(1 for u in seen if not u.startswith('/pc/'))), not bad and mods and mods <= set(seen), (bad, sorted(mods - set(seen))))
         main = seen.get('/pc/js/main.js', b'').decode('utf-8')
-        check(55, "main.js exports version 1 and mount(point, element, ctx), with a module for each of the page's points",
-              'export const version = 1;' in main and 'export function mount(point, element, ctx)' in main and all(f"'{x}'" in main for x in T55_POINTS), main[:120])
+        # (R7) the one app serves the builder's pause.js as it is: a New game warning (pause: false) doesn't pause Launch there either
+        bp = seen.get('/static/js/build/pause.js', b'').decode('utf-8')
+        check(49, "the one app: the pause.js pcapp's modules import (Launch's pause) leaves out a warning with pause: false",
+              "plan.issues.filter(x => x.level === 'warn' && x.pause !== false)" in bp, bp[:200])
+        check(55, "main.js exports version 2 (config.next takes ctx.next) and mount(point, element, ctx), with a module for each of the page's points",
+              'export const version = 2;' in main and 'export function mount(point, element, ctx)' in main and all(f"'{x}'" in main for x in T55_POINTS), main[:120])
         def exported(u):
             txt = seen.get(u, b'').decode('utf-8')
             ex_ = set(re.findall(r'export\s+(?:async\s+)?(?:function|const|let|class)\s+(\w+)', txt))
@@ -3969,7 +3974,15 @@ T57_STEP_JS = '''(() => {
   const r = b.getBoundingClientRect(), box = b.closest('.wiz-launch');
   return { text: b.textContent.trim(), disabled: b.disabled, w: Math.round(r.width), h: Math.round(r.height), icon: !!b.querySelector('svg'),
            title: b.title, update: b.dataset.update, shown: !!box && !box.hidden && r.width > 0,
-           row: [...b.closest('.wiz-foot-right').children].map(x => x.classList.contains('wiz-launch') ? 'launch' : x.textContent.trim()) };
+           row: [...b.closest('.wiz-foot-right').children].filter(x => !x.hidden).map(x => x.classList.contains('wiz-launch') ? 'launch' : x.textContent.trim()) };
+})()'''
+
+# (R7, 15 Dec 2026; SF3 Decomp 53a58198 view.js) the wizard's Config step on a PC card: pcapp's config.next (contract version 2) in
+# place of the wizard's Next; its pop-up's button and, once the copy is saved, where it goes
+T57_CFGNEXT_JS = '''(() => {
+  const r = document.querySelector('.wiz-foot-right'), c = r && r.querySelector('.wiz-cfgnext'), b = c && c.querySelector('[data-pc=config-next]');
+  if (!b || c.hidden) return null;
+  return { row: [...r.children].filter(x => !x.hidden).map(x => x.classList.contains('wiz-launch') ? 'launch' : x.classList.contains('wiz-cfgnext') ? 'pc:' + x.textContent.trim() : x.textContent.trim()) };
 })()'''
 
 # launch.js's launchState: its outputs for pcapp's state, the plan and a job running
@@ -4105,9 +4118,27 @@ def t57_page(b, url, w, items, has_base, reason, http):
         s2 = b.wait(T57_STEP_JS, 20)
         check(57, "page: PC Definitive on its install: step.launch beside Previous / Next on the Link step and a middle step (Review): small (an icon and \"%s\"), enabled" % word,
               s1 and s2 and all(x['shown'] and x['text'] == word and x['icon'] and not x['disabled'] and x['h'] <= 40 and x['w'] <= 160
-                                and x['row'][0] == 'launch' and len(x['row']) == 3 for x in (s1, s2)), (s1, s2))
+                                for x in (s1, s2))
+              # (the parts shown: the first step hides its Previous; R7's config.next holder is hidden off the Config step)
+              and s1['row'] == ['launch', w.get('ui.steps.next')] and s2['row'] == ['launch', w.get('ui.steps.previous'), w.get('ui.steps.next')], (s1, s2))
     else:
         check(57, 'page: step.launch (not checked: this page has no step.launch point; pcapp\'s side is checked above)', True)
+    if b'config.next' in (http('/static/js/build/view.js')[1] or b''):
+        # (R7) Config step: pcapp's Next stands in for the wizard's; its pop-up's button "Continue to Review", and the copy saved -> Review
+        b.js("location.hash = '#build/config'")
+        time.sleep(0.5)
+        cn = b.wait(T57_CFGNEXT_JS, 20)
+        b.js("document.querySelector('.wiz-cfgnext [data-pc=config-next]').click()")
+        dlg = b.wait("(() => { const d = document.querySelector('dialog.modal.happy[open]'); const f = d && d.querySelector('.mfoot');"
+                     " return f ? [...f.querySelectorAll('button')].map(x => x.textContent.trim()) : null; })()", 20)
+        b.js("document.querySelector('dialog.modal.happy[open] form').requestSubmit()")
+        went = b.wait("(() => location.hash === '#build/review' && !document.querySelector('dialog.modal.happy') ? location.hash : null)()", 20)
+        check(57, "page: PC Definitive's Config step: pcapp's Next (config.next) in place of the wizard's (\"%s\"); its pop-up's button \"%s\"; the copy saved, on to Review"
+              % (w.get('pcapp.next.next'), w.get('pcapp.next.go_review')),
+              cn and cn['row'] == ['launch', w.get('ui.steps.previous'), 'pc:' + w.get('pcapp.next.next')]
+              and dlg == [w.get('pcapp.next.keep'), w.get('pcapp.next.go_review')] and went == '#build/review', (cn, dlg, went))
+    else:
+        check(57, "page: the Config step's config.next (not checked: this export's view.js mounts no config.next, SF3 Decomp 53a58198)", True)
     st = b.js(T57_STATE_JS)
     want = [('loading', False, False, False, ''), ('install', False, False, False, w.get('pcapp.launch.install_first_text')),
             ('launch', True, True, False, ''), ('launch', False, False, False, 'R1'), ('launch', False, False, True, '')]
