@@ -738,10 +738,13 @@ PC_NOTHING = ('film-space',)            # (the films' disc space: the PC has no 
 
 def saturn_only_items(cat):
     """{item: reason} for the items that turn on a switch only the Saturn has (banks.SATURN_ONLY: the RAM cartridge's read
-    cache), and those that change nothing on the PC (PC_NOTHING: the films' disc space)"""
+    cache) or one the PC can't run yet (banks.PC_NOT_YET), and those that change nothing on the PC (PC_NOTHING: the films' disc space)"""
     import banks
     out = {i: t('launcher.msg.saturn_only_item', switches=', '.join(sorted(banks.SATURN_ONLY & set(m.get('switches') or []))))
            for i, m in cat.items.items() if banks.SATURN_ONLY & set(m.get('switches') or [])}
+    # (15 Dec 2026) the items whose switch the PC can't run yet (banks.PC_NOT_YET: tables made from the disc at build time)
+    out.update({i: t('launcher.msg.pc_not_yet_item', switches=', '.join(sorted(banks.PC_NOT_YET & set(m.get('switches') or []))))
+                for i, m in cat.items.items() if i not in out and banks.PC_NOT_YET & set(m.get('switches') or [])})
     out.update({i: t('launcher.msg.film_space_pc') for i in PC_NOTHING if i in cat.items})
     return out
 
@@ -1003,10 +1006,12 @@ def pc_layer(p, cat, away, since_launch=True):
     p['limits'] = [x for x in p.get('limits') or [] if x.get('id') not in SATURN_LIMITS]
     # the specials past 255: the builder counts them from its data tables (its work folder's), which the launcher hasn't; an
     # install whose banks have the specials block (setup made it from the discs: banks ID SPEC_BLOCK_FILE) has them, so the
-    # row says that in place of "not known yet ... once the data tables have been made"
+    # row says that in place of "not known yet ... once the data tables have been made". Also when the builder did count:
+    # a builder run from a project checkout finds that project's Work folder and counts its latest build's tables, which
+    # are not this install's (15 Dec 2026: Work's data/merged/specials.csv gave "2 of 16"); a setup's export has no Work folder
     if 'SPEC_BLOCK_FILE' in ((record().get('banks') or {}).get('ids') or {}):
         for x in p['limits']:
-            if x.get('id') == 'specials' and x.get('value') is None:
+            if x.get('id') == 'specials':
                 x.pop('value', None)
                 x.pop('max', None)
                 x.update(text=t('launcher.plan.specials_in_install'), note=t('launcher.plan.specials_in_install_note'))
@@ -1191,10 +1196,10 @@ def launch_switches(p):
     """(on, off, layout, fixed, unknown): the profile's switches the program takes; the install's switches this profile
     doesn't have (back to their default: the program's, else options.h's); the install's layout switches (kept as the
     install has them); the plan's switches left out because the program keeps them fixed (banks.PC_FIXED, banks.SATURN_ONLY,
-    banks.PC_LEFT_OUT, and the ones its own list says are fixed at another value), and those it doesn't know (a build step's:
+    banks.PC_LEFT_OUT, banks.PC_NOT_YET, and the ones its own list says are fixed at another value), and those it doesn't know (a build step's:
     catalog.BUILD_STEP_SWITCHES, which no C reads; the names are the program's own list, --list-switches)"""
     import banks
-    fixed_names = banks.PC_FIXED | banks.SATURN_ONLY | banks.PC_LEFT_OUT
+    fixed_names = banks.PC_FIXED | banks.SATURN_ONLY | banks.PC_LEFT_OUT | banks.PC_NOT_YET
     known = known_switches()
     pfix = program_fixed()
     name = lambda x: x.split('=')[0]

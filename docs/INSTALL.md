@@ -1097,7 +1097,9 @@ process and read only: the catalog, `catalog.plan`, the wording, the job runner.
 disc headers and translation folder (not the images read again), the films' forms setup uses (`banks.pc_settings`), the target
 that is the PC (the 4 MB cartridge's memory and both save places). Its answer gets a PC layer: the Saturn's budgets (RAM,
 cartridge, save, disc, code space, the hardware verdict, the target's notes) are kept aside under `saturn`; a mod with a Saturn-only
-switch (`banks.SATURN_ONLY`) is unavailable; `can_build` says whether the profile can be launched on this install (its banks'
+switch (`banks.SATURN_ONLY`) is unavailable, and so is one whose switch the PC can't run yet (`banks.PC_NOT_YET`, 15 Dec 2026: a
+switch whose C reads tables the builder makes from the disc at build time, which the PC install doesn't make yet; the Expanded
+Bookcase, BOOKCASE_SECTIONS), with the reason (`launcher.msg.pc_not_yet_item`); `can_build` says whether the profile can be launched on this install (its banks'
 template; Scenario 3's alone without banks), and a switch setup's banks step makes files for (`catalog.BUILD_STEP_SWITCHES`, and
 from SF3 Decomp 3ef8f4eb its sibling `catalog.BUILD_DATA_SWITCHES`: POISON_ELEMENT, ROGAN_JOINS, SPECIALS_RAM, SPECIALS_CART, C-tested
 switches whose data a build step makes too; `launcher.setup_step_switches`, either list absent in an older export) that differs from
@@ -1107,7 +1109,7 @@ that make or test images 409 with what they are. `/api/build` is Launch. The pag
 and no other site's Origin.
 
 **Launch** writes the profile's switches in the program's `--opts` preset format: the plan's switches, less the ones the program
-keeps fixed (`PC_FIXED`, `SATURN_ONLY`, and the ones its own list says are fixed at another value) and the ones it doesn't know;
+keeps fixed (`PC_FIXED`, `SATURN_ONLY`, `PC_NOT_YET`, and the ones its own list says are fixed at another value) and the ones it doesn't know;
 the install's switches the profile doesn't have, back to their default; the install's layout switches (its recipe's, e.g.
 `SCENARIO_BANKS`) are left to the install's own file. It starts the install's program with the install folder, `--opts` that
 file and `--saves` the profile's folder (when it isn't the install's usual one), as the builder's job, so the Build step's log

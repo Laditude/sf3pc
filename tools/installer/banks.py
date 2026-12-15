@@ -60,6 +60,13 @@ PC_FIXED = {'CONFIG_PAGE'}         # compile-time in the generic program (m3/too
 # cart_only also marks items that only need the cartridge's memory (Extended Spells, Skill Tree, Spell Looks), and the PC
 # always has that memory (the 4 MB cartridge is mapped; PC_NATIVE.md "Memory"), so those stay in.
 SATURN_ONLY = {'RAMCART_CACHE'}
+# not on the PC yet (15 Dec 2026): a switch whose C reads tables the decomp's builder makes from the player's disc at build time
+# (a *_gen.h, as weapon_colours_gen.h was before the install made its tables: PC_NATIVE.md 32), which the PC install doesn't
+# make yet. An item that turns one on is unavailable on the PC, with the reason, and left out like SATURN_ONLY's; so its lines
+# need not be in an install (TEXT_ALSO). BOOKCASE_SECTIONS (the Expanded Bookcase, SF3Sync r6 c9cbbbfb): x025.c's section rows
+# (bookcase_sections_gen.h at 0x06078C24) and, with FIX_S2_BOOKCASE, Scenario 2's bookcase files in the new sections
+# (tools/decomp/banks_build.py s2_book_sections and the 0x426 labels), made only with the switch on at build time
+PC_NOT_YET = {'BOOKCASE_SECTIONS'}
 # runtime in the program but left out of an install's switches: none now. SPLIT_BATTLE (the builder's recipe turns it on for
 # every engine stage) was left out from bdata (28 Nov 2026: p6b_s2_save's "write of 0x00000000" in su_cont at the Continue)
 # to splitrec (29 Nov 2026): save_unified.h's SU_CONT_REC came out 0 in the transformed C, because the transform's macro
@@ -170,7 +177,8 @@ s['discs'] = dict(s.get('discs') or {})
 s['discs'].update({k: os.path.abspath(v) for k, v in discs.items()})
 cat = server.get_catalog()
 tm = cat.items.get(template) or {}
-# items that turn on a Saturn-only switch (SATURN_ONLY, e.g. RAMCART_CACHE) are never on PC; other "4MB only" items stay
+# items that turn on a Saturn-only switch (SATURN_ONLY, e.g. RAMCART_CACHE) or one not on the PC yet (PC_NOT_YET) are never on PC;
+# other "4MB only" items stay
 sel = {'template': template, 'enabled': [i for i in dict.fromkeys(tm.get('defaults') or [])
                                          if not saturn_only & set((cat.items.get(i) or {}).get('switches') or [])], 'disabled': []}
 for st in settings:
@@ -287,7 +295,7 @@ def toolchain(root):
 def plan_switches(root, env, discs, template=TEMPLATE):
     """the builder's switch list for TEMPLATE with DISCS (PLAN_PY in the builder's environment ENV) -> (list, None) or (None, why)"""
     try:
-        r = subprocess.run([sys.executable, '-I', '-B', '-c', PLAN_PY, root, template, json.dumps(discs), json.dumps(sorted(SATURN_ONLY)),
+        r = subprocess.run([sys.executable, '-I', '-B', '-c', PLAN_PY, root, template, json.dumps(discs), json.dumps(sorted(SATURN_ONLY | PC_NOT_YET)),
                             json.dumps(pc_settings(root))], cwd=root, env=env,
                            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=300)
     except (OSError, subprocess.SubprocessError) as ex:

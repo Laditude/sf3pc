@@ -1912,14 +1912,15 @@ def t47_profile_data(inst):
         check(47, 'profdata.py is there', False)
         return
     # (12 Dec 2026) the lines of every mod a profile can tick are in every install: a switch in SF3Sync's line lists is on in the
-    # Definitive or named by banks.TEXT_ALSO
+    # Definitive or named by banks.TEXT_ALSO; (15 Dec 2026) or not on the PC yet (banks.PC_NOT_YET: no profile can tick it there)
     root_ = os.environ.get('SF3SYNC_ROOT') or ''
     if os.path.isfile(os.path.join(root_, 'data', 'text', 'shared_lines.csv')):
         import csv, banks as banks_
         sws = {r['switch'] for f in ('shared_lines.csv', 'added_lines.csv')
                for r in csv.DictReader(open(os.path.join(root_, 'data', 'text', f), encoding='utf-8', newline='')) if r.get('switch')}
-        off = sws - {'FIX_PRISON_GLITCH'} - set(banks_.TEXT_ALSO)          # (Core, always on)
-        check(47, 'every line list\'s switch is a Core one or in banks.TEXT_ALSO (its lines are in every install)', not off, str(sorted(off)))
+        off = sws - {'FIX_PRISON_GLITCH'} - set(banks_.TEXT_ALSO) - set(banks_.PC_NOT_YET)          # (Core, always on)
+        check(47, 'every line list\'s switch is a Core one, in banks.TEXT_ALSO (its lines are in every install) or in banks.PC_NOT_YET (unavailable on the PC)',
+              not off, str(sorted(off)))
     spec = importlib.util.spec_from_file_location('profdata_t47', os.path.join(os.path.abspath(inst), 'profdata.py'))
     P = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(P)
@@ -3233,6 +3234,19 @@ def t53_child(inst, root, work, lplan_file):
         out(seen == [[], [2], [], []] and saved == ([2], 2),
             'config: Frame Rate leaves out 120 when no display shows it (60 Hz); all with a 144 Hz or 120 Hz display or none known; '
             'a saved 120 on a 60 Hz display keeps its value (the page lists the value now)', (seen, saved))
+    # (15 Dec 2026, the lead's suite failure 47) an item whose switch the PC can't run yet (banks.PC_NOT_YET: the Expanded Bookcase,
+    # BOOKCASE_SECTIONS, its tables made from the disc at build time) is unavailable on the PC with the reason, and a profile's
+    # switch list leaves the switch out
+    import banks as banks_ny
+    away_ = core.saturn_only_items(cat)
+    want_ = {i for i, m_ in cat.items.items() if banks_ny.PC_NOT_YET & set(m_.get('switches') or [])}
+    head_ = words.t('launcher.msg.pc_not_yet_item', switches='').split('(')[0]
+    out(want_ <= set(away_) and all(away_[i].startswith(head_) for i in want_),
+        'not on the PC yet: each item with a banks.PC_NOT_YET switch is unavailable, the reason saying so (%d in this catalog)' % len(want_),
+        {i: away_.get(i) for i in want_})
+    ls_ = core.launch_switches({'switches': ['BOOKCASE_SECTIONS', 'SCENARIO_BANKS']})
+    out('BOOKCASE_SECTIONS' in ls_[3] and 'BOOKCASE_SECTIONS' not in ls_[0],
+        "not on the PC yet: a profile's BOOKCASE_SECTIONS is left out of the program's switches (with the fixed ones)", ls_[:4])
     stub_rates = core.display_rates(prog)
     out(stub_rates is None, 'display rates: a program that cannot list them (the stub) gives None, and the row offers every rate', stub_rates)
     st, lg = R('/api/pc/log', q={'file': ['install.log'], 'lines': ['2']})
