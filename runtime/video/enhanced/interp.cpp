@@ -213,6 +213,12 @@ FILE *trace()      // TEST: SF3PC_INTERP_TRACE=FILE lists each matched pair: lis
     return f;
 }
 
+FILE *entry_trace()      // TEST: SF3PC_ENTRY_TRACE=FILE lists, per in-between refresh, each object drawn: its place on screen there, in A and in B
+{
+    static FILE *f = getenv("SF3PC_ENTRY_TRACE") ? fopen(getenv("SF3PC_ENTRY_TRACE"), "w") : nullptr;
+    return f;
+}
+
 FILE *sprite_trace()      // TEST: SF3PC_SPRITE_TRACE=FILE lists each sprite pair: list serial, group, the record's place in A and B, the move
 {
     static FILE *f = getenv("SF3PC_SPRITE_TRACE") ? fopen(getenv("SF3PC_SPRITE_TRACE"), "w") : nullptr;
@@ -387,14 +393,13 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
     // (R6, P25) the objects whose look is the only one of its kind in both lists: a move that is off by one block of a row of look-alikes
     // explains none of them (below, the camera's choice)
     std::vector<char> unique_b(EB.size(), 0);
-    {
-        std::map<Key, u32> nb;
-        for (size_t j = 0; j < EB.size(); j++) if (is_object(EB[j])) nb[key_of(EB[j])]++;
-        for (size_t j = 0; j < EB.size(); j++) if (candb[j] && candb[j]->size() == 1 && nb[key_of(EB[j])] == 1) unique_b[j] = 1;
-    }
+    std::map<Key, u32> nb_key;                              // B's objects by identity: how many
+    for (size_t j = 0; j < EB.size(); j++) if (is_object(EB[j])) nb_key[key_of(EB[j])]++;
+    for (size_t j = 0; j < EB.size(); j++) if (candb[j] && candb[j]->size() == 1 && nb_key[key_of(EB[j])] == 1) unique_b[j] = 1;
 
     // ---- the camera: the one rigid move that the objects which stand still in the world share ----
     Cam cam;
+    bool by_game = false;
     if (params.camera) {
         struct Hyp { int cnt = 0; Aff d; };
         std::unordered_map<u64, Hyp> votes;
@@ -446,6 +451,31 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
         cs.push_back(Cam());                            // no move at all
         votes_of.push_back(-1);
         if (prev_cam_) { Cam c; c.t[0] = prev_cam_t_[0]; c.t[1] = prev_cam_t_[1]; c.t[2] = prev_cam_t_[2]; cs.push_back(c); votes_of.push_back(-2); }
+        // (R7, the owner's 60 fps reports) the camera the game set: SGL's matrix as 1ST's look-at left it for each list (sgltap.cpp). An
+        // object standing in the world is drawn from it times the object's own matrix, so B's over A's is the move of everything that
+        // stands still: the camera's, read rather than voted. Its nearest rotation as the votes' (the matrices stand a little off square)
+        int game_k = -1;
+        if (params.game_camera && a_->st.look && b_->st.look) {
+            const Aff VA = aff_of(a_->st.look_m), VB = aff_of(b_->st.look_m);
+            double iv[9], q4[4], n4 = 0;
+            Cam g;
+            if (inv3(VA.R, iv)) {
+                mul3(VB.R, iv, g.R);
+                rot_to_quat(g.R, q4);
+                for (int k = 0; k < 4; k++) n4 += q4[k] * q4[k];
+                n4 = std::sqrt(n4);
+                if (n4 > 1e-9) {
+                    for (int k = 0; k < 4; k++) q4[k] /= n4;
+                    quat_to_rot(q4, g.R);
+                    double pa[3];
+                    mulv(g.R, VA.t, pa);
+                    for (int k = 0; k < 3; k++) g.t[k] = VB.t[k] - pa[k];
+                    cs.push_back(g);
+                    votes_of.push_back(-3);
+                    game_k = (int)cs.size() - 1;
+                }
+            }
+        }
         for (Cam &c : cs) {
             u32 n = 0, u = 0;
             // (9.25) the candidate's translation is refined to what the objects it explains say: the median over them of B's place less the
@@ -485,11 +515,19 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
         // of its combat scenes, nearly all for the worse: a fighter's parts are each of a look of their own, and the move of one
         // fighter was taken for the camera's (docs/SGL_PATH.md 9.31). P25 stays open; Cam::unique is still counted (the log's camuniq)
         // the most objects explained; among those within 10% of it the move nearest the last pair's (a steady camera), else the smallest
+        // (R7) the game's camera whenever both lists have it. The vote took one fighter's parts for the camera in S1 battle 2's combat
+        // scenes (25 pairs: 15 parts against the true move's 6 to 13 objects; 32 more where nearly everything moves, the game's camera
+        // explaining 1 or 2 objects and the vote 3 to 6 parts), and every such pair's game camera was the true one. Not when no object at
+        // all stands still under it while 10 or more share another move: that list was not drawn with it (2 pairs of the run, at scene
+        // changes); then the vote as below
         u32 best_n = 0;
         for (const Cam &c : cs) best_n = std::max(best_n, c.inliers);
-        const Cam *pick = nullptr;
+        const bool game_pick = game_k >= 0 && !(cs[(size_t)game_k].inliers == 0 && best_n >= 10);
+        by_game = game_pick;
+        const Cam *pick = game_pick ? &cs[(size_t)game_k] : nullptr;
         double pick_score = 1e300;
         for (const Cam &c : cs) {
+            if (game_pick) break;
             if ((double)c.inliers < best_n * 0.9) continue;
             double dd = 0;
             for (int k = 0; k < 3; k++) { double d = c.t[k] - (prev_cam_ ? prev_cam_t_[k] : 0.0); dd += d * d; }
@@ -499,7 +537,7 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
             if (score < pick_score) { pick_score = score; pick = &c; }
         }
         if (pick) cam = *pick;
-        cam.known = cam.inliers >= 3;
+        cam.known = game_pick || cam.inliers >= 3;       // (R7) the game's camera is known with any count
         if (g_cand_log) {       // TEST: the candidates as they stood (rotation as a quaternion w x y z, the translation, the counts) and the pick
             u32 na = 0, nb = 0, nu = 0;
             for (const auto &e : EA) na += is_object(e) ? 1u : 0u;
@@ -511,8 +549,8 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
                 fprintf(g_cand_log, "C a=%u b=%u k=%zu votes=%d inl=%u uniq=%u t=%.4f,%.4f,%.4f q=%.6f,%.6f,%.6f,%.6f\n", a_->serial, b_->serial, k,
                         votes_of[k], cs[k].inliers, cs[k].unique, cs[k].t[0], cs[k].t[1], cs[k].t[2], q[0], q[1], q[2], q[3]);
             }
-            fprintf(g_cand_log, "K a=%u b=%u pick=%d known=%d best=%u objects=%u,%u unique_b=%u\n", a_->serial, b_->serial,
-                    pick ? (int)(pick - cs.data()) : -1, cam.known ? 1 : 0, best_n, na, nb, nu);
+            fprintf(g_cand_log, "K a=%u b=%u pick=%d known=%d best=%u objects=%u,%u unique_b=%u game=%d\n", a_->serial, b_->serial,
+                    pick ? (int)(pick - cs.data()) : -1, cam.known ? 1 : 0, best_n, na, nb, nu, game_k);
         }
         if (!cam.known) { cam = Cam(); }
     }
@@ -521,6 +559,7 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
     pr_.cam_known = cam.known;
     pr_.cam_inliers = cam.inliers;
     pr_.cam_unique = cam.unique;
+    pr_.cam_game = by_game && cam.known;
     pr_.cam_move = (float)std::sqrt(dot3(cam.t, cam.t));
     pr_.cam_degrees = (float)rot_degrees(cam_q_, std::array<double, 4>{1, 0, 0, 0}.data());
     prev_cam_ = cam.known;
@@ -545,6 +584,35 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
         if (usedA[p.ia] || partner_[p.ib] >= 0) continue;
         usedA[p.ia] = 1; partner_[p.ib] = p.ia; stat[p.ib] = 1;
     }
+    // (R7, the owner's house flicker and bridge surface, 15 Dec 2026) the same object drawn with another attribute table: the same
+    // submitter, points and polygons, the camera explaining it. The game swaps an object's attribute table between lists (S2 50's roof
+    // pieces, S1 battle 2's crates), and the identity includes it: such an object had no partner of its own kind, and the pass below
+    // took another copy with A's table, anywhere on the map, for its move (S2 50.16, refresh 2936: a roof piece paired 317 units and
+    // 90 degrees away, drawn turned across the path in between)
+    {
+        std::map<std::tuple<u32, u32, u32, u32, u32>, std::vector<int>> shape;
+        auto shape_of = [](const Entry &e) { return std::make_tuple(e.submitter, e.mesh.points, e.mesh.polys, e.mesh.npoints, e.mesh.npolys); };
+        for (size_t i = 0; i < EA.size(); i++) if (is_object(EA[i]) && !usedA[i]) shape[shape_of(EA[i])].push_back((int)i);
+        std::vector<P> var;
+        for (size_t j = 0; j < EB.size(); j++) {
+            if (!is_object(EB[j]) || partner_[j] >= 0) continue;
+            auto it = shape.find(shape_of(EB[j]));
+            if (it == shape.end()) continue;
+            for (int i : it->second) {
+                if (EA[i].mesh.attrs == EB[j].mesh.attrs || !explained(MA[i], MB[j], cam)) continue;    // (the same table: the pass above)
+                double p[3], d2 = 0;
+                mulv(cam.R, MA[i].t, p);
+                for (int k = 0; k < 3; k++) { double d = p[k] + cam.t[k] - MB[j].t[k]; d2 += d * d; }
+                var.push_back({d2, i, (int)j});
+            }
+        }
+        std::sort(var.begin(), var.end(), [](const P &x, const P &y) { return x.d < y.d; });
+        for (const P &p : var) {
+            if (usedA[p.ia] || partner_[p.ib] >= 0) continue;
+            usedA[p.ia] = 1; partner_[p.ib] = p.ia; stat[p.ib] = 1;
+            pr_.variants++;
+        }
+    }
     // the others, objects that move by themselves: the nearest in A's camera frame (B's place seen with the camera's move taken out)
     prs.clear();
     double RT[9];
@@ -567,6 +635,26 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
     for (const P &p : prs) {
         if (usedA[p.ia] || partner_[p.ib] >= 0) continue;
         usedA[p.ia] = 1; partner_[p.ib] = p.ia;
+    }
+    if (FILE *et = entry_trace()) {
+        // TEST: each pair the second pass made among look-alikes: its residual, and each candidate's place and turn left after the camera
+        // (what the first pass's test, STATIC_POS and STATIC_ROT, measured)
+        for (size_t j = 0; j < EB.size(); j++) {
+            if (!candb[j] || stat[j] || partner_[j] < 0 || (candb[j]->size() < 2 && nb_key[key_of(EB[j])] < 2)) continue;
+            fprintf(et, "U %u..%u b=%zu a=%d sub=%08X pts=%08X nA=%zu nB=%u:", a_->serial, b_->serial, j, partner_[j], EB[j].submitter,
+                    EB[j].mesh.points, candb[j]->size(), nb_key[key_of(EB[j])]);
+            int shown = 0;
+            for (int i : *candb[j]) {
+                if (++shown > 6) break;
+                double p[3], d2 = 0, R[9], rot = 0;
+                mulv(cam.R, MA[i].t, p);
+                for (int k = 0; k < 3; k++) { double d = p[k] + cam.t[k] - MB[j].t[k]; d2 += d * d; }
+                mul3(cam.R, MA[i].R, R);
+                for (int k = 0; k < 9; k++) rot = std::max(rot, std::fabs(R[k] - MB[j].R[k]));
+                fprintf(et, " a%d pos=%.2f rot=%.4f%s", i, std::sqrt(d2), rot, usedA[i] && i != partner_[j] ? "u" : "");
+            }
+            fprintf(et, "\n");
+        }
     }
     // the map's submitters: those with objects the camera explains (their objects stand still in the world)
     std::vector<u32> subs;
@@ -1255,6 +1343,69 @@ const scene::SceneFrame &Interpolator::build(float t, const Reader &rd, Frame &f
             if (fr.split >= fr.items.size()) split = (u32)kept.size();
             fr.items = std::move(kept);
             fr.split = split;
+        }
+    }
+    if (FILE *et = entry_trace(); et && t_real > 0 && fra_ && frb_) {
+        // TEST: per object drawn in between: its entry (E: entering, B's index), submitter, role (bit 0 own move, bit 1 points, 4 hidden),
+        // B's partner, and the mean of its polygons' corners (screen dots from the centre) with their count, in between / in A / in B
+        struct C { double x = 0, y = 0; u32 n = 0; };
+        auto cen = [](const Poly &p, C &c) { for (int v = 0; v < 4; v++) { c.x += p.v[v].x / 4; c.y += p.v[v].y / 4; } c.n++; };
+        std::unordered_map<u32, C> ca, cb, ci;
+        for (const Poly &p : fra_->polys) cen(p, ca[p.entry]);
+        for (const Poly &p : frb_->polys) cen(p, cb[p.entry]);
+        for (const Item &it : fr.items) if (it.poly >= 0) cen(fr.polys[(size_t)it.poly], ci[fr.polys[(size_t)it.poly].entry]);
+        auto at = [](const std::unordered_map<u32, C> &m, u32 k, char *s) {
+            auto f = m.find(k);
+            if (f == m.end() || !f->second.n) snprintf(s, 40, "-");
+            else snprintf(s, 40, "%u@%.0f,%.0f", f->second.n, f->second.x / f->second.n, f->second.y / f->second.n);
+        };
+        fprintf(et, "E serial=%u..%u t=%.3f\n", a_->serial, b_->serial, t_real);
+        for (const Entry &e : out_.entries) {
+            if (e.kind != scene::OBJECT || !e.mesh.mesh || !ci.count(e.seq)) continue;
+            int ia = -1, jb = -1, role = -1;
+            if (e.seq >= ENTER_SEQ) jb = (int)(e.seq - ENTER_SEQ);
+            else if (e.seq < a_index_.size() && (ia = a_index_[e.seq]) >= 0) { jb = pair_b_[(size_t)ia]; role = role_of((size_t)ia); }
+            char si[40], sa[40], sb[40];
+            at(ci, e.seq, si); at(ca, e.seq, sa);
+            if (jb >= 0) at(cb, b_->entries[(size_t)jb].seq, sb); else snprintf(sb, 40, "-");
+            fprintf(et, "  %s%u sub=%u pts=%08X role=%d b=%d I=%s A=%s B=%s key=%08X,%08X,%u,%u\n", e.seq >= ENTER_SEQ ? "E" : "",
+                    e.seq >= ENTER_SEQ ? e.seq - ENTER_SEQ : e.seq, e.submitter, e.mesh.points, role, jb, si, sa, sb, e.mesh.polys, e.mesh.attrs,
+                    e.mesh.npoints, e.mesh.npolys);
+        }
+        // each polygon drawn in between against the same polygon (entry, number in the mesh) in A's and B's own frames: those over 20 dots
+        // from both (or in neither), with their corners and whether the record is B's
+        std::unordered_map<u64, const Poly *> pa, pb;
+        for (const Poly &p : fra_->polys) pa[(u64)p.entry << 32 | p.index] = &p;
+        for (const Poly &p : frb_->polys) pb[(u64)p.entry << 32 | p.index] = &p;
+        std::unordered_map<u32, int> jb_of;
+        for (const Entry &e : out_.entries) {
+            if (e.kind != scene::OBJECT) continue;
+            int ia, jb = -1;
+            if (e.seq >= ENTER_SEQ) jb = (int)(e.seq - ENTER_SEQ);
+            else if (e.seq < a_index_.size() && (ia = a_index_[e.seq]) >= 0) jb = pair_b_[(size_t)ia];
+            jb_of[e.seq] = jb;
+        }
+        auto ctr = [](const Poly &p, double &x, double &y) { x = y = 0; for (int v = 0; v < 4; v++) { x += p.v[v].x / 4; y += p.v[v].y / 4; } };
+        for (size_t q = 0; q < fr.items.size(); q++) {
+            if (fr.items[q].poly < 0) continue;
+            const size_t k = (size_t)fr.items[q].poly;
+            const Poly &p = fr.polys[k];
+            double x, y, ax, ay, bx, by, da = 1e9, db = 1e9;
+            ctr(p, x, y);
+            auto fa = pa.find((u64)p.entry << 32 | p.index);
+            if (p.entry < ENTER_SEQ && fa != pa.end()) { ctr(*fa->second, ax, ay); da = std::hypot(ax - x, ay - y); }
+            auto jt = jb_of.find(p.entry);
+            const int jb = jt != jb_of.end() ? jt->second : -1;
+            if (jb >= 0) {
+                auto fb = pb.find((u64)b_->entries[(size_t)jb].seq << 32 | p.index);
+                if (fb != pb.end()) { ctr(*fb->second, bx, by); db = std::hypot(bx - x, by - y); }
+            }
+            if (std::min(da, db) <= 20) continue;
+            const bool brec = k < partner.size() && partner[k] >= (s32)a_->recs.size();
+            fprintf(et, "  P %s%u #%u at %d of %zu: (%.0f,%.0f) (%.0f,%.0f) (%.0f,%.0f) (%.0f,%.0f) dA=%.0f dB=%.0f key=%u pmod=%04X tex=%u rec=%s%s\n",
+                    p.entry >= ENTER_SEQ ? "E" : "", p.entry >= ENTER_SEQ ? p.entry - ENTER_SEQ : p.entry, p.index, (int)q, fr.items.size(),
+                    p.v[0].x, p.v[0].y, p.v[1].x, p.v[1].y, p.v[2].x, p.v[2].y, p.v[3].x, p.v[3].y, da < 1e8 ? da : -1.0, db < 1e8 ? db : -1.0,
+                    p.key, p.pmod, p.texno, brec ? "B" : "A", (p.v[0].flags | p.v[1].flags | p.v[2].flags | p.v[3].flags) & V_NEAR ? " near" : "");
         }
     }
     build_list(out_, fr, L, fra_ ? &partner : nullptr, fra_ ? &ref : nullptr);

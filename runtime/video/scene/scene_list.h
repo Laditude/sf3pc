@@ -108,6 +108,12 @@ struct FrameState {
     u8 depth_shift = 0;                                     // (GBR+173)
     s32 light[3] = {};                                      // (GBR+88..96)
     s32 window[2] = {};                                     // the screen window (GBR+140, +156)
+    // (R7, the owner's 60 fps reports) the camera the game set for this list: SGL's current matrix as 1ST's look-at (0x06009BF8) left
+    // it, at its last call with the eye at the camera's place 0x06023AE0 while the list was filled (sgltap.cpp): the 3x4 matrix in
+    // modelview's layout (16.16, rows), the one the objects standing in the world are drawn from. look false: no such call (the
+    // in-between pictures then estimate the camera from the objects alone)
+    bool look = false;
+    s32 look_m[12] = {};
 };
 
 // A textured command's texture as the platform identifies it (docs/SGL_PATH.md sections 3.2 and 9.7: the design's TexRef;

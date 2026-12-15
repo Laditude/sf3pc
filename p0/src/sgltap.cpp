@@ -777,28 +777,46 @@ int sgltap_selftest(void)
     return bad;
 }
 
-// TEST (P25/P26, 15 Dec 2026; the front end's --interp-test FILE): 1ST's look-at (ORIG 0x06009BF8, sgl_look_at: the current
-// matrix turned to look from the eye toward the target, rolled) is wrapped; each call's eye, target (16.16, the game's
-// world) and roll go to FILE with the serial of the scene list being filled and the V-blank: the camera the game itself set,
-// beside the camera the in-between pictures estimate from the lists (interp.cpp's C and K lines). Off unless asked.
+// (R7, the owner's 60 fps reports) 1ST's look-at (ORIG 0x06009BF8, sgl_look_at: the current matrix turned to look from the eye
+// toward the target, rolled) is wrapped while the in-between pictures are on: a call whose eye is the camera's place (1ST's
+// 0x06023AE0; X006's sky call passes its own copy, 0x060488A0) is the camera the game set, kept in the scene list being filled
+// (FrameState::look; its last such call), so interp.cpp takes the camera's move between two lists from the game rather than from a
+// vote among the objects. TEST (P25/P26, the front end's --interp-test FILE): each call's eye, target (16.16, the game's world) and
+// roll also go to FILE with the serial of the scene list being filled and the V-blank (the L lines).
 void *disp_unit_fn(u32 a);                                    // dispatch.cpp
 namespace {
 FILE *g_look_log;
+bool g_look_on;
+const u32 CAMERA_EYE = 0x06023AE0;
 typedef void (*LookFn)(u32, u32, s32);
 LookFn g_look_orig;
 __attribute__((noinline)) void look_hle(u32 eye, u32 target, s32 roll)
 {
     if (!g_look_orig) g_look_orig = (LookFn)disp_unit_fn(img_fn(0x06009BF8));
-    if (!g_look_orig) fatal("--interp-test: 1ST's look-at (0x06009BF8) is not resident");
+    if (!g_look_orig) fatal("1ST's look-at (0x06009BF8) is not resident");
     if (g_look_log)
         fprintf(g_look_log, "L list=%u vblank=%u ea=%08X ta=%08X eye=%d,%d,%d at=%d,%d,%d roll=%d\n", g_serial + 1, g_frames, eye, target,
                 (s32)rd32(eye), (s32)rd32(eye + 4), (s32)rd32(eye + 8), (s32)rd32(target), (s32)rd32(target + 4), (s32)rd32(target + 8),
                 (int)(s16)roll);
     g_look_orig(eye, target, roll);
+    if (eye == CAMERA_EYE && g_cur) {                         // SGL's current matrix (GBR+28) as the look-at left it
+        const u32 m = fold(rd32(fold(pc_gbr_get() + 28)));
+        if (mem_mapped(m) && mem_mapped(m + 44)) {
+            scene::FrameState &st = g_cur->st;
+            st.look = true;
+            for (int k = 0; k < 12; k++) st.look_m[k] = (s32)rd32(m + 4 * k);
+        }
+    }
 }
 }  // namespace
+void sgltap_look_on(void)
+{
+    if (g_look_on) return;
+    g_look_on = true;
+    disp_hle(img_fn(0x06009BF8), (hostfn)look_hle, "1ST's look-at: the game's camera kept with the scene list (in-between pictures)");
+}
 void sgltap_look_log(FILE *f)
 {
     g_look_log = f;
-    disp_hle(img_fn(0x06009BF8), (hostfn)look_hle, "TEST: 1ST's look-at logged (--interp-test)");
+    sgltap_look_on();
 }

@@ -60,6 +60,7 @@
 #include <chrono>
 #include <cstring>
 #include <filesystem>
+#include <map>
 #include <sstream>
 #include <thread>
 #include "plat.h"
@@ -72,6 +73,7 @@ namespace vdpgpu { extern uint32_t g_dbg_rec; extern int g_dbg_override; }
 void sglnat_set_ini(int);                   // p0/src/sglnative.cpp, sglbuf.cpp: sf3pc.ini's sgl_native, sgl_limits (a command line's wins)
 void sglbuf_set_ini(int);
 void sgltap_look_log(FILE *f);              // p0/src/sgltap.cpp: TEST (P25/P26, --interp-test) 1ST's look-at calls to f
+void sgltap_look_on(void);                  // p0/src/sgltap.cpp: (R7) 1ST's look-at kept with each scene list (the in-between camera)
 
 namespace {
 
@@ -101,6 +103,7 @@ struct CmdLine {
                                             // not for players, the owner 13 Dec 2026; B's memory draws them instead, interp_b_mem)
     int interp_b_mem = 1;                   // (13 Dec 2026) the in-between pictures draw the polygons A's VDP1 memory can't serve from B's memory
                                             // (enh::InterpParams::b_mem); --interp-b-mem 0: left out, as before
+    int interp_game_camera = 1;             // (R7) the camera from 1ST's look-at (enh::InterpParams::game_camera); --interp-game-camera 0: the vote alone
     int interp_vdp2 = 1;                    // SG8 (test): --interp-vdp2 0, VDP2's planes move only with their own steps (phase 3)
     float interp_vdp2_limit = 0;            // SG8 (test): --interp-vdp2-limit D, the scroll move (dots) above which a plane cuts
     std::string interp_log;                 // SG8 (test): --interp-log FILE
@@ -874,6 +877,7 @@ void interp_new_frame(FrameOut *f)
     P.ip.params.zoom_limit = g_cl.interp_zoom_limit;
     P.ip.params.enter = g_cl.interp_enter;
     P.ip.params.b_mem = g_cl.interp_b_mem;
+    P.ip.params.game_camera = g_cl.interp_game_camera;
     const bool vram_ok = !P.va.vram.empty() && P.va.vram.size() == P.vb.vram.size();
     const enh::InterpPair &pr = P.ip.set_pair(P.A, P.B, P.fr_a, P.fr_b, vram_ok ? P.va.vram.data() : nullptr, vram_ok ? P.vb.vram.data() : nullptr,
                                               vram_ok ? P.vb.vram.size() : 0);
@@ -889,12 +893,12 @@ void interp_new_frame(FrameOut *f)
     if (P.pair && !pr.cut) P.pairs_used++;
     if (P.log)
         fprintf(P.log, "P frame=%u serial=%u..%u vblanks=%u..%u span=%u objects=%u matched=%u interp=%u jumped=%u unmatched=%u points=%u fallback=%u "
-                        "polys=%u/%u cut=%d%s%s maxmove=%.1f maxdeg=%.1f statics=%u cam=%d caminl=%u camuniq=%u cammove=%.1f camdeg=%.2f sprites=%u spr_matched=%u spr_moved=%u spr_far=%u spr_held=%u "
-                        "focal=%d..%d fkinds=%u zoom=%d reused=%u rebased=%u enter=%u replaced=%u rkept=%u enter_left=%u brecs=%u/%u gmoved=%u bfail=%u,%u,%u enter_bmem=%u\n",
+                        "polys=%u/%u cut=%d%s%s maxmove=%.1f maxdeg=%.1f statics=%u cam=%d camgame=%d caminl=%u camuniq=%u cammove=%.1f camdeg=%.2f sprites=%u spr_matched=%u spr_moved=%u spr_far=%u spr_held=%u "
+                        "focal=%d..%d fkinds=%u zoom=%d reused=%u rebased=%u variants=%u enter=%u replaced=%u rkept=%u enter_left=%u brecs=%u/%u gmoved=%u bfail=%u,%u,%u enter_bmem=%u\n",
                 f->frame, pr.serial_a, pr.serial_b, P.vb_a, P.vb_b, P.span, pr.objects, pr.matched, pr.interpolated, pr.jumped, pr.unmatched,
                 pr.points, pr.fallback, pr.polys_interp, pr.polys_total, pr.cut ? 1 : 0, pr.cut ? " why=" : "", pr.why, pr.max_move, pr.max_degrees,
-                pr.statics, pr.cam_known ? 1 : 0, pr.cam_inliers, pr.cam_unique, pr.cam_move, pr.cam_degrees, pr.sprites, pr.sprites_matched, pr.sprites_moved, pr.sprites_far, pr.sprites_text_held,
-                pr.focal_a, pr.focal_b, pr.focal_kinds, pr.zoom ? 1 : 0, pr.reused, pr.rebased, pr.entering, pr.replaced, pr.replaced_kept, pr.entering_left, pr.b_recs_usable, pr.b_recs, pr.b_gouraud_moved,
+                pr.statics, pr.cam_known ? 1 : 0, pr.cam_game ? 1 : 0, pr.cam_inliers, pr.cam_unique, pr.cam_move, pr.cam_degrees, pr.sprites, pr.sprites_matched, pr.sprites_moved, pr.sprites_far, pr.sprites_text_held,
+                pr.focal_a, pr.focal_b, pr.focal_kinds, pr.zoom ? 1 : 0, pr.reused, pr.rebased, pr.variants, pr.entering, pr.replaced, pr.replaced_kept, pr.entering_left, pr.b_recs_usable, pr.b_recs, pr.b_gouraud_moved,
                 pr.b_fail_tex, pr.b_fail_lut, pr.b_fail_gouraud, pr.entering_b_mem);
 }
 
@@ -1061,6 +1065,239 @@ void interp_report()
 // the camera candidates of each pair and the pick (interp.cpp's C and K lines) and each call of 1ST's look-at (sgltap.cpp's L lines: the
 // camera the game set); --interp-log FILE the P and R lines of a window run. Same frames, lists and plans as a window run with
 // --window-sync 1 and an unlocked display (vsync 0): no window is made, nothing is shown.
+// TEST (R7, the owner's 60 fps reports: a white surface, a house flickering into view, a grass tile not drawn): the in-between picture's
+// 3D coverage against A's and B's. The screen (352 x 224 dots about the window centre) in cells of 4 x 4 dots; a cell is covered by a
+// frame when the centre of the cell lies in one of its drawn polygons. A V line (interp.log) for an in-between refresh with HOLES (cells
+// both A and B cover that the in-between does not: something left out) or FRESH cells (the in-between covers them, neither A nor B: something
+// drawn that the game's pictures do not show), at least 4 of either; and BIG polygons (over 16,000 square dots, more than twice the
+// same polygon's area in A). Per kind, the bounding box in dots and the entries behind it: seq, submitter, role (0 the camera's, 1 moves by
+// itself, 2 its points move, 4 hidden, E entering from B), cells.
+namespace {
+struct Cover {
+    static constexpr int W = 88, H = 56, X0 = -176, Y0 = -112, C = 4;
+    std::vector<s32> who;                   // per cell: the last covering polygon's entry seq + 1 (0: none)
+    void clear() { who.assign(W * H, 0); }
+    void add(const enh::Frame &fr)
+    {
+        for (const enh::Item &it : fr.items) {
+            if (it.poly < 0 || (size_t)it.poly >= fr.polys.size()) continue;
+            const enh::Poly &p = fr.polys[(size_t)it.poly];
+            float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
+            for (int k = 0; k < 4; k++) { x0 = std::min(x0, p.v[k].x); x1 = std::max(x1, p.v[k].x); y0 = std::min(y0, p.v[k].y); y1 = std::max(y1, p.v[k].y); }
+            int cx0 = std::max(0, (int)std::floor((x0 - X0) / C)), cx1 = std::min(W - 1, (int)std::floor((x1 - X0) / C));
+            int cy0 = std::max(0, (int)std::floor((y0 - Y0) / C)), cy1 = std::min(H - 1, (int)std::floor((y1 - Y0) / C));
+            for (int cy = cy0; cy <= cy1; cy++)
+                for (int cx = cx0; cx <= cx1; cx++) {
+                    const float px = X0 + cx * C + C * 0.5f, py = Y0 + cy * C + C * 0.5f;
+                    auto in_tri = [&](const enh::Vert &a, const enh::Vert &b, const enh::Vert &c) {
+                        float d1 = (b.x - a.x) * (py - a.y) - (b.y - a.y) * (px - a.x);
+                        float d2 = (c.x - b.x) * (py - b.y) - (c.y - b.y) * (px - b.x);
+                        float d3 = (a.x - c.x) * (py - c.y) - (a.y - c.y) * (px - c.x);
+                        bool neg = d1 < 0 || d2 < 0 || d3 < 0, pos = d1 > 0 || d2 > 0 || d3 > 0;
+                        return !(neg && pos);
+                    };
+                    if (in_tri(p.v[0], p.v[1], p.v[2]) || in_tri(p.v[0], p.v[2], p.v[3])) who[(size_t)(cy * W + cx)] = (s32)p.entry + 1;
+                }
+        }
+    }
+};
+Cover g_cov_a, g_cov_b, g_cov_i;
+float poly_area(const enh::Poly &p)
+{
+    float s = 0;
+    for (int k = 0; k < 4; k++) { const enh::Vert &a = p.v[k], &b = p.v[(k + 1) & 3]; s += a.x * b.y - b.x * a.y; }
+    return std::fabs(s) * 0.5f;
+}
+}  // namespace
+void interp_cover_check(const FrameOut *f, int sub)
+{
+    InterpPath &P = g_ip;
+    if (!P.log || !P.active || !P.scene || !P.fr_a || !P.fr_b || !P.A) return;
+    g_cov_a.clear(); g_cov_b.clear(); g_cov_i.clear();
+    g_cov_a.add(*P.fr_a); g_cov_b.add(*P.fr_b); g_cov_i.add(P.fr);
+    std::map<u32, size_t> a_index, b_index;         // the entry seq -> its index (the interpolator's roles are by A's index)
+    for (size_t i = 0; i < P.A->entries.size(); i++) a_index[P.A->entries[i].seq] = i;
+    if (P.B) for (size_t i = 0; i < P.B->entries.size(); i++) b_index[P.B->entries[i].seq] = i;
+    // side 0: a polygon of A or of the in-between (an entering one: 0x40000000 + B's index); side 1: of B
+    auto submitter_of = [&](u32 seq, int side) -> u32 {
+        if (side == 0 && seq >= 0x40000000u) { u32 j = seq - 0x40000000u; return P.B && j < P.B->entries.size() ? P.B->entries[j].submitter : 0; }
+        const std::map<u32, size_t> &ix = side ? b_index : a_index;
+        const scene::SceneFrame *F = side ? P.B.get() : P.A.get();
+        auto it = ix.find(seq);
+        return F && it != ix.end() ? F->entries[it->second].submitter : 0;
+    };
+    auto who_str = [&](std::map<u32, int> &m, bool b_side) {
+        std::vector<std::pair<int, u32>> v;
+        for (auto &kv : m) v.push_back({kv.second, kv.first});
+        std::sort(v.rbegin(), v.rend());
+        std::string s;
+        for (size_t k = 0; k < v.size() && k < 4; k++) {
+            const u32 seq = v[k].second;
+            const bool ent = !b_side && seq >= 0x40000000u;
+            char r[8];
+            if (b_side) snprintf(r, sizeof r, "B");
+            else if (ent) snprintf(r, sizeof r, "E");
+            else { auto it = a_index.find(seq); snprintf(r, sizeof r, "%u", it != a_index.end() ? (unsigned)P.ip.role_of(it->second) : 9u); }
+            s += fmt(" %u:%08X:%s:%d", seq, submitter_of(seq, b_side ? 1 : 0), r, v[k].first);
+        }
+        return s;
+    };
+    int holes = 0, fresh = 0, hb[4] = {999, 999, -999, -999}, fb[4] = {999, 999, -999, -999};
+    std::map<u32, int> hole_a, hole_b, fresh_i;
+    for (int cy = 0; cy < Cover::H; cy++)
+        for (int cx = 0; cx < Cover::W; cx++) {
+            const size_t c = (size_t)(cy * Cover::W + cx);
+            const s32 a = g_cov_a.who[c], b = g_cov_b.who[c], i = g_cov_i.who[c];
+            const int x = Cover::X0 + cx * Cover::C, y = Cover::Y0 + cy * Cover::C;
+            if (a && b && !i) {
+                holes++; hole_a[(u32)(a - 1)]++; hole_b[(u32)(b - 1)]++;
+                hb[0] = std::min(hb[0], x); hb[1] = std::min(hb[1], y); hb[2] = std::max(hb[2], x + Cover::C); hb[3] = std::max(hb[3], y + Cover::C);
+            }
+            if (i && !a && !b) {
+                fresh++; fresh_i[(u32)(i - 1)]++;
+                fb[0] = std::min(fb[0], x); fb[1] = std::min(fb[1], y); fb[2] = std::max(fb[2], x + Cover::C); fb[3] = std::max(fb[3], y + Cover::C);
+            }
+        }
+    // big polygons: the in-between's against the same polygon of A (entry seq, polygon number)
+    std::map<u64, float> area_a;
+    for (const enh::Item &it : P.fr_a->items)
+        if (it.poly >= 0) { const enh::Poly &p = P.fr_a->polys[(size_t)it.poly]; area_a[(u64)p.entry << 32 | p.index] = poly_area(p); }
+    std::string big;
+    int nbig = 0;
+    for (const enh::Item &it : P.fr.items) {
+        if (it.poly < 0) continue;
+        const enh::Poly &p = P.fr.polys[(size_t)it.poly];
+        const float ar = poly_area(p);
+        if (ar < 16000.f) continue;
+        auto ia = area_a.find((u64)p.entry << 32 | p.index);
+        const float aa = ia != area_a.end() ? ia->second : 0.f;
+        if (aa > 0 && ar <= 2 * aa) continue;
+        if (++nbig <= 3) {
+            bool near = false;
+            for (int k = 0; k < 4; k++) near |= (p.v[k].flags & enh::V_NEAR) != 0;
+            const bool ent = p.entry >= 0x40000000u;
+            big += fmt(" %u:%08X:%u:area=%.0f,a=%.0f%s%s%s", p.entry, submitter_of(p.entry, 0), p.index, ar, aa, ent ? ",E" : "", near ? ",near" : "", p.textured ? "" : ",flat");
+        }
+    }
+    if (holes < 4 && fresh < 4 && !nbig) return;
+    fprintf(P.log, "V frame=%u sub=%d t=%.3f serial=%u..%u holes=%d", f->frame, sub, P.t, P.A->serial, f->scene ? f->scene->serial : 0, holes);
+    if (holes >= 4) fprintf(P.log, " hbox=%d,%d,%d,%d hA=%s hB=%s", hb[0], hb[1], hb[2], hb[3], who_str(hole_a, false).c_str(), who_str(hole_b, true).c_str());
+    fprintf(P.log, " fresh=%d", fresh);
+    if (fresh >= 4) fprintf(P.log, " fbox=%d,%d,%d,%d fI=%s", fb[0], fb[1], fb[2], fb[3], who_str(fresh_i, false).c_str());
+    fprintf(P.log, " big=%d%s\n", nbig, big.c_str());
+}
+
+// TEST (R7; --interp-test with --dump-frames DIR --shot-at N,...): each refresh of the frames listed, as the window would draw it, written
+// as DIR/fNNNNN_sK.vdps (K the refresh, t in the file's META): an in-between refresh with A's VDP1 memory whose command table holds the
+// in-between list, each float polygon (a marker) turned back into its VDP1 command with the corners rounded down (vdpview draws it at
+// 1x precision), and the VDP2 state the refresh shows; any other refresh as the frame on screen. A list longer than A's command area
+// overwrites what follows it in the copy (the file says so: cmd_bytes)
+void interp_dump(const FrameOut *f, int sub)
+{
+    if (g_cl.dump_dir.empty() || g_cl.shot_at.empty()) return;
+    if (!std::binary_search(g_cl.shot_at.begin(), g_cl.shot_at.end(), f->frame)) return;
+    InterpPath &P = g_ip;
+    const vdpref::VdpSnapshot &s = f->snap;
+    std::vector<u8> v1 = s.vdp1_vram;
+    u32 cmd_bytes = 0;
+    u32 bm_cmds = 0, bm_moved = 0, bm_skipped = 0;
+    if (P.active && P.scene && v1.size() >= 0x80000) {
+        const enh::List &L = P.L;
+        cmd_bytes = (u32)std::min<size_t>(L.bytes.size(), v1.size());
+        memcpy(v1.data(), L.bytes.data(), cmd_bytes);
+        // the records the window draws from B's VDP1 memory (Interpolator::b_mem, enhanced_apply's second copy): their texture, colour
+        // table and Gouraud table copied from B's memory into gaps of the snapshot's memory that no command reads (nor the command
+        // table), and the command pointed there (one memory for vdpview)
+        const u8 *bv = interp_b_vram();
+        const std::vector<char> &bm = P.ip.b_mem();
+        auto be = [](const u8 *c, int o) { return (u32)(c[o] << 8 | c[o + 1]); };
+        auto put = [](u8 *c, int o, u32 v) { c[o] = (u8)(v >> 8); c[o + 1] = (u8)v; };
+        auto tex_bytes = [&](const u8 *c) {
+            const u32 pmod = be(c, 4), size = be(c, 0x0A), mode = (pmod >> 3) & 7;
+            const u32 w = ((size >> 8) & 0x3F) * 8u, h = size & 0xFFu;
+            return mode <= 1 ? w * h / 2 : mode <= 4 ? w * h : w * h * 2;
+        };
+        std::vector<std::pair<u32, u32>> gaps;               // [start, end) no command reads
+        if (bv && !bm.empty()) {
+            std::vector<std::pair<u32, u32>> used{{0, (cmd_bytes + 31u) & ~31u}};
+            for (u32 at = 0; at + 32 <= cmd_bytes; at += 32) {
+                const u8 *c = v1.data() + at;
+                const u32 ctrl = be(c, 0);
+                if (ctrl & 0x8000) continue;
+                const u32 cmd = (ctrl & 15) == 12 ? (be(c, 0x0C) & 15) : (ctrl & 15), pmod = be(c, 4);
+                if (cmd <= 2) { used.emplace_back(be(c, 8) * 8u, be(c, 8) * 8u + tex_bytes(c)); if (((pmod >> 3) & 7) == 1) used.emplace_back(be(c, 6) * 8u, be(c, 6) * 8u + 32); }
+                if (cmd <= 7 && (pmod & 4)) used.emplace_back(be(c, 0x1C) * 8u, be(c, 0x1C) * 8u + 8);
+            }
+            std::sort(used.begin(), used.end());
+            u32 end = 0;
+            for (const auto &u : used) {
+                const u32 g0 = (end + 31u) & ~31u;
+                if (u.first > g0 && u.first - g0 >= 32) gaps.emplace_back(g0, u.first);
+                end = std::max(end, u.second);
+            }
+            const u32 g0 = (end + 31u) & ~31u;
+            if (g0 < (u32)v1.size()) gaps.emplace_back(g0, (u32)v1.size());
+        }
+        auto take = [&](u32 n) -> s64 {                      // first fit, 32-byte aligned
+            n = (n + 31u) & ~31u;
+            for (auto &g : gaps) if (g.second - g.first >= n) { const u32 a = g.first; g.first += n; return a; }
+            return -1;
+        };
+        for (u32 at = 0; at + 32 <= cmd_bytes; at += 32) {
+            u8 *c = v1.data() + at;
+            const u16 ctrl = (u16)(c[0] << 8 | c[1]);
+            if ((ctrl & 0x8000) || (ctrl & 15) != 12) continue;
+            const u16 orig = (u16)(c[0x0C] << 8 | c[0x0D]), k = (u16)(c[0x1E] << 8 | c[0x1F]);
+            if (k >= L.polys.size()) continue;
+            const enh::FPoly &fp = L.polys[k];
+            c[0] = (u8)(orig >> 8); c[1] = (u8)orig;
+            for (int i = 0; i < 4; i++) {
+                const s16 x = (s16)std::clamp((int)std::floor(fp.x[i]), -32768, 32767), y = (s16)std::clamp((int)std::floor(fp.y[i]), -32768, 32767);
+                c[0x0C + 4 * i] = (u8)((u16)x >> 8); c[0x0D + 4 * i] = (u8)x;
+                c[0x0E + 4 * i] = (u8)((u16)y >> 8); c[0x0F + 4 * i] = (u8)y;
+            }
+            const s32 r = k < L.src_rec.size() ? L.src_rec[k] : -1;
+            if (!bv || r < 0 || (size_t)r >= bm.size() || !bm[(size_t)r]) continue;
+            bm_cmds++;
+            const u32 cmd = orig & 15, pmod = be(c, 4);
+            struct Part { int field; u32 bytes, unit; };
+            Part parts[3]; int n = 0;
+            if (cmd <= 2) { parts[n++] = {8, tex_bytes(c), 8}; if (((pmod >> 3) & 7) == 1) parts[n++] = {6, 32, 8}; }
+            if (pmod & 4) parts[n++] = {0x1C, 8, 8};
+            bool all = true;
+            for (int p = 0; p < n; p++) {
+                const u32 src = be(c, parts[p].field) * 8u;
+                const s64 dst = take(parts[p].bytes);
+                if (dst < 0 || src + parts[p].bytes > 0x80000) { all = false; continue; }
+                memcpy(v1.data() + dst, bv + src, parts[p].bytes);
+                put(c, parts[p].field, (u32)dst / 8u);
+            }
+            if (all) bm_moved++; else bm_skipped++;
+        }
+    }
+    SDL_CreateDirectory(g_cl.dump_dir.c_str());
+    std::string base = g_cl.dump_dir + fmt("/f%05u_s%d", f->frame, sub);
+    std::vector<u8> out;
+    auto le32 = [&](u32 v) { for (int i = 0; i < 4; i++) out.push_back((u8)(v >> (8 * i))); };
+    auto block = [&](const char *tag, const u8 *d, size_t n) {
+        out.insert(out.end(), tag, tag + 4); le32((u32)n); out.insert(out.end(), d, d + n);
+        while (out.size() % 4) out.push_back(0);
+    };
+    std::string meta = fmt("tvmr=%d\nfbcr=%d\nptmr=%d\newdr=%d\newlr=%d\newrr=%d\nfb_draw=%d\ninterp_t=%.4f\nactive=%d\nserial_a=%u\ncmd_bytes=%u\n"
+                           "bmem_cmds=%u\nbmem_moved=%u\nbmem_skipped=%u\n",
+                           s.v1.tvmr, s.v1.fbcr, s.v1.ptmr, s.v1.ewdr, s.v1.ewlr, s.v1.ewrr, s.fb_draw, P.t, P.active ? 1 : 0,
+                           P.A ? P.A->serial : 0, cmd_bytes, bm_cmds, bm_moved, bm_skipped);
+    static const char MAGIC[] = "SF3VDPS1";
+    out.insert(out.end(), MAGIC, MAGIC + 8);
+    le32(5);
+    block("V1RM", v1.data(), v1.size());
+    block("V2RM", s.vdp2_vram.data(), s.vdp2_vram.size());
+    block("V2CR", s.cram.data(), s.cram.size());
+    block("V2RG", s.vdp2_regs.data(), s.vdp2_regs.size());
+    block("META", (const u8 *)meta.data(), meta.size());
+    if (FILE *fp = fopen((base + ".vdps").c_str(), "wb")) { fwrite(out.data(), 1, out.size(), fp); fclose(fp); }
+}
+
 bool interp_test_on() { return !g_cl.interp_test.empty(); }
 int interp_test_run(void *(*start_game)(void))
 {
@@ -1098,9 +1335,11 @@ int interp_test_run(void *(*start_game)(void))
         interp_new_frame(f);
         for (int sub = 0; sub < per; sub++) {
             interp_plan(f, sub, per);
+            interp_cover_check(f, sub);
             const bool frozen = g_ip.freeze, act = g_ip.active;
             const float t = g_ip.t;
             interp_swap_in(f);
+            interp_dump(f, sub);
             interp_swap_out(f);
             if (act) { g_ip.from_b += g_ip.ip.from_b(); g_ip.dropped += g_ip.ip.dropped(); g_ip.from_b_mem += g_ip.ip.from_b_mem(); }
             if (g_ip.log) {
@@ -2013,6 +2252,7 @@ int frontend_arg(int argc, char **argv, int i)
     if (a == "--interp-enter" && v) { g_cl.interp_enter = atoi(n); return 2; }
     if (a == "--interp-hold" && v) { g_cl.interp_hold = atoi(n); return 2; }
     if (a == "--interp-b-mem" && v) { g_cl.interp_b_mem = atoi(n); return 2; }
+    if (a == "--interp-game-camera" && v) { g_cl.interp_game_camera = atoi(n); return 2; }
     if (a == "--interp-vdp2" && v) { g_cl.interp_vdp2 = atoi(n); return 2; }
     if (a == "--interp-vdp2-limit" && v) { g_cl.interp_vdp2_limit = (float)atof(n); return 2; }
     if (a == "--window-sync" && v) { g_cl.window_sync = atoi(n); return 2; }
@@ -2662,6 +2902,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
     }
     if (g_set.sgl_enhanced || enh_test || cmp_test) enh::enhanced_set(true);        // the float front end runs at each frame's close
     sgltap_enable();      // the SGL tap (p0/src/sgltap.cpp) feeds the scene list, and (r23) tells the renderer which commands are SGL's 3D output
+    if (interp_wanted()) sgltap_look_on();      // (R7) the camera the game set, for the in-between pictures (interp.cpp)
     if (g_set.scene_list) printf("sf3pc: the 3D from the SGL-level scene list (%s)\n", g_set.sgl_enhanced ? "the float polygons: sgl_enhanced" : "the exact back end");
     latch_install();
     g_fe_finish = on_finish;

@@ -66,6 +66,10 @@ struct InterpParams {
     // A's VDP1 memory does not hold, is drawn from B's own memory (the renderer's second copy: b_mem() names such records) instead of
     // being left out. TEST (--interp-b-mem 0): left out, as before
     int b_mem = 1;
+    // (R7, the owner's 60 fps reports) the camera's move between two lists taken from the matrices 1ST's look-at left (the game's own
+    // camera, scene::FrameState::look) whenever both lists have it, unless no object stands still under it while 10 or more share
+    // another move; the vote among the objects otherwise. TEST (--interp-game-camera 0): the vote alone, as before
+    int game_camera = 1;
 };
 
 // VDP2's scroll planes between two V-blanks' states (phase 4). The registers are VDP2's 0x120 bytes (Saturn byte order), the
@@ -106,6 +110,7 @@ struct InterpPair {
     u32 cam_inliers = 0;                    // the objects the camera explains exactly (position and orientation)
     u32 cam_unique = 0;                     // (R6, P25) of them: the objects whose look is the only one of its kind in A and in B
     bool cam_known = false;
+    bool cam_game = false;                  // (R7) the camera is the game's (1ST's look-at), not the vote's
     bool cut = false;                       // the whole pair is drawn as A
     const char *why = "";                   // the cut's reason ("" when none)
     float max_move = 0;                     // the largest own move among the matched pairs (seen from the camera)
@@ -117,6 +122,7 @@ struct InterpPair {
     u32 entering = 0;                       // objects of B drawn before they are A (blocks entering the view)
     u32 reused = 0;                         // pairs of the map's objects by object data whose rewritten points stand far apart: another block (not a pair)
     u32 rebased = 0;                        // ... whose rewritten points stand where A's stood: the same block, standing still
+    u32 variants = 0;                       // (R7) pairs the camera explains whose attribute tables differ (the same points and polygons)
     u32 replaced = 0;                       // objects of B with no partner near an object of A with none (the game swapped its object data): B's version drawn in between
     u32 replaced_kept = 0;                  // ... of them, A's version kept (a record of B's is not served by A's memory)
     u32 entering_left = 0;                  // entering objects left out: B's own picture did not list their polygons (and with b_mem off: a
@@ -151,6 +157,9 @@ public:
     // those records' textures, colour tables and Gouraud tables from B's memory
     u32 from_b_mem() const { return from_b_mem_; }
     const std::vector<char> &b_mem() const { return b_mem_; }
+    // TEST (R7, the coverage check of --interp-test): per A entry, bit 0 it moves by itself, bit 1 its points move, bit 2 hidden (its B
+    // version replaces it); 0 for an entry the camera alone moves
+    unsigned char role_of(size_t i) const { return (unsigned char)((i < role_.size() ? role_[i] : 0) | (i < hide_a_.size() && hide_a_[i] ? 4 : 0)); }
 private:
     struct Pose { double s[3]; double q[4]; double t[3]; bool ok; double err[9]; };   // err: the matrix's 3x3 less the one its pose composes to (9.26)
     struct SpriteMove { u32 rec_a; int d[8]; int key_a, key_b; bool moves; };   // A's record, the move of each coordinate word 6-13, the keys
