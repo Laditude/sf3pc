@@ -208,6 +208,7 @@ void draw(Menu &m, std::vector<uint32_t> &out, int w, int h)
         const int ry0 = y0 + 8 * DOT + ROW, foot = 3 * ROW + 6 * DOT, rows = std::max(1, (y1 - foot - ry0) / ROW);
         if (p.sel < p.top) p.top = p.sel;
         if (p.sel >= p.top + rows) p.top = p.sel - rows + 1;
+        std::string cut_name;                       // the chosen row's label in full when its row cuts it (the foot shows it)
         for (int r = 0; r < rows && p.top + r < (int)p.items.size(); r++) {
             int i = p.top + r, y = ry0 + r * ROW;
             Item &it = p.items[i];
@@ -245,6 +246,7 @@ void draw(Menu &m, std::vector<uint32_t> &out, int w, int h)
             if (text_w(lab) > room) {
                 while (lab.size() > 1 && text_w(lab + "...") > room) lab.pop_back();
                 lab += "...";
+                if (chosen) cut_name = it.label;
             }
             text(cv, lx, y + DOT, lab, c);
             if (!it.mid.empty()) {
@@ -264,6 +266,9 @@ void draw(Menu &m, std::vector<uint32_t> &out, int w, int h)
         const int fy = y1 - foot + 2 * DOT;
         cv.rect(x0 + pad, fy - 2 * DOT, x1 - pad, fy - 2 * DOT + DOT / 2 + 1, edge, 0.5f);
         std::string note = !m.status.empty() ? m.status : p.items.empty() ? "" : p.items[p.sel].note;
+        // (15 Dec 2026, R5's "found, not fixed": five Game rows read "Sound driver: command 10 and the ..." and the like) a chosen
+        // row whose label its row cuts: the foot's note starts with the label in full
+        if (m.status.empty() && !cut_name.empty()) note = cut_name + (note.empty() ? std::string() : ". " + note);
         // the note in two lines at most, broken at spaces to the panel's width (a word wider than it is cut)
         std::vector<std::string> lines(1);
         const int wmax = x1 - x0 - 2 * pad;
