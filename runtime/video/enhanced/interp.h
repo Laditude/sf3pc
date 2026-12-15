@@ -40,6 +40,7 @@
 //              rotation parameters t of the way from their values at A's V-blank to B's, per layer; a layer whose move
 //              is larger than its limit, or whose setup differs, keeps the V-blank's own values (a cut for that layer)
 #pragma once
+#include <cstdio>
 #include "../scene/scene_list.h"
 #include "enhanced.h"
 #include <deque>
@@ -185,5 +186,8 @@ private:
     double prev_cam_t_[3] = {0, 0, 0};
     bool prev_cam_ = false;
 };
+
+// TEST (P25/P26, 15 Dec 2026): set_pair writes each pair's camera candidates and its pick to f (null: none)
+void interp_cand_log(FILE *f);
 
 }  // namespace enh

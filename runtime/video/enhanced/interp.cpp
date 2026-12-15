@@ -345,6 +345,10 @@ void drawn_lists(const Frame *F, const std::vector<Entry> &E, std::vector<std::v
 
 }  // namespace
 
+// TEST (P25/P26, 15 Dec 2026; the front end's --interp-test FILE): each pair's camera candidates (C lines) and the pick (K line)
+FILE *g_cand_log = nullptr;
+void interp_cand_log(FILE *f) { g_cand_log = f; }
+
 const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame> a, std::shared_ptr<const scene::SceneFrame> b,
                                          std::shared_ptr<const Frame> fr_a, std::shared_ptr<const Frame> fr_b,
                                          const u8 *vram_a, const u8 *vram_b, size_t vram_n)
@@ -437,9 +441,11 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
         std::partial_sort(top.begin(), top.begin() + std::min<size_t>(top.size(), 10), top.end(), [](const Hyp *x, const Hyp *y) { return x->cnt > y->cnt; });
         if (top.size() > 10) top.resize(10);
         std::vector<Cam> cs;
-        for (const Hyp *h : top) { Cam c; memcpy(c.R, h->d.R, sizeof c.R); memcpy(c.t, h->d.t, sizeof c.t); cs.push_back(c); }
+        std::vector<int> votes_of;                      // (the candidate log) the vote count; -1 no move, -2 the last pair's move
+        for (const Hyp *h : top) { Cam c; memcpy(c.R, h->d.R, sizeof c.R); memcpy(c.t, h->d.t, sizeof c.t); cs.push_back(c); votes_of.push_back(h->cnt); }
         cs.push_back(Cam());                            // no move at all
-        if (prev_cam_) { Cam c; c.t[0] = prev_cam_t_[0]; c.t[1] = prev_cam_t_[1]; c.t[2] = prev_cam_t_[2]; cs.push_back(c); }
+        votes_of.push_back(-1);
+        if (prev_cam_) { Cam c; c.t[0] = prev_cam_t_[0]; c.t[1] = prev_cam_t_[1]; c.t[2] = prev_cam_t_[2]; cs.push_back(c); votes_of.push_back(-2); }
         for (Cam &c : cs) {
             u32 n = 0, u = 0;
             // (9.25) the candidate's translation is refined to what the objects it explains say: the median over them of B's place less the
@@ -494,6 +500,20 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
         }
         if (pick) cam = *pick;
         cam.known = cam.inliers >= 3;
+        if (g_cand_log) {       // TEST: the candidates as they stood (rotation as a quaternion w x y z, the translation, the counts) and the pick
+            u32 na = 0, nb = 0, nu = 0;
+            for (const auto &e : EA) na += is_object(e) ? 1u : 0u;
+            for (const auto &e : EB) nb += is_object(e) ? 1u : 0u;
+            for (char c : unique_b) nu += c ? 1u : 0u;
+            for (size_t k = 0; k < cs.size(); k++) {
+                double q[4];
+                rot_to_quat(cs[k].R, q);
+                fprintf(g_cand_log, "C a=%u b=%u k=%zu votes=%d inl=%u uniq=%u t=%.4f,%.4f,%.4f q=%.6f,%.6f,%.6f,%.6f\n", a_->serial, b_->serial, k,
+                        votes_of[k], cs[k].inliers, cs[k].unique, cs[k].t[0], cs[k].t[1], cs[k].t[2], q[0], q[1], q[2], q[3]);
+            }
+            fprintf(g_cand_log, "K a=%u b=%u pick=%d known=%d best=%u objects=%u,%u unique_b=%u\n", a_->serial, b_->serial,
+                    pick ? (int)(pick - cs.data()) : -1, cam.known ? 1 : 0, best_n, na, nb, nu);
+        }
         if (!cam.known) { cam = Cam(); }
     }
     memcpy(cam_r_, cam.R, sizeof cam_r_); memcpy(cam_t_, cam.t, sizeof cam_t_);

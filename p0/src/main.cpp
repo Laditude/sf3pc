@@ -73,6 +73,8 @@ void rtc_set_start(int y, int mo, int d, int h, int mi, int s);   // io.cpp
 #ifdef SF3PC_FRONTEND
 int frontend_arg(int argc, char **argv, int i);                   // runtime/app/frontend.cpp: its options (args taken)
 int frontend_run(const char *disc, void *(*start_game)(void));    // the window on this thread; the game on its own
+bool frontend_interp_test_on(void);                               // TEST (P25/P26): --interp-test FILE given
+int frontend_interp_test(void *(*start_game)(void));             // the in-between path in a headless run, no window
 std::string frontend_saves_ini(int *cartridge);                   // sf3pc.ini's [saves] folder ("": none) and cartridge
 std::string frontend_saves_default(void);                         // SDL's preference path + "saves"
 std::string frontend_run_opts_ini(void);                          // sf3pc.ini's [run] opts ("": none): the launcher's last profile
@@ -701,6 +703,7 @@ int main(int argc, char **argv)
         return 0;
     }
     if (play) return frontend_run(disc, start_game);
+    if (frontend_interp_test_on()) return frontend_interp_test(start_game);     // TEST (P25/P26): headless only (a play start took the window above)
 #endif
     (void)headless; (void)window; (void)test_out;
     // headless. M2 (32-bit) stays on its main thread: a pointer to one of its C's stack slots is a host address taken

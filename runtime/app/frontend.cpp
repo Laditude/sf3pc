@@ -69,6 +69,9 @@ void texrep_finish(void);        // p0/src/texrep.cpp (SG4d)
 using namespace app;
 using namespace vdpgpu;
 namespace vdpgpu { extern uint32_t g_dbg_rec; extern int g_dbg_override; }
+void sglnat_set_ini(int);                   // p0/src/sglnative.cpp, sglbuf.cpp: sf3pc.ini's sgl_native, sgl_limits (a command line's wins)
+void sglbuf_set_ini(int);
+void sgltap_look_log(FILE *f);              // p0/src/sgltap.cpp: TEST (P25/P26, --interp-test) 1ST's look-at calls to f
 
 namespace {
 
@@ -101,6 +104,7 @@ struct CmdLine {
     int interp_vdp2 = 1;                    // SG8 (test): --interp-vdp2 0, VDP2's planes move only with their own steps (phase 3)
     float interp_vdp2_limit = 0;            // SG8 (test): --interp-vdp2-limit D, the scroll move (dots) above which a plane cuts
     std::string interp_log;                 // SG8 (test): --interp-log FILE
+    std::string interp_test;                // TEST (P25/P26): --interp-test FILE in a headless run (frontend_interp_test)
     int window_sync = 0;                    // SG8 (test): --window-sync 1, the game waits for the window to take each frame
     int hd_preload = -1, hd_sync = -1, hd_threads = 0, hd_budget_mb = -1;   // hdstream: --hd-preload 0|1, --hd-sync 0|1, --hd-threads N, --hd-upload-mb N
     std::string hd_pack;                    // --hd-pack DIR (main.cpp hands it over; the window's own texture service loads it)
@@ -1050,6 +1054,75 @@ void interp_report()
     if (P.log) { fprintf(P.log, "T %s", b + 7); fclose(P.log); P.log = nullptr; }
 }
 
+// TEST (P25/P26, 15 Dec 2026): --interp-test FILE in a headless run (--headless): the in-between pictures' path without a window. The
+// settings come from --config (read only; none: the defaults) and the command line, as a window run's would (frame_rate over 30 needed).
+// Each V-blank's frame is taken as the window takes it with --window-sync 1 (the game waits for it; no pacing), its list matched with
+// the last (interp_new_frame) and each refresh of it planned at its t (interp_plan; the in-between list built, nothing drawn). FILE gets
+// the camera candidates of each pair and the pick (interp.cpp's C and K lines) and each call of 1ST's look-at (sgltap.cpp's L lines: the
+// camera the game set); --interp-log FILE the P and R lines of a window run. Same frames, lists and plans as a window run with
+// --window-sync 1 and an unlocked display (vsync 0): no window is made, nothing is shown.
+bool interp_test_on() { return !g_cl.interp_test.empty(); }
+int interp_test_run(void *(*start_game)(void))
+{
+    load_settings(g_cl.config);
+    if (!interp_wanted()) { fprintf(stderr, "sf3pc: --interp-test needs frame_rate over 30 (--frame-rate 60) and sgl_enhanced\n"); return 1; }
+    FILE *cand = fopen(g_cl.interp_test.c_str(), "w");
+    if (!cand) { fprintf(stderr, "sf3pc: --interp-test: cannot write %s\n", g_cl.interp_test.c_str()); return 1; }
+    if (!g_cl.interp_log.empty()) {
+        g_ip.log = fopen(g_cl.interp_log.c_str(), "w");
+        if (!g_ip.log) { fprintf(stderr, "sf3pc: --interp-log: cannot write %s\n", g_cl.interp_log.c_str()); return 1; }
+    }
+    sglnat_set_ini(g_set.sgl_native ? 1 : 0);
+    sglbuf_set_ini(g_set.sgl_limits ? 1 : 0);
+    g_set.scene_list = true;
+    enh::interp_cand_log(cand);
+    sgltap_look_log(cand);
+    enh::enhanced_set(true);
+    sgltap_enable();
+    latch_install();
+    g_ctl.pacing = false;
+    g_ctl.window_sync = true;
+    g_fe_finish = on_finish;
+    const int per = g_set.frame_rate / 60;
+    printf("sf3pc: interp test (%d fps, %d refresh%s a V-blank, no window): candidates and look-at calls to %s\n", g_set.frame_rate, per,
+           per > 1 ? "es" : "", g_cl.interp_test.c_str());
+    void *game = start_game();
+    if (!game) { fprintf(stderr, "sf3pc: no game thread\n"); return 1; }
+    for (;;) {
+        FrameOut *f = g_handover.take(20);
+        if (!f) {
+            if (g_finish_why || plat_thread_done(game)) break;
+            continue;
+        }
+        interp_note_vblank(f);
+        interp_new_frame(f);
+        for (int sub = 0; sub < per; sub++) {
+            interp_plan(f, sub, per);
+            const bool frozen = g_ip.freeze, act = g_ip.active;
+            const float t = g_ip.t;
+            interp_swap_in(f);
+            interp_swap_out(f);
+            if (act) { g_ip.from_b += g_ip.ip.from_b(); g_ip.dropped += g_ip.ip.dropped(); g_ip.from_b_mem += g_ip.ip.from_b_mem(); }
+            if (g_ip.log) {
+                char v2[8] = "-";
+                if (g_ip.v2mixed) { for (int k = 0; k < 5; k++) v2[k] = "-smc"[g_ip.v2res.layer[k] & 3]; v2[5] = 0; }
+                fprintf(g_ip.log, "R frame=%u sub=%d/%d t=%.4f active=%d serial=%u drop=%u fromb=%u m=%.4f fz=%d v2=%s v2mv=%.1f\n", f->frame, sub, per, t, act ? 1 : 0,
+                        f->scene ? f->scene->serial : 0, act ? g_ip.ip.dropped() : 0u, act ? g_ip.ip.from_b() : 0u, g_ip.moment, frozen ? 1 : 0, v2,
+                        g_ip.v2mixed ? std::max({g_ip.v2res.move[0], g_ip.v2res.move[1], g_ip.v2res.move[2], g_ip.v2res.move[3], g_ip.v2res.move[4]}) : 0.0f);
+            }
+            g_ip.active = false; g_ip.scene = nullptr;
+        }
+    }
+    interp_report();
+    printf("sf3pc: interp test ended%s%s\n", g_finish_why ? ": " : "", g_finish_why ? (const char *)g_finish_why : "");
+    enh::interp_cand_log(nullptr);
+    fclose(cand);
+    if (g_ip.log) fclose(g_ip.log);
+    fflush(stdout);
+    fflush(stderr);
+    _exit(0);
+}
+
 // ---- FT2: the smooth text fonts (app/fontpack.h) ----
 // the install's pack: FOLDER/derived/fontpack beside the disc folder in use (as wcdata.cpp finds derived/weapon_colours.bin)
 std::string font_pack_dir()
@@ -1928,6 +2001,7 @@ int frontend_arg(int argc, char **argv, int i)
     if (a == "--frame-rate" && v) { g_cl.frame_rate = atoi(n); return 2; }
     if (a == "--interp-jump" && v) { g_cl.interp_jump = (float)atof(n); return 2; }
     if (a == "--interp-log" && v) { g_cl.interp_log = n; return 2; }
+    if (a == "--interp-test" && v) { g_cl.interp_test = n; return 2; }
     if (a == "--interp-sprite-jump" && v) { g_cl.interp_sprite_jump = (float)atof(n); return 2; }
     if (a == "--interp-camera" && v) { g_cl.interp_camera = atoi(n); return 2; }
     if (a == "--interp-at-a" && v) { g_cl.interp_at_a = atoi(n); return 2; }
@@ -2421,6 +2495,10 @@ void menu_build(menu::Menu &m, MenuCtx c)
 }
 
 }  // namespace
+
+// TEST (P25/P26): main.cpp's headless run with --interp-test (interp_test_run above)
+bool frontend_interp_test_on(void) { return interp_test_on(); }
+int frontend_interp_test(void *(*start_game)(void)) { return interp_test_run(start_game); }
 
 int frontend_run(const char *disc, void *(*start_game)(void))
 {
