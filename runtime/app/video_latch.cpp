@@ -41,6 +41,9 @@ void Handover::publish()
     cv.notify_one();
 }
 
+// (CR1 item 1, the outside review 14 Dec 2026) the slot take() returns is the window's until its next take(): the game writes
+// only slot[w], and publish() swaps w with ready, never with r, so the game never writes the slot the window holds. One window
+// thread calls take() (a second caller would swap r under the first); no reference counts are needed
 FrameOut *Handover::take(int timeout_ms)
 {
     std::unique_lock<std::mutex> lk(m);
@@ -146,6 +149,9 @@ void park(void)
     g_ctl.parked = true;
     std::unique_lock<std::mutex> lk(g_park_m);
     g_park_cv.wait(lk, [] { return false; });       // the window ends the process
+    // (CR1 item 2) never returns, and the thread is never joined: park() is called from on_vblank_in, inside the game's own
+    // call stack, so the game thread can't unwind through the game's C to a join. A spurious wake-up finds the predicate false
+    // and waits again; the window thread ends the process (exit), which ends this thread with it
 }
 
 void on_vblank_in(u32 frame)

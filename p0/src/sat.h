@@ -45,13 +45,29 @@ static const u32 PC_DATA_REGION = 0x18000000;  // the units' C-defined data (m3/
 extern bool g_vw_on;
 static inline bool vw_mb(u32 a) { u32 m = a >> 20; return m == 0x060 || m == 0x260; }
 static inline bool is_io(u32 a) { return (pc_memmap[a >> 20] & 1) && !(g_vw_on && vw_mb(a)); }
-static inline u8 *sat_ptr(u32 a) { return (u8 *)((pc_memmap[a >> 20] & ~(uintptr_t)1) + a); }
+// (CR1 items 6a and 6b, the outside review 14 Dec 2026) in test programs only (m3/build.py --mem-checks: SF3PC_MEM_CHECKS; never in
+// the game program): a platform access to an unmapped MB (it holds 1, the register path: sat_ptr would give the Saturn address
+// itself as a host address and read the process's own memory) or a 2- or 4-byte access across a 1 MB edge into an MB that maps
+// elsewhere (another range, or none) is named and stops the program (m3/src/memmap.cpp mem_check_fail). Register MBs that are
+// memory (their mark bit set over a host buffer, io.cpp's backing store) pass
+#ifdef SF3PC_MEM_CHECKS
+[[noreturn]] void mem_check_fail(u32 a, unsigned n, const char *why);
+static inline void mem_check(u32 a, unsigned n)
+{
+    if (pc_memmap[a >> 20] == 1) mem_check_fail(a, n, "an unmapped MB");
+    if ((a & 0xFFFFFu) + n > 0x100000u && pc_memmap[((a >> 20) + 1) & 0xFFF] != pc_memmap[a >> 20]) mem_check_fail(a, n, "across a 1 MB edge into another range");
+}
+#else
+static inline void mem_check(u32, unsigned) {}
+#endif
+static inline u8 *sat_ptr_n(u32 a, unsigned n) { mem_check(a, n); return (u8 *)((pc_memmap[a >> 20] & ~(uintptr_t)1) + a); }
+static inline u8 *sat_ptr(u32 a) { return sat_ptr_n(a, 1); }
 static inline u8 rd8(u32 a) { return *sat_ptr(a); }
-static inline u16 rd16(u32 a) { u8 *p = sat_ptr(a); return (u16)(p[0] << 8 | p[1]); }
-static inline u32 rd32(u32 a) { u8 *p = sat_ptr(a); return (u32)p[0] << 24 | (u32)p[1] << 16 | (u32)p[2] << 8 | p[3]; }
+static inline u16 rd16(u32 a) { u8 *p = sat_ptr_n(a, 2); return (u16)(p[0] << 8 | p[1]); }
+static inline u32 rd32(u32 a) { u8 *p = sat_ptr_n(a, 4); return (u32)p[0] << 24 | (u32)p[1] << 16 | (u32)p[2] << 8 | p[3]; }
 static inline void wr8(u32 a, u8 v) { *sat_ptr(a) = v; }
-static inline void wr16(u32 a, u16 v) { u8 *p = sat_ptr(a); p[0] = (u8)(v >> 8); p[1] = (u8)v; }
-static inline void wr32(u32 a, u32 v) { u8 *p = sat_ptr(a); p[0] = (u8)(v >> 24); p[1] = (u8)(v >> 16); p[2] = (u8)(v >> 8); p[3] = (u8)v; }
+static inline void wr16(u32 a, u16 v) { u8 *p = sat_ptr_n(a, 2); p[0] = (u8)(v >> 8); p[1] = (u8)v; }
+static inline void wr32(u32 a, u32 v) { u8 *p = sat_ptr_n(a, 4); p[0] = (u8)(v >> 24); p[1] = (u8)(v >> 16); p[2] = (u8)(v >> 8); p[3] = (u8)v; }
 
 // the game's view of any address (memory or register), as the rewritten C sees it
 u8 bus_rd8(u32 a);

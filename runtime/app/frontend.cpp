@@ -2288,6 +2288,19 @@ static void window_to_front(SDL_Window *win)
                   : "refused by the system (the window stays behind)");
 }
 
+// (IC1 A, the owner 15 Dec 2026, DECISIONS.md round 33) the game window gets the app icon, the same picture as the launcher's,
+// from the same files: art\app-icon.ico beside the program, which the launcher puts there from the setup's art at each launch
+// (tools/installer/pcapp/core.py place_icon). It is the owner's art, never in the repository: without the file the window keeps
+// the system's default icon. Set before the window shows, so its taskbar button has it from the start
+static void window_icon(SDL_Window *win)
+{
+    const std::string path = exe_dir() + "art/app-icon.ico";
+    void *native = SDL_GetPointerProperty(SDL_GetWindowProperties(win), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
+    if (!native) return;
+    const int r = plat_window_icon(native, path.c_str());
+    if (r) printf("sf3pc: the window's icon: %s\n", r > 0 ? "art/app-icon.ico" : "art/app-icon.ico could not be read (the default icon)");
+}
+
 // ---- the options menu (Escape; runtime/app/menu.h): the settings the program can change during play ----
 struct Sf3OptRow { const char *name; int *v; int def; };
 extern "C" const Sf3OptRow sf3_opt_table[];
@@ -2769,6 +2782,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
                                        SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
     if (!win || !SDL_ClaimWindowForGPUDevice(dev, win)) { fprintf(stderr, "sf3pc: window: %s\n", SDL_GetError()); return 1; }
     apply_vsync(dev, win, g_set.vsync);
+    window_icon(win);
     double warm_ms = warm_up(g, dev, win, g_set.scale);
     SDL_ShowWindow(win);
     if (g_set.mode != MODE_WINDOWED) apply_mode(win, g_set.mode);

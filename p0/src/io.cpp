@@ -484,6 +484,9 @@ static void io_write(u32 a, u32 v, int size)
             if ((m + i) >= 0x057EFFFE && (m + i) <= 0x057EFFFF) g_cart_setup[(m + i) & 1] = (u8)(v >> (8 * (size - 1 - i)));
         return;
     }
+    // (CR1 item 6e) the mirror is the address mask: a register whose MB is memory keeps its value at one place, the cache-through
+    // view (ua = m | 0x20000000) when that is mapped, else m; io_read takes the same place. So a write through 0x05..., 0x25...
+    // or another mirror of the same register lands once and every view reads it back; nothing is copied
     if (mem_mapped(ua) || mem_mapped(m)) {
         u32 p = mem_mapped(ua) ? ua : m;
         if (size == 1) wr8(p, (u8)v); else if (size == 2) wr16(p, (u16)v); else wr32(p, v);

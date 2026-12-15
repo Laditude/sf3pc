@@ -22,6 +22,8 @@ launcher.log.data_making	Making this profile's own data in {folder}: about {seco
 launcher.log.data_removed	Removed {folder}: a profile's own data that is no longer needed.
 launcher.log.ended	The game ended.
 launcher.log.ended_with	The game ended with code {rc}.
+launcher.log.fps_kept	sf3pc.ini's [video] frame_rate is {value}, set by hand: kept. (The launcher writes 30 there for a Base edition's profile and leaves it empty, 60, for the others.)
+launcher.log.icon_not_placed	The game window's icon was not copied to {path}: {error}. The window keeps the system's default icon.
 launcher.log.ini_hash	sf3pc.ini can't hold {key} = {path} (a # starts a comment there): left out, so a direct start doesn't use it.
 launcher.log.ini_not_written	sf3pc.ini was not written for the direct start: {error}
 launcher.log.ini_saves	sf3pc.ini's [saves] folder named {old}, which is not there: it names the profile in use's folder again, {folder}.

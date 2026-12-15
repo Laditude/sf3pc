@@ -60,6 +60,10 @@ void plat_sleep_ms(unsigned ms);
 // SetFocus, then detached). Returns 0 when it was in front already, 1 when it is in front now, -1 when it is still not
 // (refused, or no window). Elsewhere: 0 (the window manager's own rule; the window asked with SDL_RaiseWindow)
 int plat_window_front(void *window);
+// (IC1 A, the owner 15 Dec 2026) the window's icon from an .ico file PATH (UTF-8): its title bar and taskbar button. Windows: the
+// file's large and small images (LoadImage from the file, WM_SETICON). Returns 1 when set, 0 when there is no such file, -1 when
+// the file could not be read. Elsewhere: 0
+int plat_window_icon(void *window, const char *path);
 
 // ---- C runtime names that differ ----
 #ifdef _WIN32

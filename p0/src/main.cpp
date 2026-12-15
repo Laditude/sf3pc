@@ -99,6 +99,10 @@ void sched_fn_list(const char *list);
 // the play-time CPU budget when neither --cpu-budget nor sf3pc.ini sets one: 4, the owner's call (DECISIONS.md, 26 Nov
 // 2026 round 3; PC_NATIVE.md 17). Headless runs always default to 1 (the Saturn's slowdown, as the tests compare it).
 static const int CPU_BUDGET_PLAY = 4;
+// (P29 A, the owner 15 Dec 2026, DECISIONS.md round 33) a play start's field map window, blocks across, when the command line gives
+// none (--pc-view-blocks, --pc-size view_blocks): 16. The game's own 8 leaves far ground the camera sees undrawn, the sea under the
+// map showing (the Synchronology's opening flyover, S3's ship 43.4). Headless runs keep the game's own 8 unless given.
+static const u32 PC_VIEW_BLOCKS_PLAY = 16;
 #ifndef SF3PC_VERSION
 #define SF3PC_VERSION "sf3pc (unknown build)"
 #endif
@@ -335,6 +339,7 @@ int main(int argc, char **argv)
     u32 stop = 0, nth = 1, frames = 0;
     bool cart_check = false, layout = false, headless = false, window = false, test_out = false;
     bool play_settings = false;                               // --play-settings (TEST)
+    bool view_given = false;                                  // --pc-view-blocks or --pc-size view_blocks on the command line
     std::string saves_dir, export_path, export_fmt, rtc, pointer_arg, install_dir, trv_dir, wc_file, itx_file;
     bool no_trv = false;
     std::vector<std::pair<bool, const char *>> opt_args;      // --opt / --opts in order (a file: true)
@@ -418,6 +423,7 @@ int main(int argc, char **argv)
             if (nm == "--pc-size") { size_t e = val.find('='); if (e == std::string::npos) { fprintf(stderr, "sf3pc: --pc-size NAME=V\n"); return 1; } nm = val.substr(0, e); val = val.substr(e + 1); }
             else nm = nm.substr(5);
             for (auto &c : nm) if (c == '-') c = '_';
+            if (nm == "view_blocks" || nm == "pc_view_blocks") view_given = true;
             if (!pc_size_set(nm.c_str(), strtoul(val.c_str(), 0, 0))) { fprintf(stderr, "sf3pc: --pc-size: unknown name or value out of range: %s=%s\n", nm.c_str(), val.c_str()); return 1; }
             i++;
         }
@@ -472,6 +478,10 @@ int main(int argc, char **argv)
         int r = frontend_update_ini();
         if (r >= 0) return r;
     }
+#endif
+#ifdef SF3PC_FRONTEND
+    // (P29 A) a play start (as decided below: no --headless, and a window or no test output) takes PC_VIEW_BLOCKS_PLAY
+    if (!view_given && !headless && (window || !(test_out || stop || dump_at || logic_log))) pc_view_blocks = PC_VIEW_BLOCKS_PLAY;
 #endif
     // (wide ids phase 4) a view window above 8 blocks draws W x W x 16 map polygons (4,096 at 16, past SGL's 1,500 a frame): it needs the PC-sized
     // slave buffers and caps (sglbuf.cpp, --sgl-limits 1), so they come with it unless the command line said --sgl-limits itself
@@ -699,7 +709,8 @@ int main(int argc, char **argv)
     // (15 Dec 2026, TEST) --play-settings: the settings a play start resolved above from the command line and sf3pc.ini
     // ([run] quick_enemy_turns: the launcher's 0 in a Base edition; cpu_budget), printed; the program ends before the window
     if (play_settings) {
-        printf("sf3pc: play settings: %s, quick enemy turns %d, CPU budget %d\n", play ? "a play start" : "not a play start (headless or a test run)", quick, budget);
+        printf("sf3pc: play settings: %s, quick enemy turns %d, CPU budget %d, view window %u blocks\n", play ? "a play start" : "not a play start (headless or a test run)",
+               quick, budget, pc_view_blocks ? pc_view_blocks : 8u);
         return 0;
     }
     if (play) return frontend_run(disc, start_game);

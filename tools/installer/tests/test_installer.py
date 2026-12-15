@@ -3211,6 +3211,47 @@ def t53_child(inst, root, work, lplan_file):
         and '# a comment' in open(qini, encoding='utf-8').read(),
         "quick enemy turns into sf3pc.ini: Base 0, Definitive empty, Base 0; a 1 set by hand kept through Base and Definitive; "
         "emptied by hand, the edition's again (Enhanced: empty); the key's comment kept", steps)
+    # (15 Dec 2026, FR1 A, the owner's round 33: "A), provided that Base can be changed with no issue to the 60fps") Frame Rate's
+    # starting value: 30 for a Base edition's profile, empty (the program's 60) for the others. A rate the player sets stays through
+    # relaunches and edition changes (the condition: Base can be set to 60); the defaults file's 60 counts as untouched only until
+    # the launcher first writes the key (an install made before FR1)
+    fr = {x: core.frame_rate_value(x) for x in tpls}
+    out(fr and all(v == ('30' if core.base_of(cat, x) in ('base-edition', 'base') else '') for x, v in fr.items())
+        and fr.get('base-edition') == '30' and fr.get('definitive') == '',
+        'frame rate per edition: 30 in the Base editions, empty (60) in the others', fr)
+    core.write_json(os.path.join(core.L['data'], 'launcher.json'), {k: v for k, v in core.launcher_state().items() if k != 'fps_written'})
+    fini = os.path.join(work, 'fps_check.ini')
+    open(fini, 'w', encoding='utf-8').write('[video]\nframe_rate = 60         # the defaults file\'s line\n')
+    steps = []
+    for tpl, hand in (('base-edition', None), ('definitive', None), ('base', None), ('base', '60'), ('base', None), ('definitive', None),
+                      ('base-edition', '')):
+        if hand is not None: core.ini_update(fini, {'video.frame_rate': hand})
+        w_ = core.remember_frame_rate(fini, tpl)
+        core.ini_update(fini, w_)
+        steps.append((tpl, hand, w_, core.ini_read(fini).get('video.frame_rate', '')))
+    out([x[3] for x in steps] == ['30', '', '30', '60', '60', '60', '30'] and [x[2] for x in steps[3:6]] == [{}, {}, {}]
+        and "# the defaults file's line" in open(fini, encoding='utf-8').read(),
+        "frame rate into sf3pc.ini: the defaults file's 60 -> Base 30; Definitive empty (60); Base 30; a 60 set by hand in Base kept "
+        "through a relaunch and Definitive; emptied by hand, Base 30 again; the key's comment kept", steps)
+    # (15 Dec 2026, IC1 A, the owner's round 33) the game window's icon: the builder's art\app-icon.ico (front.py's copy of the
+    # setup's art) is put beside the program as art\app-icon.ico at each launch, again when it changes; none when the setup has
+    # none. A stand-in .ico made here (never the owner's art)
+    ico_src = os.path.join(core.B['app_paths'].DATA_DIR, *core.ICON)
+    ico_dst = os.path.join(work, *core.ICON)
+    had = os.path.isfile(ico_src)
+    seen_ = [core.place_icon(fini) if not had else 'skip']
+    os.makedirs(os.path.dirname(ico_src), exist_ok=True)
+    stand = struct.pack('<HHH', 0, 1, 1) + struct.pack('<BBBBHHII', 16, 16, 0, 0, 1, 32, 40 + 16 * 16 * 4 + 64, 22) \
+        + struct.pack('<IiiHHIIiiII', 40, 16, 32, 1, 32, 0, 0, 0, 0, 0, 0) + b'\x80\x40\x20\xff' * 256 + b'\0' * 64
+    open(ico_src, 'wb').write(stand)
+    seen_ += [core.place_icon(fini), core.place_icon(fini)]
+    open(ico_src, 'wb').write(stand[:-1] + b'\1')
+    seen_.append(core.place_icon(fini))
+    same_ = open(ico_dst, 'rb').read() == open(ico_src, 'rb').read()
+    if not had: os.remove(ico_src)
+    out(seen_[0] in (None, 'skip') and seen_[1] == ico_dst and seen_[2] is None and seen_[3] == ico_dst and same_,
+        "the game window's icon: the builder's art\\app-icon.ico copied beside the program (art\\app-icon.ico), not again when the "
+        "same, again when it changed; nothing without one", seen_)
     # (15 Dec 2026, the lead's audit item 3b; the owner's F3 "A)", 3 Dec) Frame Rate offers only the rates a connected display can
     # show: the program's --display-rates (the stub program here gives none: every rate), core.rates_shown
     rs = [core.rates_shown([30.0, 60.0, 120.0], hz) for hz in (None, [60.0], [59.94], [119.88], [144.0], [50.0], [60.0, 144.0])]

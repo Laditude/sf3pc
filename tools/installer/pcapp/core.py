@@ -12,7 +12,7 @@ Two callers share it, one at a time in a process:
 State: L (the install, its data folder, SF3SYNC_ROOT, caches) and B (the builder's modules and functions: catalog, recipes,
 discs, wording, app_paths, renames, get_catalog, RUNNER, Failed). The caller fills B and calls set_install.
 """
-import os, re, sys, json, time, hashlib, threading, subprocess, contextlib
+import os, re, sys, json, time, shutil, filecmp, hashlib, threading, subprocess, contextlib
 from . import words
 
 OVER_PREFIX = 'launcher.over.'     # a wording key launcher.over.<builder key>: the PC's text for that builder key
@@ -1428,18 +1428,66 @@ def quick_turns_value(tpl):
     return '0' if base_of(get_catalog(), tpl) in BASE_EDITIONS else ''
 
 
-def remember_quick_turns(ini, tpl):
-    """[run] quick_enemy_turns of the profile's edition (quick_turns_value) into sf3pc.ini, unless the player has set the key
-    by hand: the launcher writes it only while it holds what the launcher wrote last (DATA/launcher.json quick_written) or
-    nothing. ({key: value} to write: none when kept)"""
-    want = quick_turns_value(tpl)
-    have = ini_read(ini).get('run.quick_enemy_turns', '')
-    last = launcher_state().get('quick_written', '')
-    if have not in ('', last):
-        log(t('launcher.log.quick_kept', value=have))
+def remember_start(ini, key, want, written, kept, untouched=()):
+    """an edition's starting value WANT of sf3pc.ini's KEY ("section.key"), unless the player has set the key by hand: the
+    launcher writes it only while it holds what the launcher wrote last (DATA/launcher.json's WRITTEN) or nothing, or, before
+    the launcher has ever written the key, a value of UNTOUCHED (the defaults file's own, which every install's sf3pc.ini
+    holds until changed). KEPT: the console's word when the player's value stays. ({key: value} to write: none when kept)"""
+    st = launcher_state()
+    have = ini_read(ini).get(key, '')
+    last = st.get(written, '')
+    if have not in ('', last) and not (written not in st and have in untouched):
+        log(t(kept, value=have))
         return {}
-    if want != last: write_state(quick_written=want)
-    return {'run.quick_enemy_turns': want}
+    if want != last or written not in st: write_state(**{written: want})
+    return {key: want}
+
+
+def remember_quick_turns(ini, tpl):
+    """[run] quick_enemy_turns of the profile's edition (quick_turns_value) into sf3pc.ini (remember_start;
+    DATA/launcher.json quick_written)"""
+    return remember_start(ini, 'run.quick_enemy_turns', quick_turns_value(tpl), 'quick_written', 'launcher.log.quick_kept')
+
+
+# (FR1 A, the owner 15 Dec 2026, DECISIONS.md round 33: "A), provided that Base can be changed with no issue to the 60fps") the
+# Base editions start at Frame Rate 30, the Saturn's own drawing; every other edition at the program's default, 60 with the
+# enhanced 3D. A starting value only: a rate the player sets (the Config page's Frame Rate row, open in every edition) stays,
+# and the program draws 60 the same in every edition
+def frame_rate_value(tpl):
+    """sf3pc.ini's [video] frame_rate for a profile of template TPL: '30' in a Base edition, '' (the program's default, 60) else"""
+    return '30' if base_of(get_catalog(), tpl) in BASE_EDITIONS else ''
+
+
+def remember_frame_rate(ini, tpl):
+    """[video] frame_rate of the profile's edition (frame_rate_value) into sf3pc.ini (remember_start; DATA/launcher.json
+    fps_written). The defaults file's 60 (runtime/app/defaults/sf3pc.ini) counts as untouched until the launcher first
+    writes the key: an install made before FR1 holds it without the player having chosen it"""
+    return remember_start(ini, 'video.frame_rate', frame_rate_value(tpl), 'fps_written', 'launcher.log.fps_kept', ('60',))
+
+
+# (IC1 A, the owner 15 Dec 2026, DECISIONS.md round 33) the game window gets the app icon, the same picture as the launcher's, from
+# the same files: the setup's art\app-icon.ico (front.py copies the setup's art into the builder's data folder at each start) is
+# put beside the program as art\app-icon.ico, which the program sets as its window's icon (runtime/app/frontend.cpp
+# window_icon). The owner's art: never in the repository; a setup without art leaves the window with the system's default icon
+ICON = ('art', 'app-icon.ico')
+
+
+def place_icon(ini):
+    """the builder's art\app-icon.ico copied beside the program (the folder of INI, sf3pc.ini's) when it is missing there or
+    differs. -> the path written, or None (nothing to copy, already there, or not written: said in the console)"""
+    try: src = os.path.join(B['app_paths'].DATA_DIR, *ICON)
+    except (KeyError, AttributeError): return None
+    dst = os.path.join(os.path.dirname(ini), *ICON)
+    try:
+        if not os.path.isfile(src) or (os.path.isfile(dst) and filecmp.cmp(src, dst, shallow=False)): return None
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        tmp = f'{dst}.{os.getpid()}.tmp'
+        shutil.copy2(src, tmp)
+        os.replace(tmp, dst)
+        return dst
+    except OSError as e:
+        log(t('launcher.log.icon_not_placed', path=dst, error=str(e)))
+        return None
 
 
 def remember(prof, path, banks=None, template=None):
@@ -1449,7 +1497,8 @@ def remember(prof, path, banks=None, template=None):
     its saves (empty when that is the program's own default, so the usual folder stays the default; another folder in full:
     the program takes a relative one as the working folder's). Every other line of the file stays. A path the ini can't hold
     (a # starts a comment there) is left out, said in the console. TEMPLATE (the plan's): [run] quick_enemy_turns of its
-    edition (remember_quick_turns); the program reads it in play, so a launch and a direct start alike"""
+    edition (remember_quick_turns) and [video] frame_rate (remember_frame_rate, FR1); the program reads them in play, so a
+    launch and a direct start alike"""
     ini = ini_path()
     if not ini: return None
     st = launcher_state()
@@ -1463,8 +1512,11 @@ def remember(prof, path, banks=None, template=None):
     bad = [k for k, v in vals.items() if '#' in v]
     for k in bad:
         log(t('launcher.log.ini_hash', key=k, path=vals.pop(k)))
-    if template: vals.update(remember_quick_turns(ini, template))
+    if template:
+        vals.update(remember_quick_turns(ini, template))
+        vals.update(remember_frame_rate(ini, template))
     ini_update(ini, vals)
+    place_icon(ini)
     return ini
 
 

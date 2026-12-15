@@ -31,6 +31,8 @@ bool g_ramcart = true;                        // --ram-cart 0|1 (test): the 4 MB
 
 // The PC stack: 16 MB (was 1 MB), 0x0F000000-0x0FFFFFFF. Its lowest 64 KB are a guard, inaccessible, so an overflow
 // faults at once (with a message from the handler below) and costs nothing per call.
+// (CR1 item 6f) the stack grows down from 0x10000000, where the PC function addresses start (m3/build.py PCFN_REGION): those are
+// dispatch values (p0/src/dispatch.cpp), never memory, so the stack's top and the function space don't overlap
 #define PC_STACK_BASE  0x0F000000u
 #define PC_STACK_SIZE  0x01000000u
 #define PC_STACK_GUARD 0x10000u
@@ -195,12 +197,29 @@ static std::vector<Added> g_added;                  // no fixed count (was 8)
 bool mem_add(u32 at, u32 size, const char *name)
 {
     u32 lo = at & ~0xFFFFFu, hi = (at + size + 0xFFFFF) & ~0xFFFFFu;
+    // (CR1 item 6c, the outside review 14 Dec 2026) refused when one of its MBs is already mapped (memory, or a range added
+    // before): it would have taken that MB from its range silently. Unmapped MBs hold 1, the register path (mem_init)
+    for (u32 m = lo >> 20; m < hi >> 20; m++)
+        if (pc_memmap[m] != 1) {
+            printf("sf3pc: %s: 0x%08X-0x%08X overlaps a range already mapped (MB 0x%03X): not added\n", name, lo, hi - 1, m);
+            return false;
+        }
     u8 *h = g_fixed && hi <= GAME_STACK_AT ? fixed_commit(lo, hi - lo) : (u8 *)calloc(1, hi - lo);
     if (!h) return false;
     for (u32 m = lo >> 20; m < hi >> 20; m++) pc_memmap[m] = (uintptr_t)h - lo;
     g_added.push_back({lo, hi - lo, h, name});
     return true;
 }
+
+#ifdef SF3PC_MEM_CHECKS
+// (CR1 6a, 6b; test programs only, sat.h mem_check) the access named, then the program stops
+void mem_check_fail(u32 a, unsigned n, const char *why)
+{
+    fprintf(stderr, "sf3pc: memory check: a %u-byte access at 0x%08X: %s (MB 0x%03X holds %p)\n", n, a, why, a >> 20, (void *)pc_memmap[a >> 20]);
+    fflush(stdout); fflush(stderr);
+    abort();
+}
+#endif
 
 bool mem_mapped(u32 a)
 {

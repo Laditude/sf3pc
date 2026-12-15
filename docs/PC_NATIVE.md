@@ -1870,6 +1870,12 @@ p6b_s2_save 2,850, p6b_s3_battle1 40,137, as before. See the handover `Work/runs
 PLACEHOLDERS:** what the PC ships (a wider pool, a window above 8 blocks, a platform effect table) is the owner's choice (the SF3PC question sheet,
 rows S3 and P3, not answered). Nothing in the build sets them; a bad value is refused at the command line (`fx_slots_own` above 1).
 
+**(15 Dec 2026, P29 A, DECISIONS.md round 33) A play start's view window is 16 blocks** (`PC_VIEW_BLOCKS_PLAY`, p0/src/main.cpp), which
+switches on `--sgl-limits 1` (above); the command line's `--pc-view-blocks` / `--pc-size view_blocks` wins. Headless runs (tests, parity,
+the nightly) keep the game's own 8 unless given. The cause it removes: X006's window of 8 x 8 blocks placed ahead of the camera leaves
+ground the camera sees undrawn, so the sea under the map shows (the Synchronology's opening flyover at true frames 4460-4552 and
+4815-4820; S3's ship scene 43.4). `--play-settings` (TEST) prints the window a play start takes.
+
 **The view window's room (what the PC must give for W above 8).**
 - *VDP1 texture room: nothing beyond the 512 KB.* The "atlas" (handle 0x100, `x006_map_load`'s `s1st_handle_layout(0x100, 4W, 32W, 2, ...)`) is not a
   texture: it is the cell Gouraud table. `x006_cell_textures` writes each polygon attribute's +8 word (SGL's `gstb`, the Gouraud table address in
@@ -2905,3 +2911,39 @@ loads the church save (54.2, the save's play time), as on Beetle.
 **Test.** `tools/m2_runs.json` `soft_reset_town` (quick): the Destonia church save, `hold A+B+C 10; hold A+B+C+START 4`
 (p5_story's new plan step `hold BUTTONS N`), then 1,500 frames; `expect_log` (new in m2_runs: lines the program must print,
 else FAULT) wants the report line. Main's program before this branch fails it (no such line: the interpreter ran the game).
+
+## 34. R7's small PC items: the Base editions' frame rate, the window icon, the outside review's memory items (15 Dec 2026, branch `r7`)
+
+**The Base editions' frame rate (FR1 A, DECISIONS.md round 33).** The launcher writes `[video] frame_rate` the way it
+writes quick enemy turns (section 17, "The Base editions"): `30`, the Saturn's own drawing, when the profile's edition is
+a Base one; empty (60) for the others. A rate set by hand or on the Config page is kept (`launcher.json`'s
+`fps_written`, `launcher.log.fps_kept`). Before the launcher's first write, the defaults file's own `60` counts as not
+set by hand (`core.py` `remember_start`, its `untouched`). Base can still be set to 60, the owner's condition: the
+Config row stays open. Test 53 checks this in seven steps.
+
+**The game window's icon (IC1 A).** At every launch or profile use, the launcher copies the setup's
+`art\app-icon.ico` (the builder's DATA folder) to `art\app-icon.ico` beside the program when it is missing or
+different (`core.py` `place_icon`; `launcher.log.icon_not_placed` when the copy fails). The program sets that file on
+its window before showing it (`frontend.cpp` `window_icon`; `plat_window_icon` in `plat_win.cpp` sends `WM_SETICON`,
+big and small, at the `SM_CXICON` and `SM_CXSMICON` sizes), so starting `sf3pc64.exe` directly shows it too. Without
+the file the window keeps the system's icon. Test 53 checks the copy: made when missing, skipped when the same, made
+again when the source changed. The window itself is checked in R7's acceptance.
+
+**The outside review's memory items (CR1 A, the review of 14 Dec 2026).**
+
+- Comments only:
+  - item 1, which slot the window owns (`video_latch.cpp` `take`);
+  - item 2, `park` never returns;
+  - 6d, `memmove_`'s overlap test (`game_abi.cpp`);
+  - 6e, io.cpp's register mirrors;
+  - 6f, the PC stack below the PC function addresses (`memmap.cpp`, `build.py`).
+- 6c: `mem_add` (m3/src/memmap.cpp) refuses a range when one of its MBs is already mapped, and prints which MB. Every
+  caller already stops on false.
+- 6a and 6b: `m3/build.py --mem-checks` builds a TEST program whose platform accessors (`sat.h`: `sat_ptr`, `rd16`,
+  `rd32`, `wr16`, `wr32`) stop on two kinds of access: one to an unmapped MB, or a 2- or 4-byte access that crosses a
+  1 MB edge into another range. `mem_check_fail` prints the address, the size and the kind.
+  - The flag compiles only the platform layer's files.
+  - Build it in a folder of its own, with `--relink` over a normal build's unit objects (read only), so its objects
+    never reach a release.
+  - Check: R7's program built with the flag ran the Synchronology flyover (`--campsel sync --until 7`) to the end with
+    no stop, and its in-between totals equal the game program's.

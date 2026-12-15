@@ -99,6 +99,7 @@ static void memmove_(u32 dst, u32 src, u32 n)
     pc_cyc_pending += 8 * ((n + 3) / 4);                  // as the loads and stores of a word copy
     if (plain(dst, n) && plain(src, n)) { memmove(sat_ptr(dst), sat_ptr(src), n); return; }
     g_vw_quiet++;
+    // (CR1 item 6d) src + n could wrap only for a range at the top of the 4 GB space, which no Saturn address reaches
     if (dst <= src || dst >= src + n)
         for (u32 i = 0; i < n; i++) bus_wr8(dst + i, bus_rd8(src + i));
     else

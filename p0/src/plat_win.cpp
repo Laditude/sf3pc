@@ -105,4 +105,21 @@ int plat_window_front(void *window)
     if (joined) AttachThreadInput(me, other, FALSE);
     return GetForegroundWindow() == h ? 1 : -1;
 }
+
+// (IC1 A) the window's icon from an .ico file (plat.h): the large image at the system's icon size and the small one at its
+// small-icon size, each picked from the file's images by Windows. The icons stay loaded for the process (one window)
+int plat_window_icon(void *window, const char *path)
+{
+    HWND h = (HWND)window;
+    if (!h || !IsWindow(h) || !path) return -1;
+    wchar_t w[MAX_PATH];
+    if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, w, MAX_PATH)) return -1;
+    if (GetFileAttributesW(w) == INVALID_FILE_ATTRIBUTES) return 0;
+    HICON big = (HICON)LoadImageW(NULL, w, IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_LOADFROMFILE);
+    HICON small = (HICON)LoadImageW(NULL, w, IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_LOADFROMFILE);
+    if (!big && !small) return -1;
+    if (big) SendMessageW(h, WM_SETICON, ICON_BIG, (LPARAM)big);
+    if (small) SendMessageW(h, WM_SETICON, ICON_SMALL, (LPARAM)small);
+    return 1;
+}
 #endif

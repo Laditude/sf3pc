@@ -116,4 +116,5 @@ bool plat_priority_high(void)
 bool plat_priority_mmcss(void) { return false; }
 bool plat_priority_below_normal(void) { return false; }     // (a per-thread nice value is Linux-specific: left at normal)
 int plat_window_front(void *) { return 0; }                 // (the window manager's own rule: SDL_RaiseWindow asked)
+int plat_window_icon(void *, const char *) { return 0; }    // (IC1: Windows only so far)
 #endif

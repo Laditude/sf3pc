@@ -75,6 +75,7 @@ UNITS_DIR = os.path.join(p0.WORK, 'pc_p1', 'units')
 BOOT = ['s3_1st', 's3_x001', 's3_x002']
 DATA_REGION = 0x18000000                   # the PC data region (C-defined data of the units), outside the SH-2's space
 PCFN_REGION = 0x10000000                   # PC function addresses (functions with no ORIG() address used as values)
+# (CR1 item 6f) dispatch values, never memory: the PC stack below them (m3/src/memmap.cpp PC_STACK_BASE) grows down from here
 PCFN_STEP = 0x10000
 BLOCK_AREA = units_mod.BLOCK_AREA          # the overlay data blocks' area (units.py): the PC data region ends below it
 DSYMS = ('sgl_pc_record', 'sgl_pc_frame_end', 'sgl_slv_nlists')   # 1ST's variables the platform needs by address
@@ -287,6 +288,9 @@ def main():
     ap.add_argument('--keep-going', action='store_true')
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 8)
     ap.add_argument('-g', dest='debug', action='store_true')
+    ap.add_argument('--mem-checks', action='store_true', help='(CR1 6a, 6b) a TEST program: the platform\'s memory accessors '
+                    'stop on an unmapped MB or a 2- or 4-byte access across a 1 MB edge into another range (p0/src/sat.h); never '
+                    'for a release')
     ap.add_argument('--relink', action='store_true', help="the platform layer only, linked with the last build's units")
     ap.add_argument('--units-dir', help='the units and their tables (default Work/pc_p1/units)')
     ap.add_argument('--preset', help='the switches on (decomp/presets/<NAME>.txt or a file): compiled in as the Saturn '
@@ -609,6 +613,9 @@ def link(a, out, env, g, t0, info, nopt, nunits=None):
     the sound (runtime/audio: the SCSP model, SDL3's audio, the 68000 driver's C built natively into DIR/drv) and the
     link with the units' objects listed in DIR/link.rsp"""
     t3 = time.time()
+    # (CR1 items 6a, 6b) --mem-checks: a test program, the platform's memory accessors checked (p0/src/sat.h mem_check); the
+    # platform layer's files only (the units don't use them)
+    mc = ['-DSF3PC_MEM_CHECKS'] if getattr(a, 'mem_checks', False) else []
     # (2 Dec 2026, bankguard) the bank files' head this program reads, from the export its units were built from (a relink:
     # the last build's; p0/src/cdfile.cpp bank_guard, docs/PC_NATIVE.md section 30)
     broot = (info or {}).get('root')
@@ -655,12 +662,12 @@ def link(a, out, env, g, t0, info, nopt, nunits=None):
     def plat_obj(f):
         if f in fe:
             o = os.path.join(out, 'obj', 'fe_' + os.path.basename(f)[:-4] + '.o')
-            if f.startswith(vid) and os.path.exists(o) and os.path.getmtime(o) > vid_t and not g: return o
-            cmd = [*CXX64, '-O2', *g, '-std=c++17', '-Wall', '-Wextra', '-Wno-unused-parameter', '-Wno-unused-function',
+            if f.startswith(vid) and os.path.exists(o) and os.path.getmtime(o) > vid_t and not g and not mc: return o
+            cmd = [*CXX64, '-O2', *g, *mc, '-std=c++17', '-Wall', '-Wextra', '-Wno-unused-parameter', '-Wno-unused-function',
                    '-I', os.path.join(REPO, 'p0', 'src'), '-I', sdl_inc, '-I', gen, '-c', f, '-o', o]
         else:
             o = os.path.join(out, 'obj', 'plat_' + os.path.basename(f)[:-4] + '.o')
-            cmd = [*CXX64, '-O2', *g, '-std=c++17', '-Wall', '-Wno-unused-function', '-DSF3PC_FRONTEND', *vflags,
+            cmd = [*CXX64, '-O2', *g, *mc, '-std=c++17', '-Wall', '-Wno-unused-function', '-DSF3PC_FRONTEND', *vflags,
                    '-I', os.path.join(REPO, 'p0', 'src'), '-I', sh2, '-I', aud, '-I', os.path.join(aud, 'scsp'),
                    '-I', os.path.join(aud, 'drv'), '-I', sdl_inc, '-c', f, '-o', o]
         rc, txt = run(cmd, env=env)
