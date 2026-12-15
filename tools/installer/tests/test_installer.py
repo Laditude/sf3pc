@@ -4110,6 +4110,28 @@ def t57_page(b, url, w, items, has_base, reason, http):
               and pd_sat['needed'] != pd_pc['later'], (pd_pc, pd_sat))
     else:
         check(57, "page: the Link step's Premium Disc field on PC (not checked: this export's link.js has no ui.link.pd_later_pc, SF3Sync r6 1572d975)", True)
+    if b'discs_not_installed' in (http('/static/js/build/link.js')[1] or b''):
+        # (R7, the owner's AC1 A; SF3 Decomp 03a7b964 link.js) the sentence above the discs by the PC install's state, redrawn when
+        # pcapp's installed flag changes ('platforms'): before an install the builder's ui.link.discs_not_installed, after one this
+        # app's launcher.over sentence. The state is flipped in the page (store.notePcState, as pcapp's state hook calls it) and put back
+        b.js("location.hash = '#build/link'")
+        time.sleep(0.3)
+        lead = '''(async () => { const { store } = await import('/static/js/store.js'); %s
+          const p = document.querySelector('.wiz-page[data-step=link] p.lead-s'); return p && !p.closest('[hidden]') ? p.textContent.trim() : null; })()'''
+        ac_in = b.wait(lead % '', 20)
+        # (read in the same task as the flip: link.js redraws at once on 'platforms', and the next /api/pc/ answer, which says
+        # installed, puts the state back through api.js's state hook)
+        ac_out = b.wait(lead % "store.notePcState({ installed: false });", 20)
+        ac_back = b.wait(lead % "store.notePcState({ installed: true });", 20)
+        own_w = dict(ln.rstrip('\n').split('\t', 1) for ln in open(os.path.join(HERE, '..', 'gui', 'text', 'wording.txt'), encoding='utf-8') if '\t' in ln)
+        # (installed: this app's launcher.over sentence, which the page's t() puts in place of the builder's key)
+        said_in, said_out = own_w.get('launcher.over.ui.link.the_builder_reads_the_game_from', '?'), w.get('ui.link.discs_not_installed', '?')
+        check(57, "page: the Link step's sentence above the discs on the PC card (AC1 A): installed \"%s\"; not installed \"%s\"; "
+                  "it changes with pcapp's state in the same page" % (said_in, said_out),
+              said_in != said_out and said_in != '?' and said_out != '?'
+              and all(x and x.startswith(y) for x, y in ((ac_in, said_in), (ac_out, said_out), (ac_back, said_in))), (ac_in, ac_out, ac_back))
+    else:
+        check(57, "page: the Link step's sentence by the PC install's state (not checked: this export's link.js has no ui.link.discs_not_installed, SF3 Decomp 03a7b964)", True)
     word = w.get('pcapp.step.launch')
     if page_step:
         s1 = b.wait(T57_STEP_JS, 20)

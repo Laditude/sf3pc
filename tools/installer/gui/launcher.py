@@ -109,8 +109,10 @@ PATCHES = {
         ("      value: d && d.path && d.path !== '.' ? d.path : '', mark, detail,",
          "      value: absent ? d.message : d && d.path && d.path !== '.' ? d.path : '', mark, detail,"),
         # (two short pieces, not the whole lines: the builder's indentation of this paragraph changes between versions;
-        # h() skips a null child)
-        ("(t('ui.link.the_builder_reads_the_game_from') + ' '),", "t('launcher.link.discs_are_setup'),"),
+        # h() skips a null child. Since SF3 Decomp 03a7b964 (R7, the owner's AC1 A) the builder picks the sentence by the PC
+        # install's state; the launcher always runs on an install, so its own sentence stays)
+        ("(t(isPC() && !store.pcInstalled() ? 'ui.link.discs_not_installed' : 'ui.link.the_builder_reads_the_game_from') + ' '),",
+         "t('launcher.link.discs_are_setup'),"),
         ("h('a', { href: '#discs' }, t('ui.link.look_for_discs_in_a_folder'))", "null"),
         ("      browse: { kind: 'disc', title: t('ui.link.choose_your_slot_disc_image', { slot: store.catalog.slots[slot] }) },\n    });",
          "      browse: { kind: 'disc', title: t('ui.link.choose_your_slot_disc_image', { slot: store.catalog.slots[slot] }) },\n"
