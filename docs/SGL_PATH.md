@@ -1613,6 +1613,14 @@ logic are never touched (the interpolation runs on the window's thread).
 
 **Switch.** `[video] frame_rate = 30 | 60 | 120` (default 60 since 12 Dec 2026, 30 before), `--frame-rate N`. Any other value is rounded down to one of
 these. It needs the enhanced path, so 60 or 120 turns `sgl_enhanced` on (12 Dec 2026; before, the choice did nothing without that setting, which no Config row sets). 60 draws one refresh for each game V-blank (59.8 a second), 120 two.
+A display that can't show the rate gets the rate it shows: the in-between count is min(rate / 60, the display lock's refreshes per game
+frame), so a saved 120 runs as 60 on a 60 Hz display (the owner's F3 "A)", 3 Dec 2026). The launcher's Config tab offers only the rates a
+connected display can show (15 Dec 2026): `sf3pc64.exe --display-rates` prints each display's current mode as JSON (`{"format":
+"sf3pc-displays", "displays": [{"id", "primary", "w", "h", "hz"}]}`, the rate `lock_ratio` reads: SDL's exact fraction, 59.94 rather than
+60) and ends, with no disc and no window. A rate is offered when some display refreshes at least that often, one Hz below counting (59.94
+shows 60), 30 always (`tools/installer/pcapp/core.py` `display_rates`, `rates_shown`; `app.py` `missing_choices`). The fastest display
+counts because the window can be moved to it. A saved rate stays listed. A program without the flag, or a rate of 0, offers every rate
+(the console line `launcher.log.no_display_rates`).
 The exact path and the 4:3 exact mode are not changed. Test flags: `--interp-log FILE` (per list pair and per refresh), `--interp-jump D`
 (the jump limit), `--window-sync 1` (the game's thread waits at each V-blank until the window has taken the frame, so a run without pacing
 shows every frame), `SF3PC_INTERP_TRACE=FILE` (each matched pair's move). `--shot-at` takes a picture of every refresh of a frame asked for; with

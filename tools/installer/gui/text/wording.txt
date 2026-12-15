@@ -28,6 +28,7 @@ launcher.log.ini_saves	sf3pc.ini's [saves] folder named {old}, which is not ther
 launcher.log.moved	This install was moved from {old}: its records name {folder} again (written: {records}).
 launcher.log.names_options_h	The program can't list its switches (an older program): the names were checked against options.h.
 launcher.log.names_program	Switch names checked against the program's own list.
+launcher.log.no_display_rates	Launcher console	The program {program} can't list the displays' refresh rates (a program older than --display-rates, or no display found): the Config tab's Frame Rate offers every rate.	Config tab, Frame Rate: it offers only the rates a connected display can show (F3); when the program can't say, all three.
 launcher.log.no_switch_list	{program} can't list its switches (a program older than --list-switches): the switch names are checked against options.h instead.
 launcher.log.quick_kept	sf3pc.ini's [run] quick_enemy_turns is {value}, set by hand: kept. (The launcher writes 0 there for a Base edition's profile and leaves it empty for the others.)
 launcher.log.starting	Starting the game with the profile "{name}": {on} switches on, {off} back to their default.

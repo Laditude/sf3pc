@@ -3209,6 +3209,32 @@ def t53_child(inst, root, work, lplan_file):
         and '# a comment' in open(qini, encoding='utf-8').read(),
         "quick enemy turns into sf3pc.ini: Base 0, Definitive empty, Base 0; a 1 set by hand kept through Base and Definitive; "
         "emptied by hand, the edition's again (Enhanced: empty); the key's comment kept", steps)
+    # (15 Dec 2026, the lead's audit item 3b; the owner's F3 "A)", 3 Dec) Frame Rate offers only the rates a connected display can
+    # show: the program's --display-rates (the stub program here gives none: every rate), core.rates_shown
+    rs = [core.rates_shown([30.0, 60.0, 120.0], hz) for hz in (None, [60.0], [59.94], [119.88], [144.0], [50.0], [60.0, 144.0])]
+    out(rs == [[30, 60, 120], [30, 60], [30, 60], [30, 60, 120], [30, 60, 120], [30], [30, 60, 120]],
+        'frame rates a display list shows: unknown all; 60 and 59.94 Hz 30/60; 119.88 and 144 Hz all; 50 Hz 30 only; the fastest display counts', rs)
+    if 'fps' in keyed:
+        keep = core.display_rates
+        seen = []
+        try:
+            for hz in (None, [60.0], [144.0], [59.94, 120.0]):
+                core.display_rates = lambda exe=None, hz=hz: hz
+                g = R('/api/pc/config')[1]
+                seen.append(next((x['missing'] for x in g['rows'] if x['key'] == 'fps'), None))
+            ini_fps = core.ini_read(ini).get('video.frame_rate')
+            core.ini_update(ini, {'video.frame_rate': '120'})
+            core.display_rates = lambda exe=None: [60.0]
+            g = R('/api/pc/config')[1]
+            saved = (next(x['missing'] for x in g['rows'] if x['key'] == 'fps'), g['values'].get('fps'))
+            core.ini_update(ini, {'video.frame_rate': ini_fps or ''})
+        finally:
+            core.display_rates = keep
+        out(seen == [[], [2], [], []] and saved == ([2], 2),
+            'config: Frame Rate leaves out 120 when no display shows it (60 Hz); all with a 144 Hz or 120 Hz display or none known; '
+            'a saved 120 on a 60 Hz display keeps its value (the page lists the value now)', (seen, saved))
+    stub_rates = core.display_rates(prog)
+    out(stub_rates is None, 'display rates: a program that cannot list them (the stub) gives None, and the row offers every rate', stub_rates)
     st, lg = R('/api/pc/log', q={'file': ['install.log'], 'lines': ['2']})
     out(st == 200 and lg['folder'] == os.path.join(F, 'logs') and [x['name'] for x in lg['files']] == ['install.log'] and lg['file'] == {'name': 'install.log', 'lines': ['two', 'three']}
         and lg['job_log_file'] == os.path.join(F, 'logs', 'install.log') and R('/api/pc/log', q={'file': ['..\\x.log']})[0] == 409,

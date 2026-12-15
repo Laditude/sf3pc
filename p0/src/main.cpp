@@ -82,6 +82,7 @@ int frontend_cpu_budget_ini(void);                                // sf3pc.ini's
 int frontend_quick_turns_ini(void);                               // sf3pc.ini's [run] quick_enemy_turns (-1: none, empty)
 void frontend_start_refused(const char *why);                     // a play start refused before the game: the message in a box
 void frontend_no_boxes(void);                                     // --play-settings (TEST): those messages in the console only
+int frontend_display_rates(void);                                 // --display-rates (the launcher, F3): the displays' refresh rates as JSON
 #endif
 extern "C" const char *sf3_opt_conflict(void);                    // the build's opts.cpp: the message of a dropped #error check that holds, else 0
 bool sound_option(int argc, char **argv, int *i);                 // runtime/audio/sound.cpp: its options
@@ -345,6 +346,14 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--saves") && i + 1 < argc) saves_dir = argv[++i];
         else if (!strcmp(argv[i], "--list-switches")) { int switches_list(const char *); return switches_list(SF3PC_VERSION); }   // (launcher) switches.cpp
+        else if (!strcmp(argv[i], "--display-rates")) {          // (launcher, F3) each display's refresh rate as JSON, no disc needed
+#ifdef SF3PC_FRONTEND
+            return frontend_display_rates();
+#else
+            fprintf(stderr, "sf3pc: --display-rates needs the window's build\n");
+            return 1;
+#endif
+        }
         else if (!strcmp(argv[i], "--check-install") && i + 1 < argc) check_install = argv[++i];   // (bankguard) the installer's check
         else if (!strcmp(argv[i], "--install-pointer") && i + 1 < argc) pointer_arg = argv[++i];
         else if (!strcmp(argv[i], "--cpu-budget") && i + 1 < argc) {

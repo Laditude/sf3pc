@@ -1113,6 +1113,11 @@ the install's switches the profile doesn't have, back to their default; the inst
 file and `--saves` the profile's folder (when it isn't the install's usual one), as the builder's job, so the Build step's log
 shows the game's output.
 
+**The displays' refresh rates are the program's own too:** the Config tab's Frame Rate row offers only the rates a connected
+display can show (the owner's F3 "A)"; a 60 Hz display: 30 and 60). The launcher asks `sf3pc64.exe --display-rates` (JSON, no disc,
+no window) and keeps the answer 30 seconds; a program without the flag offers every rate. A saved rate stays listed (SGL_PATH.md,
+the frame rate's "Switch").
+
 **The switch names are the program's own:** `sf3pc64.exe --list-switches` prints every switch of its build as JSON
 (`{"format": "sf3pc-switches", "version": 1, "program", "count", "switches": [{"name", "default", "fixed", "class"}]}`; the
 class is `m3/tools/rt_classes.json`'s, New game when it isn't listed; no disc needed). The launcher reads it once per program

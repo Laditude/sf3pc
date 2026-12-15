@@ -320,12 +320,18 @@ bool save_target(SDL_GPUDevice *dev, SDL_GPUTexture *t, uint32_t w, uint32_t h, 
 
 // The swapchain's refresh against the game's 59.8 Hz: k > 0 when the display shows k refreshes per game frame within
 // 1% (60 Hz: 1; 120 Hz: 2), else 0 (own clock)
+// a display mode's refresh rate in Hz (its exact fraction when SDL has one: 59.94, not 60); 0 when unknown
+static float mode_hz(const SDL_DisplayMode *dm)
+{
+    if (!dm) return 0;
+    if (dm->refresh_rate_numerator > 0 && dm->refresh_rate_denominator > 0)
+        return (float)dm->refresh_rate_numerator / (float)dm->refresh_rate_denominator;
+    return dm->refresh_rate;
+}
+
 int lock_ratio(SDL_Window *win, float *hz)
 {
-    const SDL_DisplayMode *dm = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(win));
-    float r = dm ? dm->refresh_rate : 0;
-    if (dm && dm->refresh_rate_numerator > 0 && dm->refresh_rate_denominator > 0)
-        r = (float)dm->refresh_rate_numerator / (float)dm->refresh_rate_denominator;
+    float r = mode_hz(SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(win)));
     *hz = r;
     double game = 1.0 / sched_frame_seconds();
     for (int k = 1; k <= 4; k++)
@@ -1805,6 +1811,28 @@ int frontend_update_ini(void)
 // the program; no window is open yet (main thread, before frontend_run)
 static bool g_no_boxes;            // --play-settings (TEST, p0/src/main.cpp): a refused start said in the console only
 void frontend_no_boxes(void) { g_no_boxes = true; }
+
+// --display-rates (p0/src/main.cpp; the launcher's Config tab, the owner's F3 "A)", 3 Dec 2026: the Frame Rate row offers only
+// the rates a display can show): each display's current mode as JSON on stdout, then the program ends. The rates are the ones
+// lock_ratio reads when the window is on that display. No disc, no window
+int frontend_display_rates(void)
+{
+    if (!SDL_Init(SDL_INIT_VIDEO)) { fprintf(stderr, "sf3pc: --display-rates: %s\n", SDL_GetError()); return 1; }
+    int n = 0;
+    SDL_DisplayID *ids = SDL_GetDisplays(&n);
+    SDL_DisplayID prim = SDL_GetPrimaryDisplay();
+    printf("{\"format\": \"sf3pc-displays\", \"displays\": [");
+    for (int i = 0; ids && i < n; i++) {
+        const SDL_DisplayMode *dm = SDL_GetCurrentDisplayMode(ids[i]);
+        printf("%s{\"id\": %u, \"primary\": %s, \"w\": %d, \"h\": %d, \"hz\": %.3f}", i ? ", " : "", (unsigned)ids[i],
+               ids[i] == prim ? "true" : "false", dm ? dm->w : 0, dm ? dm->h : 0, mode_hz(dm));
+    }
+    printf("]}\n");
+    fflush(stdout);
+    SDL_free(ids);
+    SDL_Quit();
+    return 0;
+}
 
 void frontend_start_refused(const char *why)
 {

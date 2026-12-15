@@ -783,11 +783,23 @@ def row_value(r, raw):
     return d
 
 
+FRAME_RATE_KEY = 'video.frame_rate'      # the Frame Rate row's ini key (config_rows.json "fps")
+
+
 def missing_choices(r):
     """the choices of row R this install cannot give: pc_files names the file of the install folder a choice needs (the
-    Japanese English fonts: made only when a Japanese disc is linked, FT3). The page leaves them out of the list"""
+    Japanese English fonts: made only when a Japanese disc is linked, FT3). The page leaves them out of the list, except the
+    row's value now. Frame Rate: the rates no display connected now can show (the owner's F3 "A)", 3 Dec 2026; the program's
+    --display-rates, core.rates_shown: a 60 Hz display leaves out 120); a saved 120 stays listed and the program draws it at
+    the rate the window's display shows"""
     d = L.get('install')
-    return [int(i) for i, f in (r.get('pc_files') or {}).items() if not (d and os.path.isfile(os.path.join(d, *f.split('/'))))]
+    out = [int(i) for i, f in (r.get('pc_files') or {}).items() if not (d and os.path.isfile(os.path.join(d, *f.split('/'))))]
+    if r.get('pc_key') == FRAME_RATE_KEY and installed_here():
+        try: rates = [float(x) for x in r.get('pc_values') or []]
+        except ValueError: rates = []
+        shown = core.rates_shown(rates, core.display_rates()) if rates else []
+        out += [i for i, x in enumerate(rates) if x not in shown and i not in out]
+    return out
 
 
 def config_state():

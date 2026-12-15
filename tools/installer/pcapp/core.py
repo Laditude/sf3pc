@@ -1080,6 +1080,58 @@ def program_switches(exe=None):
     return out
 
 
+DISPLAY_RATES_TTL = 30.0           # seconds the displays' refresh rates are kept (a display may be plugged in or set again)
+
+
+def display_rates(exe=None):
+    """[Hz, ...]: the current refresh rate of each display, as the program reads them (sf3pc64.exe --display-rates, JSON; the
+    rates its display lock reads, runtime/app/frontend.cpp). None when it can't say (a program older than the flag, no
+    display, a rate of 0): the Config tab then offers every frame rate. (The owner's F3 "A)", 3 Dec 2026: the options offer
+    only the rates the display can show.) The first ask per program file waits for the program (0.25 s, up to 2 s on a cold
+    start); after that the last answer is given at once, and one older than DISPLAY_RATES_TTL is asked again in the
+    background"""
+    exe = exe or program()
+    try: sig = (os.path.abspath(exe), os.path.getmtime(exe), os.path.getsize(exe))
+    except (OSError, TypeError): return None
+    got = L.get('drates')
+    if got and got[0] == sig:
+        if time.monotonic() - got[1] >= DISPLAY_RATES_TTL and not L.get('drates_busy'):
+            L['drates_busy'] = True
+            threading.Thread(target=ask_display_rates, args=(exe, sig), daemon=True).start()
+        return got[2]
+    return ask_display_rates(exe, sig)
+
+
+def ask_display_rates(exe, sig):
+    """display_rates' ask of the program; the answer kept against the program file SIG"""
+    got = L.get('drates')
+    out = None
+    try:
+        r = subprocess.run([exe, '--display-rates'], capture_output=True, timeout=20, cwd=os.path.dirname(exe),
+                           creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        if r.returncode == 0:
+            d = json.loads(r.stdout.decode('utf-8', 'replace'))
+            if isinstance(d, dict) and d.get('format') == 'sf3pc-displays':
+                hz = [float(x['hz']) for x in d['displays'] if isinstance(x, dict)]
+                out = hz if hz and all(h > 0 for h in hz) else None
+    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+        out = None
+    if out is None and not (got and got[0] == sig and got[2] is None): log(t('launcher.log.no_display_rates', program=exe))
+    L['drates'] = (sig, time.monotonic(), out)
+    L['drates_busy'] = False
+    return out
+
+
+def rates_shown(rates, hz):
+    """which of the frame RATES (numbers) a display list HZ can show: a rate is shown when some display refreshes at least that
+    often (one Hz below counts: 59.94 Hz shows 60, 119.88 shows 120). The game's own rate, the lowest, is always kept; every
+    rate when HZ is None (unknown)"""
+    if not hz: return list(rates)
+    top = max(hz)
+    low = min(rates) if rates else None
+    return [r for r in rates if r == low or r <= top + 1]
+
+
 def option_defaults():
     """each switch's value when nothing sets it, the value a switch the profile turns off goes back to: the program's own
     (--list-switches), else options.h's (#ifndef OPT_X / #define OPT_X V)"""
