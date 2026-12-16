@@ -65,8 +65,12 @@ SATURN_ONLY = {'RAMCART_CACHE'}
 # make yet. An item that turns one on is unavailable on the PC, with the reason, and left out like SATURN_ONLY's; so its lines
 # need not be in an install (TEXT_ALSO). BOOKCASE_SECTIONS (the Expanded Bookcase, SF3Sync r6 c9cbbbfb): x025.c's section rows
 # (bookcase_sections_gen.h at 0x06078C24) and, with FIX_S2_BOOKCASE, Scenario 2's bookcase files in the new sections
-# (tools/decomp/banks_build.py s2_book_sections and the 0x426 labels), made only with the switch on at build time
-PC_NOT_YET = {'BOOKCASE_SECTIONS'}
+# (tools/decomp/banks_build.py s2_book_sections and the 0x426 labels), made only with the switch on at build time.
+# (16 Dec 2026, the lead) COMBAT_POLYS_552 (Combat Models up to 552 Polygons): the Saturn's only for now. combat_polys.h compiles
+# it off under PLATFORM_PC, so the PC keeps 512 polygons a side (pc_model_polys 0, p0/src/sglbuf.cpp) until the colour ramps
+# are moved off the far side's records (PC_NATIVE.md 24.2, 24.4); a ticked item would change nothing there. Its reason is its
+# own (launcher.msg.pc_not_yet_polys, pcapp core.saturn_only_items)
+PC_NOT_YET = {'BOOKCASE_SECTIONS', 'COMBAT_POLYS_552'}
 # runtime in the program but left out of an install's switches: none now. SPLIT_BATTLE (the builder's recipe turns it on for
 # every engine stage) was left out from bdata (28 Nov 2026: p6b_s2_save's "write of 0x00000000" in su_cont at the Continue)
 # to splitrec (29 Nov 2026): save_unified.h's SU_CONT_REC came out 0 in the transformed C, because the transform's macro
