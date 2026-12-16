@@ -255,8 +255,13 @@ void vdp2_setup(const VdpSnapshot &s, Vdp2Frame &f, int wide_pad)
                 // 4:3 picture's left edge; a start past the end is none)
                 u16 a0 = c.v16(a), a1 = c.v16(a + 2);
                 sx = f.pad ? (int)(int16_t)a0 : (int)(a0 & 0x3FF); ex = f.pad ? (int)(int16_t)a1 : (int)(a1 & 0x3FF);
+                // without the sides, Beetle's rule as the reference renderer's (vdp2_ref.cpp win_span_fix): a start from 0x380
+                // up is 0, an end from 0x380 up leaves the window empty (the S3 epilogue's oval: starts of 0xFFFE / 0xFFFF)
+                if (!f.pad) { if (sx >= 0x380) sx = 0; if (ex >= 0x380) { sx = 2; ex = 0; } }
             } else {
                 sx = c.r(b) & 0x3FF; ex = c.r(b + 4) & 0x3FF;
+                if (sx >= 0x380) sx = 0;
+                if (ex >= 0x380) { sx = 2; ex = 0; }
                 full = true;
             }
             if (!hires) { sx >>= 1; ex >>= 1; }

@@ -345,6 +345,16 @@ static Scroll setup_rbg0(const Ctx &c)
     return l;
 }
 
+// A window's start and end X (10 bits, in half dots below the 640-dot modes) the way the Beetle emulator takes them
+// (mednafen ss/vdp2_render.cpp, the line window block): a start from 0x380 up is 0, an end from 0x380 up leaves the
+// window empty. The S3 epilogue's oval (a line window whose starts the game jitters) has starts of 0xFFFE / 0xFFFF on some
+// rows: read as dot 511 they emptied the row's window and the row showed black.
+static inline void win_span_fix(int &sx, int &ex)
+{
+    if (sx >= 0x380) sx = 0;
+    if (ex >= 0x380) { sx = 2; ex = 0; }
+}
+
 // windows W0 and W1 on one line: [x0, x1] spans (empty when x0 > x1); sprite window from the framebuffer
 struct Windows {
     int x0[2], x1[2];
@@ -362,6 +372,7 @@ struct Windows {
             } else {
                 sx = c.r(b) & 0x3FF; ex = c.r(b + 4) & 0x3FF;
             }
+            win_span_fix(sx, ex);
             if (!hires) { sx >>= 1; ex >>= 1; }
             if (y < sy || y > ey) { x0[w] = 1; x1[w] = 0; }
             else { x0[w] = sx; x1[w] = ex; }
