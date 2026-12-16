@@ -80,9 +80,47 @@ void onchip_irq(int cpu, int vector, int level)
 }
 
 // ---- SCU: DMA, DSP, timers, interrupt mask and status ----
+
+// (R8) A DMA into VDP2's colour RAM (the SCU's, or the master SH-2's own channel: onchip.cpp) lands late. The PC copies at
+// the DMA's start; on the Saturn the words are written one after another while the CPU goes on, so a CPU write to a word
+// the DMA has not reached yet is overwritten by it. S3's X006 (x006_backdrop_load, 0x06045A64) starts the backdrop palette's
+// copy (CRAM 0x25F00A00, 512 bytes; SGL's copy 0x06016E04 takes the SH-2's channel 0 for a source in low work RAM) and at
+// once writes 0x8000 to its last colour (0x25F00BFE): on the Saturn the copy's own last word lands after it, so the source's
+// colour stays (S3's epilogue: the snow's white, 0x7FFF); on the PC the 0x8000 stuck and drew black holes. The time per
+// 16-bit word is an estimate (4 cycles: 512 bytes in 1,024 cycles, under a display line), counted on the CPU's clock from
+// the DMA's return (the PC's copy itself adds its register writes' cycles to that clock). One DMA is followed at a time; a
+// new DMA into colour RAM replaces it (SGL waits for the last to end before it starts one).
+static const u32 CRAM_DMA_WORD_CYC = 4;
+static u32 g_cdma_dst, g_cdma_n;                         // the DMA's range in colour RAM (0x05F00000-based), bytes (0: none)
+static u64 g_cdma_t0;                                    // the CPU's clock when the DMA returned
+static int g_cdma_log = -1;                              // TEST HOOK: SF3PC_CRAM_DMA_LOG=1 lists each CPU write kept back
+// a DMA begins: one into colour RAM before it has landed (SGL waits for the last DMA to end), so its own writes go through
+void io_cram_dma_begin(void) { g_cdma_n = 0; }
+void io_cram_dma_note(u32 dst, u32 n)
+{
+    u32 m = dst & 0x1FFFFFFF;
+    if (m >= 0x05F01000 || m + n <= 0x05F00000) return;
+    u32 lo = m < 0x05F00000 ? 0x05F00000 : m, hi = m + n > 0x05F01000 ? 0x05F01000 : m + n;
+    g_cdma_dst = lo; g_cdma_n = hi - lo; g_cdma_t0 = sched_now();
+}
+// the bytes of a CPU write at m (size bytes) that the DMA lands on later: their mask (bit i: byte i of the access)
+static u32 cram_dma_later(u32 m, int size)
+{
+    if (!g_cdma_n) return 0;
+    u64 dt = sched_now() - g_cdma_t0;
+    if (dt >= (u64)(g_cdma_n / 2) * CRAM_DMA_WORD_CYC) { g_cdma_n = 0; return 0; }
+    u32 mask = 0;
+    for (int i = 0; i < size; i++) {
+        u32 o = m + i - g_cdma_dst;
+        if (o < g_cdma_n && dt < (u64)(o / 2 + 1) * CRAM_DMA_WORD_CYC) mask |= 1u << i;
+    }
+    return mask;
+}
+
 static void scu_dma(int lv)
 {
     u32 b = 0x25FE0000 + lv * 0x20;
+    io_cram_dma_begin();                         // (R8: a DMA into colour RAM before this one has landed)
     u32 r = rd32(b), w = rd32(b + 4), c = rd32(b + 8), ad = rd32(b + 0xC), md = rd32(b + 0x14);
     static const u32 WADD[8] = {0, 2, 4, 8, 16, 32, 64, 128};
     u32 radd = (ad >> 8) & 1 ? 4 : 0, wadd = WADD[ad & 7];
@@ -102,6 +140,7 @@ static void scu_dma(int lv)
             src += radd ? 4 : 0;
         }
         if (port) cd_dma_landed(dst0, n, port_pos);         // which file's bytes went where (residency)
+        if (bbus && wadd == 2) io_cram_dma_note(dst0, n);   // (R8) a copy into colour RAM lands late (above)
         if (g_upreg_on && !port) upreg_dma(1, src0, dst0, n, bbus && wadd == 2);   // the upload registry (VDP1 VRAM writes)
         return std::pair<u32, u32>(src, dst);
     };
@@ -489,6 +528,15 @@ static void io_write(u32 a, u32 v, int size)
     // or another mirror of the same register lands once and every view reads it back; nothing is copied
     if (mem_mapped(ua) || mem_mapped(m)) {
         u32 p = mem_mapped(ua) ? ua : m;
+        if (u32 later = m < 0x05F01000 && m >= 0x05F00000 ? cram_dma_later(m, size) : 0) {   // (R8) the DMA's word lands after
+            u32 old = size == 1 ? rd8(p) : size == 2 ? rd16(p) : rd32(p), keep = 0;
+            for (int i = 0; i < size; i++) if (later >> i & 1) keep |= 0xFFu << (8 * (size - 1 - i));
+            if (g_cdma_log < 0) g_cdma_log = getenv("SF3PC_CRAM_DMA_LOG") ? 1 : 0;
+            if (g_cdma_log)
+                printf("sf3pc: colour RAM write %08X = %0*X kept back by the DMA of %08X+%u (%llu cycles on), frame %u\n", a, 2 * size, v,
+                       g_cdma_dst, g_cdma_n, (unsigned long long)(sched_now() - g_cdma_t0), g_frames);
+            v = (v & ~keep) | (old & keep);
+        }
         if (size == 1) wr8(p, (u8)v); else if (size == 2) wr16(p, (u16)v); else wr32(p, v);
         if (m >= 0x05D00000 && m < 0x05D00018) {      // VDP1's registers: its frame-buffer changes, the window's latch
             u32 o = m & 0x1E;
@@ -587,6 +635,7 @@ void io_snap(SnapIO &io)
 {
     io.arr(g_cache_data); io.arr(g_cart_setup); io.v(g_ist); io.v(g_slave_on); io.v(g_smpc_periph_pending);
     io.v(g_rtc_start);
+    io.v(g_cdma_dst); io.v(g_cdma_n); io.v(g_cdma_t0);   // (R8) a DMA into colour RAM still landing
 }
 // the clock's reading now (seconds since 1970 by its calendar), and the start that makes it read t now: a load in play
 // keeps the run's own clock (the dates of the game's saves after it stay real), a test the save's

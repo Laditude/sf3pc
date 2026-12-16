@@ -112,6 +112,8 @@ void OnChip::dmac(int ch)
     bool port = cd_is_port(sar) && dm == 1;
     u32 port_pos = port ? cd_port_pos() : 0, dar0 = dar, sar0 = sar;
     u32 bytes = n * ts;
+    void io_cram_dma_begin(void);                // io.cpp: (R8) a DMA into colour RAM before this one has landed
+    if (!cpu) io_cram_dma_begin();
     if (ts == 16) {
         // 16-byte mode (measured against Beetle, 26 Nov 2026): TCR counts longwords, not 16-byte transfers (SGL sets
         // TCR = bytes / 4). A transfer moves 4 longwords: read from SAR upward, written at DAR (+4 each, -4 if DM is
@@ -141,6 +143,8 @@ void OnChip::dmac(int ch)
     void code_written(u32 a, u32 n);             // slave.cpp: the interpreter's decoded code there is stale
     if (port) cd_dma_landed(dar0, bytes, port_pos);
     else code_written(dm == 2 ? dar : g32(b + 4), bytes);
+    void io_cram_dma_note(u32 dst, u32 n);       // io.cpp: (R8) the master's copy into colour RAM lands late
+    if (!cpu && dm == 1 && !port) io_cram_dma_note(dar0, bytes);
     { extern bool g_upreg_on; void upreg_dma(int, u32, u32, u32, bool);
       if (g_upreg_on && !port) upreg_dma(2, sar0, dar0, bytes, dm == 1); }     // the upload registry (VDP1 VRAM writes)
     p32(b, sar); p32(b + 4, dar); p32(b + 8, 0);
