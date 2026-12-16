@@ -3316,6 +3316,15 @@ def t53_child(inst, root, work, lplan_file):
     ls2_ = core.launch_switches({'switches': ['COMBAT_POLYS_552', 'SCENARIO_BANKS']})
     out('COMBAT_POLYS_552' in ls2_[3] and 'COMBAT_POLYS_552' not in ls2_[0],
         "not on the PC yet: a profile's COMBAT_POLYS_552 is left out of the program's switches (with the fixed ones)", ls2_[:4])
+    # (16 Dec 2026, R7, the lead) the shared effect colour hook (FX_SHARED_HOOK) is the Saturn's only (its C is left out under
+    # PLATFORM_PC): its item is unavailable on the PC with the Saturn-only reason, and a profile's switch is left out
+    fxh_ = [i for i, m_ in cat.items.items() if 'FX_SHARED_HOOK' in (m_.get('switches') or [])]
+    why2_ = words.t('launcher.msg.saturn_only_item', switches='FX_SHARED_HOOK')
+    out(fxh_ and all(away_.get(i) == why2_ for i in fxh_) and not why2_.startswith('launcher.'),
+        'Saturn only: the shared effect colour hook is unavailable on the PC, with the reason', {i: away_.get(i) for i in fxh_})
+    ls3_ = core.launch_switches({'switches': ['FX_SHARED_HOOK', 'SCENARIO_BANKS']})
+    out('FX_SHARED_HOOK' in ls3_[3] and 'FX_SHARED_HOOK' not in ls3_[0],
+        "Saturn only: a profile's FX_SHARED_HOOK is left out of the program's switches (with the fixed ones)", ls3_[:4])
     stub_rates = core.display_rates(prog)
     out(stub_rates is None, 'display rates: a program that cannot list them (the stub) gives None, and the row offers every rate', stub_rates)
     st, lg = R('/api/pc/log', q={'file': ['install.log'], 'lines': ['2']})

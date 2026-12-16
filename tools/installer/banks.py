@@ -59,7 +59,9 @@ PC_FIXED = {'CONFIG_PAGE'}         # compile-time in the generic program (m3/too
 # (8 Dec 2026) Until now every "4MB only" item (the catalog's cart_only) was left out, for RAMCART_CACHE's sake. But
 # cart_only also marks items that only need the cartridge's memory (Extended Spells, Skill Tree, Spell Looks), and the PC
 # always has that memory (the 4 MB cartridge is mapped; PC_NATIVE.md "Memory"), so those stay in.
-SATURN_ONLY = {'RAMCART_CACHE'}
+# (16 Dec 2026, R7, the lead) FX_SHARED_HOOK (the shared effect colour hook, a developer item): its call in 1ST's s1st_cram_queue
+# and X014's state word (FXH_SET) are compiled only off PLATFORM_PC, so on the PC a ticked item would change nothing.
+SATURN_ONLY = {'RAMCART_CACHE', 'FX_SHARED_HOOK'}
 # not on the PC yet (15 Dec 2026): a switch whose C reads tables the decomp's builder makes from the player's disc at build time
 # (a *_gen.h, as weapon_colours_gen.h was before the install made its tables: PC_NATIVE.md 32), which the PC install doesn't
 # make yet. An item that turns one on is unavailable on the PC, with the reason, and left out like SATURN_ONLY's; so its lines
