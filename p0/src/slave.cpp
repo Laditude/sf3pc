@@ -165,12 +165,32 @@ void slave_power(bool on)
     g_start_pending = on;
 }
 
+// (16 Dec 2026, W0 A) SGL's fit of far points (1ST 0x06015C8C, and the original's copy for its other register pair at 0x06015BC0)
+// takes its limit, 0x200, from one literal at 0x06015EB4: ten mov.l loads read it, all of them the fit's. A point beyond the limit
+// is pulled back along its ray, which at 21:9 bent S1 battle 2's deck floor at the lower left. The game C's fit (decomp
+// 1st_sgl7.c, the native slave) uses WIDE_FIT_LIM, 0x200 + pad x 16 / 5 (widescreen.h: 681 at 16:9, 896 at 21:9, the pad read as
+// at most 120). Before each signal the literal gets the same value, so the disc's slave in the interpreter and the C fit alike at
+// every shape and sgl_native keeps its meaning. At 4:3 it is 0x200, the disc's own word (a PC save made at a wider shape is put
+// back). The interpreter reads the literal at each load (runtime/sh2 movl_pc), so no decoded code goes stale. Only S3's 1ST (also
+// the PD's) is written: the fit's first words, the copy's load and the literal's old value are checked first.
+extern "C" u32 sf3_pc_wide_pad;                  // game_abi.cpp
+static void fit_limit(void)
+{
+    const u32 FIT_AT = 0x06015C8C, COPY_AT = 0x06015BC0, LIT_AT = 0x06015EB4, MOST = 0x200 + 120 * 16 / 5;
+    u32 pad = sf3_pc_wide_pad > 120 ? 120 : sf3_pc_wide_pad;
+    u32 want = 0x200 + pad * 16 / 5, cur = rd32(LIT_AT);
+    if (cur == want) return;
+    if (rd32(FIT_AT) != 0xD089E100 || rd32(COPY_AT) >> 16 != 0xD0BC || cur < 0x200 || cur > MOST) return;   // (another 1ST)
+    wr32(LIT_AT, want);
+}
+
 // the master wrote MINIT
 void slave_signal(void)
 {
     if (!g_slave_on) return;
     bool fresh = !g_started;
     if (fresh && !start()) return;
+    fit_limit();                                     // (W0 A) the fit's limit for the screen's shape (the interpreter and the C alike)
     if (fresh) sglnat_started();                     // (sglnative.cpp: the next signal is the first after a start)
     int nat = sglnat_begin(g_sgltap_on);             // --sgl-native 1: the slave's C runs the signal's work; 2: --sgl-native-check
     if (nat == 1) return;
