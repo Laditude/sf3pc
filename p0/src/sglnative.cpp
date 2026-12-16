@@ -427,8 +427,20 @@ void sglnat_check_open(const char *path)
 }
 
 static int g_cl = -1;                             // --sgl-native on the command line (it wins over the ini)
+static bool g_wide;                               // (W0 A) a wide shape: the slave as the game's C (sglnat_wide)
 void sglnat_cl(int v) { g_cl = v; }
-void sglnat_set_ini(int v) { if (g_cl < 0) sglnat_set(v); }
+void sglnat_set_ini(int v) { if (g_cl < 0) sglnat_set(v || g_wide); }
+
+// (16 Dec 2026, W0 A) A wide shape (the game's sf3_pc_wide_pad above 0) runs SGL's slave as the game's C whatever sf3pc.ini's
+// sgl_native says: the limit of sgl_slv_fit (decomp 1st_sgl7.c, WIDE_FIT_LIM: points beyond it are pulled back along their ray) is
+// the slave's code, and the interpreter runs the disc's 1ST.BIN with the Saturn's 0x200, which bends the far points at the 4:3
+// width's limit (S1 battle 2's deck combat at 21:9: the floor's near edge in a diagonal at the lower left; level with the C). A
+// command line's --sgl-native wins; the E1 check (--sgl-native-check) keeps the interpreter (it then reports the limit's difference).
+void sglnat_wide(bool on)
+{
+    g_wide = on;
+    if (on && g_cl < 0 && !g_chk) sglnat_set(1);
+}
 
 void sglnat_started(void) { g_first = true; }
 

@@ -700,6 +700,7 @@ int main(int argc, char **argv)
         sf3_pc_depot_most = n < 0 ? PC_DEPOT_MOST_PLAY : (u32)n;
     }
     if (!wide_given && play) sf3_pc_wide_pad = (u32)frontend_wide_pad_ini();     // (W0 A) the screen's shape: 4:3 unless set
+    { void sglnat_wide(bool); sglnat_wide(sf3_pc_wide_pad > 0 && !sgl_cap); } // (W0 A) a wide shape: SGL's slave as the game's C (--sgl-capture: the interpreter)
     if (hd_pack && !play) { void texrep_pack(const char *); texrep_pack(hd_pack); }    // (SG3b: the counting service; the window's runs: frontend.cpp)
     if (quick < 0) quick = play ? 1 : 0;
     quick_turns_set(quick);
