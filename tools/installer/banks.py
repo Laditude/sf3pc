@@ -191,7 +191,9 @@ print('PLAN ' + json.dumps({'template': plan.get('template'), 'recipe': plan.get
 
 
 # the mods with lines of their own in SF3Sync's data/text/added_lines.csv and shared_lines.csv that a profile can tick after setup
-TEXT_ALSO = ('BLACKSMITH', 'RESTORED_FRIENDSHIPS', 'ROGAN_JOINS')
+# (16 Dec 2026: HQ_SELL, SF3Sync c6cb9b67's selling from HQ storage, lines 0x87F-0x881; without them its question and its
+# "Items sold" window read "?" in an install whose plan has it off, such as a Base Edition's)
+TEXT_ALSO = ('BLACKSMITH', 'RESTORED_FRIENDSHIPS', 'ROGAN_JOINS', 'HQ_SELL')
 
 
 def builder_env(data, tmp):
