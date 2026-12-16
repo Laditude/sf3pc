@@ -65,6 +65,7 @@
 #include "plat.h"
 extern "C" u32 pc_view_blocks;
 extern "C" u32 sf3_pc_depot_most;                                // game_abi.cpp (P1b A)
+extern "C" u32 sf3_pc_wide_bars;                                 // game_abi.cpp (W0 A): cleared at a soft reset
 extern "C" bool pc_size_set(const char *, unsigned long);   // game_abi.cpp: --pc-size (wide ids phase 4)
 
 void sched_frames(u32 n, const char *vdp2_dir);
@@ -290,6 +291,7 @@ void restart_from_bios(void)
     sgltap_restart();                     // no scene list holds: the old game's lists are not what VDP1 will draw
     void gamecopy_restarted(void);
     gamecopy_restarted();                 // (SL6) the restart that loads a game save from the Esc menu: Start alone from here
+    sf3_pc_wide_bars = 0;                 // (W0 A) the side bars belong to the screen the reset left (battle preparation, the emblem)
     pc_ssp = g_entry_ssp;                 // the C's escaping slots of the frames left behind
     __builtin_longjmp(g_entry_jb, 1);
 }

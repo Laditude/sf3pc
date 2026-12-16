@@ -49,6 +49,16 @@ u32 pc_fx_slots_own = 0;     // 0 = the game fills the effect slot tables at eac
 // below 9) the Saturn's 9, up to 99. main.cpp sets 99 at a play start unless sf3pc.ini's [run] depot_most (the launcher writes 9 for the
 // Base editions) or --pc-size depot_most=N says otherwise; other starts keep the Saturn's 9 (the reference runs)
 u32 sf3_pc_depot_most = 0;
+// (16 Dec 2026, W0 A; SF3 Decomp widescreen.h "the PC's widescreen", pc_sizes.h pc_wide_pad_now) the PC's widescreen:
+// sf3_pc_wide_pad   the dots added on each side of the 4:3 picture (0 = 4:3, 53 = 16:9, 120 = 21:9; the game reads at most 120). The
+//                   platform sets it, the game only reads it: SGL's window at each window call (a map's or a scene's start, each
+//                   combat), the effects at their start, the rain at a particle's restart, the corner boxes as they open, X003's
+//                   shading spans at each rebuild. 0 = today's picture exactly
+// sf3_pc_wide_bars  the game writes it: 1 while the picture is one whose background ends at the 4:3 edge (the battle preparation,
+//                   the switch emblem, the PD's illustrations): the window draws the 4:3 picture with black side bars. Kept in
+//                   the PC's saves (game_abi_snap) and cleared at a soft reset (main.cpp game_restart)
+u32 sf3_pc_wide_pad = 0;
+u32 sf3_pc_wide_bars = 0;
 // (12 Dec 2026, the icon pack) PC_ICON_TEX(src, w, h): a menu icon's image, w x h bytes at src, about to be uploaded: noted for the
 // window's smooth icons (runtime/app/iconpack.cpp)
 void iconpk_note(const u8 *bytes, u32 w, u32 h);
@@ -140,6 +150,7 @@ extern "C" bool pc_size_set(const char *name, unsigned long v)
     if (!strcmp(name, "view_blocks") || !strcmp(name, "pc_view_blocks")) { pc_view_blocks = (u32)v; return v <= 0xFFFF; }
     if (!strcmp(name, "fx_slots_own") || !strcmp(name, "pc_fx_slots_own")) { pc_fx_slots_own = (u32)v; return v <= 1; }
     if (!strcmp(name, "depot_most") || !strcmp(name, "sf3_pc_depot_most")) { sf3_pc_depot_most = (u32)v; return v <= 99; }
+    if (!strcmp(name, "wide_pad") || !strcmp(name, "sf3_pc_wide_pad")) { sf3_pc_wide_pad = (u32)v; return v <= 120; }   // test only until the renderer draws it
     return false;
 }
 
@@ -148,4 +159,5 @@ void game_abi_snap(SnapIO &io)
 {
     io.v(sf3_pc_caller_r13); io.v(sgl_cap_points); io.v(sgl_cap_polys); io.v(pc_model_polys);
     io.v(sf3_pc_title_out); io.v(sf3_pc_song_out); io.v(sf3_pc_emblem_show); io.v(sf3_pc_emblem_tune);
+    io.v(sf3_pc_wide_bars);
 }
