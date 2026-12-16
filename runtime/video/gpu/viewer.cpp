@@ -28,7 +28,16 @@ struct State {
     float crt_level = 0.6f;
     bool mesh = false, tex = false;
     int bench = 0;                  // --shot: also the output pass's time over this many repeats
+    int wide = -1, bars = -1;       // (W0 A) the widescreen's side width and bars (-1: the snapshot's META wide_pad / wide_bars)
 };
+
+// (W0 A) the snapshot's widescreen, or the --shot spec's
+void wide_options(const State &st, const VdpSnapshot &s, RenderOptions &o)
+{
+    auto num = [&](const char *k) { auto it = s.meta.find(k); return it == s.meta.end() ? 0 : atoi(it->second.c_str()); };
+    o.wide_pad = st.wide >= 0 ? st.wide : num("wide_pad");
+    o.wide_bars = (st.bars >= 0 ? st.bars : num("wide_bars")) != 0;
+}
 
 const char *mode_name(int m) { return m == SCALE_INTEGER ? "integer" : m == SCALE_FIT ? "fit" : "stretch"; }
 const char *filter_name(int f) { return f == FILTER_SHARP ? "sharp" : f == FILTER_SHARP_BILINEAR ? "sharp-bilinear" : "smooth"; }
@@ -108,6 +117,8 @@ void parse_spec(const std::string &spec, State &st)
             else if (k == "fx1") st.p.film_rect[2] = v;
             else if (k == "fy1") st.p.film_rect[3] = v;
             else if (k == "bench") st.bench = (int)v;
+            else if (k == "wide") st.wide = std::clamp((int)v, 0, 120);  // (W0 A) the dots on each side
+            else if (k == "bars") st.bars = v != 0;
         }
         if (c == std::string::npos) break;
         p = c + 1;
@@ -162,6 +173,7 @@ int main(int argc, char **argv)
         SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
         RenderOptions o;
         o.scale = st.scale; o.mesh_transparency = st.mesh; o.texture_filter = st.tex;
+        wide_options(st, snap, o);
         g.render(cmd, snap, o, nullptr);
         g.present(cmd, t, win_w, win_h, st.p);
         SDL_GPUFence *f = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
@@ -234,6 +246,7 @@ int main(int argc, char **argv)
         Uint64 t0 = SDL_GetPerformanceCounter();
         RenderOptions o;
         o.scale = st.scale; o.mesh_transparency = st.mesh; o.texture_filter = st.tex;
+        wide_options(st, snap, o);
         g.render(cmd, snap, o, &fi);
         g.present(cmd, target, tw, th, st.p);
         SDL_GPUBlitInfo bi;

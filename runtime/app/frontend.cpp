@@ -762,6 +762,7 @@ void dump_frame(FrameOut *f)
     };
     std::string meta = fmt("tvmr=%d\nfbcr=%d\nptmr=%d\newdr=%d\newlr=%d\newrr=%d\nfb_draw=%d\n", s.v1.tvmr, s.v1.fbcr, s.v1.ptmr, s.v1.ewdr,
                            s.v1.ewlr, s.v1.ewrr, s.fb_draw);
+    if (f->wide_pad || f->wide_bars) meta += fmt("wide_pad=%u\nwide_bars=%d\n", f->wide_pad, f->wide_bars ? 1 : 0);    // (W0 A)
     out.insert(out.end(), "SF3VDPS1", "SF3VDPS1" + 8);
     le32(5);
     block("V1RM", s.vdp1_vram.data(), s.vdp1_vram.size());
@@ -1287,6 +1288,7 @@ void interp_dump(const FrameOut *f, int sub)
                            "bmem_cmds=%u\nbmem_moved=%u\nbmem_skipped=%u\n",
                            s.v1.tvmr, s.v1.fbcr, s.v1.ptmr, s.v1.ewdr, s.v1.ewlr, s.v1.ewrr, s.fb_draw, P.t, P.active ? 1 : 0,
                            P.A ? P.A->serial : 0, cmd_bytes, bm_cmds, bm_moved, bm_skipped);
+    if (f->wide_pad || f->wide_bars) meta += fmt("wide_pad=%u\nwide_bars=%d\n", f->wide_pad, f->wide_bars ? 1 : 0);    // (W0 A)
     static const char MAGIC[] = "SF3VDPS1";
     out.insert(out.end(), MAGIC, MAGIC + 8);
     le32(5);
@@ -2185,6 +2187,26 @@ int frontend_quick_turns_ini(void)
 
 // (P1b A) sf3pc.ini's [run] depot_most for play (p0/src/main.cpp; headless runs don't read it): the most of one item the depot and the
 // deals keep, 9 to 99 (the launcher writes 9 for the Base editions), or -1 when the key is missing or empty (99 then)
+// (16 Dec 2026, W0 A) sf3pc.ini's [video] shape: the picture's shape, as the dots the game adds on each side of its 320-dot 4:3
+// picture (the game's sf3_pc_wide_pad, read when a scene sets its screen): 4:3 0, 16:10 32, 16:9 53, 21:9 120 (a number: those dots,
+// 0 to 120). Read at the start: the game's screens are set for one shape
+int frontend_wide_pad_ini(void)
+{
+    std::string cfg = g_cl.config.empty() ? exe_dir() + "sf3pc.ini" : g_cl.config;
+    Ini ini;
+    ini.load(cfg);
+    std::string v = ini.get("video.shape", "4:3");
+    if (v == "4:3") return 0;
+    if (v == "16:10") return 32;
+    if (v == "16:9") return 53;
+    if (v == "21:9") return 120;
+    char *e = nullptr;
+    long n = strtol(v.c_str(), &e, 10);
+    if (e && !*e && !v.empty() && n >= 0 && n <= 120) return (int)n;
+    fprintf(stderr, "sf3pc: sf3pc.ini's shape is 4:3, 16:10, 16:9, 21:9 or 0 to 120, not %s: 4:3 is used\n", v.c_str());
+    return 0;
+}
+
 int frontend_depot_most_ini(void)
 {
     std::string cfg = g_cl.config.empty() ? exe_dir() + "sf3pc.ini" : g_cl.config;
@@ -3217,10 +3239,12 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         Uint64 t0 = SDL_GetPerformanceCounter();
         RenderOptions o;
         o.scale = g_set.scale; o.mesh_transparency = g_set.mesh; o.texture_filter = g_set.tex;
+        if (cur) { o.wide_pad = cur->wide_pad; o.wide_bars = cur->wide_bars; }      // (W0 A)
         PresentOptions po;
         po.scale_mode = g_set.scaling; po.filter = g_set.filter; po.crt = g_set.crt;
+        // (W0 A) the overlays (the menu, the restart's black, the emblem) cover the 4:3 picture: core_w, not the wide frame's base_w
         if (menu_dirty && mnu.is_open()) {              // the menu's image, drawn again when it changed (2 pixels a 1x dot)
-            int bw = g.base_w > 0 ? g.base_w : 320, bh = g.base_h > 0 ? g.base_h : 224;
+            int bw = g.core_w > 0 ? g.core_w : 320, bh = g.base_h > 0 ? g.base_h : 224;
             menu::draw(mnu, menu_img, bw * 2, bh * 2);
             if (!g.set_overlay(menu_img.data(), (uint32_t)bw * 2, (uint32_t)bh * 2)) printf("sf3pc: options menu: no overlay\n");
         }
@@ -3231,7 +3255,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         static bool veil_set = false;
         if (gamecopy_reload_veiled() || (g_sl.reloading && gamecopy_reload_state() == RELOAD_RUNNING)) {
             if (!veil_set) {
-                int bw = g.base_w > 0 ? g.base_w : 320, bh = g.base_h > 0 ? g.base_h : 224;
+                int bw = g.core_w > 0 ? g.core_w : 320, bh = g.base_h > 0 ? g.base_h : 224;
                 menu_img.assign((size_t)bw * 2 * bh * 2, 0xFF000000u);
                 veil_set = g.set_overlay(menu_img.data(), (uint32_t)bw * 2, (uint32_t)bh * 2);
             }
@@ -3239,7 +3263,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
         } else if (veil_set) { veil_set = false; menu_dirty = true; }
         if (po.overlay) g_emb_key = 0;                  // (the menu's or the restart's black image is the overlay's now)
         else if (cur->emblem)                           // the switch emblem, large (EM10 B)
-            po.overlay = emblem_overlay(g, cur, g.base_w > 0 ? g.base_w : 320, g.base_h > 0 ? g.base_h : 240);
+            po.overlay = emblem_overlay(g, cur, g.core_w > 0 ? g.core_w : 320, g.base_h > 0 ? g.base_h : 240);
         if (g_set.film_scaler && cur->film) {       // the film scaler: only while a film plays, only over its picture
             po.film = true;
             po.film_mode = g_set.film_scaler;

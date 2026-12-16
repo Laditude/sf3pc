@@ -85,6 +85,8 @@ int frontend_update_ini(void);                                    // --update-in
 int frontend_cpu_budget_ini(void);                                // sf3pc.ini's [run] cpu_budget (-1: none, empty)
 int frontend_quick_turns_ini(void);                               // sf3pc.ini's [run] quick_enemy_turns (-1: none, empty)
 int frontend_depot_most_ini(void);                                // sf3pc.ini's [run] depot_most (-1: none, empty)
+int frontend_wide_pad_ini(void);                                  // (W0 A) sf3pc.ini's [video] shape: the widescreen's side width
+extern "C" u32 sf3_pc_wide_pad;                                   // game_abi.cpp (W0 A)
 void frontend_start_refused(const char *why);                     // a play start refused before the game: the message in a box
 void frontend_no_boxes(void);                                     // --play-settings (TEST): those messages in the console only
 int frontend_display_rates(void);                                 // --display-rates (the launcher, F3): the displays' refresh rates as JSON
@@ -349,6 +351,7 @@ int main(int argc, char **argv)
     bool play_settings = false;                               // --play-settings (TEST)
     bool view_given = false;                                  // --pc-view-blocks or --pc-size view_blocks on the command line
     bool depot_given = false;                                 // --pc-size depot_most on the command line
+    bool wide_given = false;                                  // --pc-size wide_pad on the command line
     std::string saves_dir, export_path, export_fmt, rtc, pointer_arg, install_dir, trv_dir, wc_file, itx_file;
     bool no_trv = false;
     std::vector<std::pair<bool, const char *>> opt_args;      // --opt / --opts in order (a file: true)
@@ -434,6 +437,7 @@ int main(int argc, char **argv)
             for (auto &c : nm) if (c == '-') c = '_';
             if (nm == "view_blocks" || nm == "pc_view_blocks") view_given = true;
             if (nm == "depot_most" || nm == "sf3_pc_depot_most") depot_given = true;
+            if (nm == "wide_pad" || nm == "sf3_pc_wide_pad") wide_given = true;
             if (!pc_size_set(nm.c_str(), strtoul(val.c_str(), 0, 0))) { fprintf(stderr, "sf3pc: --pc-size: unknown name or value out of range: %s=%s\n", nm.c_str(), val.c_str()); return 1; }
             i++;
         }
@@ -695,6 +699,7 @@ int main(int argc, char **argv)
         int n = frontend_depot_most_ini();
         sf3_pc_depot_most = n < 0 ? PC_DEPOT_MOST_PLAY : (u32)n;
     }
+    if (!wide_given && play) sf3_pc_wide_pad = (u32)frontend_wide_pad_ini();     // (W0 A) the screen's shape: 4:3 unless set
     if (hd_pack && !play) { void texrep_pack(const char *); texrep_pack(hd_pack); }    // (SG3b: the counting service; the window's runs: frontend.cpp)
     if (quick < 0) quick = play ? 1 : 0;
     quick_turns_set(quick);

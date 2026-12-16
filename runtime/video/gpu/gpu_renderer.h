@@ -10,6 +10,7 @@
 #include "vdp1_setup.h"
 #include "vdp2_setup.h"
 #include <SDL3/SDL.h>
+#include <algorithm>
 #include <list>
 #include <map>
 #include <string>
@@ -53,6 +54,12 @@ struct RenderOptions {
     // SG4c (docs/SGL_PATH.md section 9.9; all need fpolys):
     bool persp = false;             // perspective-correct mapping of the textured float polygons whose corners are coplanar
     bool color24 = false;           // Gouraud at 8 bits in the 24-bit colour plane
+    // (16 Dec 2026, W0 A) the PC's widescreen: the dots added on each side of the 4:3 picture (the game's sf3_pc_wide_pad, at most
+    // 120; none in the 640-dot modes: Vdp2Frame::pad). The frame is that much wider (base_w), VDP1 drawn moved right by it and VDP2's
+    // layers over the sides. wide_bars: the sides black (the game's sf3_pc_wide_bars, a picture whose background ends at the 4:3 edge;
+    // also while a film plays). Neither with fb_override
+    int wide_pad = 0;
+    bool wide_bars = false;
     // HD textures: per float polygon the host texture id whose pack image replaces the polygon's colours (0: none), and the fetch
     // for an id the renderer has not got resident (called once an id; the 24-bit plane is on when this is set)
     const uint32_t *fpoly_hd = nullptr;
@@ -135,7 +142,12 @@ public:
     // output pass into target (RGBA8 or the format given to init_present) of tw x th
     bool init_present(SDL_GPUTextureFormat target_format);
     void present(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *target, uint32_t tw, uint32_t th, const PresentOptions &p);
-    static void viewport_for(int mode, int base_w, int base_h, uint32_t tw, uint32_t th, float vp[4]);
+    // aspect: the picture's shape for SCALE_FIT (4:3, wider with the widescreen's sides: picture_aspect())
+    static void viewport_for(int mode, int base_w, int base_h, uint32_t tw, uint32_t th, float vp[4], float aspect = 4.0f / 3.0f);
+    // (W0 A) the last frame's sides (1x dots, each side) and its 4:3 picture's width: base_w = core_w + 2 pad_w
+    int pad_w = 0, core_w = 320;
+    bool bars_on = false;
+    float picture_aspect() const { return 4.0f / 3.0f * (float)(core_w + 2 * pad_w) / (float)std::max(1, core_w); }
     // the overlay (the Escape menu, runtime/app/menu.cpp): W x H pixels 0xAABBGGRR, premultiplied, stretched over the picture's
     // viewport when PresentOptions::overlay is set; uploaded now (its own command buffer). false: no device or no memory
     bool set_overlay(const uint32_t *rgba, uint32_t w, uint32_t h);

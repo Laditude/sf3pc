@@ -150,7 +150,7 @@ extern "C" bool pc_size_set(const char *name, unsigned long v)
     if (!strcmp(name, "view_blocks") || !strcmp(name, "pc_view_blocks")) { pc_view_blocks = (u32)v; return v <= 0xFFFF; }
     if (!strcmp(name, "fx_slots_own") || !strcmp(name, "pc_fx_slots_own")) { pc_fx_slots_own = (u32)v; return v <= 1; }
     if (!strcmp(name, "depot_most") || !strcmp(name, "sf3_pc_depot_most")) { sf3_pc_depot_most = (u32)v; return v <= 99; }
-    if (!strcmp(name, "wide_pad") || !strcmp(name, "sf3_pc_wide_pad")) { sf3_pc_wide_pad = (u32)v; return v <= 120; }   // test only until the renderer draws it
+    if (!strcmp(name, "wide_pad") || !strcmp(name, "sf3_pc_wide_pad")) { sf3_pc_wide_pad = (u32)v; return v <= 120; }   // (the window: sf3pc.ini's [video] shape)
     return false;
 }
 

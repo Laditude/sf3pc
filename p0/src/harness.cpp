@@ -146,6 +146,8 @@ static void wr_block(FILE *f, const char *tag, const void *p, u32 n)
     fwrite(zero, 1, (4 - n % 4) % 4, f);
 }
 
+extern "C" u32 sf3_pc_wide_pad, sf3_pc_wide_bars;     // game_abi.cpp (W0 A)
+
 void vdps_write(const char *path, u32 frame)
 {
     FILE *f = fopen(path, "wb");
@@ -168,6 +170,10 @@ void vdps_write(const char *path, u32 frame)
                      "fb_changes=%u\n",
                      rd16(0x25D00000), rd16(0x25D00002), rd16(0x25D00004), rd16(0x25D00006), rd16(0x25D00008),
                      rd16(0x25D0000A), vdp1fb_draw_index(), frame, vdp1fb_change_count());
+    // (W0 A) the widescreen's sides, for vdpview (written only when set: the 4:3 snapshots stay as they were)
+    if ((sf3_pc_wide_pad || sf3_pc_wide_bars) && n > 0 && n < (int)sizeof meta)
+        n += snprintf(meta + n, sizeof meta - n, "wide_pad=%u\nwide_bars=%u\n", sf3_pc_wide_pad <= 120 ? sf3_pc_wide_pad : 120,
+                      sf3_pc_wide_bars ? 1u : 0u);
     wr_block(f, "META", meta, (u32)n);
     fclose(f);
 }

@@ -50,10 +50,12 @@ void main(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= q_out_w || id.y >= q_out_h) return;
     uint S = q_scale;
-    int x = (int)(id.x / S), y = (int)(id.y / S);
+    int xo = (int)(id.x / S), y = (int)(id.y / S);
+    int x = xo - (int)q_wpad;           // (W0 A) the screen's x: negative left of the 4:3 picture, past q_core_w - 1 right of it
     float fxo = ((float)(id.x % S) + 0.5f) / (float)S - 0.5f;
     float fyo = ((float)(id.y % S) + 0.5f) / (float)S - 0.5f;
     if (fc[FC_DISPON] == 0) { put(id.xy, 0); return; }
+    if (q_bars != 0 && (x < 0 || x >= (int)q_core_w)) { put(id.xy, 0); return; }     // (W0 A) the side bars
     uint lb = (uint)y * LP_WORDS;
     int4 win = int4((int)lp[lb + LP_W0X0], (int)lp[lb + LP_W0X1], (int)lp[lb + LP_W1X0], (int)lp[lb + LP_W1X1]);
     bool have_fb = id.x < q_fb_w && id.y < q_fb_h;
@@ -64,7 +66,7 @@ void main(uint3 id : SV_DispatchThreadID)
 
     // above 1x: the 1x pre-pass's results (vdp2_prep.hlsl) where they hold for every output dot, for the layers that are not filtered
     bool use_prep = S > 1 && q_filter != 0x1F && q_pad0 == 0;     // (q_pad0: the pre-pass skipped, timing only)
-    uint pb = ((uint)y * fc[FC_WIDTH] + (uint)x) * PR_WORDS;
+    uint pb = ((uint)y * (fc[FC_WIDTH] + 2u * q_wpad) + (uint)xo) * PR_WORDS;
     Dot layer[6];
     [unroll] for (int li = 0; li < 6; li++) layer[li] = no_dot();
 

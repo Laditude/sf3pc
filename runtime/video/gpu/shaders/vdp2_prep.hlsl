@@ -15,9 +15,9 @@ RWStructuredBuffer<uint> prep : register(u0, space1);
 [numthreads(16, 16, 1)]
 void main(uint3 id : SV_DispatchThreadID)
 {
-    uint w1 = fc[FC_WIDTH], h1 = fc[FC_HEIGHT], S = q_scale;
+    uint w1 = fc[FC_WIDTH] + 2u * q_wpad, h1 = fc[FC_HEIGHT], S = q_scale;     // (W0 A) every column of the wide frame
     if (id.x >= w1 || id.y >= h1) return;
-    int x = (int)id.x, y = (int)id.y;
+    int x = (int)id.x - (int)q_wpad, y = (int)id.y;                         // the screen's x (negative left of the 4:3 picture)
     uint pb = (id.y * w1 + id.x) * PR_WORDS;
     uint lb = (uint)y * LP_WORDS;
     // the composition's sample offsets of the first and the last output dot in the 1x dot (its fxo + 0.5)

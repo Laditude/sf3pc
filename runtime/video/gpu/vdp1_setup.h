@@ -39,6 +39,11 @@ struct Vdp1SetupOptions {
     // SG4d: HD textures for the exact path's textured commands (sprites, distorted sprites): called with a command's 32 bytes (as
     // the list holds them), returns the HD texture table slot + 1 of its image (0: none). Null: none.
     std::function<uint32_t(const uint8_t *)> cmd_hd;
+    // (16 Dec 2026, W0 A) the PC's widescreen: the dots added on each side of the 4:3 picture (1x, the display's own dots; 0: the
+    // Saturn's framebuffer). Every command is drawn that much to the right (the framebuffer's x 0 is the screen's -wide_pad), the
+    // system clip reaches 2 x wide_pad further, a user clip's x is read as a signed 16-bit value (SGL's window: x0 = -pad, the
+    // game's sgl_slv_window) and the erase covers the framebuffer's whole width
+    int wide_pad = 0;
 };
 
 struct Vdp1Frame {

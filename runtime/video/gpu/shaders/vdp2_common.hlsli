@@ -21,6 +21,10 @@ cbuffer Vdp2Params : register(b0, space2)
     uint q_filter;      // bilinear filtering of the scroll screens
     uint q_pad0;
     uint q_plane;       // SG4c: PL_ON when the VDP1 24-bit colour plane is valid (sprite dots take its colour)
+    uint q_wpad;        // (W0 A) the widescreen's dots on each side (1x): the frame's column X is the screen's x = X - q_wpad
+    uint q_core_w;      // the 4:3 picture's width (1x, fc[FC_WIDTH])
+    uint q_bars;        // 1: the sides are black (the game's sf3_pc_wide_bars, a film, a 640-dot mode)
+    uint q_pad1;
 };
 
 #define L_NBG0 0

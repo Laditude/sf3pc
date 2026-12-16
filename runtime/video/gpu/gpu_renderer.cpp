@@ -20,10 +20,12 @@ struct Vdp1Params {
 };
 struct Vdp2Params {
     uint32_t scale, out_w, out_h, fb_w, fb_h, filter, pad0, plane;
+    uint32_t wpad, core_w, bars, pad1;          // (W0 A) vdp2_common.hlsli q_wpad, q_core_w, q_bars
 };
 struct PresentParams {
     float src_w, src_h, base_w, base_h, dst_w, dst_h, crt, blend;
-    uint32_t filter, film, ui, pad2;
+    uint32_t filter, film, ui;
+    float ui_side;                              // (W0 A) present.hlsl ui_side
     float film_x0, film_y0, film_x1, film_y1;
 };
 const SDL_GPUBufferUsageFlags RO = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ;
@@ -143,13 +145,14 @@ bool GpuRenderer::ensure_out(int w, int h)
 bool GpuRenderer::render(SDL_GPUCommandBuffer *cmd, const VdpSnapshot &s, const RenderOptions &o, FrameInfo *info)
 {
     Uint64 t0 = SDL_GetPerformanceCounter();
-    vdp2_setup(s, v2);
+    vdp2_setup(s, v2, o.fb_override ? 0 : o.wide_pad);
     int S = std::clamp(o.scale, 1, 8);
     if (o.fb_override) S = 1;
     if (o.fb_override) { v1 = Vdp1Frame(); plane_flags = 0; }
     else {
         Vdp1SetupOptions so;
         so.scale = S; so.disp_w = v2.width; so.disp_h = v2.height; so.filter = o.texture_filter;
+        so.wide_pad = v2.pad;                                   // (W0 A) VDP1 drawn moved right by the left side's width
         so.vram_copies = o.vram_copies; so.cmd_copy = o.cmd_copy; so.max_cmds = o.max_cmds;
         so.fpolys = o.fpolys; so.nfpolys = o.nfpolys;
         // SG4c/SG4d: the 24-bit plane (Gouraud at 8 bits, HD textures) and the perspective-correct mapping. HD textures: the float
@@ -184,7 +187,9 @@ bool GpuRenderer::render(SDL_GPUCommandBuffer *cmd, const VdpSnapshot &s, const 
         vdp1_setup(s, so, v1);
     }
     double cpu_ms = (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
-    base_w = v2.width; base_h = v2.height;
+    pad_w = v2.pad; core_w = v2.width;
+    bars_on = v2.pad > 0 && o.wide_bars;                       // (W0 A)
+    base_w = v2.width + 2 * v2.pad; base_h = v2.height;
     out_w = base_w * S; out_h = base_h * S;
     fb_w = v1.area_w; fb_h = v1.area_h;
     if (!ensure_out(out_w, out_h)) return false;
@@ -522,6 +527,7 @@ void GpuRenderer::run_vdp2(SDL_GPUCommandBuffer *cmd, int which, uint32_t filter
     SDL_zero(Q);
     Q.scale = (uint32_t)(out_w / std::max(1, base_w)); Q.out_w = (uint32_t)out_w; Q.out_h = (uint32_t)out_h;
     Q.fb_w = (uint32_t)fb_w; Q.fb_h = (uint32_t)fb_h; Q.filter = filter; Q.plane = plane_flags & PL_ON;
+    Q.wpad = (uint32_t)pad_w; Q.core_w = (uint32_t)core_w; Q.bars = bars_on ? 1u : 0u;
     if (Q.scale > 1 && filter != 0x1Fu && which == 0 && !(getenv("VDPGPU_SKIP") && atoi(getenv("VDPGPU_SKIP")) == 8)) {
         // above 1x: the 1x pre-pass (per 1x dot: flat scroll screens' dots, the rotation screen's position)
         SDL_GPUStorageBufferReadWriteBinding rw;
@@ -726,16 +732,16 @@ bool GpuRenderer::init_present(SDL_GPUTextureFormat target_format)
     return p_present != nullptr;
 }
 
-void GpuRenderer::viewport_for(int mode, int bw, int bh, uint32_t tw, uint32_t th, float vp[4])
+void GpuRenderer::viewport_for(int mode, int bw, int bh, uint32_t tw, uint32_t th, float vp[4], float aspect)
 {
     float w = (float)tw, h = (float)th;
     if (mode == SCALE_INTEGER) {
         int k = std::max(1, (int)std::min(tw / (uint32_t)std::max(1, bw), th / (uint32_t)std::max(1, bh)));
         w = (float)(k * bw); h = (float)(k * bh);
     } else if (mode == SCALE_FIT) {
-        // the Saturn's picture is 4:3
-        w = std::min((float)tw, (float)th * 4.0f / 3.0f);
-        h = w * 3.0f / 4.0f;
+        // the Saturn's picture is 4:3 (wider with the widescreen's sides, W0 A)
+        w = std::min((float)tw, (float)th * aspect);
+        h = w / aspect;
     }
     vp[0] = std::floor(((float)tw - w) / 2); vp[1] = std::floor(((float)th - h) / 2); vp[2] = w; vp[3] = h;
 }
@@ -744,7 +750,7 @@ void GpuRenderer::present(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *target, uin
                           const PresentOptions &p)
 {
     float vp[4];
-    viewport_for(p.scale_mode, base_w, base_h, tw, th, vp);
+    viewport_for(p.scale_mode, base_w, base_h, tw, th, vp, picture_aspect());
     SDL_GPUColorTargetInfo ct;
     SDL_zero(ct);
     ct.texture = target;
@@ -765,8 +771,10 @@ void GpuRenderer::present(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *target, uin
     pp.dst_w = vp[2]; pp.dst_h = vp[3]; pp.crt = p.crt; pp.blend = last_mesh_blend ? 1.0f : 0.0f;
     pp.filter = (uint32_t)p.filter;
     pp.ui = ui ? 1 : 0;
-    if (p.film) {      // the rectangle, clipped to the frame; an empty one is no film scaler
-        pp.film_x0 = std::clamp(p.film_rect[0], 0.0f, (float)base_w); pp.film_x1 = std::clamp(p.film_rect[2], 0.0f, (float)base_w);
+    pp.ui_side = base_w > 0 ? (float)pad_w / (float)base_w : 0.0f;     // (W0 A) the overlay covers the 4:3 picture
+    if (p.film) {      // the rectangle (the 4:3 picture's dots: moved by the left side), clipped to the frame; an empty one is no film scaler
+        const float fx = (float)pad_w;
+        pp.film_x0 = std::clamp(p.film_rect[0] + fx, 0.0f, (float)base_w); pp.film_x1 = std::clamp(p.film_rect[2] + fx, 0.0f, (float)base_w);
         pp.film_y0 = std::clamp(p.film_rect[1], 0.0f, (float)base_h); pp.film_y1 = std::clamp(p.film_rect[3], 0.0f, (float)base_h);
         pp.film = pp.film_x1 > pp.film_x0 && pp.film_y1 > pp.film_y0 ? (uint32_t)std::clamp(p.film_mode, 1, 2) : 0;
     }

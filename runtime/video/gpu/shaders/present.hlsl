@@ -34,7 +34,9 @@ VSOut vs_main(uint vid : SV_VertexID)
     float blend;            // 1: average with tex_b (mesh as transparency)
     uint filter;            // 0 sharp pixels, 1 sharp bilinear, 2 smooth
     uint film;              // 1: the bicubic film scaler over the rectangle below (1x dots), 2: the edge-directed one, else the filter above everywhere
-    uint ui, pad2;          // ui 1: tex_ui (premultiplied) over the picture
+    uint ui;                // ui 1: tex_ui (premultiplied) over the picture
+    float ui_side;          // (W0 A) the widescreen's side as a part of the frame's width: tex_ui covers the 4:3 picture between
+                            // the sides (its edge columns, the menu's dimmed backdrop, stretch over them)
     float film_x0, film_y0, film_x1, film_y1;   // the film's picture, in dots of the 1x frame (x1, y1 exclusive)
 };
 
@@ -164,6 +166,12 @@ float3 film_sample_edge(float2 p1)
     return clamp(acc, mn, mx);
 }
 
+float4 ui_at(float2 uv)
+{
+    float2 u = float2((uv.x - ui_side) / max(1e-4, 1.0 - 2.0 * ui_side), uv.y);
+    return tex_ui.SampleLevel(smp_ui, u, 0);
+}
+
 float4 ps_main(VSOut i) : SV_Target0
 {
     if (film != 0) {
@@ -171,7 +179,7 @@ float4 ps_main(VSOut i) : SV_Target0
         if (p1.x >= film_x0 && p1.x < film_x1 && p1.y >= film_y0 && p1.y < film_y1) {
             float3 c = saturate(film == 2 ? film_sample_edge(p1) : film_sample(p1));
             if (crt > 0) c = crt_look(i, c);
-            if (ui != 0) { float4 u = tex_ui.SampleLevel(smp_ui, i.uv, 0); c = c * (1.0 - u.a) + u.rgb; }
+            if (ui != 0) { float4 u = ui_at(i.uv); c = c * (1.0 - u.a) + u.rgb; }
             return float4(c, 1);
         }
     }
@@ -191,6 +199,6 @@ float4 ps_main(VSOut i) : SV_Target0
     }
     float3 c = fetch(uv).rgb;
     if (crt > 0) c = crt_look(i, c);
-    if (ui != 0) { float4 u = tex_ui.SampleLevel(smp_ui, i.uv, 0); c = c * (1.0 - u.a) + u.rgb; }
+    if (ui != 0) { float4 u = ui_at(i.uv); c = c * (1.0 - u.a) + u.rgb; }
     return float4(c, 1);
 }

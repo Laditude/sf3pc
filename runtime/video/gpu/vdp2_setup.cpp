@@ -111,7 +111,7 @@ inline void put64(u32 *w, s64 v) { w[0] = (u32)(uint64_t)v; w[1] = (u32)((uint64
 
 }  // namespace
 
-void vdp2_setup(const VdpSnapshot &s, Vdp2Frame &f)
+void vdp2_setup(const VdpSnapshot &s, Vdp2Frame &f, int wide_pad)
 {
     Ctx c(s);
     u16 tvmd = c.r(0);
@@ -120,6 +120,8 @@ void vdp2_setup(const VdpSnapshot &s, Vdp2Frame &f)
     f.width = ws[tvmd & 7];
     f.height = hs[(tvmd >> 4) & 3];
     if (((tvmd >> 6) & 3) == 3) f.height *= 2;
+    // (W0 A) the 640-dot modes (the PD's illustrations, 2D pictures) stay 4:3: the window's fit puts black beside them
+    f.pad = wide_pad > 0 && f.width < 640 ? std::min(wide_pad, 120) : 0;
     f.display_on = (tvmd & 0x8000) != 0;
     f.fc.assign(FC_WORDS, 0);
     f.lines.assign((size_t)LP_WORDS * f.height, 0);
@@ -246,14 +248,21 @@ void vdp2_setup(const VdpSnapshot &s, Vdp2Frame &f)
             int sy = c.r(b + 2) & 0x1FF, ey = c.r(b + 6) & 0x1FF;
             int sx, ex;
             u16 lu = c.r(0xD8 + 4 * w);
+            bool full = false;
             if (lu & 0x8000) {
                 u32 a = (((u32)lu & 7) << 16 | (c.r(0xDA + 4 * w) & 0xFFFE)) * 2 + 4u * y;
-                sx = c.v16(a) & 0x3FF; ex = c.v16(a + 2) & 0x3FF;
+                // (W0 A) with the sides, a line window's spans are signed (X003's shading: -2 pad .. 640 + 2 pad half dots from the
+                // 4:3 picture's left edge; a start past the end is none)
+                u16 a0 = c.v16(a), a1 = c.v16(a + 2);
+                sx = f.pad ? (int)(int16_t)a0 : (int)(a0 & 0x3FF); ex = f.pad ? (int)(int16_t)a1 : (int)(a1 & 0x3FF);
             } else {
                 sx = c.r(b) & 0x3FF; ex = c.r(b + 4) & 0x3FF;
+                full = true;
             }
             if (!hires) { sx >>= 1; ex >>= 1; }
             int x0 = sx, x1 = ex;
+            // (W0 A) a rectangle window over the whole 4:3 width covers the sides too (the game sets it for the whole screen)
+            if (f.pad && full && x0 <= 0 && x1 >= f.width - 1) { x0 = -f.pad; x1 = f.width - 1 + f.pad; }
             if (y < sy || y > ey) { x0 = 1; x1 = 0; }
             lp[LP_W0X0 + 2 * w] = (u32)x0;
             lp[LP_W0X1 + 2 * w] = (u32)x1;

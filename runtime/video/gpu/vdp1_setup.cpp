@@ -29,8 +29,16 @@ struct Builder {
     std::vector<int> bb;                // per record: x0, y0, x1, y1 (clipped, inclusive)
     std::map<std::tuple<u32, int, int, int, u32>, bool> ec_cache;
 
+    int ox = 0;                         // (W0 A) the widescreen's side width (Vdp1SetupOptions::wide_pad): added to every x
+
     Builder(const VdpSnapshot &snap, const Vdp1SetupOptions &opt, Vdp1Frame &frame)
-        : s(snap), o(opt), f(frame), vram(snap.vdp1_vram.data()), dv(vram), S(frame.scale) {}
+        : s(snap), o(opt), f(frame), vram(snap.vdp1_vram.data()), dv(vram), S(frame.scale)
+    {
+        ox = std::max(0, opt.wide_pad);
+        sys_x1 += 2 * ox; usr_x0 += ox; usr_x1 += ox; loc_x += ox;
+    }
+    // a user clip's x: the Saturn's 10 bits, or with the widescreen's sides a signed 16-bit value moved by them
+    int clip_x(u16 v) const { return ox ? (int)(int16_t)v + ox : (int)(v & 0x3FF); }
 
     u16 rd16(u32 a) const { return be16(dv + (a & 0x7FFFE)); }
     int lo(int v) const { return v * S; }
@@ -331,14 +339,14 @@ struct Builder {
             fquad(c);
             return;
         case 8: case 11:            // user clipping
-            usr_x0 = be16(c + 0x0C) & 0x3FF; usr_y0 = be16(c + 0x0E) & 0x1FF;
-            usr_x1 = be16(c + 0x14) & 0x3FF; usr_y1 = be16(c + 0x16) & 0x1FF;
+            usr_x0 = clip_x(be16(c + 0x0C)); usr_y0 = be16(c + 0x0E) & 0x1FF;
+            usr_x1 = clip_x(be16(c + 0x14)); usr_y1 = be16(c + 0x16) & 0x1FF;
             return;
         case 9:                     // system clipping
-            sys_x1 = be16(c + 0x14) & 0x3FF; sys_y1 = be16(c + 0x16) & 0x1FF;
+            sys_x1 = (be16(c + 0x14) & 0x3FF) + 2 * ox; sys_y1 = be16(c + 0x16) & 0x1FF;
             return;
         case 10:                    // local coordinates
-            loc_x = coord(c, 0x0C); loc_y = coord(c, 0x0E);
+            loc_x = coord(c, 0x0C) + ox; loc_y = coord(c, 0x0E);
             return;
         default:
             return;
@@ -461,8 +469,10 @@ void vdp1_setup(const VdpSnapshot &s, const Vdp1SetupOptions &o, Vdp1Frame &f)
     f = Vdp1Frame();
     f.scale = std::clamp(o.scale, 1, 8);
     int S = f.scale;
-    if (S == 1) { f.area_w = 512; f.area_h = 256; }
-    else { f.area_w = std::min(o.disp_w, 512) * S; f.area_h = std::min(o.disp_h, 256) * S; }
+    // (W0 A) with the widescreen's sides the framebuffer is the wide picture's width (the Saturn's 512 at 1x while that holds it)
+    const int pw = std::max(0, o.wide_pad);
+    if (S == 1) { f.area_w = std::max(512, o.disp_w + 2 * pw); f.area_h = 256; }
+    else { f.area_w = (pw ? o.disp_w + 2 * pw : std::min(o.disp_w, 512)) * S; f.area_h = std::min(o.disp_h, 256) * S; }
     f.tile = TILE;
     f.tiles_x = (f.area_w + f.tile - 1) / f.tile;
     f.tiles_y = (f.area_h + f.tile - 1) / f.tile;
@@ -474,6 +484,7 @@ void vdp1_setup(const VdpSnapshot &s, const Vdp1SetupOptions &o, Vdp1Frame &f)
     int ex = std::min(x3, 512), ey = std::min(y3, 255) + 1;
     if (ex > x1 && ey > y1) {
         f.er_x0 = (u32)(x1 * S); f.er_x1 = (u32)(ex * S); f.er_y0 = (u32)(y1 * S); f.er_y1 = (u32)(ey * S);
+        if (pw) { f.er_x0 = 0; f.er_x1 = (u32)f.area_w; }      // (W0 A) the sides are erased with the picture
     }
     f.ewdr = s.v1.ewdr;
     Vdp1SetupOptions oo = o;

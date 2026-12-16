@@ -40,6 +40,10 @@ struct FrameOut {
     // (13 Dec 2026) the Synchronology's switch emblem is on screen (SF3Sync decomp/s3/emblem.c, sf3_pc_emblem_show): its picture
     // + 1, 0 none; the window draws the install's large picture (banks/emblem_4x.bin) over the frame, with NBG0's colour offset
     u8 emblem = 0;
+    // (16 Dec 2026, W0 A) the widescreen: the dots added on each side (the game's sf3_pc_wide_pad) and whether the sides are black (the
+    // game's sf3_pc_wide_bars, or a film playing), latched with the frame
+    u8 wide_pad = 0;
+    bool wide_bars = false;
     double emu_ms = 0;              // the game's thread since the last V-blank-in, its sleep left out
     double sleep_ms = 0;            // the pacing's sleep before this frame
     double wake_ms = 0;             // display lock: from the window's tick to the game's thread running again

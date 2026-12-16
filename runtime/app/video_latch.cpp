@@ -56,6 +56,7 @@ FrameOut *Handover::take(int timeout_ms)
 }
 
 extern "C" u32 sf3_pc_emblem_show;            // (p0/src/game_abi.cpp) the switch emblem on screen: its picture + 1, 0 none
+extern "C" u32 sf3_pc_wide_pad, sf3_pc_wide_bars;     // (game_abi.cpp, W0 A) the widescreen's sides; their bars
 
 namespace {
 
@@ -77,6 +78,8 @@ void film_state(FrameOut *o)
 {
     o->emblem = (u8)(sf3_pc_emblem_show < 256 ? sf3_pc_emblem_show : 0);
     o->film = rd8(0x06024600) == 2;
+    o->wide_pad = (u8)(sf3_pc_wide_pad <= 120 ? sf3_pc_wide_pad : 120);
+    o->wide_bars = sf3_pc_wide_bars != 0 || o->film;           // (W0 A) the films are 4:3 pictures
     if (!o->film) return;
     if (rd8(0x060FFC1B) == 1) {
         o->film_rect[0] = 0; o->film_rect[1] = 0; o->film_rect[2] = 320; o->film_rect[3] = 240;
