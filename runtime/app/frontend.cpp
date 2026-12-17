@@ -1193,6 +1193,12 @@ void interp_cover_check(const FrameOut *f, int sub)
 // in-between list, each float polygon (a marker) turned back into its VDP1 command with the corners rounded down (vdpview draws it at
 // 1x precision), and the VDP2 state the refresh shows; any other refresh as the frame on screen. A list longer than A's command area
 // overwrites what follows it in the copy (the file says so: cmd_bytes)
+// (17 Dec 2026, R9: RG2's Saturn check) a float polygon may keep a corner far off screen (SGL's fit pulls only the record's corner into
+// +-512, the float keeps its place: the E2 gate's reason), and a VDP1 word keeps 13 bits, so written as it is such a corner wraps (31170
+// reads as -1598) and the piece lies across the picture, which the window never draws (vdp1_setup.cpp fquad draws the floats unwrapped).
+// R7's "path piece over the spell circle" was this. Such a polygon wholly outside the system clip (after the local coordinates) gets the
+// skip bit, as the window shows nothing of it; one that reaches the clip is written as before and counted (META wrap13_skipped and
+// wrap13_kept: a kept one makes the picture unlike the window's there)
 void interp_dump(const FrameOut *f, int sub)
 {
     if (g_cl.dump_dir.empty() || g_cl.shot_at.empty()) return;
@@ -1202,6 +1208,7 @@ void interp_dump(const FrameOut *f, int sub)
     std::vector<u8> v1 = s.vdp1_vram;
     u32 cmd_bytes = 0;
     u32 bm_cmds = 0, bm_moved = 0, bm_skipped = 0;
+    u32 wrap_skipped = 0, wrap_kept = 0;
     if (P.active && P.scene && v1.size() >= 0x80000) {
         const enh::List &L = P.L;
         cmd_bytes = (u32)std::min<size_t>(L.bytes.size(), v1.size());
@@ -1244,18 +1251,53 @@ void interp_dump(const FrameOut *f, int sub)
             for (auto &g : gaps) if (g.second - g.first >= n) { const u32 a = g.first; g.first += n; return a; }
             return -1;
         };
+        double loc_x = 0, loc_y = 0, clip_x = 1023, clip_y = 511;     // (the list's local coordinates and system clip so far, in list order)
+        // (R9) the polygon P lies wholly outside the clip rectangle: its box is apart, or one of its edges' lines has the rectangle's four
+        // corners strictly on one side and P's other two corners on the other side or on the line (P is inside the hull of its corners)
+        auto outside = [&](const double *px, const double *py) {
+            const double rx[4] = {0, clip_x + 1, clip_x + 1, 0}, ry[4] = {0, 0, clip_y + 1, clip_y + 1};
+            double x0 = px[0], x1 = px[0], y0 = py[0], y1 = py[0];
+            for (int i = 1; i < 4; i++) { x0 = std::min(x0, px[i]); x1 = std::max(x1, px[i]); y0 = std::min(y0, py[i]); y1 = std::max(y1, py[i]); }
+            if (x1 < 0 || y1 < 0 || x0 > clip_x + 1 || y0 > clip_y + 1) return true;
+            for (int i = 0; i < 4; i++) {
+                const int j = (i + 1) & 3;
+                const double ex = px[j] - px[i], ey = py[j] - py[i];
+                if (ex == 0 && ey == 0) continue;
+                auto side = [&](double x, double y) { return ex * (y - py[i]) - ey * (x - px[i]); };
+                const double a = side(px[(i + 2) & 3], py[(i + 2) & 3]), b = side(px[(i + 3) & 3], py[(i + 3) & 3]);
+                for (double sg : {1.0, -1.0}) {
+                    if (sg * a < 0 || sg * b < 0) continue;
+                    bool apart = true;
+                    for (int r = 0; r < 4 && apart; r++) apart = sg * side(rx[r], ry[r]) < 0;
+                    if (apart) return true;
+                }
+            }
+            return false;
+        };
         for (u32 at = 0; at + 32 <= cmd_bytes; at += 32) {
             u8 *c = v1.data() + at;
             const u16 ctrl = (u16)(c[0] << 8 | c[1]);
-            if ((ctrl & 0x8000) || (ctrl & 15) != 12) continue;
+            if (ctrl & 0x8000) continue;
+            if ((ctrl & 15) == 10) { loc_x = (s16)be(c, 0x0C); loc_y = (s16)be(c, 0x0E); }                 // local coordinates
+            if ((ctrl & 15) == 9) { clip_x = be(c, 0x14) & 0x3FF; clip_y = be(c, 0x16) & 0x1FF; }         // system clip
+            if ((ctrl & 15) != 12) continue;
             const u16 orig = (u16)(c[0x0C] << 8 | c[0x0D]), k = (u16)(c[0x1E] << 8 | c[0x1F]);
             if (k >= L.polys.size()) continue;
             const enh::FPoly &fp = L.polys[k];
             c[0] = (u8)(orig >> 8); c[1] = (u8)orig;
+            bool fits = true;
+            double px[4], py[4];
             for (int i = 0; i < 4; i++) {
-                const s16 x = (s16)std::clamp((int)std::floor(fp.x[i]), -32768, 32767), y = (s16)std::clamp((int)std::floor(fp.y[i]), -32768, 32767);
+                const int fx = (int)std::floor(fp.x[i]), fy = (int)std::floor(fp.y[i]);
+                if (fx < -4096 || fx > 4095 || fy < -4096 || fy > 4095) fits = false;
+                px[i] = fp.x[i] + loc_x; py[i] = fp.y[i] + loc_y;
+                const s16 x = (s16)std::clamp(fx, -32768, 32767), y = (s16)std::clamp(fy, -32768, 32767);
                 c[0x0C + 4 * i] = (u8)((u16)x >> 8); c[0x0D + 4 * i] = (u8)x;
                 c[0x0E + 4 * i] = (u8)((u16)y >> 8); c[0x0F + 4 * i] = (u8)y;
+            }
+            if (!fits) {
+                if (outside(px, py)) { c[0] |= 0x40; wrap_skipped++; continue; }      // (JP bit 2: VDP1 skips the command)
+                wrap_kept++;
             }
             const s32 r = k < L.src_rec.size() ? L.src_rec[k] : -1;
             if (!bv || r < 0 || (size_t)r >= bm.size() || !bm[(size_t)r]) continue;
@@ -1285,9 +1327,9 @@ void interp_dump(const FrameOut *f, int sub)
         while (out.size() % 4) out.push_back(0);
     };
     std::string meta = fmt("tvmr=%d\nfbcr=%d\nptmr=%d\newdr=%d\newlr=%d\newrr=%d\nfb_draw=%d\ninterp_t=%.4f\nactive=%d\nserial_a=%u\ncmd_bytes=%u\n"
-                           "bmem_cmds=%u\nbmem_moved=%u\nbmem_skipped=%u\n",
+                           "bmem_cmds=%u\nbmem_moved=%u\nbmem_skipped=%u\nwrap13_skipped=%u\nwrap13_kept=%u\n",
                            s.v1.tvmr, s.v1.fbcr, s.v1.ptmr, s.v1.ewdr, s.v1.ewlr, s.v1.ewrr, s.fb_draw, P.t, P.active ? 1 : 0,
-                           P.A ? P.A->serial : 0, cmd_bytes, bm_cmds, bm_moved, bm_skipped);
+                           P.A ? P.A->serial : 0, cmd_bytes, bm_cmds, bm_moved, bm_skipped, wrap_skipped, wrap_kept);
     if (f->wide_pad || f->wide_bars) meta += fmt("wide_pad=%u\nwide_bars=%d\n", f->wide_pad, f->wide_bars ? 1 : 0);    // (W0 A)
     static const char MAGIC[] = "SF3VDPS1";
     out.insert(out.end(), MAGIC, MAGIC + 8);
