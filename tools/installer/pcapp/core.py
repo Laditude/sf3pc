@@ -743,12 +743,14 @@ def saturn_only_items(cat):
     out = {i: t('launcher.msg.saturn_only_item', switches=', '.join(sorted(banks.SATURN_ONLY & set(m.get('switches') or []))))
            for i, m in cat.items.items() if banks.SATURN_ONLY & set(m.get('switches') or [])}
     # (15 Dec 2026) the items whose switch the PC can't run yet (banks.PC_NOT_YET: tables made from the disc at build time;
-    # 16 Dec 2026, Combat Models up to 552 Polygons with a reason of its own: the PC keeps 512 polygons a side)
+    # 16 Dec 2026, Combat Models up to 552 Polygons with a reason of its own: the PC keeps 512 polygons a side; 17 Dec 2026,
+    # Difficulty Config with its own: its settings are on the options pages, which the PC doesn't have)
+    own = {'COMBAT_POLYS_552': 'launcher.msg.pc_not_yet_polys', 'DIFFICULTY_CONFIG': 'launcher.msg.pc_not_yet_dcfg'}
     for i, m in cat.items.items():
         ny = sorted(banks.PC_NOT_YET & set(m.get('switches') or []))
         if i in out or not ny: continue
         sw = ', '.join(ny)
-        out[i] = t('launcher.msg.pc_not_yet_polys', switches=sw) if 'COMBAT_POLYS_552' in ny else t('launcher.msg.pc_not_yet_item', switches=sw)
+        out[i] = t(next((own[x] for x in ny if x in own), 'launcher.msg.pc_not_yet_item'), switches=sw)
     out.update({i: t('launcher.msg.film_space_pc') for i in PC_NOTHING if i in cat.items})
     return out
 

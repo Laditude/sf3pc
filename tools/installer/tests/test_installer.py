@@ -3325,6 +3325,17 @@ def t53_child(inst, root, work, lplan_file):
     ls3_ = core.launch_switches({'switches': ['FX_SHARED_HOOK', 'SCENARIO_BANKS']})
     out('FX_SHARED_HOOK' in ls3_[3] and 'FX_SHARED_HOOK' not in ls3_[0],
         "Saturn only: a profile's FX_SHARED_HOOK is left out of the program's switches (with the fixed ones)", ls3_[:4])
+    # (17 Dec 2026, the lead; SF3Sync b30d8f1e) Difficulty Config (DIFFICULTY_CONFIG): its settings are on the options' Difficulty
+    # page, which the PC doesn't have, so the item is unavailable there with that reason (launcher.msg.pc_not_yet_dcfg); an export
+    # from before the item has none to check
+    pdc_ = [i for i, m_ in cat.items.items() if 'DIFFICULTY_CONFIG' in (m_.get('switches') or [])]
+    whydc_ = words.t('launcher.msg.pc_not_yet_dcfg', switches='DIFFICULTY_CONFIG')
+    out(all(away_.get(i) == whydc_ for i in pdc_) and 'options pages' in whydc_ and not whydc_.startswith('launcher.'),
+        'not on the PC yet: Difficulty Config is unavailable, its reason the PC\'s missing options pages (%d in this catalog)' % len(pdc_),
+        {i: away_.get(i) for i in pdc_})
+    ls4_ = core.launch_switches({'switches': ['DIFFICULTY_CONFIG', 'SCENARIO_BANKS']})
+    out('DIFFICULTY_CONFIG' in ls4_[3] and 'DIFFICULTY_CONFIG' not in ls4_[0],
+        "not on the PC yet: a profile's DIFFICULTY_CONFIG is left out of the program's switches (with the fixed ones)", ls4_[:4])
     stub_rates = core.display_rates(prog)
     out(stub_rates is None, 'display rates: a program that cannot list them (the stub) gives None, and the row offers every rate', stub_rates)
     st, lg = R('/api/pc/log', q={'file': ['install.log'], 'lines': ['2']})
