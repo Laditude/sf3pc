@@ -3432,7 +3432,7 @@ def t53_child(inst, root, work, lplan_file):
     recd = core.record()
     same = {'settings': {'discs': dict(recd['discs']), 'patch_folder': recd['sources']['translation']['path']}}
     u0, u1 = o['state'](same)['update'], o['state']({'settings': {'discs': dict(recd['discs'], S3=img), 'patch_folder': cues}})['update']
-    out(u0 == {'needed': False, 'discs': {}, 'translation': None, 'program': None, 'notes': []} and u1['needed'] and u1['discs'] == {'S3': {'page': img, 'install': recd['discs']['S3']}}
+    out(u0 == {'needed': False, 'discs': {}, 'translation': None, 'program': None, 'unfinished': [], 'notes': []} and u1['needed'] and u1['discs'] == {'S3': {'page': img, 'install': recd['discs']['S3']}}
         and u1['translation'] == {'page': cues, 'install': recd['sources']['translation']['path'], 'why': 'path'}
         and u1['notes'] == ['pcapp.install.update_needed'],
         "state's update: nothing when the page's discs and translation folder are the install's; another image or folder: needed, naming them", (u0, u1))
@@ -3445,7 +3445,7 @@ def t53_child(inst, root, work, lplan_file):
     json.dump(rj, open(rf, 'w', encoding='utf-8'))
     os.utime(rf, None)
     u3 = o['state']({'settings': {'discs': dict(recd['discs']), 'patch_folder': up}})['update']
-    out(u3 == {'needed': False, 'discs': {}, 'translation': None, 'program': None, 'notes': []},
+    out(u3 == {'needed': False, 'discs': {}, 'translation': None, 'program': None, 'unfinished': [], 'notes': []},
         "...the page naming the folder above the install's Patches folder: nothing (the same translation)", u3)
     # R3 (11 Dec 2026): a portable install whose own program is not this setup's (an R2 install, the R3 setup folder): Update offered,
     # naming both, and Update gives the engine this setup's program (it was the install's own, so the install kept its old program)
@@ -3478,6 +3478,23 @@ def t53_child(inst, root, work, lplan_file):
         and "s.program_only ? 'pcapp.launch.update_note_program'" in ljs and "s.program_only ? 'pcapp.step.update_tip_program'" in ljs,
         "...the Launch step's note and the small Launch's tip: the program alone says the program, from the same notes",
         [k for k in ('pcapp.launch.update_note_program', 'pcapp.step.update_tip_program') if not wk.get(k)])
+    # (17 Dec 2026, R8's Update check) an Update stopped part of the way in this session: the install stays open here and its record
+    # is unfinished (setup_core.unfinished_steps): Update is offered (it finishes it) with its own note, not "up to date" with the old
+    # data; the Launch step's note and the small Launch's tip say so too
+    keep7 = open(rf, encoding='utf-8').read()
+    rj7 = json.loads(keep7)
+    rj7['steps']['record'] = dict(state='running', started='2026-12-17T20:00:00')
+    json.dump(rj7, open(rf, 'w', encoding='utf-8'))
+    u7 = o['state']({'settings': {'discs': dict(recd['discs']), 'patch_folder': up}})['update']
+    open(rf, 'w', encoding='utf-8').write(keep7)
+    os.utime(rf, None)
+    u8 = o['state']({'settings': {'discs': dict(recd['discs']), 'patch_folder': up}})['update']
+    k7 = ('pcapp.install.update_unfinished', 'pcapp.launch.update_note_unfinished', 'pcapp.step.update_tip_unfinished')
+    out(u7['needed'] and u7['unfinished'] == ['record'] and u7['notes'] == ['pcapp.install.update_unfinished'] and not u8['needed']
+        and u8['unfinished'] == [] and all(wk.get(k) for k in k7)
+        and "s.unfinished ? 'pcapp.launch.update_note_unfinished'" in ljs and "s.unfinished ? 'pcapp.step.update_tip_unfinished'" in ljs,
+        "an Update stopped part of the way in this session: Update offered with its own note (not 'up to date'); the Launch step's note and tip too",
+        (u7, u8, [k for k in k7 if not wk.get(k)]))
     rj['sources']['translation']['path'] = cues
     json.dump(rj, open(rf, 'w', encoding='utf-8'))
     os.utime(rf, (time.time() - 3600, time.time() - 3600))
@@ -5252,6 +5269,53 @@ def t62_item_texts(inst):
           == ['BATTLE_PREP', 'POISON_ELEMENT'] and dif({}, sw('BATTLE_PREP', 'ROGAN_JOINS'), steps, True) == ['ROGAN_JOINS'])
 
 
+def t63_stopped_update(inst):
+    """an Update stopped part of the way is an unfinished install, not one "up to date" with its old data (R8's Update check, 17 Dec 2026)"""
+    m = load(inst)
+    stub(m)
+    from pcapp import setup_core
+    F = fresh('inst63')
+    install(m, F, '--per-user', '--pointer', 'none', '--pipeline', discs=('S3', 'S1', 'S2'))
+    r0 = record(F)
+    check(63, '(set-up) a complete install with the pipeline and the banks', setup_core.existing(F).get('unfinished') == []
+          and all((r0['steps'].get(k) or {}).get('state') == 'done' for k in ('pipeline:ports', 'banks', 'record')), sorted(r0['steps']))
+    # a newer setup: its pipeline's tools differ (the ports and the banks are made again); the run ends right after the program step
+    # (as a stop there does: the process is gone, the record is what was saved)
+    m.pipeline_identity = lambda: dict(sf3sync_root='x', commit='c2', export=None, decomp_sha1='d', tools_sha1='t2')
+    real_place = m.place_program
+
+    class Stopped(BaseException): pass
+
+    def place(folder, kind, exe_arg):
+        real_place(folder, kind, exe_arg)
+        raise Stopped()
+    m.place_program = place
+    try: run_main(m, ['upgrade', F])
+    except Stopped: pass
+    r1, e1 = record(F), setup_core.existing(F)
+    check(63, 'stopped after the program step: the record is unfinished (an installer before R9 left it "done" with the ports and banks steps gone)',
+          'record' in e1.get('unfinished', []) and 'pipeline:ports' not in r1['steps'] and 'banks' not in r1['steps'],
+          f"unfinished {e1.get('unfinished')}, steps {sorted(r1['steps'])}, record {r1['steps'].get('record')}")
+    # such a record written by an installer before R9 (the record's step "done", ended before identify's): unfinished too
+    old = json.loads(json.dumps(r1))
+    old['steps']['record'] = dict(state='done', ended='2026-12-01T10:00:00')
+    old['steps']['identify']['ended'] = '2026-12-17T19:45:00'
+    check(63, "an R8 installer's record of such a stop (identify ended after the record): unfinished", setup_core.unfinished_steps(old) == ['record'],
+          setup_core.unfinished_steps(old))
+    done_ = json.loads(json.dumps(r0))
+    check(63, '...and a complete record is not', setup_core.unfinished_steps(done_) == [], setup_core.unfinished_steps(done_))
+    m.place_program = real_place
+    rc, out = run_main(m, ['upgrade', F])
+    r2 = record(F)
+    check(63, 'Update again finishes it: the ports and the banks made again, the record done, nothing unfinished',
+          rc == 0 and setup_core.existing(F).get('unfinished') == [] and all((r2['steps'].get(k) or {}).get('state') == 'done'
+                                                                            for k in ('pipeline:ports', 'banks', 'record')),
+          f"rc {rc}, unfinished {setup_core.existing(F).get('unfinished')}, steps {[(k, (v or {}).get('state')) for k, v in r2['steps'].items()]}")
+    app_src = open(os.path.join(os.path.abspath(inst), 'pcapp', 'app.py'), encoding='utf-8').read()
+    check(63, "the app's Update offer reads the same check (an Update stopped in the app's own session: the install stays open there)",
+          'setup_core.unfinished_steps(rec)' in app_src and "'unfinished': left" in app_src)
+
+
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
@@ -5259,7 +5323,8 @@ TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped
          30: t30_relink_back, 31: t31_patch_folder, 32: t32_patch_plan, 33: t33_files_from_folder, 34: t34_trv_patch, 35: t35_patch_env, 36: t36_trv_english,
          37: t37_launcher, 41: t41_launcher_direct, 47: t47_profile_data, 48: t48_renames, 49: t49_new_game, 50: t50_review_fixes,
          51: t51_launcher_exe, 52: t52_moved_install, 53: t53_pcapp, 54: t54_translation_update, 55: t55_page_modules, 56: t56_preset_template,
-         57: t57_launch_editions, 58: t58_front_door, 59: t59_art, 60: t60_town_guide, 61: t61_font_pack, 62: t62_item_texts, 99: t25_leftovers}
+         57: t57_launch_editions, 58: t58_front_door, 59: t59_art, 60: t60_town_guide, 61: t61_font_pack, 62: t62_item_texts,
+         63: t63_stopped_update, 99: t25_leftovers}
 
 
 def main():

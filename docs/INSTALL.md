@@ -356,7 +356,11 @@ run, and the report says per step what changed (`pipeline:pd: again: the pipelin
 or that it is kept. A kept step's files are still checked by hash, as an install run again does; a pipeline commit that
 changed neither the tools nor the decomp redoes nothing (the scenarios' build metadata in the record is refreshed). A disc
 image that is no longer where the record says keeps its recorded hashes and its steps (said in the report). The record
-step runs every time. Not an input: the installer's own code (a new installer that writes files differently needs
+step runs every time; from its first save until it ends it is not done (17 Dec 2026, R8's Update check): the steps it redoes are
+gone from the record by then, so an upgrade stopped before its first redone step (the program already copied) read as a
+complete install with its old data. A record an earlier installer left so (the record step done, a step ended after it) is
+unfinished too (`pcapp/setup_core.unfinished_steps`): setup offers Carry on, and the app that has the install open offers Update
+(`app.update_offer`'s `unfinished`), which finishes it. Not an input: the installer's own code (a new installer that writes files differently needs
 `install` run again with the old record removed).
 
 **`saves import PATH...`** copies the player's emulator or Saturn saves into the PC's save folder through the program's

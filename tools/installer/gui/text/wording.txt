@@ -311,6 +311,7 @@ pcapp.install.update	Update
 pcapp.install.update_needed	Your discs or the translation differ from the ones the install was made from. Update makes again what depends on them; the rest is kept. Launch does it first too ("Update and Launch").
 pcapp.install.update_program	This setup's program differs from the install's. Update copies it into the install and makes again only what it makes differently; your saves and settings are kept. Launch does it first too ("Update and Launch").
 pcapp.install.update_program_also	This setup's program differs from the install's too: Update copies it in as well.
+pcapp.install.update_unfinished	The last Update was stopped before it finished: part of the game data is not made again yet. Update finishes it; your saves and settings are kept. Launch does it first too ("Update and Launch").
 pcapp.install.updated	The install is up to date.
 pcapp.install.where_sub	The install folder, and what else SF3PC writes.
 pcapp.install.where_title	Where
@@ -337,6 +338,7 @@ pcapp.launch.update_and_launch	Update and Launch
 pcapp.launch.update_failed	The update did not finish: the log says why.
 pcapp.launch.update_note	Your discs or the translation changed: the install is updated first.
 pcapp.launch.update_note_program	This setup's program differs from the install's: the install is updated first.
+pcapp.launch.update_note_unfinished	The last Update was stopped before it finished: the install is updated first.
 pcapp.launch.updating	Updating the install…
 pcapp.msg.bad_request	The call wasn't understood ({error}).
 pcapp.msg.busy	Something else is running ({title}): wait until it has finished.
@@ -397,6 +399,7 @@ pcapp.step.launch	Launch
 pcapp.step.launch_tip	Launch the game on this PC with the profile {name}: the same as Launch on the last step.
 pcapp.step.update_tip	Update the install from your discs, then launch the game with the profile {name}.
 pcapp.step.update_tip_program	Update the install's program, then launch the game with the profile {name}.
+pcapp.step.update_tip_unfinished	Finish the install's Update, then launch the game with the profile {name}.
 ui.common.browse	Browse…
 ui.common.english	English
 ui.common.file	File

@@ -237,7 +237,9 @@ def update_offer(st=None):
     "Update and Launch" (the page's). program: a portable install whose own program is not this setup's (a newer setup folder:
     its Update copies this setup's program in and redoes what its pipeline makes differently, R3, 11 Dec 2026). notes: the
     wording keys of the note above Update, for the reasons there are (15 Dec 2026, R5's "found, not fixed": with only the
-    program newer the note said the discs or the translation differ)"""
+    program newer the note said the discs or the translation differ). unfinished (17 Dec 2026, R8's Update check): the steps the
+    record's last run left unfinished (setup_core.unfinished_steps), so an Update stopped part of the way offers Update again,
+    which finishes it, instead of "up to date" with the old data; none while a run holds the folder (the Update itself)"""
     if not installed_here(): return None
     s = (st or {}).get('settings') if isinstance(st, dict) else None
     if not isinstance(s, dict): s = B['app_paths'].load_settings()
@@ -258,9 +260,12 @@ def update_offer(st=None):
         except OSError: made = None
         if made and newer_than(tr, made): translation = {'page': page or tr, 'install': tr, 'why': 'newer'}
     prog = program_offer()
-    notes = (['pcapp.install.update_needed'] if discs or translation else []) + \
-            ([('pcapp.install.update_program_also' if discs or translation else 'pcapp.install.update_program')] if prog else [])
-    return {'needed': bool(discs or translation or prog), 'discs': discs, 'translation': translation, 'program': prog, 'notes': notes}
+    left = [] if setup_core.shared.lock_holder(os.path.join(L['install'], setup_core.shared.LOCK)) is not None else \
+        setup_core.unfinished_steps(rec)
+    notes = (['pcapp.install.update_needed'] if discs or translation else []) + (['pcapp.install.update_unfinished'] if left else []) + \
+            ([('pcapp.install.update_program_also' if discs or translation or left else 'pcapp.install.update_program')] if prog else [])
+    return {'needed': bool(discs or translation or prog or left), 'discs': discs, 'translation': translation, 'program': prog,
+            'unfinished': left, 'notes': notes}
 
 
 _SHA = {}

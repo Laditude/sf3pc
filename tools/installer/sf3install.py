@@ -1856,6 +1856,10 @@ def upgrade_run(a, folder):
     if any(s in here for s in ('S1', 'S2')): had_pipeline = True
     for n in redo: del steps[n]
     steps['identify'] = dict(state='done', ended=now(), inputs=step_sig(rec, 'identify'))
+    # (17 Dec 2026, R8's Update check) the record is made again at the end (install below): until then it is not done. The steps to
+    # redo are gone from it from here on, so an Update stopped between here and its first redone step (the program already copied)
+    # read as a complete install with its old data, and the Install tab said it was up to date
+    steps['record'] = dict(state='running', started=now())
     save_record(folder, rec)
     build = ((rec.get('scenarios', {}).get('S3') or {}).get('units') or {}).get('build')
     import argparse as ap

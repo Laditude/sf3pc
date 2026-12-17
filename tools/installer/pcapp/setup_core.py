@@ -99,6 +99,20 @@ def space(path, check=False):
     return dict(free=free, on=on, problem=t(parts[0], **parts[1]) if parts else '')
 
 
+def unfinished_steps(rec):
+    """the steps an install record's last run left unfinished: those that failed or never ended, and the record itself when it is
+    not done or a step ended after it. (17 Dec 2026, R8's Update check) an installer before R9 kept the record's "done" while an
+    Update ran: the steps it was to redo were gone from the record and identify ended after the record, so an Update stopped
+    before its first redone step (the program already copied) read as a complete install with its old data"""
+    raw = {k: v or {} for k, v in (rec.get('steps') or {}).items() if k in shared.KNOWN_STEPS}
+    out = [k for k, v in raw.items() if v.get('state') in ('failed', 'running')]
+    if 'record' not in out:
+        ended = (raw.get('record') or {}).get('ended')
+        later = isinstance(ended, str) and any(isinstance(v.get('ended'), str) and v['ended'] > ended for k, v in raw.items() if k != 'record')
+        if (raw.get('record') or {}).get('state') != 'done' or later: out.append('record')
+    return out
+
+
 def existing(folder):
     """what an install folder already holds, from its record: {found, kind, discs, linked, translation, steps, unfinished,
     missing}. unfinished: the steps that failed or never ended (a record whose last run stopped), so the window can offer
@@ -113,10 +127,9 @@ def existing(folder):
     try:
         rec = json.load(open(p, encoding='utf-8'))
         steps = {k: (v or {}).get('state') for k, v in (rec.get('steps') or {}).items() if k in shared.KNOWN_STEPS}
+        unfinished = unfinished_steps(rec)
     except (OSError, ValueError, AttributeError):
         return dict(found=True, readable=False, unfinished=[], steps={})
-    unfinished = [k for k, v in steps.items() if v in ('failed', 'running')]
-    if steps.get('record') != 'done' and 'record' not in unfinished: unfinished.append('record')
     discs, linked = rec.get('discs') or {}, rec.get('linked') or {}
     tr = ((rec.get('sources') or {}).get('translation') or {}).get('path') or ''
     why = {k: (v or {}).get('why', '') for k, v in (rec.get('steps') or {}).items() if (v or {}).get('state') == 'failed'}
