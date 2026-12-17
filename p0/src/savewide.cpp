@@ -19,7 +19,14 @@ namespace {
 // (15 Dec 2026, P1b A) the depot's and the deals' count planes (SF3 Decomp pc_sizes.h PC_SZ_DEPOT_COUNTS, x002.c PC_COUNTS): a byte
 // per item id 0-511, the count when it is 10 or more of an item without a rare byte, else 0; the live depot's, the live deals' and the
 // bank layer's four stores' (banks.c). All 0 in a game that never keeps more than 9 of an item: no key, the record it wrote before
-struct Kind { const char *name; u32 base; u32 bytes; };
+// (17 Dec 2026, BT1 B: the Bestiary Trackers PC-only, their state in the container, not the Saturn bytes; SF3 Decomp 4d898f06, sm1)
+// bt_records: the Trackers' whole state on the RAM cartridge, cart_map.h CART_BT_ADDR 0x227F0800, bestiary_trackers.h BT_BYTES 4,754
+// (an 8-byte head, 'BTRK' 0x4254524B and 0x00010153 (version 1 << 16 | 339), then 339 records of 14; big-endian u16 counters, kept
+// as raw bytes). The head is kept too: on the PC no C sets it at a load (SU_BT_BLOCK 0), and a zero head fails bt_valid(), whose
+// bt_clear() would wipe the restored counters. sw: kept only while that switch is on (a game without the Trackers keeps none and
+// leaves the cartridge's bytes alone, as a Saturn build without them reads and writes no block); head: kept only while the state's
+// first 8 bytes are these (a head that isn't is the Saturn's "cleared before the save"; all zeros also gives no key)
+struct Kind { const char *name; u32 base; u32 bytes; const char *sw; u32 head0, head1; };
 const u32 UNITS = 60;
 const u32 CHAR0 = (0x06033BE0u - 0x0602BAA0u) / 0xB0u;        // 188: the first character's index
 const u32 COUNTS = 0x2479A000u, COUNTS_BYTES = 0x10000u, COUNTS_USED = 512;   // PC_SZ_DEPOT_COUNTS, PC_SZ_COUNTS_BYTES, _USED
@@ -32,7 +39,9 @@ const Kind KINDS[] = {
     {"store1_counts", COUNTS + 3 * COUNTS_BYTES, COUNTS_USED},
     {"store2_counts", COUNTS + 4 * COUNTS_BYTES, COUNTS_USED},
     {"store3_counts", COUNTS + 5 * COUNTS_BYTES, COUNTS_USED},
+    {"bt_records", 0x227F0800u /* CART_BT_ADDR */, 8 + 339 * 14 /* BT_BYTES */, "BESTIARY_TRACKERS", 0x4254524Bu, 0x00010153u},
 };
+// (a kind added later goes last: a PC state from before it holds the kinds before it, savewide_snap pads the rest with zeros)
 static_assert(CHAR0 == 188, "the characters' records start at index 188");
 
 size_t total(void)
@@ -43,6 +52,21 @@ size_t total(void)
 }
 
 typedef std::vector<u8> Snap;                       // every kind's bytes one after another (empty: no key)
+
+struct Sf3Opt { const char *name; int *v; int def; };                // (the build's opts.cpp, as wcdata.cpp reads it)
+extern "C" const Sf3Opt sf3_opt_table[];
+extern "C" const int sf3_opt_count;
+
+// a kind's switch is on (a kind with none always is; a program without that switch: off)
+bool kind_on(const Kind &k)
+{
+    if (!k.sw) return true;
+    for (int i = 0; i < sf3_opt_count; i++)
+        if (!strcmp(sf3_opt_table[i].name, k.sw)) return *sf3_opt_table[i].v != 0;
+    return false;
+}
+
+u32 rd32be(u32 a) { return (u32)rd8(a) << 24 | (u32)rd8(a + 1) << 16 | (u32)rd8(a + 2) << 8 | rd8(a + 3); }
 
 bool all_zero(const Snap &s)
 {
@@ -148,7 +172,8 @@ Snap live(void)
     size_t at = 0;
     for (const Kind &k : KINDS) {
         size_t n = k.bytes;
-        for (size_t i = 0; i < n; i++) s[at + i] = rd8(k.base + (u32)i);
+        bool keep = kind_on(k) && (!k.head0 || (rd32be(k.base) == k.head0 && rd32be(k.base + 4) == k.head1));
+        if (keep) for (size_t i = 0; i < n; i++) s[at + i] = rd8(k.base + (u32)i);
         at += n;
     }
     return s;
@@ -199,7 +224,7 @@ void pc_save_in(u32 buf)
     size_t at = 0;
     for (const Kind &k : KINDS) {
         size_t n = k.bytes;
-        for (size_t i = 0; i < n; i++) wr8(k.base + (u32)i, have ? best->snap[at + i] : 0);
+        if (kind_on(k)) for (size_t i = 0; i < n; i++) wr8(k.base + (u32)i, have ? best->snap[at + i] : 0);
         at += n;
     }
     if (logging()) {

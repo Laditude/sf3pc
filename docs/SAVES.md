@@ -110,6 +110,22 @@ refilled at each battle's set-up and are not kept. A kind whose bytes are all 0 
 kind is, so a save of a game with no wide data is byte for byte the container written before (the check below). No key: the
 elements load as 0.
 
+(17 Dec 2026, BT1 B: the Bestiary Trackers on the PC only) One more kind, `bt_records`: the Trackers' whole state on the RAM
+cartridge, SF3 Decomp cart_map.h `CART_BT_ADDR` 0x227F0800, 4,754 bytes (bestiary_trackers.h `BT_BYTES`: an 8-byte head, `BTRK`
+0x4254524B and 0x00010153 (version 1 << 16 | 339 records), then 339 records of 14 bytes; the counters big-endian, kept as raw
+bytes). On the PC the Saturn's save block for them is left out (SF3 Decomp 4d898f06: `SU_BT_BLOCK` 0 under PLATFORM_PC), so the
+save's Saturn bytes are the same with or without the Trackers and an exported save carries no counters. The head is kept with
+the counters: no C sets it at a load on the PC, and a zero head fails `bt_valid()`, whose `bt_clear()` would wipe them. Two rules
+of its own (the table's `sw` and `head0`/`head1`):
+- kept only while the switch BESTIARY_TRACKERS is on. With it off, `pc_save_out` takes zeros (no key) and `pc_save_in` leaves
+  the cartridge's bytes alone, as a Saturn build without the Trackers reads and writes no block;
+- kept only while the state's first 8 bytes are that head: a state whose head is not (never set up, or no cartridge) is saved
+  as zeros, as the Saturn clears an invalid state before it saves. A load without the key writes zeros, so the first counter
+  update runs `bt_clear()`: the same as the Saturn with a file that has no block.
+A carry-over (S1 to S2, S2 to S3) or an import restores them only through `pc_save_in`, which su_carry and su_import reach
+through wide_units.h `pc_wide_chars_in`. That returns before it when neither WIDE_SPELLS nor WIDE_CLASSES is on (as in R7's
+Definitive install), so the carried counters end at 0 there until the decomp calls it for the Trackers too (asked, 17 Dec).
+
 How it is kept (`p0/src/savewide.cpp`; the game side is `pc_save_out` / `pc_save_in` of `wide_ids.h`, called by X002's
 `x002_save` and `x002_load`):
 - `pc_save_out(buf)`, once the file's data is in buf, takes the live elements and remembers them against buf.
