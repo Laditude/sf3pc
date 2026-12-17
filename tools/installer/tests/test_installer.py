@@ -3814,7 +3814,11 @@ def t55_page_modules(inst):
             src = next(x for x in rows if x.get('pc_key') == k)
             return t55_num(src['d'] / float(src.get('pc_scale') or 1))
         wrong = []
+        # (17 Dec 2026) a row In development that has a key (pc_shape since SF3 Decomp 734f5033) is usable only with Developer Template
+        # on (refused with it off: the check after this one), so it round-trips with the box on, as its users reach it
+        indev = lambda r: r.get('status') == 'planned' or r.get('pc_later')
         for r in keyed:
+            if indev(r): req('/api/settings', 'POST', {'show_developer': True}, tok)
             if r['t'] == 'toggle': vals = [not r['d'], r['d']]
             elif r['t'] == 'list': vals = [i for i in range(r['n']) if i != r['d']] + [r['d']]
             else:
@@ -3826,9 +3830,10 @@ def t55_page_modules(inst):
                 got = t55_ini(ini).get(r['pc_key'])
                 back = req('/api/pc/config')[1]['values'].get(r['key'])
                 if st != 200 or got != expect(r, v, now) or back != v: wrong.append(f"{r['key']}={v}: {st} ini {got} (want {expect(r, v, now)}) back {back}")
+            if indev(r): req('/api/settings', 'POST', {'show_developer': False}, tok)
         kept = t55_ini(ini)
         txt = open(ini, encoding='utf-8').read()
-        check(55, 'config: every PC row with a key round-trips by its pc_key, each choice and a slider\'s ends and middle (the ini text by pc_values and pc_scale, the row\'s value read back)',
+        check(55, 'config: every PC row with a key round-trips by its pc_key, each choice and a slider\'s ends and middle (the ini text by pc_values and pc_scale, the row\'s value read back; a row In development with Developer Template on)',
               not wrong, wrong[:4])
         check(55, 'config: every other line of the file is kept (a comment, keys pcapp has no row for, a key\'s own comment)',
               txt.startswith('# a scratch sf3pc.ini (finding 55)') and kept.get('window.width') == '1280' and kept.get('extra.keep') == 'me'
