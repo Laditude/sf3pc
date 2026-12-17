@@ -16,6 +16,16 @@ SF3PC_SAVEWIDE_LOG=1 (test only) makes the program log its calls; the steps read
      planes bring the hi bytes back (class 300, spell 300 in slot 0, level 3); a second Save keeps them.
   B  (b, d) the player's original container (no key) alone, bytes (SYNTHETIC) poked before the Load: after the Load every
      element is 0; then Save: the new container has no wide key and its mod record is the default one (d).
+The Bestiary Trackers' kind, bt_records (17 Dec 2026, BT1 B; SAVES.md "The wide key"): the state on the cartridge at 0x227F0800,
+4,754 bytes; T, U, V run the program with --opt BESTIARY_TRACKERS=1, W without it:
+  T  (SYNTHETIC: a valid state, the head and a few counters, poked after the Load) the church's Save: the container carries
+     bt_records, those bytes; then the program's --export-saves of that folder (bkr or bcr, the file's device) still writes it;
+  U  T's container alone, other bytes (SYNTHETIC) poked over the state before the Load: after the Load the state is T's
+     (restored, head included); the Save again keeps it;
+  V  the player's original container (no key) alone, bytes poked before the Load: after the Load the state is all zeros;
+  W  BESTIARY_TRACKERS off: T's container alone, bytes poked before the Load: after the Load they are still there (the kind is
+     left alone); then Save: the new container has no bt_records, and the save's own size (the header's N, what the file list
+     shows) is T's: the Trackers add nothing to the save's bytes.
 Writes OUT_DIR/savewide.json and exits 0 when every check holds."""
 import os, re, sys, json, shutil, struct, base64, argparse, subprocess
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -50,10 +60,41 @@ def container_planes(path):
     return (base64.b64decode(ms.group(1)) if ms else bytes(NSPELLS)) + (base64.b64decode(mc.group(1)) if mc else bytes(NCLASSES))
 
 
+BT, BTN = 0x227F0800, 8 + 339 * 14     # SF3 Decomp cart_map.h CART_BT_ADDR, bestiary_trackers.h BT_BYTES
+TRACKERS = ['--opt', 'BESTIARY_TRACKERS=1']
+
+
+def bt_state():
+    """(SYNTHETIC) a valid Trackers state: the head 'BTRK' 0x4254524B, 0x00010153, counters (big-endian u16) in records 0, 120, 338"""
+    b = bytearray(BTN)
+    struct.pack_into('>II', b, 0, 0x4254524B, 0x00010153)
+    for rec, off, v in ((0, 0, 5), (0, 2, 3), (120, 4, 12), (338, 12, 0x0102)): struct.pack_into('>H', b, 8 + rec * 14 + off, v)
+    return bytes(b)
+
+
+def sig(b):
+    """a short summary of state bytes for the report"""
+    import hashlib
+    return 'zeros' if not any(b) else f'{hashlib.sha1(b).hexdigest()[:12]} ({sum(1 for x in b if x)} non-zero)'
+
+
+def container_bt(path):
+    """a container's bt_records bytes (None: no such key)"""
+    m = re.search(r'"bt_records": "([^"]+)"', container_record(path))
+    return base64.b64decode(m.group(1)) if m else None
+
+
+def container_n(path):
+    """the save's own size N (the header's +12)"""
+    return struct.unpack_from('<I', open(path, 'rb').read(), 12)[0]
+
+
 class Run:
-    """one boot to the loaded save, then the commands of `act(story, res)`"""
-    def __init__(self, out, a, folder, pre, act):
+    """one boot to the loaded save, then the commands of `act(story, res)`; pc: more program arguments; pre_bt: bytes written over
+    the Trackers' state at POKE_FRAME (before the Load)"""
+    def __init__(self, out, a, folder, pre, act, pc=None, pre_bt=None):
         self.out, self.a, self.folder, self.pre, self.act = out, a, folder, pre, act
+        self.pc, self.pre_bt = pc or [], pre_bt
         self.res = {}
 
     def go(self):
@@ -64,15 +105,19 @@ class Run:
             r = orig_tick(st, buttons)
             if st.h.frame == POKE_FRAME and run.pre:
                 for off, v in run.pre.items(): st.h.write(at(off), bytes([v]))
+            if st.h.frame == POKE_FRAME and run.pre_bt: st.h.write(BT, run.pre_bt)
             if st.h.frame == POKE_FRAME + 4 and 'pre_seen' not in run.res:
                 run.res['pre_seen'] = nz(planes(st.h))
+                run.res['_pre_bt'] = bytes(st.h.read(BT, BTN))
             return r
 
         def story_run(st):
             ok = st.boot()
             run.res['boot'] = bool(ok)
             run.res['after_load'] = nz(planes(st.h))
+            run.res['_after_load_bt'] = bytes(st.h.read(BT, BTN))
             run.act(st, run.res)
+            run.res['_after_save_bt'] = bytes(st.h.read(BT, BTN))
             st.h.close()
             return 0
 
@@ -88,7 +133,7 @@ class Run:
         P.Story.__init__ = init
         a = self.a
         sys.argv = ['p5_story', self.out, '--exe', a.exe, '--disc', a.disc, '--campsel', 's2', '--save', a.save,
-                    '--record', a.record]
+                    '--record', a.record] + ['--pc-arg=' + x for x in self.pc]
         env = dict(os.environ, SF3PC_SAVEWIDE_LOG='1')
         os.environ.update(env)
         try:
@@ -143,7 +188,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('out'); ap.add_argument('--exe', required=True); ap.add_argument('--disc', required=True)
     ap.add_argument('--save', required=True); ap.add_argument('--record', required=True)
-    ap.add_argument('--steps', default='SAB', help='S A B (the planes), R L (SYNTHETIC: a record made class 300 / spell 300)')
+    ap.add_argument('--steps', default='SAB', help='S A B (the planes), R L (SYNTHETIC: a record made class 300 / spell 300), '
+                    'T U V W (the Bestiary Trackers\' state, bt_records)')
     a = ap.parse_args()
     a.exe, a.out = os.path.abspath(a.exe), os.path.abspath(a.out)
     os.makedirs(a.out, exist_ok=True)
@@ -214,9 +260,65 @@ def main():
         good = (r['pre_seen'] == junk and r['after_load'] == {} and r['saved'] and r['after_save'] == {} and bool(recs)
                 and all('wide' not in x and x.count('\n') == 1 and x.endswith('"mods": []}\n') for x in recs))
         r['ok'] = good; rep['B'] = r; ok &= good
+    ok &= bt_steps(a, orig, rep)
+    for r in rep.values():
+        for k in [k for k in r if k.startswith('_')]: r[k[1:]] = sig(r.pop(k))
     json.dump(rep, open(os.path.join(a.out, 'savewide.json'), 'w'), indent=1, default=str)
     for k, v in rep.items(): print(k, 'PASS' if v['ok'] else 'FAIL')
     return 0 if ok else 1
+
+
+def bt_steps(a, orig, rep):
+    """T U V W: the Bestiary Trackers' kind (the docstring)"""
+    ok, SYN, made = True, bt_state(), None
+    junk = bytes((i * 7 + 3) & 0xFF for i in range(BTN))
+    def news(run):
+        return [os.path.join(d, f) for d, _, fs in os.walk(os.path.join(a.out, run, 'saves')) for f in fs
+                if f.endswith('.sf3sav') and 'imported' not in container_record(os.path.join(d, f))]
+    def alone(name, src):
+        folder = os.path.join(a.out, name + '_folder'); shutil.rmtree(folder, ignore_errors=True)
+        os.makedirs(os.path.join(folder, 'internal'))
+        shutil.copyfile(src, os.path.join(folder, 'internal', os.path.basename(src)))
+        return folder
+    if 'T' in a.steps:
+        folder = os.path.join(a.out, 'T_folder'); shutil.rmtree(folder, ignore_errors=True); shutil.copytree(orig, folder)
+        r = Run(os.path.join(a.out, 'T'), a, folder, None, lambda st, res: church_save(st, res, rec={BT: SYN}), pc=TRACKERS).go()
+        new = news('T')
+        made = new[0] if new else None
+        r['container'] = made
+        r['container_bt'] = sig(container_bt(made) or b'') if made else None
+        r['n'] = container_n(made) if made else None
+        fmt = 'bcr' if made and os.path.basename(os.path.dirname(made)) == 'cartridge' else 'bkr'     # (the device it was written on)
+        ex = os.path.join(a.out, 'T', 'export.' + fmt)
+        e = subprocess.run([a.exe, '--saves', os.path.join(a.out, 'T', 'saves'), '--export-saves', ex, '--format', fmt],
+                           capture_output=True, text=True)
+        name = open(made, 'rb').read()[24:35].rstrip(b'\0') if made else b'?'
+        r['export'] = dict(rc=e.returncode, size=os.path.getsize(ex) if os.path.exists(ex) else None,
+                           has_name=os.path.exists(ex) and name in open(ex, 'rb').read(), out=(e.stdout + e.stderr)[-300:])
+        good = bool(r['saved'] and made and container_bt(made) == SYN and r['export']['rc'] == 0 and r['export']['has_name'])
+        r['ok'] = good; rep['T'] = r; ok &= good
+    if 'U' in a.steps and made:
+        r = Run(os.path.join(a.out, 'U'), a, alone('U', made), None, lambda st, res: church_save(st, res), pc=TRACKERS, pre_bt=junk).go()
+        new = news('U') + [os.path.join(d, f) for d, _, fs in os.walk(os.path.join(a.out, 'U', 'saves')) for f in fs
+                           if f.endswith('.sf3sav')]
+        r['containers_bt'] = sorted({sig(container_bt(p) or b'') for p in new})
+        good = (r['_pre_bt'] == junk and r['_after_load_bt'] == SYN and r['saved'] and r['_after_save_bt'] == SYN
+                and all(container_bt(p) == SYN for p in new))
+        r['ok'] = good; rep['U'] = r; ok &= good
+    if 'V' in a.steps:
+        folder = os.path.join(a.out, 'V_folder'); shutil.rmtree(folder, ignore_errors=True); shutil.copytree(orig, folder)
+        r = Run(os.path.join(a.out, 'V'), a, folder, None, lambda st, res: None, pc=TRACKERS, pre_bt=junk).go()
+        good = r['_pre_bt'] == junk and not any(r['_after_load_bt'])
+        r['ok'] = good; rep['V'] = r; ok &= good
+    if 'W' in a.steps and made:
+        r = Run(os.path.join(a.out, 'W'), a, alone('W', made), None, lambda st, res: church_save(st, res), pre_bt=junk).go()
+        new = [p for p in news('W') if os.path.basename(p) != os.path.basename(made)] or news('W')
+        r['containers_bt'] = sorted({sig(container_bt(p) or b'') for p in new})
+        r['n'] = [container_n(p) for p in new] + [container_n(made)]          # (the save's own size: without the Trackers = with them)
+        good = (r['_pre_bt'] == junk and r['_after_load_bt'] == junk and r['saved'] and r['_after_save_bt'] == junk
+                and bool(new) and all(container_bt(p) is None for p in new) and len(set(r['n'])) == 1)
+        r['ok'] = good; rep['W'] = r; ok &= good
+    return ok
 
 
 if __name__ == '__main__':

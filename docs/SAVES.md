@@ -142,6 +142,12 @@ How it is kept (`p0/src/savewide.cpp`; the game side is `pc_save_out` / `pc_save
 
 A key that isn't 240 bytes of base64 is reported and read as zeros. `SF3PC_SAVEWIDE_LOG=1` (test only, off by default) prints one
 line a call on stderr (`sf3pc: savewide: ...`). `tools/saves/savewide_check.py` runs the checks through the game's own menus (PC_NATIVE.md section 24).
+Its steps T U V W are the Trackers' (17 Dec 2026: 4 of 4 passed on SF3 Decomp main e24b6874 merged with wide-pc-r8 794886a2, a test
+merge; set6's install, the S2 save SFORCE32_04; the state poked is SYNTHETIC): the church's Save keeps the state in the container
+and --export-saves still writes the file; a Load of that container restores it over other bytes, head included; a Load of the
+player's file (no key) gives zeros; with BESTIARY_TRACKERS off a Load leaves the bytes alone and a Save stores no key, and the
+save's own size is the same with and without the Trackers (24,732 bytes there). Not scripted: the counters after a battle, a new
+game's zeros (x002_new_game's bt_clear) and a carry-over (S1 to S2, S2 to S3), which are in-game checks.
 
 ## Emulator images
 
