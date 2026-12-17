@@ -3387,6 +3387,19 @@ def t53_child(inst, root, work, lplan_file):
         and not any(x.get('tech', '').startswith('include_planned:') for x in pb['issues']),
         f"D5 (b): box off, the default Definitive on an install whose banks hold its {len(planned)} planned items: Launch allowed; a planned mod ticked by hand ({hand}) held back",
         (pb['launch'], sorted(ours), pb.get('planned_held')))
+    # (17 Dec 2026, SF3 Decomp snow7) Changing Weather and Select Weather have their code in the cartridge code block in the Definitive's
+    # Saturn build (catalog cart_in): a PC plan of the Definitive with them on brings no CART_CODE and neither refuses nor asks for the
+    # cartridge; their PC texts say no cartridge and no snow on the ground (launcher.over.item.<id>.description)
+    cw_ = [i for i in ('changing-weather', 'select-weather') if 'definitive' in ((cat.items.get(i) or {}).get('cart_in') or [])]
+    pw_ = core.plan(dict(dsel, enabled=dsel['enabled'] + cw_), planned=True, since_launch=False)
+    cart_ = [x.get('text') for x in pw_.get('issues') or [] if 'cart' in (x.get('tech') or '') or 'cartridge' in (x.get('text') or '').lower()]
+    out(all(i in pw_['on'] for i in cw_) and 'CART_CODE' not in (pw_.get('switches') or []) and not cart_ and not any('cartridge' in r.lower() for r in pw_['reasons']),
+        'cartridge: a PC plan of the Definitive with Changing Weather and Select Weather (cart_in, %d in this catalog) brings no CART_CODE, no cartridge issue or reason' % len(cw_),
+        (cw_, [i for i in cw_ if i not in pw_['on']], cart_, pw_['reasons']))
+    ov_ = {i: words.t('launcher.over.item.%s.description' % i) for i in ('changing-weather', 'snow-freeze', 'select-weather')}
+    out(all(not v.startswith('launcher.') and 'cartridge' not in v and 'all-in-one' not in v for v in ov_.values())
+        and 'not on the PC yet' in ov_['changing-weather'] and 'no snow on the ground yet' in ov_['snow-freeze'],
+        "the PC's texts of Changing Weather, Snow Freeze and Select Weather: no cartridge, no snow on the ground yet", {k: v[:60] for k, v in ov_.items()})
     core.save_profile(dict(core.current(), selection=dict(dsel, enabled=dsel['enabled'] + [hand])))
     st, r = R('/api/pc/launch', 'POST', {})
     j = wait_job(srv.RUNNER)
