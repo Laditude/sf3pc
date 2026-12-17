@@ -122,9 +122,11 @@ of its own (the table's `sw` and `head0`/`head1`):
 - kept only while the state's first 8 bytes are that head: a state whose head is not (never set up, or no cartridge) is saved
   as zeros, as the Saturn clears an invalid state before it saves. A load without the key writes zeros, so the first counter
   update runs `bt_clear()`: the same as the Saturn with a file that has no block.
-A carry-over (S1 to S2, S2 to S3) or an import restores them only through `pc_save_in`, which su_carry and su_import reach
-through wide_units.h `pc_wide_chars_in`. That returns before it when neither WIDE_SPELLS nor WIDE_CLASSES is on (as in R7's
-Definitive install), so the carried counters end at 0 there until the decomp calls it for the Trackers too (asked, 17 Dec).
+A carry-over (S1 to S2, S2 to S3) or an import reaches the container through wide_units.h `pc_wide_chars_in` (su_carry,
+su_import), after the new game's `bt_clear()`. With a WIDE_* option on it calls `pc_save_in`, which restores every kind. With
+none on (as in R7's Definitive install) it calls `pc_save_in_kind(buf, "bt_records")` while the Trackers are on (SF3 Decomp
+bt-carry): that one kind, from the same file, else zeros, by the same rules. It runs once per carried character, all from one
+buffer, and writes the same bytes each time.
 
 How it is kept (`p0/src/savewide.cpp`; the game side is `pc_save_out` / `pc_save_in` of `wide_ids.h`, called by X002's
 `x002_save` and `x002_load`):

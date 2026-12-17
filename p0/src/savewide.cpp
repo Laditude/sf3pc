@@ -166,6 +166,14 @@ u32 g_seq;
 bool overlap(const Ent &e, u32 a, u32 n) { return e.addr < a + n && a < e.addr + e.len; }
 bool inside(const Ent &e, u32 a) { return e.addr <= a && a < e.addr + e.len; }
 
+// the latest file read into the range containing buf (nullptr: none)
+const Ent *latest_read(u32 buf)
+{
+    const Ent *best = nullptr;
+    for (const Ent &e : g_reads) if (inside(e, buf) && (!best || e.seq > best->seq)) best = &e;
+    return best;
+}
+
 Snap live(void)
 {
     Snap s(total());
@@ -218,8 +226,7 @@ void pc_save_out(u32 buf)
 // older container, a buffer no BUP_Read filled): zeros, so a previous game's values don't survive
 void pc_save_in(u32 buf)
 {
-    const Ent *best = nullptr;
-    for (const Ent &e : g_reads) if (inside(e, buf) && (!best || e.seq > best->seq)) best = &e;
+    const Ent *best = latest_read(buf);
     bool have = best && best->snap.size() == total();
     size_t at = 0;
     for (const Kind &k : KINDS) {
@@ -233,6 +240,33 @@ void pc_save_in(u32 buf)
         else fprintf(stderr, "sf3pc: savewide: pc_save_in(0x%08X): no file read there: zeros\n", buf);
     }
     gamecopy_loaded();                              // (SL6) the restart that loads a game save: its load came
+}
+
+// (17 Dec 2026, SF3 Decomp bt-carry) one kind only, named by the C string at KIND (a Saturn address: the game C's literal): wide_units.h
+// pc_wide_chars_in calls it for "bt_records" when no WIDE_* option is on, so a carry-over (su_carry) or an import (su_import) brings
+// the Bestiary Trackers' state back after x002_new_game's bt_clear (with a WIDE_* option on, its pc_save_in restores every kind).
+// The kind's elements from the file read into the buffer containing buf, else zeros (the wide key's rule); its own rules as
+// pc_save_in's (a kind whose switch is off is left alone). Idempotent: a carry-over calls it once per character, from one buffer.
+// Not a load: gamecopy is not told (pc_save_in is, from x002_load)
+void pc_save_in_kind(u32 buf, u32 kind)
+{
+    char name[32];
+    u32 i = 0;
+    for (; i + 1 < sizeof name; i++) if (!(name[i] = (char)rd8(kind + i))) break;
+    name[i] = 0;
+    const Ent *best = latest_read(buf);
+    bool have = best && best->snap.size() == total();
+    size_t at = 0;
+    const Kind *hit = nullptr;
+    for (const Kind &k : KINDS) {
+        if (!strcmp(k.name, name)) { hit = &k; break; }
+        at += k.bytes;
+    }
+    if (!hit) { fprintf(stderr, "sf3pc: savewide: pc_save_in_kind(0x%08X, \"%s\"): no such kind\n", buf, name); return; }
+    bool on = kind_on(*hit);
+    if (on) for (u32 j = 0; j < hit->bytes; j++) wr8(hit->base + j, have ? best->snap[at + j] : 0);
+    if (logging()) fprintf(stderr, "sf3pc: savewide: pc_save_in_kind(0x%08X, %s): %s\n", buf, name,
+                           !on ? "its switch is off: left alone" : have ? "restored" : best ? "no wide key: zeros" : "no file read there: zeros");
 }
 }
 

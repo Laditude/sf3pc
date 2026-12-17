@@ -5,6 +5,8 @@
 // elements of the 60 characters (plane indices 188-247; the table in savewide.cpp: one line a kind) in the save's container, as the "wide" key of its mod
 // record, keyed by the buffer the game reads into (BUP_Read) and writes from (BUP_Write). (15 Dec 2026, P1b A) The same key carries the
 // depot's and the deals' count planes (99 of one item; SF3 Decomp pc_sizes.h PC_SZ_DEPOT_COUNTS), a kind each.
+// (17 Dec 2026) bt_records, the Bestiary Trackers' state (BT1 B), is one more kind; pc_save_in_kind(buf, kind) writes back that one
+// kind (wide_units.h pc_wide_chars_in: a carry-over or an import with no WIDE_* option on, SF3 Decomp bt-carry).
 #pragma once
 #include "sat.h"
 #include <string>
