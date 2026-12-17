@@ -2662,7 +2662,7 @@ void menu_build(menu::Menu &m, MenuCtx c)
         g_set.text_icons = cycle(g_set.text_icons, d, 2);
         iconpk::set_on(g_set.text_icons != 0);
         if (g_set.text_icons) g_hd.on = true;
-    }, {}, "The menus' icons (shops, church, battle, HQ) smoothed as the text is; Original: the Saturn's"});
+    }, {}, "Shop, church, battle and HQ icons: Smooth as the text, or Original (the Saturn's)"});
 
     auto &D = m.pages[P_DISPLAY].items;
     auto rel = c.relock;
@@ -2691,14 +2691,14 @@ void menu_build(menu::Menu &m, MenuCtx c)
                      g_set.spr_outl = cycle(g_set.spr_outl, d, 3);
                      sproutl::set_on(g_set.spr_outl != 0);
                      if (g_set.spr_outl) g_hd.on = true;
-                 }, {}, "The outline of the character sprites and their round shadows, at 2x resolution and up"});
+                 }, {}, "Outlines the character sprites and their round shadows, at 2x resolution and up"});
     D.push_back({"Texture Filtering", [] { return std::string(g_set.tex ? "Bilinear" : "Off"); }, [](int) { g_set.tex = !g_set.tex; }, {},
                  "Smooths the 3D and the backgrounds (F9)"});
     D.push_back({"VSync", [] { return onoff(g_set.vsync); },
                  [win, dev, rel](int) { g_set.vsync = !g_set.vsync; apply_vsync(dev, win, g_set.vsync); rel("vsync"); }, {}, "F10"});
     D.push_back({"Film upscaling", [] { static const char *n[3] = {"Off", "Bicubic", "Sharp"}; return std::string(n[std::clamp(g_set.film_scaler, 0, 2)]); },
                  [](int d) { g_set.film_scaler = cycle(g_set.film_scaler, d, 3); }, {},
-                 "The films' picture while one plays: Bicubic is smooth, Sharp keeps edges crisp (Shift+F4)"});
+                 "Upscales the films: Bicubic is smooth, Sharp keeps edges crisp (Shift+F4)"});
 
     auto &S = m.pages[P_SOUND].items;
     // the rows' order and words; k is the volume's index (sound.cpp: master, music, sfx, voice, films, menu, battle)

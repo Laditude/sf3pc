@@ -261,20 +261,22 @@ void draw(Menu &m, std::vector<uint32_t> &out, int w, int h)
             if (!v.empty()) text(cv, x1 - pad - text_w(v), y + DOT, v, c);
         }
         if (p.top > 0) text(cv, x1 - pad - text_w("\x82"), ry0 - ROW + DOT, "\x82", SOFT);
-        if (p.top + rows < (int)p.items.size()) text(cv, x1 - pad - text_w("\x81"), ry0 + rows * ROW, "\x81", SOFT);   // more below
+        const bool more = p.top + rows < (int)p.items.size();
+        if (more) text(cv, x1 - pad - text_w("\x81"), ry0 + rows * ROW, "\x81", SOFT);   // more below
         // the foot: the status line or the chosen row's note, and the keys
         const int fy = y1 - foot + 2 * DOT;
         cv.rect(x0 + pad, fy - 2 * DOT, x1 - pad, fy - 2 * DOT + DOT / 2 + 1, edge, 0.5f);
         std::string note = !m.status.empty() ? m.status : p.items.empty() ? "" : p.items[p.sel].note;
-        // the note broken at spaces to the panel's width (a word wider than it is cut)
-        const int wmax = x1 - x0 - 2 * pad;
+        // the note broken at spaces to the panel's width (a word wider than it is cut). (17 Dec 2026, R8's Escape-menu check) the
+        // "more below" arrow sits at the right end of the foot's first line: while it shows, that line stops short of it
+        const int wmax = x1 - x0 - 2 * pad, wmax1 = more ? wmax - text_w("\x81") - 2 * DOT : wmax;
         auto wrap = [&](const std::string &s) {
             std::vector<std::string> ls(1);
             for (size_t a = 0; a < s.size();) {
                 size_t b = s.find(' ', a);
                 if (b == std::string::npos) b = s.size();
                 std::string word = s.substr(a, b - a), cand = ls.back().empty() ? word : ls.back() + " " + word;
-                if (text_w(cand) <= wmax || ls.back().empty()) ls.back() = cand;
+                if (text_w(cand) <= (ls.size() == 1 ? wmax1 : wmax) || ls.back().empty()) ls.back() = cand;
                 else ls.push_back(word);
                 a = b + 1;
             }
@@ -291,7 +293,15 @@ void draw(Menu &m, std::vector<uint32_t> &out, int w, int h)
         // two lines at most
         if (lines.size() > 2) { lines.resize(2); lines[1] += "..."; }
         for (size_t k = 0; k < lines.size(); k++) {
-            while (lines[k].size() > 1 && text_w(lines[k]) > wmax) lines[k].pop_back();
+            // (a line too wide is cut before its "...": the dots stay)
+            const int lim = k == 0 ? wmax1 : wmax;
+            const bool dots = lines[k].size() > 3 && lines[k].compare(lines[k].size() - 3, 3, "...") == 0;
+            if (dots && text_w(lines[k]) > lim) {
+                lines[k].resize(lines[k].size() - 3);
+                while (lines[k].size() > 1 && text_w(lines[k] + "...") > lim) lines[k].pop_back();
+                lines[k] += "...";
+            }
+            while (lines[k].size() > 1 && text_w(lines[k]) > lim) lines[k].pop_back();
             text(cv, x0 + pad, fy + (int)k * ROW, lines[k], !m.status.empty() ? CHOSEN : SOFT);
         }
         std::string keys = !p.keys.empty() ? p.keys :
