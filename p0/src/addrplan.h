@@ -1,12 +1,16 @@
 // The A-bus address plan on PC (request 45; docs/ARCHITECTURE.md "Beyond the Saturn's memory"). One place for the
 // constants. Addresses are the cache-through form (0x2xxxxxxx); each range is also at its cached form (0x0xxxxxxx).
 //
-// The RAM cartridge, as the Saturn has it (Sega STN-47: 4 MB at 0x22400000-0x227FFFFF, ID byte 0x5C at 0x24FFFFFF):
+// The RAM cartridge, as the Saturn has it (Sega STN-47: 4 MB at 0x22400000-0x227FFFFF, ID byte 0x5C at 0x24FFFFFF). The game C
+// owns its layout: SF3 Decomp decomp/include/cart_map.h is the map (one owner per range); as of SF3 Decomp 734f5033 (17 Dec 2026):
 //   0x22400000-0x2240FFFF  GFS's bank directory table (BANK_DIR_CART, banks.h; builds with BANK_DIR_ON_CART)
 //   0x22410000-0x2241FFFF  the Extended specials block (OPT_SPECIALS_CART, registry_specials.h)
-//   0x22420000-0x2243FFFF  unused for now
-//   0x22440000-0x227EFFFF  RAMCART_CACHE (the main session's branch; stays off on PC)
-//   0x227F0000-0x227FFFFF  unused
+//   0x22420000-0x22423FFF  the spells' rows, the Skill Tree's state and table, battle scope (CART_SPELL_ROWS .. CART_BATTLE)
+//   0x22424000-0x2243FFFF  the code block (CART_CODE, from _CART.BIN)
+//   0x22440000-0x227DBFFF  RAMCART_CACHE's read cache (CART_RC; stays off on PC: SATURN_ONLY)
+//   0x227DC000-0x227EFFFF  Extended characters (CART_CHARS, char_ext.h)
+//   0x227F0000-0x227FFFFF  the free tail: the set-up's test cells, and at 0x227F0800 the Bestiary Trackers' counters (CART_BT,
+//                          4,754 B; on the PC kept in the save's container, savewide.cpp bt_records)
 // The STN-47 set-up write at 0x257EFFFE is on the CS1/ID side, not cartridge data.
 //
 // The PC extension region (PC only, zeroed at start, mapped when the cartridge is: --ram-cart 1). It stays outside
