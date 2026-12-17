@@ -206,6 +206,13 @@ print('PLAN ' + json.dumps({'template': plan.get('template'), 'recipe': plan.get
 TEXT_ALSO = ('BLACKSMITH', 'RESTORED_FRIENDSHIPS', 'ROGAN_JOINS', 'HQ_SELL')
 
 
+# (17 Dec 2026, SF3 Decomp 5c3a1cb8, the data editor's edit sets) the builder's steps take the ticked edit sets' shop files and
+# tables folders from these variables (tools/builder/recipes.py shop_inventories and table_env; read by banks_build.py,
+# tools/data/shop_inventory.py and table_pass.py). An install's build is its template's and takes no player's mods (edit sets
+# are not applied on the PC), so one left in the owner's environment must not reach it: builder_env leaves them out
+EDIT_SET_ENV = ('SF3_SHOP_SETS', 'SF3_TABLE_SETS')
+
+
 def builder_env(data, tmp):
     """the builder's environment, one for all its runs: the install's banks step and check-only run, and a bundle's
     --record-layout (bundle.make_layout), so a record made at bundle time plans the switches the install that looks for it
@@ -215,8 +222,9 @@ def builder_env(data, tmp):
     the lines of the mods that start off (TEXT_ALSO) go into every install's text banks: the program runs them as switches, and
     without their lines the Blacksmith's menu read "?". SF3_ITEM_TEXT_ALT (12 Dec 2026): the items' texts in every form beside the
     banks' own (item_text_table), and the element icons in every install's banks. EMBLEM_PC (13 Dec 2026): the switch emblem's step also writes the PC's large pictures
-    (EMBLEM_PC_FILE) """
-    return dict(os.environ, SF3SYNC_BUILDER_DATA=data, PYTHONDONTWRITEBYTECODE='1', TMP=tmp, TEMP=tmp, TMPDIR=tmp, SF3_NO_DEV_DISCS='1',
+    (EMBLEM_PC_FILE). EDIT_SET_ENV (17 Dec 2026): left out (EDIT_SET_ENV) """
+    env = {k: v for k, v in os.environ.items() if k.upper() not in EDIT_SET_ENV}
+    return dict(env, SF3SYNC_BUILDER_DATA=data, PYTHONDONTWRITEBYTECODE='1', TMP=tmp, TEMP=tmp, TMPDIR=tmp, SF3_NO_DEV_DISCS='1',
                 SF3_TEXT_ALSO=','.join(TEXT_ALSO), SF3_ITEM_TEXT_ALT='1', EMBLEM_PC='1')
 
 

@@ -5212,6 +5212,16 @@ def t62_item_texts(inst):
     except RuntimeError: ok = True
     check(62, 'a table of another kind stops the step', ok)
     check(62, "the builder's runs make them", banks.builder_env('d', 't').get('SF3_ITEM_TEXT_ALT') == '1')
+    # (17 Dec 2026) the data editor's edit sets (SF3 Decomp 5c3a1cb8): variables in the setup's environment don't reach the builder
+    was_ = {k: os.environ.get(k) for k in banks.EDIT_SET_ENV}
+    for k in banks.EDIT_SET_ENV: os.environ[k] = 'X:/sets/a'
+    env_ = banks.builder_env('d', 't')
+    for k, v in was_.items():
+        if v is None: os.environ.pop(k, None)
+        else: os.environ[k] = v
+    check(62, "edit sets: SF3_SHOP_SETS and SF3_TABLE_SETS in the setup's environment are left out of the builder's runs (the PC applies none)",
+          set(banks.EDIT_SET_ENV) == {'SF3_SHOP_SETS', 'SF3_TABLE_SETS'} and not any(k.upper() in banks.EDIT_SET_ENV for k in env_)
+          and env_.get('SF3_ITEM_TEXT_ALT') == '1', sorted(k for k in env_ if k.startswith('SF3_')))
     src = open(os.path.join(os.path.abspath(inst), 'pcapp', 'core.py'), encoding='utf-8').read()
     ns = {}
     exec(compile(ast.Module(body=[n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name == 'setup_differs'],
