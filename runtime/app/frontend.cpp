@@ -2674,7 +2674,7 @@ void menu_build(menu::Menu &m, MenuCtx c)
     D.push_back({"Internal Resolution", [] { return std::to_string(g_set.scale) + "x"; },
                  [](int d) { g_set.scale = d == 0 ? g_set.scale % 8 + 1 : step(g_set.scale, d, 1, 8); }, {},
                  "How finely the 3D and the sprites are drawn (F2, Ctrl+1..8)"});
-    D.push_back({"Output Scaling", [] { static const char *n[3] = {"Integer", "Fit (4:3)", "Stretch"}; return std::string(n[g_set.scaling]); },
+    D.push_back({"Output Scaling", [] { static const char *n[3] = {"Integer", "Fit", "Stretch"}; return std::string(n[g_set.scaling]); },
                  [](int d) { g_set.scaling = cycle(g_set.scaling, d, 3); }, {}, "F3"});
     D.push_back({"Output Filter", [] { static const char *n[3] = {"Sharp pixels", "Sharp bilinear", "Smooth"}; return std::string(n[g_set.filter]); },
                  [](int d) { g_set.filter = cycle(g_set.filter, d, 3); }, {}, "F4"});
