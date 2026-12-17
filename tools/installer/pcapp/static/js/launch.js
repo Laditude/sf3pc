@@ -1,6 +1,7 @@
 // build.launch (OS1, IA1, IA3), step.launch (OS1R A) and confirm.rows.
 // - build.launch: Launch in place of Build on the last step, with the profile it starts (PC profiles are picked here: picking one
-//   puts its choices in the page), "Update and Launch" while the page's discs or translation differ from the install's.
+//   puts its choices in the page), "Update and Launch" while the page's discs or translation, or this setup's program, differ
+//   from the install's.
 // - step.launch: a small Launch button beside Previous / Next on every step (the page shows it while PC is chosen and installed).
 // Both buttons start the one flow, launchFlow: the page's own warnings pause (clearToBuild) and confirm pop-up (confirmBuild),
 // whose PC rows are confirm.rows (this PC, the profile, its saves folder, the profile's own data, the New game warning, round 19
@@ -12,13 +13,17 @@ import { h, clear, icon, t, toast, store, post, go, keep, redraw, refreshState, 
 let launching = false;
 
 // what a Launch button can do now (both points): ST pcapp's state (pcNow()), PLAN the page's PC plan, RUNNING a job or a Launch
-// going on. -> {show: 'loading' | 'install' | 'launch', can, update, running, reason}: reason is why it can't (the plan's first
-// reason), '' when it can
+// going on. -> {show: 'loading' | 'install' | 'launch', can, update, program_only, running, reason}: reason is why it can't (the
+// plan's first reason), '' when it can. program_only (17 Dec 2026, HOTFIX 1's Update check: R5's notes fix reached the Install
+// tab only): the update is this setup's program alone, as the Install tab's note says (pcapp app.update_offer notes
+// 'pcapp.install.update_program'); the Launch step's note and tip then say the program, not the discs or the translation
 export function launchState(st, plan, running) {
-  if (!st) return { show: 'loading', can: false, update: false, running: !!running, reason: '' };
-  if (!st.installed) return { show: 'install', can: false, update: false, running: !!running, reason: t('pcapp.launch.install_first_text') };
+  if (!st) return { show: 'loading', can: false, update: false, program_only: false, running: !!running, reason: '' };
+  if (!st.installed) return { show: 'install', can: false, update: false, program_only: false, running: !!running, reason: t('pcapp.launch.install_first_text') };
   const ok = !!(plan && plan.can_build);
-  return { show: 'launch', can: ok && !running, update: !!(st.update && st.update.needed), running: !!running,
+  const update = !!(st.update && st.update.needed);
+  return { show: 'launch', can: ok && !running, update, running: !!running,
+           program_only: update && ((st.update.notes || []).includes('pcapp.install.update_program')),
            reason: ok ? '' : ((plan && plan.reasons) || [])[0] || '' };
 }
 
@@ -80,7 +85,8 @@ function draw(el, ctx) {
   clear(el,
     h('label', { class: 'field', style: { marginBottom: '10px' } }, h('span', null, t('pcapp.launch.profile')), pick,
       h('span', { class: 'help' }, t('pcapp.launch.profile_help', { saves: cur.saves || st.usual_saves || '' }))),
-    s.update ? h('p', { class: 'small', style: { margin: '0 0 8px' } }, icon('refresh'), ' ', t('pcapp.launch.update_note')) : null,
+    s.update ? h('p', { class: 'small', style: { margin: '0 0 8px' } }, icon('refresh'), ' ',
+      t(s.program_only ? 'pcapp.launch.update_note_program' : 'pcapp.launch.update_note')) : null,
     h('button', { class: 'btn btn-primary btn-big', type: 'button', disabled: !s.can, dataset: { pc: 'launch' }, onclick: () => launchFlow(ctx) }, label));
 }
 
@@ -96,7 +102,8 @@ function drawStep(el, ctx) {
   const s = launchState(st, store.currentPlan(), jobRunning() || launching);
   if (s.show !== 'launch') return clear(el);
   const name = (st.profile || {}).name || (st.profile || {}).id || '';
-  const tip = s.running ? t('pcapp.step.busy_tip') : !s.can ? s.reason : s.update ? t('pcapp.step.update_tip', { name }) : t('pcapp.step.launch_tip', { name });
+  const tip = s.running ? t('pcapp.step.busy_tip') : !s.can ? s.reason
+    : s.update ? t(s.program_only ? 'pcapp.step.update_tip_program' : 'pcapp.step.update_tip', { name }) : t('pcapp.step.launch_tip', { name });
   clear(el, h('button', { class: 'btn', type: 'button', disabled: !s.can, title: tip, 'aria-label': tip, dataset: { pc: 'step-launch', update: s.update ? '1' : '0' },
     onclick: () => launchFlow(ctx) },
     s.running ? h('span', { class: 'spinner' }) : icon(s.update ? 'refresh' : 'play'), t('pcapp.step.launch')));

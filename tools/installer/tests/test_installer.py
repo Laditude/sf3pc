@@ -3446,6 +3446,14 @@ def t53_child(inst, root, work, lplan_file):
                      and all(wk.get(k) for k in ('pcapp.install.update_program', 'pcapp.install.update_program_also'))
                      and 'upd.notes' in open(os.path.join(os.path.dirname(app.__file__), 'static', 'js', 'install.js'), encoding='utf-8').read()),
         "...the note above Update: the program alone says the program (not 'Your discs or the translation differ'); with another disc too, both", (u6.get('notes'), u5.get('notes')))
+    # (17 Dec 2026, HOTFIX 1's Update check: R5's fix reached the Install tab only) the Launch step's note and the small Launch's tip
+    # say the program too when it alone differs: launch.js reads it from the same notes
+    ljs = open(os.path.join(os.path.dirname(app.__file__), 'static', 'js', 'launch.js'), encoding='utf-8').read()
+    out(all(wk.get(k) for k in ('pcapp.launch.update_note_program', 'pcapp.step.update_tip_program'))
+        and "includes('pcapp.install.update_program')" in ljs
+        and "s.program_only ? 'pcapp.launch.update_note_program'" in ljs and "s.program_only ? 'pcapp.step.update_tip_program'" in ljs,
+        "...the Launch step's note and the small Launch's tip: the program alone says the program, from the same notes",
+        [k for k in ('pcapp.launch.update_note_program', 'pcapp.step.update_tip_program') if not wk.get(k)])
     rj['sources']['translation']['path'] = cues
     json.dump(rj, open(rf, 'w', encoding='utf-8'))
     os.utime(rf, (time.time() - 3600, time.time() - 3600))
