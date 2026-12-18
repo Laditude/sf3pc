@@ -3016,6 +3016,7 @@ changed during play. The page shows only in an install with the item on." Until 
   goes up 2; the same bytes with AI Standard, and Custom's bytes with the switch off, leave every monster record byte for
   byte as without the item. The player's S2 save at Saraband's church: the church's Save writes the five bytes at save
   +0x3A7-+0x3AB, and the game's Load of that save brings them back after New Game's clear; the player's own save (made
-  before) has zeros there. Window runs on an install with the item on: the page over S1 battle 2 from the owner's save,
-  every row's note, the values set by the page's keys in the log; a PC save made after setting the page and loaded again
-  shows them; the church save above loaded by the game's Load shows them on the page.
+  before) has zeros there. Window runs on an install with the item on (no test writes): the page over S1 battle 2 from the
+  owner's save, every row's note, each change's bytes in the log; a PC save made after setting the page, loaded again, shows
+  them; at Saraband's church the page's values (Custom, HP +100 %, MP -20 %, Defence +40 %, Luck -2, MP Regen +2) went into
+  the church's Save made by the pad (save +0x3A7: 6A C0 60 00 0A), and the game's Load of that save shows them on the page.
