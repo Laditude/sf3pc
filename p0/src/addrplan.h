@@ -19,8 +19,10 @@
 //   0x22800000-0x22FFFFFF  the platform's (SF3PC: slave buffers, host-list staging), 8 MB. Used so far (L7, sglbuf.cpp, only
 //                          with --sgl-limits 1; below, the PC_SGLB_ constants): SGL's slave buffers 0x22800000-0x22F8FFFF; free
 //                          from 0x22F90000 (448 KB) for the host-list staging, but for 0x22FF0000-0x22FF01FF (bdpal.cpp,
-//                          PC_BDPAL_AT: the combat backdrop's palette kept for its V-blank) and 0x22FF0400-0x22FF0BFF (itemtext.cpp,
-//                          PC_ITEMTEXT_AT: the item text a message was opened with in another form)
+//                          PC_BDPAL_AT: the combat backdrop's palette kept for its V-blank), 0x22FF0400-0x22FF0BFF (itemtext.cpp,
+//                          PC_ITEMTEXT_AT: the item text a message was opened with in another form) and 0x22FF0C00-0x22FF0FFF
+//                          (snowtab.cpp, PC_SNOWTAB_AT: the snow ground's table, which 1ST's C reads: SF3 Decomp snow_ground.h
+//                          SNOW_TAB_AT, passed by m3/tools/pc_layer.py; 18 Dec 2026, PSN1 A)
 //   0x23000000-0x24EFFFFF  the game C's PLATFORM_PC tables (the main session allocates), 31 MB: PC_IDX_* below
 //   0x24F00000-0x24FFFFFF  not memory: the ID MB. 0x24FFFFFF reads 0x5C, the other bytes read 0, writes are dropped.
 #pragma once
@@ -37,6 +39,8 @@
                                                // colour RAM transfer reads at the V-blank (PC_NATIVE.md 29)
 #define PC_ITEMTEXT_AT      0x22FF0400u        // (itemtext.cpp) an item's text in the form Item descriptions asks for, X003's two decoders' halves
 #define PC_ITEMTEXT_SIZE    0x00000800u
+#define PC_SNOWTAB_AT       0x22FF0C00u        // (snowtab.cpp) the snow ground's table (920 bytes) from the install's banks/snow_table.bin;
+#define PC_SNOWTAB_SIZE     0x00000400u        // m3/tools/pc_layer.py SNOW_TAB_PC / SNOW_TAB_ROOM are these two
 // SGL's slave buffers moved here by --sgl-limits 1 (L7, p0/src/sglbuf.cpp, docs/SGL_PATH.md 9.5): cache-through addresses
 #define PC_SGLB_LISTS       0x22800000u        // the depth lists (window 1's, window 0's, the 256 sort lists): 16 KB (n = 256 needs 0xC00)
 #define PC_SGLB_LISTS_SIZE  0x00004000u
@@ -81,3 +85,7 @@ static_assert(PC_IDX_ITEMS >= PC_EXT_GAME_AT && PC_IDX_END <= PC_EXT_GAME_AT + P
 static_assert(PC_EXT_SPARE_AT + PC_EXT_SPARE_SIZE <= PC_EXT_GAME_AT && PC_EXT_PLATFORM_AT + PC_EXT_PLATFORM_SIZE <= PC_EXT_GAME_AT &&
               PC_CART_AT + PC_CART_SIZE <= PC_EXT_GAME_AT && PC_CART_ID_ADDR >= PC_IDX_END, "nothing the platform uses overlaps the windows");
 static_assert(PC_SGLB_REC + PC_SGLB_REC_SIZE <= PC_EXT_PLATFORM_AT + PC_EXT_PLATFORM_SIZE, "the SGL buffers stay in the platform's part");
+// (18 Dec 2026) the platform's own pages past the SGL buffers, apart, inside the platform's part
+static_assert(PC_SGLB_REC + PC_SGLB_REC_SIZE <= PC_BDPAL_AT && PC_BDPAL_AT + 0x200u <= PC_ITEMTEXT_AT &&
+              PC_ITEMTEXT_AT + PC_ITEMTEXT_SIZE <= PC_SNOWTAB_AT && PC_SNOWTAB_AT + PC_SNOWTAB_SIZE <= PC_EXT_PLATFORM_AT + PC_EXT_PLATFORM_SIZE,
+              "the backdrop palette, the item text and the snow table pages lie past the SGL buffers, apart, in the platform's part");

@@ -229,6 +229,10 @@ def builder_env(data, tmp):
 
 
 ITEM_TEXT, ITEM_TEXT_HEAD = 'itemtext.txt', 'sf3-itemtext 1'     # INSTALL/banks/itemtext.txt (p0/src/itemtext.cpp reads it)
+# (18 Dec 2026, the owner's PSN1 A) the snow ground: the banks step's build with SNOW_PC=1 (SF3Sync banks_build.py snow_pc, every install with
+# the banks, whatever the switches) puts the snow twins' containers in the image (laid out by compose as any file of the bank tools) and
+# writes 1ST's table as BANKS/snow_ground/snow_table.bin, which compose copies to INSTALL/banks/snow_table.bin (p0/src/snowtab.cpp reads it)
+SNOW_TABLE = 'snow_table.bin'
 
 
 def item_text_table(work):
@@ -470,6 +474,8 @@ def run_builder(folder, discs, root, say, log, stamp=None, progress=None, decomp
     tmp = os.path.join(folder, 'pipeline', 'tmp')
     os.makedirs(tmp, exist_ok=True)
     env = builder_env(os.path.join(folder, 'pipeline'), tmp)
+    env['SNOW_PC'] = '1'                      # (PSN1 A) the snow ground's containers and table: this build only (SNOW_TABLE; an image
+                                              # made before needs no stamp entry: the export that has SNOW_PC is new, the stamp's tools differ)
     if test_hook('banks') == 'fail':          # (the test hook: no plan or compiler needed, the failure comes at once)
         how = dict(mode='normal', layout=None, layout_sha1=None, switches=None, why='test hook')
     else:
@@ -813,6 +819,29 @@ def rebake_tables(out, ext, dirs, newpl, bdir, write_file):
     return done
 
 
+SNOW_CONTAINERS = ('_SNOW3.BIN', '_SMFFFF.BIN', '_2MFFFF.BIN')   # (SF3Sync banks_build.py snow_ground_files: the root's, S1's, S2's)
+
+
+def drop_snow_work(folder, work):
+    """(PSN1 A; the lead's decision 1, 18 Dec 2026: the copies held once, only what the game reads and what an Update or a rerun needs)
+    the snow ground's files the install never reads again: the containers the builder made in its work folder WORK (BANKS:
+    snow_ground/*.BIN, read only by its image step; the game reads banks/files/, laid out from the image, which run_builder keeps for a
+    rerun's compose), the snow sets they were made from (WORK/../snow_sets) and the builder's cache of them (FOLDER/pipeline/
+    banks_cache/snow_ground: a speed-up only; a build that needs the sets again, an Update with a new pipeline, makes them from the
+    discs, about 10 minutes). The table (SNOW_TABLE) stays: compose reads it again on a kept image. -> the bytes dropped"""
+    n = 0
+    for dp, _, fs in os.walk(os.path.join(work, 'snow_ground')):
+        for f in fs:
+            if f.upper().endswith('.BIN'):
+                p = os.path.join(dp, f); n += os.path.getsize(p); os.remove(p)
+    import shutil
+    for sets in (os.path.join(os.path.dirname(os.path.abspath(work)), 'snow_sets'), os.path.join(folder, 'pipeline', 'banks_cache', 'snow_ground')):
+        if os.path.isdir(sets):
+            for dp, _, fs in os.walk(sets): n += sum(os.path.getsize(os.path.join(dp, f)) for f in fs)
+            shutil.rmtree(sets, ignore_errors=True)
+    return n
+
+
 def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=None):
     """FOLDER/banks: layout.txt (SF3PC-DISC 2), _disc/system.bin, files/<dir>/... -> the record's `banks` entry"""
     progress = progress or (lambda *a: None)
@@ -1068,6 +1097,11 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
     emp = os.path.join(bdir, EMBLEM_PC_FILE)
     if emb: write_file(emp, open(emb, 'rb').read())
     elif os.path.isfile(emp): os.remove(emp)          # (an earlier run's: not these banks')
+    snt, snp = os.path.join(work, 'snow_ground', SNOW_TABLE), os.path.join(bdir, SNOW_TABLE)   # (PSN1 A) the snow ground's table
+    snow = open(snt, 'rb').read() if os.path.isfile(snt) else None
+    if snow: write_file(snp, snow)
+    elif os.path.isfile(snp): os.remove(snp)         # (an earlier run's: not these banks')
+    snow_dropped = drop_snow_work(folder, work) if snow else 0
     table, parts = item_text_table(work)
     itp = os.path.join(bdir, ITEM_TEXT)
     if table: write_file(itp, table)
@@ -1078,6 +1112,10 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
                                    f'-> banks/{ITEM_TEXT}' if table else 'the banks\' own form only'))
     say(f'  banks: {len(dirs)} directories ({", ".join(p or "root" for p in names)}), {len(out)} files; '
         + ', '.join(f'{v} {k}' for k, v in sorted(stats.items())))
+    snow_files = {f['src']: f['size'] for f in out.values() if os.path.basename(f['src']).upper() in SNOW_CONTAINERS}
+    say('  snow ground: ' + (f'{sum(snow[12:16])} twins (S3 {snow[12]}, S1 {snow[13]}, S2 {snow[14]}), {sum(snow_files.values()):,} bytes in '
+                             f'{len(snow_files)} containers ({", ".join(sorted(snow_files))}); the table -> banks/{SNOW_TABLE}; the builder\'s own '
+                             f'copies and the snow sets dropped from its folders ({snow_dropped:,} bytes)' if snow else 'none (the build made no table)'))
     if any(f['unit'] == 'ov_emblem' for f in out.values()):
         say('  switch emblem: ' + (f'the large pictures -> banks/{EMBLEM_PC_FILE} ({os.path.getsize(emp):,} bytes)' if emb else
                                    'no large pictures from the builder (the window shows the 320 x 224 emblem)'))
@@ -1091,5 +1129,6 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
                 banks={'0': 'root', '1': 'S1', '2': 'S2'}, ids=ids, switches=sw, switches_compile_time=left, switches_left_out=left_out,
                 dir_tables=rebaked, item_text=dict(file='banks/' + ITEM_TEXT, texts=parts) if table else None,
                 emblem_pc=('banks/' + EMBLEM_PC_FILE) if emb else None,
+                snow=dict(table='banks/' + SNOW_TABLE, twins=list(snow[12:16]), containers=snow_files) if snow else None,
                 files={f['key']: dict(src=f['src'], lba=f['lba'], size=f['size'], unit=f['unit']) for f in out.values()},
                 stats=stats)

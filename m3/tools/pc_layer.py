@@ -101,11 +101,39 @@ def check_split_record(root):
                          f'SPLIT_TMP_ADDR ({room} bytes: the record size must be < 0x80000)')
 
 
+# (18 Dec 2026, PSN1 A) the snow ground's table (SF3Sync decomp/include/snow_ground.h SNOW_TAB_AT, read by 1ST's s1st_snow_load): the
+# Saturn's place (0x0602076C) is a reservation of the *relinked* 1ST only; the PC runs 1ST in the original's layout, whose code fills that
+# room, so the table takes the platform's page p0/src/addrplan.h PC_SNOWTAB_AT, which p0/src/snowtab.cpp fills from the install's
+# banks/snow_table.bin (a header without the #ifndef ignores the -D: the Saturn's place, no snow ground there)
+SNOW_TAB_PC, SNOW_TAB_ROOM = 0x22FF0C00, 0x400
+
+
+def check_snow_table(root):
+    """the table (snow_ground.h: SNOW_TAB_HEAD + SNOW_TAB_ENTRY x SNOW_TAB_N) must fit the PC's page (a build error, not an overlap)
+    -> whether the header takes the PC's place (its `#ifndef SNOW_TAB_AT`: SF3Sync's PSN1 A change; an older header defines it
+    unconditionally and has no snow ground on the PC, so no -D then); a root without the header has nothing to check"""
+    p = os.path.join(root, 'decomp', 'include', 'snow_ground.h')
+    if not os.path.exists(p): return False
+    t = open(p, encoding='utf-8', errors='replace').read()
+    if not re.search(r'^#ifndef\s+SNOW_TAB_AT\b', t, re.M): return False
+    v = [re.search(r'^#define\s+%s\s+(\d+)' % k, t, re.M) for k in ('SNOW_TAB_N', 'SNOW_TAB_HEAD', 'SNOW_TAB_ENTRY')]
+    if not all(v): raise SystemExit(f'pc_layer: {p} has no SNOW_TAB_N / SNOW_TAB_HEAD / SNOW_TAB_ENTRY (the snow table guard cannot check its size)')
+    n, head, ent = (int(m.group(1)) for m in v)
+    ap = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'p0', 'src', 'addrplan.h'), encoding='utf-8').read()
+    pa = [re.search(r'^#define\s+%s\s+(0x[0-9A-Fa-f]+)u' % k, ap, re.M) for k in ('PC_SNOWTAB_AT', 'PC_SNOWTAB_SIZE')]
+    if not all(pa) or (int(pa[0].group(1), 16), int(pa[1].group(1), 16)) != (SNOW_TAB_PC, SNOW_TAB_ROOM):
+        raise SystemExit('pc_layer: SNOW_TAB_PC / SNOW_TAB_ROOM are not p0/src/addrplan.h PC_SNOWTAB_AT / PC_SNOWTAB_SIZE')
+    if head + ent * n > SNOW_TAB_ROOM:
+        raise SystemExit(f"pc_layer: the snow ground's table ({head + ent * n} bytes) does not fit the PC's page (PC_SNOWTAB_AT, {SNOW_TAB_ROOM} bytes)")
+    return True
+
+
 def generic_defines(root):
     """the -D flags every unit of the generic program gets"""
     check_split_record(root)
+    snow = [f'-DSNOW_TAB_AT=0x{SNOW_TAB_PC:08X}'] if check_snow_table(root) else []
     return FIXED_DEFINES + [f'-DBANK_BUFFER_BYTES={buffer_bytes(root)}'] + [f'-D{n}=sf3_pc_id_{n}' for n in ID_MACROS] + [
-        f'-DSPLIT_REC_ADDR=0x{SPLIT_REC_ADDR:08X}', f'-DSPLIT_TMP_ADDR=0x{SPLIT_TMP_ADDR:08X}']
+        f'-DSPLIT_REC_ADDR=0x{SPLIT_REC_ADDR:08X}', f'-DSPLIT_TMP_ADDR=0x{SPLIT_TMP_ADDR:08X}'] + snow
 
 
 def stubs(root):
