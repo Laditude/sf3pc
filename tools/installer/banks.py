@@ -832,7 +832,7 @@ def drop_snow_work(folder, work):
     n = 0
     for dp, _, fs in os.walk(os.path.join(work, 'snow_ground')):
         for f in fs:
-            if f.upper().endswith('.BIN'):
+            if f.upper() in SNOW_CONTAINERS:          # by name: SNOW_TABLE's name ends in .bin too (R9 snow's first install lost it)
                 p = os.path.join(dp, f); n += os.path.getsize(p); os.remove(p)
     import shutil
     for sets in (os.path.join(os.path.dirname(os.path.abspath(work)), 'snow_sets'), os.path.join(folder, 'pipeline', 'banks_cache', 'snow_ground')):
