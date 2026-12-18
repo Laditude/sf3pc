@@ -334,6 +334,14 @@ def t6_upgrade(inst):
     check(6, 'the absent S1 stays in discs, sources and steps', 'S1' in r['discs'] and 'S1' in r['sources'] and r['steps'].get('files:S1', {}).get('state') == 'done',
           f'discs {sorted(r["discs"])}, sources {sorted(r["sources"])}')
     img('S1.img')
+    # (18 Dec 2026, R9) a kept step whose files are not the record's runs again in the Update, and its closing line names it as
+    # redone, not kept
+    rel = next(k for k in sorted(r.get('files', {})) if k.startswith('S3/'))
+    with open(os.path.join(F, rel), 'ab') as f: f.write(b'x')
+    rc, out = run_main(m, ['upgrade', F])
+    last = next((ln for ln in reversed(out.splitlines()) if ln.startswith('upgrade: redone')), '')
+    check(6, 'a step run again for its files is named redone in the closing line', rc == 0 and '(its files)' in last
+          and 'files:S3 (its files)' in last and m.outputs_ok(F, record(F), 'S3/'), last[:120])
 
 
 def t7_reidentify(inst):

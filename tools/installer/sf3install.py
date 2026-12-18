@@ -107,6 +107,9 @@ def now():
     return time.strftime('%Y-%m-%dT%H:%M:%S')
 
 
+STEPS_RUN = []          # the steps install()'s run() ran this time, in order (the Update's closing line reads them)
+
+
 def say(*a):
     print(*a, flush=True)
 
@@ -1603,6 +1606,7 @@ def install_run(a):
             return True
         if st.get('state') == 'done' and not always: say(f'{name}: done before, but its files are not the record\'s: again')
         say(f'{name}:')
+        STEPS_RUN.append(name)
         steps[name] = dict(state='running', started=now())
         save_record(folder, rec)
         t = time.time()
@@ -1871,8 +1875,16 @@ def upgrade_run(a, folder):
                       stop_after_files=0, pointer='none', linked=[f'{s}={p}' for s, p in linked.items()],
                       no_banks=no_banks, set_default=False,
                       layouts=getattr(a, 'layouts', None) or [])
+    # (18 Dec 2026, R9 PSN1's Update check) a step kept for its inputs can still run again in install(): its files are not the
+    # record's (run(): "done before, but its files are not the record's: again"). The closing line said "kept" for it: a step
+    # install() ran (STEPS_RUN, run()) is named with the redone ones (not by its end time: the record's times are to the second)
+    STEPS_RUN.clear()
     rc = install(ns)
-    if rc == 0: say(f'upgrade: redone {", ".join(redo) or "nothing"}; kept {", ".join(same) or "nothing"}; record again')
+    if rc == 0:
+        again = [n for n in same if n in STEPS_RUN]
+        done = list(redo) + [f'{n} (its files)' for n in again]
+        kept = [n for n in same if n not in again]
+        say(f'upgrade: redone {", ".join(done) or "nothing"}; kept {", ".join(kept) or "nothing"}; record again')
     return rc
 
 
