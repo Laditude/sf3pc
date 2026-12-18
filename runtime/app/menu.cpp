@@ -197,6 +197,10 @@ void draw(Menu &m, std::vector<uint32_t> &out, int w, int h)
         cv.rect(x0, y0, x1, y0 + DOT, edge, 1); cv.rect(x0, y1 - DOT, x1, y1, edge, 1);
         cv.rect(x0, y0, x0 + DOT, y1, edge, 1); cv.rect(x1 - DOT, y0, x1, y1, edge, 1);
         const int pad = 8 * DOT;
+        // the rows' count and the first row shown, before the title: the title line's room depends on the "more above" arrow
+        const int ry0 = y0 + 8 * DOT + ROW, foot = 3 * ROW + 6 * DOT, rows = std::max(1, (y1 - foot - ry0) / ROW);
+        if (p.sel < p.top) p.top = p.sel;
+        if (p.sel >= p.top + rows) p.top = p.sel - rows + 1;
         // the title, its pages' path
         // (18 Dec 2026, R9: seen on the Difficulty page in a battle, "Menu > Game > Difficu" under "Battle 2 Turn 1") the right end
         // of the title line holds the "more above" arrow (when rows are hidden above) and left of it the play header; the path is
@@ -221,9 +225,6 @@ void draw(Menu &m, std::vector<uint32_t> &out, int w, int h)
         if (!head.empty()) text(cv, head_x, y0 + 5 * DOT, head, CHOSEN);
         cv.rect(x0 + pad, y0 + 5 * DOT + ROW, x1 - pad, y0 + 5 * DOT + ROW + DOT / 2 + 1, edge, 0.5f);
         // the rows
-        const int ry0 = y0 + 8 * DOT + ROW, foot = 3 * ROW + 6 * DOT, rows = std::max(1, (y1 - foot - ry0) / ROW);
-        if (p.sel < p.top) p.top = p.sel;
-        if (p.sel >= p.top + rows) p.top = p.sel - rows + 1;
         std::string cut_name;                       // the chosen row's label in full when its row cuts it (the foot shows it)
         for (int r = 0; r < rows && p.top + r < (int)p.items.size(); r++) {
             int i = p.top + r, y = ry0 + r * ROW;
