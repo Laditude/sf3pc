@@ -585,6 +585,22 @@ runs that recipe once and lays the image's directories out again as the install'
    A refusal is said (`warning: the program and this install's scenario files do not go together: ...`; the window shows
    it among the step's lines, no box of its own) and kept in the record (`program_check`); the install still ends normally.
    A program older than the check says "unknown option": `program check: not made`.
+7. (18 Dec 2026, branch `r9-snow`; the owner's PSN1 A) **The snow ground.** On a snow day (Changing Weather) the PC reads the same
+   snow copies of the outdoor maps as the Saturn, so the ground and Snow Freeze are as there (PC_NATIVE.md 36). The banks step's
+   builder run sets `SNOW_PC=1` (`run_builder`; in this run only), and SF3 Decomp's `banks_build.py` then makes the copies in the
+   data-only run as its Saturn build does with Changing Weather: three containers in the image, `_SNOW3.BIN` in the root (S3's 41
+   maps), `S1/_SMFFFF.BIN` (S1's 50) and `S2/_2MFFFF.BIN` (S2's 55), and their table (920 bytes, `snow_ground/snow_table.bin` in its
+   folder). It does so in every install with Scenarios 1, 2 and 3, whether or not Changing Weather is ticked (the switch can be
+   turned on later); not for the Premium Disc (the owner's SN4 B), and not yet in an install of Scenario 3 alone, which has no banks
+   step (the owner's SN3 A puts the snow ground in the Standalones in a later phase). `compose` lays the containers out as any file
+   of the bank tools (`banks/files`), copies the table to `banks/snow_table.bin` (the program reads it at start) and deletes what the
+   install never reads again (`drop_snow_work`): the builder's own copies of the containers, the snow sets they were made from
+   and the builder's cache of the sets (about 25 MB; a build that needs them again makes them from the discs, about 10 minutes).
+   The image keeps its copy of the containers and the builder's folder its copy of the table: an Update or a rerun that keeps the
+   image (the same builder stamp) lays the banks out again from them. The report line: `snow ground: 146 twins (S3 41, S1 50, S2
+   55), 40,278,016 bytes in 3 containers ...`; the record's `banks.snow` (the table, the twins per bank, the containers' sizes).
+   Measured on a full install of the owner's discs: 40,278,016 bytes in `banks/files`, 46,256,784 in the image (19,667 sectors of
+   2,352 bytes), 1,840 for the two tables: 86,536,640 bytes in all.
 
 `sf3pc64 FOLDER` runs `FOLDER/banks` when it is there (the Campaign select), else `FOLDER/S3`; `FOLDER/S3` itself stays
 S3's original disc as files. The step adds the image (about 640 MB), the builder's work folder and `banks/files`
