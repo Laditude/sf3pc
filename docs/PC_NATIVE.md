@@ -2974,7 +2974,74 @@ extension region, with 9 in the table. The program's side:
   merged); with the most 9 a count of 96 is kept and the next raise refused; the player's container loads every plane as
   0; R7's program from before reads 9. `savewide_check.py` S A B for the unit kinds.
 
-## 36. Difficulty Config on the PC: the Escape menu's Difficulty page (18 Dec 2026, branch `r9-dc`)
+## 36. The snow ground on the PC (18 Dec 2026, branch `r9-snow`; the owner's PSN1 A; SF3 Decomp patch SNOW_decomp.diff)
+
+The owner's answer PSN1 "A) The PC gets the snow ground too (recommended)": on a snow day the PC reads the same snow copies as the
+Saturn, so the ground and Snow Freeze are as there. The lead's decisions (18 Dec): Scenarios 1-3 now (the owner's SN4 B leaves the
+Premium Disc out on both platforms); the copies in every install with Scenarios 1, 2 and 3, whether or not Changing Weather is ticked;
+the table at 0x22FF0C00; Scenario 3 installed alone has none yet (the owner's SN3 A puts the snow ground in the Standalones in a
+later phase); the copies held once, only what the game reads and what an Update or a rerun needs.
+
+**The game's side** (SF3 Decomp: a3a996d8 with the patch SNOW_decomp.diff, which the SF3 Decomp lead checks and merges): `snow_ground.h` makes
+`SNOW_ON_GROUND` `OPT_CHANGING_WEATHER` on `PLATFORM_PC` (a runtime switch: 1ST's `s1st_snow_load` 0x060181C0, X002's map load
+through it, X013's and the battle preparation's Snow Freeze list are compiled in, gated by `sf3_opt_CHANGING_WEATHER`), and
+`SNOW_TAB_AT` takes a place the build passes (`#ifndef`). On the Saturn the table sits in the relinked 1ST's reserved room
+(0x0602076C); the PC runs 1ST in the original's layout, whose code fills that room, so `m3/tools/pc_layer.py` passes
+`-DSNOW_TAB_AT=0x22FF0C00` (`SNOW_TAB_PC`, only to a header with the `#ifndef`; `check_snow_table`: the table, 920 bytes, must fit
+the page, and the two constants must be addrplan.h's). The decomp's tools: `banks_build.py` `snow_pc()` (SNOW_PC=1 with BANKS_ALL)
+makes the containers and the table in the PC's data-only run, which never compiles 1ST: the table goes to
+`BANKS/snow_ground/snow_table.bin`, 1ST is left as it is; `recipes.py` makes the snow sets for that run.
+
+**The page.** `p0/src/addrplan.h` `PC_SNOWTAB_AT` 0x22FF0C00, `PC_SNOWTAB_SIZE` 0x400, in the platform's part of the extension
+region after the item text's page. Checked, not assumed: the SGL buffers (`sglbuf.cpp`, `PC_SGLB_*`, only with `--sgl-limits 1`)
+end at 0x22F8FFFF; the host-list staging the map comment plans for 0x22F90000 on has no code yet; the other users of the part are
+the backdrop palette (0x22FF0000, 0x200), the item text (0x22FF0400, 0x800), `sgltap.cpp`'s self-test (0x22D80000-0x22EB4FFF) and
+`io.cpp`'s border test (0x22FFFFFC). A static_assert keeps the SGL buffers below the three pages, the pages apart, inside the part.
+
+**The program** (`p0/src/snowtab.cpp`): `snow_tab_init` at the start (after the disc is open, beside the item text's) reads the
+install's `banks/snow_table.bin` when the folder in use is a banks folder (`INSTALL/banks`, or a profile's `INSTALL/banks-<id>`,
+whose layout names the install's files, so the same ids), or `--snow-table FILE` (tests); it checks it (920 bytes, 'SNOW', no more
+than 150 twins, a container for each bank with twins, a map id in each entry, the run-time word 0) and writes it at the page. One
+line on stdout: `sf3pc: snow ground: PATH: N twins (S3 .., S1 .., S2 ..) at 0x22FF0C00`. A damaged file is said on stderr and not
+used. No file (Scenario 3 alone, an install from before), or the region not mapped (`--ram-cart 0`): the page stays zero, 1ST finds
+no 'SNOW' and reads every map from its own file, as before. `snow_tab_fill` again after a PC save is loaded (`snapshot.cpp`): a save
+holds the whole extension region, so a save made on another install would bring its table back; the run-time word goes back to 0,
+after which 1ST forgets the container's load slot before its next twin read.
+
+**The install** (`tools/installer/banks.py`; docs/INSTALL.md "The banks", item 7): the banks step's builder run sets SNOW_PC=1 (that run
+only; the layout record it uses comes from a normal build without it, and still holds: SNOW_PC adds data, no code), so the image
+holds the three containers (`_SNOW3.BIN` at id 1210 in the root, `S1/_SMFFFF.BIN` and `S2/_2MFFFF.BIN` at their directories' next
+free ids: 1492 and 1526 with the owner's discs), which `compose` lays out as any file of the bank tools. `compose` copies the table
+to `banks/snow_table.bin` and deletes the builder's own copies of the containers, the snow sets and their cache
+(`drop_snow_work`, by the containers' names: a first version matched `*.BIN` and took the builder's `snow_table.bin` too, which a
+rerun on the kept image reads). The image keeps its containers and the builder's folder its table, so an Update or a rerun that
+keeps the image lays the banks out again from them.
+
+**The size** (a full install of the owner's discs, `r9\snow\grow.py`): 40,278,016 bytes of containers in `banks/files` (what the
+game reads), 46,256,784 bytes of the same in the builder's image (19,667 sectors of 2,352 bytes; kept for an Update or a rerun: the
+image's Track 1 is that much larger than R8's), 920 bytes of table twice: 86,536,640 bytes. The builder's copies of the containers and the
+snow sets (65,209,146 bytes) are deleted in the step. The owner decides between this and dropping the image's copy (PSN1-2).
+
+**Checks** (18 Dec 2026; the program and install of 917d812 (reworded as 49e312b, the same tree) on the patched a3a996d8; headless runs, `tools/pc_host.py`, the
+SF3PC helper's `r9\snow\snowchk.py`; the pictures in the helper's `r9\snow\pics`, labelled; SYNTHETIC: the weather byte written
+before every frame, the start the install's own new game, the scene entered by a rewritten exit, the Freeze choice):
+- At start the program fills the page: 'SNOW', containers S3 1210, S1 1492, S2 1526, twins 41 / 50 / 55, the run-time word 0.
+- Snow days read the twin: S1 BTL06 (field row 76: container 1492, sector 1169, the table's entry), S3 DESUTO (battle 84: 1210,
+  2382) and S2 S_SOTO (field row 158: 1526, 6628). Map entry 31 is the twin's Snow Freeze list (0x00291FE0, 32 bytes: 44, 91 and 13
+  textures); the map's first 0x2000 bytes in RAM are the twin's (BTL06 all 8,192; DESUTO all but 64 bytes, which the battle changes
+  after the load on a clear day too; S_SOTO all but 1). Clear days read the map's own file (no run-time word, no list). The pictures
+  match the Saturn's (`WorkingFiles\decomp\snow6\pics` 1a-2b): on BTL06 the forest and the peaks snowed, the grass not (SNW9 A).
+- Snow Freeze (SN2 A), BARRIE (battle 88): Freeze level 1 on a Destonia Soldier at (30,34), texture 36 on the list: frozen feet
+  set 464 frames after the choice ("feet are frozen in place"); on a Defenda at (31,39), texture 114 not on it: not frozen; on a
+  clear day the same soldier: not frozen. DESUTO: a Goriate at (12,8), texture 45: frozen. The same cells and textures as the
+  Saturn's pictures 5a-6.
+- No table: `--snow-table` naming no file (as an install without the copies, or Scenario 3 alone) and the R9 program from before
+  on the same install: the page stays zero, DESUTO on a snow day reads its own file, as before.
+- The install's side: the test install, two Updates through the app (`POST /api/pc/update`): nothing changed, every step kept and
+  the tables the same bytes; with `banks/snow_table.bin` deleted first, the banks step again on the kept image, the table back with
+  the same bytes. The installer suite: 515 PASS, 0 FAIL. `pc_check --full` of 1ST, X002, X013 and the battle preparation: OK.
+
+## 37. Difficulty Config on the PC: the Escape menu's Difficulty page (18 Dec 2026, branch `r9-dc`)
 
 The owner's answer DC-PC "A)" (18 Dec 2026): "A Difficulty page in the PC's Escape menu (Menu > Game > Difficulty) with the
 Saturn page's rows, names and steps. Its values are kept in the save as on the Saturn (the same five bytes), and they can be

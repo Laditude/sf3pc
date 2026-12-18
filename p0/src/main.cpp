@@ -352,7 +352,7 @@ int main(int argc, char **argv)
     bool view_given = false;                                  // --pc-view-blocks or --pc-size view_blocks on the command line
     bool depot_given = false;                                 // --pc-size depot_most on the command line
     bool wide_given = false;                                  // --pc-size wide_pad on the command line
-    std::string saves_dir, export_path, export_fmt, rtc, pointer_arg, install_dir, trv_dir, wc_file, itx_file;
+    std::string saves_dir, export_path, export_fmt, rtc, pointer_arg, install_dir, trv_dir, wc_file, itx_file, snow_file;
     bool no_trv = false;
     std::vector<std::pair<bool, const char *>> opt_args;      // --opt / --opts in order (a file: true)
     std::vector<std::string> imports, lists;
@@ -473,6 +473,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--no-trv")) no_trv = true;
         else if (!strcmp(argv[i], "--wc-file") && i + 1 < argc) wc_file = argv[++i];                  // (wcdata.cpp) weapon colours' tables file (default: the install's derived/)
         else if (!strcmp(argv[i], "--item-text") && i + 1 < argc) itx_file = argv[++i];              // (itemtext.cpp) the item text table (default: the install's banks/)
+        else if (!strcmp(argv[i], "--snow-table") && i + 1 < argc) snow_file = argv[++i];           // (snowtab.cpp) the snow ground's table (default: the install's banks/)
         else if (!strcmp(argv[i], "--input") && i + 1 < argc) {
             char why[512];
             if (!pad_script(argv[++i], why, sizeof why)) { fprintf(stderr, "sf3pc: %s\n", why); return 1; }
@@ -590,6 +591,10 @@ int main(int argc, char **argv)
     {   // (p0/src/itemtext.cpp) the items' texts in their other forms, from the install's banks/itemtext.txt (--item-text): Item descriptions
         void itx_init(const char *);
         itx_init(itx_file.empty() ? nullptr : itx_file.c_str());
+    }
+    {   // (p0/src/snowtab.cpp, PSN1 A) the snow ground's table, from the install's banks/snow_table.bin (--snow-table), at PC_SNOWTAB_AT
+        void snow_tab_init(const char *);
+        snow_tab_init(snow_file.empty() ? nullptr : snow_file.c_str());
     }
     {   // the translation's engine values (p0/src/transl_values.cpp): the install's translation/trv_<scenario>.json, if it has them
         bool trv_init(const char *, bool, char *, size_t);

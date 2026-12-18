@@ -425,6 +425,7 @@ s64 io_rtc_seconds(void);
 void io_rtc_keep(s64 t);
 void sgltap_restart(void);
 void trv_frame(void);
+void snow_tab_fill(void);          // (snowtab.cpp) the install's snow table over the save's (PSN1 A)
 
 // ---- the file ----
 // head (FileHead), then the payload: sections of a 4-byte tag and a u64 length each
@@ -851,6 +852,7 @@ static int load_payload(const std::vector<uint8_t> &pay)
     if (g_snap_keep_clock) io_rtc_keep(clock);
     sgltap_restart();
     trv_frame();
+    snow_tab_fill();
     g_stack_img.swap(img);
     g_stack_lo = stk_lo;
     g_rs_dst = (uint8_t *)(uintptr_t)stk_lo;

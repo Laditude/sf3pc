@@ -334,6 +334,14 @@ def t6_upgrade(inst):
     check(6, 'the absent S1 stays in discs, sources and steps', 'S1' in r['discs'] and 'S1' in r['sources'] and r['steps'].get('files:S1', {}).get('state') == 'done',
           f'discs {sorted(r["discs"])}, sources {sorted(r["sources"])}')
     img('S1.img')
+    # (18 Dec 2026, R9) a kept step whose files are not the record's runs again in the Update, and its closing line names it as
+    # redone, not kept
+    rel = next(k for k in sorted(r.get('files', {})) if k.startswith('S3/'))
+    with open(os.path.join(F, rel), 'ab') as f: f.write(b'x')
+    rc, out = run_main(m, ['upgrade', F])
+    last = next((ln for ln in reversed(out.splitlines()) if ln.startswith('upgrade: redone')), '')
+    check(6, 'a step run again for its files is named redone in the closing line', rc == 0 and '(its files)' in last
+          and 'files:S3 (its files)' in last and m.outputs_ok(F, record(F), 'S3/'), last[:120])
 
 
 def t7_reidentify(inst):
@@ -3391,7 +3399,8 @@ def t53_child(inst, root, work, lplan_file):
         (pb['launch'], sorted(ours), pb.get('planned_held')))
     # (17 Dec 2026, SF3 Decomp snow7) Changing Weather and Select Weather have their code in the cartridge code block in the Definitive's
     # Saturn build (catalog cart_in): a PC plan of the Definitive with them on brings no CART_CODE and neither refuses nor asks for the
-    # cartridge; their PC texts say no cartridge and no snow on the ground (launcher.over.item.<id>.description)
+    # cartridge; their PC texts say no cartridge, and (18 Dec 2026, PSN1 A) the snow ground in an install with Scenarios 1, 2 and 3, not yet with
+    # Scenario 3 alone (launcher.over.item.<id>.description)
     cw_ = [i for i in ('changing-weather', 'select-weather') if 'definitive' in ((cat.items.get(i) or {}).get('cart_in') or [])]
     pw_ = core.plan(dict(dsel, enabled=dsel['enabled'] + cw_), planned=True, since_launch=False)
     cart_ = [x.get('text') for x in pw_.get('issues') or [] if 'cart' in (x.get('tech') or '') or 'cartridge' in (x.get('text') or '').lower()]
@@ -3400,8 +3409,10 @@ def t53_child(inst, root, work, lplan_file):
         (cw_, [i for i in cw_ if i not in pw_['on']], cart_, pw_['reasons']))
     ov_ = {i: words.t('launcher.over.item.%s.description' % i) for i in ('changing-weather', 'snow-freeze', 'select-weather')}
     out(all(not v.startswith('launcher.') and 'cartridge' not in v and 'all-in-one' not in v for v in ov_.values())
-        and 'not on the PC yet' in ov_['changing-weather'] and 'no snow on the ground yet' in ov_['snow-freeze'],
-        "the PC's texts of Changing Weather, Snow Freeze and Select Weather: no cartridge, no snow on the ground yet", {k: v[:60] for k, v in ov_.items()})
+        and all('in an install with Scenarios 1, 2 and 3' in ov_[i] and 'Scenario 3 alone' in ov_[i] and 'no snow on the ground yet' in ov_[i]
+                for i in ('changing-weather', 'snow-freeze')) and 'not on the PC yet' not in ov_['changing-weather'],
+        "the PC's texts of Changing Weather, Snow Freeze and Select Weather: no cartridge; snow on the ground with Scenarios 1, 2 and 3, not yet "
+        "with Scenario 3 alone", {k: v[:60] for k, v in ov_.items()})
     core.save_profile(dict(core.current(), selection=dict(dsel, enabled=dsel['enabled'] + [hand])))
     st, r = R('/api/pc/launch', 'POST', {})
     j = wait_job(srv.RUNNER)
