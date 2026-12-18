@@ -198,11 +198,27 @@ void draw(Menu &m, std::vector<uint32_t> &out, int w, int h)
         cv.rect(x0, y0, x0 + DOT, y1, edge, 1); cv.rect(x1 - DOT, y0, x1, y1, edge, 1);
         const int pad = 8 * DOT;
         // the title, its pages' path
-        std::string title;
-        for (size_t k = 0; k < m.stack.size(); k++) title += (k ? std::string("  ") + RARR + "  " : std::string()) + m.pages[m.stack[k]].title;
-        text(cv, x0 + pad, y0 + 5 * DOT, title, SOFT);
+        // (18 Dec 2026, R9: seen on the Difficulty page in a battle, "Menu > Game > Difficu" under "Battle 2 Turn 1") the right end
+        // of the title line holds the "more above" arrow (when rows are hidden above) and left of it the play header; the path is
+        // fitted into what is left: its first pages give way to "..." from the left, and a last page still too wide is cut with "..."
+        const bool above = p.top > 0;
+        const int arrow_w = above ? text_w("\x82") + 2 * DOT : 0;
         std::string head = m.header ? m.header() : std::string();
-        if (!head.empty()) text(cv, x1 - pad - text_w(head), y0 + 5 * DOT, head, CHOSEN);
+        const int head_x = x1 - pad - arrow_w - (head.empty() ? 0 : text_w(head));
+        const int tmax = (head.empty() ? x1 - pad - arrow_w : head_x - 4 * DOT) - (x0 + pad);
+        const std::string sep = std::string("  ") + RARR + "  ";
+        std::string title;
+        for (size_t first = 0; first < m.stack.size(); first++) {
+            title = first ? std::string("...") + sep : std::string();
+            for (size_t k = first; k < m.stack.size(); k++) title += (k > first ? sep : std::string()) + m.pages[m.stack[k]].title;
+            if (text_w(title) <= tmax) break;
+        }
+        if (text_w(title) > tmax) {
+            while (!title.empty() && text_w(title + "...") > tmax) title.pop_back();
+            title += "...";
+        }
+        text(cv, x0 + pad, y0 + 5 * DOT, title, SOFT);
+        if (!head.empty()) text(cv, head_x, y0 + 5 * DOT, head, CHOSEN);
         cv.rect(x0 + pad, y0 + 5 * DOT + ROW, x1 - pad, y0 + 5 * DOT + ROW + DOT / 2 + 1, edge, 0.5f);
         // the rows
         const int ry0 = y0 + 8 * DOT + ROW, foot = 3 * ROW + 6 * DOT, rows = std::max(1, (y1 - foot - ry0) / ROW);
