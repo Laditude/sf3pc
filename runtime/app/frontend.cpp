@@ -126,6 +126,8 @@ struct CmdLine {
     u32 menu_at = 0;                        // TEST --menu-at FRAME[:KEYS]: the options menu opened at FRAME, KEYS pressed (up, down,
     std::string menu_keys;                  // left, right, ok, back, erase, comma-separated), one screenshot, then the program ends
                                             // (13 Dec 2026: a key a pass of the window's loop, none while a PC save or load runs)
+                                            // (18 Dec 2026, DC-PC A's checks) "menu" opens the menu again when it is closed (a PC
+                                            // save's Load closes it): a page read after the load
 } g_cl;
 
 struct Settings {
@@ -2648,6 +2650,101 @@ std::string onoff(bool v) { return v ? "On" : "Off"; }
 int step(int v, int d, int lo, int hi) { return std::clamp(v + d, lo, hi); }
 int cycle(int v, int d, int n) { return ((v + (d == 0 ? 1 : d)) % n + n) % n; }
 
+// ---- (18 Dec 2026, the owner's DC-PC "A)") Menu > Game > Difficulty: Difficulty Config's page, only in an install with the item on
+// (DIFFICULTY_CONFIG). The Saturn page's rows, names and steps (SF3Sync decomp/s3/x018.c, its Difficulty page; the words from its
+// config_page_text.h, gen/menu_switches_gen.h DCFG_WORDS). The values are the game's own, as on the Saturn: event flag bytes
+// 0x1FB-0x1FF (config_page.h CFG_FB_DC1-5) and, for the AI row, the difficulty flags 0x11C / 0x11D. The page reads them as it draws
+// (a new game or a save from before: all 0, the defaults) and writes them at each change while the menu holds the game, so the
+// next save keeps them (the flags are saved whole) and X012 applies them to the enemies set up after (x012_dcfg: the decomp's
+// PLATFORM_PC arm, called while DIFFICULTY_CONFIG is on and the AI row is Custom)
+const u32 DC_FLAGS = 0x06030FA0;                // X002's event flag array (config_page.h CFG_FLAGS)
+const u32 DC_CUSTOM_AT = DC_FLAGS + 0x1FF;      // the AI row's Custom: bit 3 of flag byte 0x1FF (CFG_DC_CUSTOM)
+const u8 DC_CUSTOM = 8;
+enum { DC_AI, DC_ALL, DC_FIELD };
+struct DcRow { int kind, byte, shift, width, def; };
+// each row's place (config_page.h CFG_F_DC_*): the AI row's two flags (0x11C bit 4, 0x11D bit 5 of flag byte 0x23); a percent or points
+// field holds its value XOR its default (5: 0 % or 0), a regen field its points (its default 0); All Stats has no value of its own
+// (left / right step the five percent rows by one, its knob back in the middle; bits 4-5 of 0x1FF are never written, and bit 7,
+// flag 0xFFF, must stay clear: no row writes it)
+const DcRow DC_ROWS[11] = {
+    {DC_AI, 0x023, 4, 2, 0}, {DC_ALL, 0, 0, 0, 1},
+    {DC_FIELD, 0x1FB, 0, 4, 5}, {DC_FIELD, 0x1FB, 4, 4, 5},    // HP, MP
+    {DC_FIELD, 0x1FC, 0, 4, 5}, {DC_FIELD, 0x1FC, 4, 4, 5},    // Attack, Defence
+    {DC_FIELD, 0x1FD, 0, 4, 5}, {DC_FIELD, 0x1FD, 4, 4, 5},    // Agility, Luck
+    {DC_FIELD, 0x1FE, 0, 4, 5}, {DC_FIELD, 0x1FE, 4, 3, 0},    // Move, HP Regen
+    {DC_FIELD, 0x1FF, 0, 3, 0}};                                // MP Regen
+const int DC_PCT_FIRST = 2, DC_PCT_N = 5;       // the rows All Stats steps: HP, MP, Attack, Defence, Agility
+
+int *opt_ptr(const char *name)
+{
+    for (int k = 0; k < sf3_opt_count; k++)
+        if (!strcmp(sf3_opt_table[k].name, name)) return sf3_opt_table[k].v;
+    return nullptr;
+}
+
+// the menu's value of row K from the game's bytes: the AI row as the Saturn's options read it (FIX_DIFFICULTY_ORDER: 0x11D is bit 0 of
+// the value), Custom over it while its bit is set; a field past the row's last reads as the last (x018_cfg_open)
+int dc_get(int k)
+{
+    const DcRow &r = DC_ROWS[k];
+    const int last = DCFG_WORDS[k].n - 1;
+    if (r.kind == DC_ALL) return r.def;
+    int v = rd8(DC_FLAGS + (u32)r.byte) >> r.shift & ((1 << r.width) - 1);
+    if (r.kind == DC_AI) {
+        const int *fix = opt_ptr("FIX_DIFFICULTY_ORDER");
+        if (fix && *fix) v = (v >> 1 | v << 1) & 3;
+        if (rd8(DC_CUSTOM_AT) & DC_CUSTOM) v = 4;
+    } else v ^= r.def;
+    return std::min(v, last);
+}
+
+// row K's value V into the game's bytes (x018_cfg_store): the AI row's Custom is Standard's flags and the Custom bit
+void dc_set(int k, int v)
+{
+    const DcRow &r = DC_ROWS[k];
+    int x = v;
+    if (r.kind == DC_ALL) return;
+    if (r.kind == DC_AI) {
+        wr8(DC_CUSTOM_AT, (u8)((rd8(DC_CUSTOM_AT) & ~DC_CUSTOM) | (v == 4 ? DC_CUSTOM : 0)));
+        if (v == 4) x = 0;
+        const int *fix = opt_ptr("FIX_DIFFICULTY_ORDER");
+        if (fix && *fix) x = (x >> 1 | x << 1) & 3;
+    } else x ^= r.def;
+    const u8 m = (u8)(((1 << r.width) - 1) << r.shift);
+    const u32 a = DC_FLAGS + (u32)r.byte;
+    wr8(a, (u8)((rd8(a) & ~m) | ((x << r.shift) & m)));
+}
+
+// the page's rows: Left / Right one step within the row's values (no wrap, as the Saturn's), Enter as Right; All Stats moves each of
+// the five percent rows one step (one already at its end stays). A change waits until the game is held under the menu
+void difficulty_page(menu::Menu *mp, std::vector<menu::Item> &rows)
+{
+    for (int k = 0; k < DCFG_ROW_COUNT && k < 11; k++) {
+        menu::Item it;
+        it.label = DCFG_WORDS[k].label;
+        it.value = [k] { return std::string(DCFG_WORDS[k].names[dc_get(k)]); };
+        it.change = [k, mp](int d) {
+            if (latch_hold_state() == HOLD_RUNNING) { mp->status = "One moment: the game is pausing. Press again"; return; }
+            const int dir = d == 0 ? 1 : d;
+            if (DC_ROWS[k].kind == DC_ALL) {
+                for (int j = DC_PCT_FIRST; j < DC_PCT_FIRST + DC_PCT_N; j++) {
+                    const int nv = dc_get(j) + dir;
+                    if (nv >= 0 && nv <= DCFG_WORDS[j].n - 1) dc_set(j, nv);
+                }
+            } else {
+                const int v = dc_get(k), nv = std::clamp(v + dir, 0, DCFG_WORDS[k].n - 1);
+                if (nv == v) return;
+                dc_set(k, nv);
+            }
+            printf("sf3pc: menu: Difficulty %s %s: flag bytes 0x1FB-0x1FF %02X %02X %02X %02X %02X, flag byte 0x23 %02X\n", DCFG_WORDS[k].label,
+                   DC_ROWS[k].kind == DC_ALL ? (dir < 0 ? "left" : "right") : DCFG_WORDS[k].names[dc_get(k)], rd8(DC_FLAGS + 0x1FB),
+                   rd8(DC_FLAGS + 0x1FC), rd8(DC_FLAGS + 0x1FD), rd8(DC_FLAGS + 0x1FE), rd8(DC_FLAGS + 0x1FF), rd8(DC_FLAGS + 0x23));
+        };
+        it.note = std::string(DCFG_WORDS[k].help) + " Kept in the save";
+        rows.push_back(it);
+    }
+}
+
 void menu_build(menu::Menu &m, MenuCtx c)
 {
     using menu::Item;
@@ -2823,6 +2920,16 @@ void menu_build(menu::Menu &m, MenuCtx c)
     for (size_t k = 0; k < page_names.size(); k++)
         G.push_back({page_names[k], [mp, pi = page_of[k]] { return std::to_string(mp->pages[pi].items.size()); }, {}, {},
                      "Settings that can change during play, for this session only", page_of[k]});
+    // (18 Dec 2026, DC-PC A) the Difficulty page, after the folders: only with Difficulty Config on (the install's switches; a program
+    // made from an export without the page's words has none)
+    if (const int *dc = opt_ptr("DIFFICULTY_CONFIG"); dc && *dc && DCFG_ROW_COUNT == 11) {
+        const int pi = (int)m.pages.size();
+        m.pages.emplace_back();
+        m.pages[pi].title = "Difficulty";
+        difficulty_page(mp, m.pages[pi].items);
+        m.pages[P_GAME].items.push_back({"Difficulty", [mp, pi] { return std::to_string(mp->pages[pi].items.size()); }, {}, {},
+                     "Enemy AI and stats (Difficulty Config), kept in the save", pi});
+    }
     if (G.empty()) G.push_back({"(none in this program)", {}, {}, [] { return false; }, ""});
 }
 
@@ -3228,6 +3335,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
                 std::string kname = menu_keyq.front();
                 menu_keyq.erase(menu_keyq.begin());
                 for (int k = 0; k < 7; k++) if (kname == AN[k] && mnu.is_open()) menu_act((menu::Action)k);
+                if (kname == "menu" && !mnu.is_open()) menu_open();
                 printf("sf3pc: --menu-at: %s (%s)\n", kname.c_str(), mnu.status.c_str());
                 menu_key_t = SDL_GetTicks() + 150;
             }

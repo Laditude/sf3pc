@@ -72,11 +72,12 @@ SATURN_ONLY = {'RAMCART_CACHE', 'FX_SHARED_HOOK'}
 # it off under PLATFORM_PC, so the PC keeps 512 polygons a side (pc_model_polys 0, p0/src/sglbuf.cpp) until the colour ramps
 # are moved off the far side's records (PC_NATIVE.md 24.2, 24.4); a ticked item would change nothing there. Its reason is its
 # own (launcher.msg.pc_not_yet_polys, pcapp core.saturn_only_items)
-# (17 Dec 2026, the lead; SF3Sync b30d8f1e, dfc1) DIFFICULTY_CONFIG (Difficulty Config): its settings are set on the options'
-# Difficulty page, and the PC has no options pages (CONFIG_PAGE, PC_FIXED): config_page.h CFG_HAS_DCFG is CONFIG_PAGE &&
-# DIFFICULTY_CONFIG, so X012's x012_dcfg is not compiled there and a ticked item would change nothing (only banks.c's
-# BANK_KEEP_TAIL, the five flag bytes kept shared). Its reason is its own (launcher.msg.pc_not_yet_dcfg)
-PC_NOT_YET = {'BOOKCASE_SECTIONS', 'COMBAT_POLYS_552', 'DIFFICULTY_CONFIG'}
+# (17 Dec 2026, the lead; SF3Sync b30d8f1e, dfc1) DIFFICULTY_CONFIG (Difficulty Config) was here until the PC had its page: its
+# settings are set on the options' Difficulty page, which the PC doesn't have (CONFIG_PAGE, PC_FIXED). (18 Dec 2026, the owner's
+# DC-PC "A)") Now the PC's Escape menu has its own Difficulty page (Menu > Game > Difficulty, runtime/app/frontend.cpp) writing the
+# same five flag bytes, and X012's x012_dcfg is compiled for the PC and called while the switch is on (the decomp's PLATFORM_PC arm):
+# the item is available on the PC like any other
+PC_NOT_YET = {'BOOKCASE_SECTIONS', 'COMBAT_POLYS_552'}
 # runtime in the program but left out of an install's switches: none now. SPLIT_BATTLE (the builder's recipe turns it on for
 # every engine stage) was left out from bdata (28 Nov 2026: p6b_s2_save's "write of 0x00000000" in su_cont at the Continue)
 # to splitrec (29 Nov 2026): save_unified.h's SU_CONT_REC came out 0 in the transformed C, because the transform's macro

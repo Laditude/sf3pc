@@ -2973,3 +2973,49 @@ extension region, with 9 in the table. The program's side:
   depot to 99 and refused at 100, the rare byte to 99, the deals to 99; the container round trip (planes restored, not
   merged); with the most 9 a count of 96 is kept and the next raise refused; the player's container loads every plane as
   0; R7's program from before reads 9. `savewide_check.py` S A B for the unit kinds.
+
+## 36. Difficulty Config on the PC: the Escape menu's Difficulty page (18 Dec 2026, branch `r9-dc`)
+
+The owner's answer DC-PC "A)" (18 Dec 2026): "A Difficulty page in the PC's Escape menu (Menu > Game > Difficulty) with the
+Saturn page's rows, names and steps. Its values are kept in the save as on the Saturn (the same five bytes), and they can be
+changed during play. The page shows only in an install with the item on." Until then the item was not on the PC
+(`banks.PC_NOT_YET`, 17 Dec): its settings are made on the options' Difficulty page, and the PC has no options pages
+(`CONFIG_PAGE` is fixed off), so X012's `x012_dcfg` was not compiled there.
+
+- **The game's side** (an SF3 Decomp patch, `decomp/s3/x012.c` only, `#ifdef PLATFORM_PC` additions): `x012_dcfg` is compiled
+  when `CFG_HAS_DCFG` or on `PLATFORM_PC`, and `x012_deploy_monsters` calls it on the PC (an `#elif defined(PLATFORM_PC)` arm)
+  while `OPT(DIFFICULTY_CONFIG)` is on, for the enemy side only, as on the Saturn. The Saturn's preprocessed C is unchanged.
+  The other uses of the switch: banks.c's `BANK_KEEP_TAIL` follows the runtime switch already (rt_transform); the options
+  page's code (x018.c, config_page.h `CFG_HAS_*`) stays the Saturn's only; New Game clears every flag (X002), the save keeps
+  them whole, and the carry-overs don't copy flags 0xFD8-0xFFF, as on the Saturn.
+- **The page** (`runtime/app/frontend.cpp` `difficulty_page`, `dc_get`, `dc_set`; `menu_build` adds it after the Game page's
+  folders when the program's `DIFFICULTY_CONFIG` is on: the install's switches, the profile's, `--opt`). Its rows, notes and
+  value names are the Saturn page's own words, generated from SF3 Decomp's `config_page_text.h` (`CFGT_DC_*`) by
+  `m3/tools/menu_switches.py` into `gen/menu_switches_gen.h` (`DCFG_WORDS`; a program made from an export without them has
+  no page). The values are the game's own bytes, read as the page draws and written at each change (big-endian work RAM,
+  `rd8` / `wr8`), so the next save keeps them and the enemies set up afterwards get them:
+  - AI: flag byte 0x23 bits 4-5 (flags 0x11C / 0x11D: Standard, Hard, Hardest, Insane; with `FIX_DIFFICULTY_ORDER` the two
+    bits swapped, as the Saturn's options read them); Custom is Standard's flags with bit 3 of flag byte 0x1FF set, and reads
+    as Custom while that bit is set.
+  - HP, MP, Attack, Defence, Agility (-50 % to +100 % in 10 % steps), Luck and Move (-5 to +5): a nibble of flag bytes
+    0x1FB-0x1FE holding the value XOR its default (5), so a save from before (zeros) reads as no change; HP Regen and MP
+    Regen (0 to +5): bits 4-6 of 0x1FE and 0-2 of 0x1FF.
+  - All Stats: Left / Right move HP, MP, Attack, Defence and Agility one step each (a row at its end stays); its own value
+    always shows the middle, as the Saturn's knob goes back. Bits 4-7 of 0x1FF are never written (bit 7 is flag 0xFFF).
+  - Left / Right step within the row's values without wrapping (the Saturn's); Enter steps right. A change waits until the
+    game's thread is held under the menu ("One moment: the game is pausing. Press again"). Each change is logged on stdout
+    (`sf3pc: menu: Difficulty ...` with the five bytes and flag byte 0x23).
+  - Each row's note is the Saturn's help line and "Kept in the save" (two lines at most at 640 and 704 dots).
+- **The installer** (`banks.PC_NOT_YET` without `DIFFICULTY_CONFIG`; its own reason `launcher.msg.pc_not_yet_dcfg` gone from
+  `core.saturn_only_items` and the wording): the item is available on the PC like any other; a profile's switch goes to the
+  program. Test 53 checks both.
+- **Test only:** `--menu-at`'s key `menu` opens the menu again when it is closed (a PC save's Load closes it), for a page read
+  after a load.
+- **Checks** (SYNTHETIC where the test writes the five bytes in place of the page): the original S3 disc's opening to battle 1,
+  AI-led, headless: with AI Custom, HP +100 % and Move +2 the six enemies' max HP doubles (42 to 84, 38 to 76) and their move
+  goes up 2; the same bytes with AI Standard, and Custom's bytes with the switch off, leave every monster record byte for
+  byte as without the item. The player's S2 save at Saraband's church: the church's Save writes the five bytes at save
+  +0x3A7-+0x3AB, and the game's Load of that save brings them back after New Game's clear; the player's own save (made
+  before) has zeros there. Window runs on an install with the item on: the page over S1 battle 2 from the owner's save,
+  every row's note, the values set by the page's keys in the log; a PC save made after setting the page and loaded again
+  shows them; the church save above loaded by the game's Load shows them on the page.

@@ -1104,7 +1104,8 @@ cartridge, save, disc, code space, the hardware verdict, the target's notes) are
 switch (`banks.SATURN_ONLY`) is unavailable, and so is one whose switch the PC can't run yet (`banks.PC_NOT_YET`, 15 Dec 2026: a
 switch whose C reads tables the builder makes from the disc at build time, which the PC install doesn't make yet; the Expanded
 Bookcase, BOOKCASE_SECTIONS; 16 Dec 2026, Combat Models up to 552 Polygons, COMBAT_POLYS_552: the PC keeps 512 until its colour ramps are
-moved), with the reason (`launcher.msg.pc_not_yet_item`; the 552 polygons' own, `launcher.msg.pc_not_yet_polys`); `can_build` says whether the profile can be launched on this install (its banks'
+moved; from 17 to 18 Dec 2026 Difficulty Config, DIFFICULTY_CONFIG, until the PC's Escape menu had its Difficulty page, DC-PC A), with
+the reason (`launcher.msg.pc_not_yet_item`; the 552 polygons' own, `launcher.msg.pc_not_yet_polys`); `can_build` says whether the profile can be launched on this install (its banks'
 template; Scenario 3's alone without banks), and a switch setup's banks step makes files for (`catalog.BUILD_STEP_SWITCHES`, and
 from SF3 Decomp 3ef8f4eb its sibling `catalog.BUILD_DATA_SWITCHES`: POISON_ELEMENT, ROGAN_JOINS, SPECIALS_RAM, SPECIALS_CART, C-tested
 switches whose data a build step makes too; `launcher.setup_step_switches`, either list absent in an older export) that differs from

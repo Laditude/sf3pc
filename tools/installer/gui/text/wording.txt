@@ -56,7 +56,6 @@ launcher.msg.off	off
 launcher.msg.on	on
 launcher.msg.patch_from_install	The install's translation ({count} items).
 launcher.msg.patch_stale	The builder's {file} has changed: the launcher's change to it no longer fits ({text}). The launcher needs updating for this builder.
-launcher.msg.pc_not_yet_dcfg	Not on the PC yet ({switches}): its settings are made on the game's options pages (the Difficulty page), which the PC doesn't have yet, so on the PC it would change nothing.
 launcher.msg.pc_not_yet_item	Not on the PC yet ({switches}): it needs tables made from your discs when the game is installed, and the PC's install doesn't make them yet.
 launcher.msg.pc_not_yet_polys	Not on the PC yet ({switches}): the PC keeps the original game's 512 polygons a side in combat until its colour tables are moved to make room for more.
 launcher.msg.profile_data	{name} needs this profile's own data, which setup didn't make: Launch makes it first, in about {seconds} s, and it takes {size} on the disk (the install's {folder} folder).

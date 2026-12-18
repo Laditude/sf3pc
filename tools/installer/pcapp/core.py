@@ -743,9 +743,9 @@ def saturn_only_items(cat):
     out = {i: t('launcher.msg.saturn_only_item', switches=', '.join(sorted(banks.SATURN_ONLY & set(m.get('switches') or []))))
            for i, m in cat.items.items() if banks.SATURN_ONLY & set(m.get('switches') or [])}
     # (15 Dec 2026) the items whose switch the PC can't run yet (banks.PC_NOT_YET: tables made from the disc at build time;
-    # 16 Dec 2026, Combat Models up to 552 Polygons with a reason of its own: the PC keeps 512 polygons a side; 17 Dec 2026,
-    # Difficulty Config with its own: its settings are on the options pages, which the PC doesn't have)
-    own = {'COMBAT_POLYS_552': 'launcher.msg.pc_not_yet_polys', 'DIFFICULTY_CONFIG': 'launcher.msg.pc_not_yet_dcfg'}
+    # 16 Dec 2026, Combat Models up to 552 Polygons with a reason of its own: the PC keeps 512 polygons a side. Difficulty Config,
+    # here from 17 Dec 2026 with its own, is on the PC since 18 Dec 2026: the Escape menu's Difficulty page, DC-PC A)
+    own = {'COMBAT_POLYS_552': 'launcher.msg.pc_not_yet_polys'}
     for i, m in cat.items.items():
         ny = sorted(banks.PC_NOT_YET & set(m.get('switches') or []))
         if i in out or not ny: continue
