@@ -1,6 +1,6 @@
 A native Windows version of Shining Force III, made from your own discs. This is the first public download and an early test version: keep copies of saves you care about.
 
-**You need your own disc images.** No game data is in the download. `README.txt` in the zip lists the discs, the space needed and how to start.
+**You need your own disc images.** The game's own files are not in the download. `README.txt` in the zip lists the discs, the space needed and how to start.
 
 ## What works
 - Scenarios 1, 2 and 3 in one install, chosen from the Campaign select, or Scenario 3 on its own.

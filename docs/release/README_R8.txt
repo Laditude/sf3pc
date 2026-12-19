@@ -3,7 +3,7 @@ A native Windows version of Shining Force III, made from your own discs.
 
 YOU NEED
 - Windows 10 or 11, 64-bit, and a graphics card with Direct3D 12 or Vulkan.
-- Your own disc images (.cue, .bin or .iso). No game data is in this download.
+- Your own disc images (.cue, .bin or .iso). The game's own files are not in this download.
     Scenario 1: the US release (MK-81383, version 1.001)
     Scenario 2: the Japanese Rev A disc (GS-9188, version 2.000)
     Scenario 3: the Japanese disc (GS-9203, version 1.001)
