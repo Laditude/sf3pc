@@ -4899,13 +4899,17 @@ def t58_front_door(inst):
                   and {'t:saturn:definitive', 't:saturn:enhanced'} <= set(first.get('saturn') or []) and 't:pc:definitive' in (first.get('pc') or [])
                   and 'pc-available' in (first.get('body') or '') and plat == 'pc', (first, plat))
             shot('1_first_screen.png')
-            # (c) PC Definitive, Next: the Install tab (pcapp's tab.install)
+            # (c) PC Definitive, Next: Config; Install is the wizard's fifth step (pcapp's tab.install), its old address #install opens it
             b.js("document.querySelector('[data-k=\"t:pc:definitive\"]').click()")
             b.wait("(async () => { const { store } = await import('/static/js/store.js'); return store.platform === 'pc'; })()", 20)
             time.sleep(0.5)
             b.js("document.querySelector('.wiz-foot-right .btn-primary').click()")
-            got = b.wait("location.hash === '#install' && !!document.querySelector('[data-mp=\"tab.install\"] [data-pc=install]') && location.hash", 30)
-            check(58, "(c) the PC card's Next opens the Install tab (nothing installed), drawn by pcapp (tab.install: the Install button)", got == '#install', got)
+            nxt = b.wait("location.hash === '#build/config' && location.hash", 30)
+            b.js("location.hash = '#install'")
+            got = b.wait("location.hash === '#build/install' && !!document.querySelector('[data-mp=\"tab.install\"] [data-pc=install]') && location.hash", 30)
+            steps = b.js("[...document.querySelectorAll('.wiz-steps li')].filter(x => !x.hidden).map(x => x.dataset.step)")
+            check(58, "(c) the PC card's Next goes on to Config (nothing installed); Install is the fifth step, drawn by pcapp (tab.install: the Install button), and #install opens it",
+                  nxt == '#build/config' and got == '#build/install' and steps == ['link', 'config', 'review', 'build', 'install'], (nxt, got, steps))
             time.sleep(1.0)
             shot('2_install_tab.png')
         else:

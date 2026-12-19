@@ -1,5 +1,5 @@
 // link.disc-detail (IA1): under each disc field of the Link step, what the PC install holds for that scenario. The disc fields
-// work the same on both platforms; a disc that differs from the install's "will be updated" (the Install tab's Update, and
+// work the same on both platforms; a disc that differs from the install's "will be updated" (the Install step's Update, and
 // Launch reads "Update and Launch"). Nothing before an install.
 
 import { h, clear, icon, t, keep, refreshState, pcNow } from './common.js';

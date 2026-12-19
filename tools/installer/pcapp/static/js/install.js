@@ -52,9 +52,8 @@ export function mountInstall(el) {
 function draw(el) {
   I.drawnFor = wantEdition();
   const st = pcNow();
-  const head = h('div', { class: 'page-head' }, h('div', null,
-    h('h2', null, t('pcapp.install.title')),
-    h('p', { class: 'lead' }, st && st.installed && !I.again ? t('pcapp.install.lead_installed') : t('pcapp.install.lead_new'))));
+  // (no title of its own: the wizard's header names the step)
+  const head = h('div', { class: 'page-head' }, h('p', { class: 'lead' }, st && st.installed && !I.again ? t('pcapp.install.lead_installed') : t('pcapp.install.lead_new')));
   if (!st) return clear(el, head, h('p', { class: 'muted' }, t('pcapp.common.loading')));
   if (!st.installed) I.again = false;
   clear(el, head, st.installed && !I.again ? installedView(st, el) : newView(st, el));

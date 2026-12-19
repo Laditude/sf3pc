@@ -1423,14 +1423,15 @@ files' `onescreen/PC_PARTS.md`. The contract both sides build to is `tools/insta
 - From then on the profiles live in `INSTALL\launcher`, as the launcher keeps them, so a portable install moves with them.
 
 **What the page learns from it.**
-- `installed`: while nothing is installed, a PC card's Next goes to the Install tab.
+- `installed`: the small Launch button beside Previous and Next shows once there is an install. (Install is the fifth step of the
+  Build tab since 19 Dec 2026, the owner's wish; until then it was a tab, and Next went there while nothing was installed.)
 - `install_time` (OS3): the mods whose switches setup's banks step makes files for. They must be chosen at install time.
 - `update` (IA1, IA4): the page's disc fields and translation folder (the same fields as the Saturn's) compared with the
   install's. They differ when:
   - the page names another image or folder;
   - files in the install's translation folder changed after the install was made.
 
-  The Install tab then offers Update, and Launch reads "Update and Launch". A portable install whose own program differs
+  The Install step then offers Update, and Launch reads "Update and Launch". A portable install whose own program differs
   from this setup's (R3) is offered Update too. `notes` (15 Dec 2026) are the wording keys of the note above Update, one for
   each reason there is: `pcapp.install.update_needed` for the discs or the translation, `pcapp.install.update_program` when
   only the program differs, and `pcapp.install.update_program_also` beside the first. Before this, a program-only update
@@ -1482,14 +1483,14 @@ inputs and that the work folders go.
 - **Editions on PC (ED1 (a)).** The PC section has the Base, Definitive and Enhanced cards. A profile's edition is its
   template's base (Enhanced is a preset of the Definitive). An install is made for one edition: `sf3install install
   --template ID` builds the banks from that template (`banks.py`'s `TEMPLATE`, the Definitive, without it; the banks
-  step's inputs name the template only when it is another, so earlier installs keep theirs). The Install tab sends the
+  step's inputs name the template only when it is another, so earlier installs keep theirs). The Install step sends the
   cards' edition; `/api/pc/edition` says first why this setup can't make it.
-  - A profile of the other edition can't launch: its reason says to install again for that edition on the Install tab.
-    The Install tab says the install is another edition and offers Install again, over it or into another folder.
+  - A profile of the other edition can't launch: its reason says to install again for that edition in the Install step.
+    The Install step says the install is another edition and offers Install again, over it or into another folder.
   - **What a Base install needs.** Today's setups can't make one: the SF3Sync version a setup installs from must have the
     `base-edition` template (pin 3, 3ef8f4eb, had none; pin 4, c4854df3, has it), and the banks' data-only build needs a
     layout record of its switch list: `bundle.py --record-layout` made one only for `banks.TEMPLATE` until 11 Dec 2026, and
-    makes one per edition the export offers on the PC since ("The bundle"). The Install tab says so before Install when
+    makes one per edition the export offers on the PC since ("The bundle"). The Install step says so before Install when
     the setup has no record of the edition.
 - The PC plan also carries `switch_classes` (the same map as `classes.switches`): the name the page's Config reads for its
   in-game flag on PC.
@@ -1543,7 +1544,7 @@ for people and signpost them, not obligate or force them."
   cards in a Saturn section and a PC section.
 - "An install the app can use" is pcapp's own rule (`pcapp.app.found_install`): `pcapp.json`'s install when its record is
   complete, else the portable folder beside the setup, else the install pointer's.
-- `--open ADDRESS` opens another page (for example `#install`, `#profiles` or `#config`).
+- `--open ADDRESS` opens another page (for example `#build/install`, `#profiles` or `#config`).
 
 **The server's options.** front.py reads which of its options the export's `server.py` has (its source names each one) and
 passes only those, so an older export's server still starts. `--dry-run` and the log say which it found.
@@ -1645,7 +1646,7 @@ checks:
   nothing is written; with Saturn saved, no `--platform`, and a caller's own `--idle-exit 5` is the only one;
 - (b) that page in headless Brave (or Chrome or Edge; `SF3PC_TEST_BROWSER`) over the DevTools protocol: the Link step, the
   Saturn cards and the PC card, pcapp attached, PC preselected;
-- (c) the PC Definitive card's Next opens the Install tab; `/api/pc/install` runs the bundle's sf3install (finding 53's
+- (c) the PC Definitive card's Next goes on to Config, and the wizard's fifth step, Install, is drawn; `/api/pc/install` runs the bundle's sf3install (finding 53's
   stand-in, which copies a synthetic install) with `--portable --template definitive` as the app's job, which ends done;
   Quit ends the exe with 0;
 - (d) with an install and Saturn saved, the same exe opens the home on Saturn and keeps Saturn saved; with PC saved, it
