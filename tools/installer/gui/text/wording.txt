@@ -304,7 +304,6 @@ pcapp.install.space	Space needed
 pcapp.install.space_note	Up to {peak} while it is being made, about {final} when it is finished.
 pcapp.install.space_value	{need} ({free} free)
 pcapp.install.this_install	This install
-pcapp.install.title	Install
 pcapp.install.translation	Translation
 pcapp.install.up_to_date	The install was made from the discs and the translation on the Link step.
 pcapp.install.update	Update
@@ -329,7 +328,7 @@ pcapp.job.step	Step: {step}
 pcapp.job.update	Updating the install
 pcapp.job.verify	Checking the install's files
 pcapp.launch.install_first	Install first
-pcapp.launch.install_first_text	The game is not installed on this PC yet. The Install tab copies it from your discs.
+pcapp.launch.install_first_text	The game is not installed on this PC yet. The Install step copies it from your discs.
 pcapp.launch.not_started	The game could not start.
 pcapp.launch.profile	Profile
 pcapp.launch.profile_help	Its saves: {saves}
@@ -349,9 +348,9 @@ pcapp.msg.contract_fields	The builder gave SF3PC's package too little to work wi
 pcapp.msg.contract_version	This SF3PC package speaks the builder's contract version {known}, and this builder asked for version {version}: use the SF3PC package made for this builder.
 pcapp.msg.edition_no_layout	This setup can't install the {name} yet: its scenario banks are built from a record of their layout, and this setup carries only the {default}'s (looked in: {folders}). This PC has no compiler for a full build either. Install the {default}, or use a setup that carries the {name}.
 pcapp.msg.edition_no_template	This setup can't install the {name}: the SF3Sync version it was made from ({export}) has no {name}. Install the {default}, or use a setup made from a newer SF3Sync version.
-pcapp.msg.edition_not_installed	This install is the {banks}: {name} needs a {edition} install. On the Install tab, install again for the {edition}: over this install, or into another folder to keep both.
+pcapp.msg.edition_not_installed	This install is the {banks}: {name} needs a {edition} install. In the Install step, install again for the {edition}: over this install, or into another folder to keep both.
 pcapp.msg.method	{method} isn't taken here (only {methods}).
-pcapp.msg.no_install	Nothing is installed on this PC yet: install the game first (the Install tab).
+pcapp.msg.no_install	Nothing is installed on this PC yet: install the game first (the Install step).
 pcapp.msg.no_log	There is no log {file} in this install's logs folder.
 pcapp.msg.run_failed	{title} stopped with code {rc}: the log above says why.
 pcapp.msg.token	This call needs the page's own token: reload the page.

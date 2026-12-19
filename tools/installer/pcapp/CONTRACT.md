@@ -103,7 +103,7 @@ An object with attributes (e.g. `types.SimpleNamespace`) or a dict with the same
 - **Editions on PC (ED1, phase 3).** A profile's template may be the Base Edition, the Definitive Edition or a preset of one
   (Enhanced is the Definitive's: `preset_of`). Its edition is the template's base. An install is made for one edition (its
   banks' template, `install.banks_template`); a profile of the other edition can't launch there (`launch.reasons`: install
-  again for that edition on the Install tab). Every edition keeps every step (the owner, 11 Dec 2026: presets preselect and
+  again for that edition in the Install step). Every edition keeps every step (the owner, 11 Dec 2026: presets preselect and
   signpost, never hide a step or lock a choice): Base starts with no mods chosen, and a Base profile may turn mods on.
 
 **state(st)** returns:
@@ -113,7 +113,7 @@ An object with attributes (e.g. `types.SimpleNamespace`) or a dict with the same
  target {id: 'emulator', name, text}, install_time, update}
 ```
 
-- `installed` (IA5): `true` or `false`. While it is false, the page sends a PC card's Next to the Install tab.
+- `installed` (IA5): `true` or `false`. The page shows the small Launch button (`step.launch`) while it is true.
 - `install_time` (OS3): `{switches, items: [{id, name, switches}], install: {switch: value or null} or null}`.
   - It lists the mods whose switches the install's banks step makes files for, so they must be set at install time.
 - `update` (IA1, IA4): `{needed, discs {slot: {page, install}}, translation {page, install, why} or null}`, or `null`
@@ -121,7 +121,7 @@ An object with attributes (e.g. `types.SimpleNamespace`) or a dict with the same
   - It compares the page's disc fields and translation folder (`st['settings']`, the same fields on both platforms)
     with the install's.
   - `why` is `path` (another folder), or `newer` (files in the install's folder changed after its record).
-  - When `needed`, the Install tab offers Update and Launch reads "Update and Launch".
+  - When `needed`, the Install step offers Update and Launch reads "Update and Launch".
   - Update (`POST /api/pc/update` with the page's discs and translation) compares the translation's files by their
     contents and makes again what depends on them.
 - The whole PC state is `GET /api/pc/state`.
@@ -262,7 +262,7 @@ Outside that scope both are the builder's own. So:
 It reads the file again when it changes.
 - **over:** the `launcher.over.<builder key>` rows, keyed by the builder key. When `platform` is `'pc'`, the page's `t(key)` looks here first.
 - **own:** the PC's own keys (`launcher.*` and `pcapp.*`). Their names never clash with the builder's.
-- **Not in `own`:** setup's `ui.*` and `msg.*` keys, which do clash. The Install tab (phase 2) has its own `pcapp.install.*` keys.
+- **Not in `own`:** setup's `ui.*` and `msg.*` keys, which do clash. The Install step (phase 2) has its own `pcapp.install.*` keys.
 - **The job chip** (14 Dec 2026): the page's chip (SF3Sync `static/js/main.js` jobChip) takes a job's own words from its
   `result.chip`, `{running, done, stopped, failed}` as wording keys, and the builder's words when a job has none. pcapp's jobs
   set it: the game `launcher.chip.*` (core.py `GAME_CHIP`), the installer's jobs `pcapp.chip.<kind>` while they run and
@@ -280,7 +280,7 @@ POST carries the page's token and a pcapp job is the page's job (its log and job
 
 | Point | Module | What it draws |
 |---|---|---|
-| `tab.install` | `install.js` | Before an install: the Link step's discs and translation, the edition (ED1: the cards' template's base, sent as `template`), the folder (portable or per user) with its room, Install. With one: what it was made from against the page's discs (`update`) with Update, Check files and Repair, saves brought in, shortcuts, another install to open; when the cards' edition is not the install's, a warning and Install again for it (over this install or into another folder). The step and progress of the job |
+| `tab.install` | `install.js` | (the Build tab's fifth step since 19 Dec 2026, a tab of its own before) Before an install: the Link step's discs and translation, the edition (ED1: the cards' template's base, sent as `template`), the folder (portable or per user) with its room, Install. With one: what it was made from against the page's discs (`update`) with Update, Check files and Repair, saves brought in, shortcuts, another install to open; when the cards' edition is not the install's, a warning and Install again for it (over this install or into another folder). The step and progress of the job |
 | `tab.profiles` | `profiles.js` | The profiles (use, new, rename, copy, saves folder, save as a file, load a file, delete); the mods of the one in use by class (IA2: `plan.classes`, Live and On load change freely, New game keeps the L7 warning) |
 | `header.profile` | `profiles.js` | The profile in use (a click opens Profiles) |
 | `link.disc-detail` | `disc.js` | What the install holds for the slot; "Will be updated" when `update.discs[slot]` is there |

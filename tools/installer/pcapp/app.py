@@ -233,7 +233,7 @@ def newer_than(folder, when, limit=20000):
 def update_offer(st=None):
     """IA1, IA4: what the page's discs and translation folder (the builder's settings: the same fields on both platforms)
     would change in the install: {needed, discs {slot: {page, install}}, translation {page, install, why: path or newer} or
-    null, program {page, install} or null}; null with no install. needed: the Install tab offers Update, and Launch reads
+    null, program {page, install} or null}; null with no install. needed: the Install step offers Update, and Launch reads
     "Update and Launch" (the page's). program: a portable install whose own program is not this setup's (a newer setup folder:
     its Update copies this setup's program in and redoes what its pipeline makes differently, R3, 11 Dec 2026). notes: the
     wording keys of the note above Update, for the reasons there are (15 Dec 2026, R5's "found, not fixed": with only the
@@ -476,7 +476,7 @@ def r_state(m, b, q):
                      'copies': copies_folder() if os.path.isdir(copies_folder()) else None},
             'selection': None if inst else app_state().get('selection'),
             'installed': bool(inst), 'update': update_offer(),
-            # (phase 2: the Install tab's suggestions and the scenarios it installs: S3 alone, or S1, S2 and S3 with the banks)
+            # (phase 2: the Install step's suggestions and the scenarios it installs: S3 alone, or S1, S2 and S3 with the banks)
             'defaults': {'portable': setup_core.default_portable(), 'per_user': setup_core.default_install()},
             'slots': {'ready': list(setup_core.READY_SLOTS), 'banks': list(setup_core.BANKS_SLOTS)}}
 
@@ -527,7 +527,7 @@ def edition_text(tpl):
 def r_edition(m, b, q):
     """ED1 (10 Dec 2026): what an install of the edition ?template= (a preset gives its base) is made from: {template, name,
     problem: why this setup can't make its scenario banks, in words, or '', portable: a portable install's suggested folder for
-    it (setup_core.default_portable: 'Shining Force III <its name>')}. The Install tab asks it before Install"""
+    it (setup_core.default_portable: 'Shining Force III <its name>')}. The Install step asks it before Install"""
     tpl = edition_of(qget(q, 'template'))
     name = (core.get_catalog().items.get(tpl) or {}).get('name') or tpl
     return {'template': tpl, 'name': name, 'problem': edition_text(tpl), 'portable': setup_core.default_portable(name)}
