@@ -78,6 +78,9 @@ struct Image {
     std::string kind;                                // a description ("Mednafen/Beetle .bkr (internal, 32 KB)" ...)
 };
 bool image_read(const std::string &path, Image &im, std::string &err);
+// (21 Dec 2026) a unified save's Synchronology campaign block into the PC's layout (to_pc) or a Saturn one (bkimage.cpp):
+// true when rewritten, `what` saying how; the save's size word and sum follow
+bool campaign_convert(std::vector<u8> &data, bool to_pc, std::string &what);
 bool image_write(const std::string &path, const std::string &format, const std::vector<File> &files,
                  std::vector<std::string> &skipped, std::string &err);
 bool format_geometry(const std::string &format, u32 *block, u32 *blocks, bool *interleaved, int *device);

@@ -198,6 +198,114 @@ bool image_write(const std::string &path, const std::string &fmt, const std::vec
 
 static std::string show_name(const File &f) { return std::string(f.name, strnlen(f.name, 11)); }
 
+// ---- the Synchronology's campaign block between the Saturn's layouts and the PC's (21 Dec 2026) ----------------------
+// A unified Definitive save (the decomp's save_unified.h: the mark "SF3D" at 0x494C) holds, from 0x49BC to its end, blocks
+// {id, version, u16 bytes} + data, big-endian; block 2 is the scenario layer's campaign (banks.h BankCampaign) as the build
+// that wrote it lays it out. A Saturn build holds one of two layouts (BANK_BB_OLD, or BANK_BB_SLOTS with OPT_BANK_BATTLES),
+// the PC's always both in one (4,248 bytes), and the game (su_camp_body) reads a block of its own size only: a Saturn
+// file's block taken in unchanged was left unread, the campaign marked unread, and a Synchronology game went on as its
+// scenario alone (R8: the R7 bridge save's waterfall played as plain S1, no Medion part).
+// So the import rewrites the block into the PC's layout and the export back into a Saturn one; the save's size word (+0)
+// and its sum (+4: the byte sum from +8, plus whatever the build adds, kept as the file had it) follow. The layouts, in
+// bytes (BANK_COUNT 4, 3 slots, BankStore 260 at a 4-byte boundary, win[] 12 bytes and last: a block without it is the same
+// layout 12 bytes shorter, which the game reads too, its window settings 0xFF):
+//   Saturn, old:     head 4, game 16, resume 16, done 16, bind 5, live 1 | cut, pad | story 4 x 384 | store 4 x 260 | win 12
+//                    = 2,648 (version 1)
+//   Saturn, slots:   head 4, resume 16, done 16, bind 5, live 1 | owner 3, slot 3 x S | cut, 2 alignment | store | win
+//                    = 2,312 (S 404, level 1) or 2,696 (S 532, level 2), version 2 at both levels
+//   PC:              head 4, game 16, resume .. live 38 | owner 3, slot 3 x 532 | cut, pad, story 1,536, 1 alignment |
+//                    store | win = 4,248; version 1 + OPT(BANK_BATTLES): 1 the old fields, 2 and 3 the slots' levels
+// Fields a layout lacks are 0 in the other. The export's Saturn layout follows the version: 2 slots level 1, 3 slots level 2
+// (written as version 2), else the old one.
+static const u32 CAMP_BLK = 2, CAMP_AT = 0x49BC, CAMP_MARK_AT = 0x494C, CAMP_WIN = 12, CAMP_STORE = 1040, CAMP_STORY = 1536;
+static const u32 CAMP_PC = 4248, CAMP_PC_SLOT = 532;
+static u32 be32(const std::vector<u8> &d, size_t o) { return (u32)d[o] << 24 | d[o + 1] << 16 | d[o + 2] << 8 | d[o + 3]; }
+static void put_be32(std::vector<u8> &d, size_t o, u32 v) { for (int i = 0; i < 4; i++) d[o + i] = (u8)(v >> (24 - 8 * i)); }
+
+// one block's data, Saturn -> PC: empty when its size is no Saturn layout's
+static std::vector<u8> camp_to_pc(const u8 *b, u32 n)
+{
+    u32 win = 0, slot = 0;
+    bool old = false;
+    if (n == 2648 || n == 2636) { old = true; win = n == 2648 ? CAMP_WIN : 0; }
+    else if (n == 2312 || n == 2300) { slot = 404; win = n == 2312 ? CAMP_WIN : 0; }
+    else if (n == 2696 || n == 2684) { slot = 532; win = n == 2696 ? CAMP_WIN : 0; }
+    else return {};
+    std::vector<u8> p(CAMP_PC - CAMP_WIN + win, 0);
+    if (old) {
+        memcpy(&p[0], b, 58);                               // head, game[], resume .. live
+        memcpy(&p[1657], b + 58, 2 + CAMP_STORY);           // cut, pad, story
+        memcpy(&p[3196], b + 1596, CAMP_STORE + win);       // store, win
+    } else {
+        memcpy(&p[0], b, 4);                                // head (game[] 0)
+        memcpy(&p[20], b + 4, 38);                          // resume .. live
+        memcpy(&p[58], b + 42, 3);                          // owner
+        for (u32 s = 0; s < 3; s++) memcpy(&p[61 + CAMP_PC_SLOT * s], b + 45 + slot * s, slot);
+        u32 cut = 45 + 3 * slot;
+        p[1657] = b[cut];                                   // cut (pad and story 0)
+        memcpy(&p[3196], b + cut + 3, CAMP_STORE + win);    // store, win (after 2 alignment bytes)
+        if (slot == 532 && p[0] == 2) p[0] = 3;             // the PC's version for level 2
+    }
+    return p;
+}
+
+// one block's data, PC -> Saturn: empty when its size is not the PC's
+static std::vector<u8> camp_to_saturn(const u8 *b, u32 n)
+{
+    if (n != CAMP_PC && n != CAMP_PC - CAMP_WIN) return {};
+    u32 win = n == CAMP_PC ? CAMP_WIN : 0, slot = b[0] == 2 ? 404 : b[0] == 3 ? 532 : 0;
+    std::vector<u8> s;
+    if (!slot) {
+        s.assign(b, b + 58);                                // head, game[], resume .. live
+        s.insert(s.end(), b + 1657, b + 1657 + 2 + CAMP_STORY);    // cut, pad, story
+    } else {
+        s.assign(b, b + 4);                                 // head
+        if (s[0] == 3) s[0] = 2;                            // the Saturn's version for both levels
+        s.insert(s.end(), b + 20, b + 58);                  // resume .. live
+        s.insert(s.end(), b + 58, b + 61);                  // owner
+        for (u32 k = 0; k < 3; k++) s.insert(s.end(), b + 61 + CAMP_PC_SLOT * k, b + 61 + CAMP_PC_SLOT * k + slot);
+        s.push_back(b[1657]);                               // cut
+        s.push_back(0); s.push_back(0);                     // the alignment before store
+    }
+    s.insert(s.end(), b + 3196, b + 3196 + CAMP_STORE + win);      // store, win
+    return s;
+}
+
+// a save's campaign block into the PC's layout (to_pc) or a Saturn one: true when it was rewritten (what: a line saying so)
+bool campaign_convert(std::vector<u8> &d, bool to_pc, std::string &what)
+{
+    if (d.size() < CAMP_AT + 4 || memcmp(&d[CAMP_MARK_AT], "SF3D", 4)) return false;   // not a unified save
+    u32 end = be32(d, 0) + 8;
+    if (end != d.size()) return false;                     // a head that doesn't give the file's size: left as it is
+    u32 bsum = 0;
+    for (size_t i = 8; i < d.size(); i++) bsum += d[i];
+    u32 extra = be32(d, 4) - bsum;                          // what the build adds to the byte sum (the PD's "SF3D"), kept
+    for (u32 q = CAMP_AT; q + 4 <= end;) {
+        u32 n = d[q + 2] << 8 | d[q + 3];
+        if (q + 4 + n > end) return false;
+        if (d[q] == CAMP_BLK) {
+            std::vector<u8> c = to_pc ? camp_to_pc(&d[q + 4], n) : camp_to_saturn(&d[q + 4], n);
+            if (c.empty()) return false;
+            u8 v0 = d[q + 4];
+            d.erase(d.begin() + q + 4, d.begin() + q + 4 + n);
+            d.insert(d.begin() + q + 4, c.begin(), c.end());
+            d[q + 2] = (u8)(c.size() >> 8);
+            d[q + 3] = (u8)c.size();
+            put_be32(d, 0, (u32)d.size() - 8);
+            bsum = 0;
+            for (size_t i = 8; i < d.size(); i++) bsum += d[i];
+            put_be32(d, 4, bsum + extra);
+            char t[200];
+            snprintf(t, sizeof t, "the Synchronology's campaign block from the %s layout (%u bytes, version %u) into the %s (%zu bytes, version %u)",
+                     to_pc ? "Saturn's" : "PC's", n, v0, to_pc ? "PC's" : "Saturn's", c.size(), c[0]);
+            what = t;
+            return true;
+        }
+        q += 4 + n;
+    }
+    return false;
+}
+
 static void list_file(const File &f, u32 B)
 {
     u8 t[6];
@@ -231,6 +339,11 @@ int import_images(const std::vector<std::string> &paths, int to, bool replace, b
         size_t slash = p.find_last_of("/\\");
         std::string base = slash == std::string::npos ? p : p.substr(slash + 1);
         for (File f : im.files) {
+            std::string conv;
+            if (campaign_convert(f.data, true, conv)) {         // (21 Dec 2026) a Saturn campaign block into the PC's layout
+                f.blocks.clear();                               // (its size changed: first-fit blocks)
+                printf("  %s: %s\n", show_name(f).c_str(), conv.c_str());
+            }
             File *old = v.find(f.name);
             if (old && !replace) { printf("  %s: kept the %s's own (--replace to take the image's)\n", show_name(f).c_str(), GEO[d].name); continue; }
             std::string rec = default_record();
@@ -288,6 +401,11 @@ int export_image(const std::string &path, const std::string &fmt, int from)
         }
         fs.push_back(f);
         if (B != dev(d).g.block || N != dev(d).g.blocks) fs.back().blocks.clear();
+        std::string conv;
+        if (campaign_convert(fs.back().data, false, conv)) {   // (21 Dec 2026) the PC's campaign block into a Saturn layout
+            fs.back().blocks.clear();
+            printf("  %s: %s\n", show_name(f).c_str(), conv.c_str());
+        }
     }
     std::string err;
     if (!image_write(path, fmt, fs, skipped, err)) { fprintf(stderr, "sf3pc: %s\n", err.c_str()); return 1; }
