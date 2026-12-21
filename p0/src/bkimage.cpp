@@ -217,6 +217,8 @@ static std::string show_name(const File &f) { return std::string(f.name, strnlen
 //                    store | win = 4,248; version 1 + OPT(BANK_BATTLES): 1 the old fields, 2 and 3 the slots' levels
 // Fields a layout lacks are 0 in the other. The export's Saturn layout follows the version: 2 slots level 1, 3 slots level 2
 // (written as version 2), else the old one.
+// Not converted (a known gap, docs/SAVES.md): the Bestiary Trackers' block (id 5). No Saturn build writes it (the owner's BT1:
+// the trackers are PC-only, in the container's bt_records); a Saturn build with them would need it moved into that key here.
 static const u32 CAMP_BLK = 2, CAMP_AT = 0x49BC, CAMP_MARK_AT = 0x494C, CAMP_WIN = 12, CAMP_STORE = 1040, CAMP_STORY = 1536;
 static const u32 CAMP_PC = 4248, CAMP_PC_SLOT = 532;
 static u32 be32(const std::vector<u8> &d, size_t o) { return (u32)d[o] << 24 | d[o + 1] << 16 | d[o + 2] << 8 | d[o + 3]; }

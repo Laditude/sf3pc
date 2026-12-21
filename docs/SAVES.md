@@ -199,6 +199,11 @@ store 4 x 260, win 12. A field a layout lacks is 0 in the other; the export pick
 back byte for byte. Check: tools/saves/campconv_check.py (synthetic saves of every layout both ways; `--image` a real
 image's record).
 
+A known gap: the Bestiary Trackers' block (id 5) is not converted. The PC's build keeps the trackers out of the game save,
+in the container's wide key (`bt_records`, "The wide key" above), and no Saturn build writes the block: the owner's BT1
+(16 Dec 2026) made the trackers PC-only. If a Saturn build ever carries them, the import will have to move a Saturn file's
+block into `bt_records` (the save would otherwise be larger than the PC's save buffer) and the export put it back.
+
 ## PC saves (whole-game saves; the Escape menu's Save and Load, 13 Dec 2026)
 
 A PC save holds the whole running game, at any moment, mid-battle and in combat scenes included: the Saturn's memory,
