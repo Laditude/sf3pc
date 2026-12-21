@@ -175,6 +175,35 @@ Found in the players' files: converters had written some lists one block too sho
 block: the BIOS reads such a save as broken; the import reads on and says so) or too long (kept: the blocks stay used,
 as the BIOS counts them), and one cartridge image has 8 bytes of its header overwritten (read anyway, said so).
 
+### The campaign block (the Synchronology's saves, 21 Dec 2026)
+
+A unified Definitive save (the SF3 Decomp project's save_unified.h: the mark "SF3D" at 0x494C) holds blocks {id, version,
+u16 bytes} from 0x49BC; block 2 is the scenario layer's campaign (banks.h BankCampaign: the active bank, the mode, the
+switches done, the resume points, each inactive scenario's state). A Saturn build lays it out one of two ways (the old
+fields, or the slots with OPT_BANK_BATTLES), the PC build always both in one, and the game reads a block of its own size
+only. So `--import-saves` rewrites a Saturn file's block into the PC's layout and `--export-saves` back into a Saturn
+one (bkimage.cpp campaign_convert); the save's size word (+0) and its sum (+4: the byte sum from +8, plus what the build
+adds, kept as the file had it) follow, and the import says so per file. Until then (R8) an imported Synchronology game
+had its campaign left unread and went on as its scenario alone: the R7 bridge save's waterfall played as plain S1, with
+no Medion part.
+
+| Layout | Bytes (with win[] / without) | Version | PC block |
+|---|---|---|---|
+| Saturn, old fields | 2,648 / 2,636 | 1 | 4,248 / 4,236, version 1 |
+| Saturn, slots level 1 (404 bytes a slot) | 2,312 / 2,300 | 2 | version 2 |
+| Saturn, slots level 2 (532 bytes a slot) | 2,696 / 2,684 | 2 | version 3 (the PC's 1 + OPT(BANK_BATTLES)) |
+
+The PC block: head 4, game[] 16, resume .. live 38, owner 3, slot 3 x 532, cut, pad, story 4 x 384, 1 alignment byte,
+store 4 x 260, win 12. A field a layout lacks is 0 in the other; the export picks the Saturn layout by the version
+(2 and 3 the slots' levels, written as version 2; anything else the old fields). An export then an import gives a save
+back byte for byte. Check: tools/saves/campconv_check.py (synthetic saves of every layout both ways; `--image` a real
+image's record).
+
+A known gap: the Bestiary Trackers' block (id 5) is not converted. The PC's build keeps the trackers out of the game save,
+in the container's wide key (`bt_records`, "The wide key" above), and no Saturn build writes the block: the owner's BT1
+(16 Dec 2026) made the trackers PC-only. If a Saturn build ever carries them, the import will have to move a Saturn file's
+block into `bt_records` (the save would otherwise be larger than the PC's save buffer) and the export put it back.
+
 ## PC saves (whole-game saves; the Escape menu's Save and Load, 13 Dec 2026)
 
 A PC save holds the whole running game, at any moment, mid-battle and in combat scenes included: the Saturn's memory,
