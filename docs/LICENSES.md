@@ -1,6 +1,8 @@
 # Third-party licences in a release (audit of 30 Nov 2026)
 
-Facts from local files only, **not legal advice**. SF3PC's own licence (Apache-2.0, `LICENSE`) is unchanged.
+Facts from local files only, **not legal advice**. SF3PC's own licence (Apache-2.0, `LICENSE`) is unchanged. Since 21 Dec
+2026 the program as a whole is under the GNU GPL version 3 (the SF3 Decomp project's licence): docs/DISTRIBUTION.md "The
+licence".
 Audited: the bundle `Work/sf3pc/fixB/rel/SF3PC-setup` (its `NOTICE.txt` and `MANIFEST.txt`) and the program build
 `Work/sf3pc/fixB/rel/build` (`sf3pc64.exe`, `SDL3.dll`). Method: `llvm-objdump -p` (imports), string and version scans of the
 binaries, the licence files in `Toolchain/` and the Python package's own `LICENSE.txt`. No downloads.
@@ -66,5 +68,6 @@ bundles carry Python's file and Expat's only.)
 2. `NOTICE.txt` is now Python's `LICENSE.txt` plus an index and the sections above; docs/DISTRIBUTION.md said "unchanged" (the
    Expat section already broke that).
 3. A release's `NOTICE.txt` must be checked again when the program gains Dear ImGui, dav1d, libchdr, or any shipped DXC file.
-4. The SF3PC licence itself (Apache-2.0) is not changed here; the notice that the game's code and assets are not covered by it
-   stays a DISTRIBUTION.md item.
+4. The SF3PC licence itself (Apache-2.0) is not changed here. Since 21 Dec 2026 a setup also carries COPYING.txt (the GPL-3.0,
+   which covers sf3pc64.exe as a whole), LICENSE.txt and SOURCE.txt (the source commits, and the notice that the game's code
+   and assets are not covered): release.py licence_files.

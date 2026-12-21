@@ -5331,6 +5331,38 @@ def t63_stopped_update(inst):
           'setup_core.unfinished_steps(rec)' in app_src and "'unfinished': left" in app_src)
 
 
+def t64_licence_files(inst):
+    """(21 Dec 2026, the owner's GPL-3.0 for the SF3 Decomp project) release.py puts COPYING.txt (the GNU GPL version 3), LICENSE.txt
+    (the Apache License 2.0) and SOURCE.txt (both commits, the licences' reach) into every setup"""
+    sys.path.insert(0, inst)
+    try: import release
+    finally: sys.path.remove(inst)
+    F = fresh('inst64')
+    os.makedirs(F, exist_ok=True)
+    release.licence_files(F, '697d89c7', sf3pc=('0123456789abcdef0123456789abcdef01234567', False))
+    cp = open(os.path.join(F, 'COPYING.txt'), encoding='utf-8').read()
+    lc = open(os.path.join(F, 'LICENSE.txt'), encoding='utf-8').read()
+    src = open(os.path.join(F, 'SOURCE.txt'), encoding='utf-8').read()
+    check(64, 'COPYING.txt is the GNU GPL version 3 and LICENSE.txt the Apache License 2.0',
+          'GNU GENERAL PUBLIC LICENSE' in cp[:200] and 'Version 3, 29 June 2007' in cp[:200] and 'Apache License' in lc[:200]
+          and 'Version 2.0, January 2004' in lc[:200], (cp[:60], lc[:60]))
+    check(64, 'SOURCE.txt names both repositories with their commits, and the licences\' reach',
+          'https://github.com/Laditude/sf3pc, commit 0123456789abcdef0123456789abcdef01234567\n' in src
+          and 'https://github.com/Laditude/sf3-decomp, commit 697d89c7\n' in src and 'local changes' not in src
+          and 'the program as a whole is released under the GNU General Public' in src and 'Neither licence covers the game' in src, src[:200])
+    release.licence_files(F, '697d89c7', sf3pc=('0123456789abcdef0123456789abcdef01234567', True))
+    check(64, 'a checkout with local changes is named so', 'commit 0123456789abcdef0123456789abcdef01234567 (with local changes'
+          in open(os.path.join(F, 'SOURCE.txt'), encoding='utf-8').read())
+    try:
+        release.licence_files(F, 'export', sf3pc=('0123456789abcdef0123456789abcdef01234567', False))
+        stopped = False
+    except SystemExit:
+        stopped = True
+    check(64, 'an export whose commit is not known stops the release (--decomp-commit)', stopped)
+    rs = open(os.path.join(inst, 'release.py'), encoding='utf-8').read()
+    check(64, "release.py's bundle step writes them into the setup", 'licence_files(setup, a.decomp_commit' in rs)
+
+
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
@@ -5339,7 +5371,7 @@ TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped
          37: t37_launcher, 41: t41_launcher_direct, 47: t47_profile_data, 48: t48_renames, 49: t49_new_game, 50: t50_review_fixes,
          51: t51_launcher_exe, 52: t52_moved_install, 53: t53_pcapp, 54: t54_translation_update, 55: t55_page_modules, 56: t56_preset_template,
          57: t57_launch_editions, 58: t58_front_door, 59: t59_art, 60: t60_town_guide, 61: t61_font_pack, 62: t62_item_texts,
-         63: t63_stopped_update, 99: t25_leftovers}
+         63: t63_stopped_update, 64: t64_licence_files, 99: t25_leftovers}
 
 
 def main():

@@ -87,6 +87,8 @@ section 11.
 
 ## Licence
 
-Apache-2.0 for the original parts of this repository (see [LICENSE](LICENSE)). It does not cover, and this repository
-does not contain, Sega's code and assets, the decompiled game code, or the translation's text and art. See
-[docs/DISTRIBUTION.md](docs/DISTRIBUTION.md).
+Apache-2.0 for the original parts of this repository (see [LICENSE](LICENSE)). The program, `sf3pc64.exe`, is built
+from this repository's code and the SF3 Decomp project's, which is under the GNU GPL version 3, so the program as a
+whole is released under the GPL-3.0 ([docs/release/COPYING.txt](docs/release/COPYING.txt)). Neither licence covers,
+and this repository does not contain, Sega's code and assets, the decompiled game code, or the translation's text and
+art. See [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md).
