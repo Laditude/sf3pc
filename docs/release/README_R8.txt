@@ -27,12 +27,19 @@ WHAT IS MISSING OR KNOWN TO BE WRONG
 See NOTES.txt.
 
 LICENCE
-The Apache License 2.0 (LICENSE.txt) covers this project's own work: the runtime in sf3pc64.exe, sf3pc-launcher.exe, the
-installer folder and the project's own tools and data in sf3sync_src.
-It does not cover the game's code. sf3pc64.exe contains, and the decomp folder in sf3sync_src holds, C code decompiled
-from Shining Force III. That code, the game and everything on its discs belong to their owners. The translation belongs to
-the Shining Force III Translation Project.
+- The GNU General Public License version 3 (COPYING.txt) covers the SF3 Decomp project's own work: its tools, data and
+  own C code in sf3sync_src.
+- The Apache License 2.0 (LICENSE.txt) covers the SF3PC project's own work: the runtime's own code, sf3pc-launcher.exe and
+  the installer folder.
+- sf3pc64.exe is built from both projects' code, so the program as a whole is released under the GNU General Public
+  License version 3 (COPYING.txt).
+Neither licence covers the game's code. sf3pc64.exe contains, and the decomp folder in sf3sync_src holds, C code
+decompiled from Shining Force III. That code, the game and everything on its discs belong to their owners. The
+translation belongs to the Shining Force III Translation Project.
 Other people's software in this download keeps its own licence: see NOTICE.txt.
 This is a fan project. It is not made, supported or approved by SEGA.
 
-Source: https://github.com/Laditude/sf3pc and https://github.com/Laditude/sf3-decomp
+SOURCE
+The source code of the programs in this download:
+- https://github.com/Laditude/sf3pc, commit 5a6ef1a
+- https://github.com/Laditude/sf3-decomp, commit 5067fd8f

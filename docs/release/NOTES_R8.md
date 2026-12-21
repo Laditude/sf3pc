@@ -29,4 +29,4 @@ A native Windows version of Shining Force III, made from your own discs. This is
 - The edition cards are plain, without pictures.
 
 ## Licence
-The Apache License 2.0 covers this project's own work. It does not cover the game's code, which the program contains in decompiled form, or anything on the discs: those belong to their owners. `README.txt` and `NOTICE.txt` in the zip give the details. This is a fan project. It is not made, supported or approved by SEGA.
+The program, sf3pc64.exe, is released under the GNU General Public License version 3, which also covers the SF3 Decomp project's own tools, data and C code. The Apache License 2.0 covers the SF3PC project's own work: the runtime's own code, the launcher and the installer. Neither licence covers the game's code, which the program contains in decompiled form, or anything on the discs: those belong to their owners. The source code: https://github.com/Laditude/sf3pc (commit 5a6ef1a) and https://github.com/Laditude/sf3-decomp (commit 5067fd8f). `README.txt` and `NOTICE.txt` in the zip give the details. This is a fan project. It is not made, supported or approved by SEGA.
