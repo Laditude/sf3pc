@@ -15,7 +15,7 @@ let launching = false;
 // what a Launch button can do now (both points): ST pcapp's state (pcNow()), PLAN the page's PC plan, RUNNING a job or a Launch
 // going on. -> {show: 'loading' | 'install' | 'launch', can, update, program_only, unfinished, running, reason}: reason is why it can't (the
 // plan's first reason), '' when it can. program_only (17 Dec 2026, HOTFIX 1's Update check: R5's notes fix reached the Install
-// tab only): the update is this setup's program alone, as the Install tab's note says (pcapp app.update_offer notes
+// tab only): the update is this setup's program alone, as the Install step's note says (pcapp app.update_offer notes
 // 'pcapp.install.update_program'); the Launch step's note and tip then say the program, not the discs or the translation.
 // unfinished (17 Dec 2026, R8's Update check): the last Update was stopped part of the way and the discs and the translation are
 // the install's (the note 'pcapp.install.update_unfinished' without 'pcapp.install.update_needed'): the note and tip say so
