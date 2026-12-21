@@ -80,11 +80,20 @@ SF3Sync's tools (the project's own code).
 
 ## The licence
 
-The Apache-2.0 `LICENSE` covers only what the project's authors own: the runtime and tools, project-made data, and the
-wholly original parts of SF3Sync. It cannot license the decompiled game code, Sega's assets, or the translation
-project's text and art. A release containing the compiled game code (A) or its source (C) therefore mixes licensed
-and unlicensed parts; the README and a NOTICE file should say plainly which folders and binaries the licence covers
-and that the game's code and assets belong to their owners. Third-party libraries keep their own licences: SDL3
+Two licences, since 21 Dec 2026 (the owner chose the GNU GPL version 3 for the SF3 Decomp project, decided 23 Nov 2026 and
+confirmed 21 Dec 2026):
+
+- The Apache-2.0 `LICENSE` covers the SF3PC project's own work: the runtime's own code, sf3pc-launcher.exe, the installer
+  and the tools.
+- The GNU GPL version 3 covers the SF3 Decomp project's own work: its tools, data and own C code (its repository's
+  `LICENSE`; here `docs/release/COPYING.txt`, the same text).
+- `sf3pc64.exe` is built from both projects' code, so the program as a whole is released under the GNU GPL version 3.
+
+Neither covers the decompiled game code, Sega's assets, or the translation project's text and art: they belong to their
+owners. So a package with `sf3pc64.exe` ships `COPYING.txt` (the GPL-3.0) and `LICENSE.txt` (the Apache-2.0), and it names
+the exact source commits of both projects. `release.py` writes all three into every setup (`SOURCE.txt` holds the commits
+and which licence covers what). A public package's README says the same; the R8 package's README_R8.txt was the first
+(branch `installer-r8`). Third-party libraries keep their own licences: SDL3
 (zlib), Dear ImGui (MIT), dav1d and libchdr (BSD), Python (PSF, the installer's embedded Python above), LLVM (Apache-2.0 with LLVM exception) if a compiler
 ships.
 

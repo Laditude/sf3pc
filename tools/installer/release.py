@@ -8,7 +8,8 @@
 EXPORT is SF3Sync's tree (a checkout or a read-only export; only read). OUT gets:
     build/ units/        m3/build.py --out OUT/build --units-dir OUT/units --jobs N (SF3SYNC_ROOT = EXPORT)
     SF3PC-setup/         bundle.py build ... --whole-export --layout RECORD (it compiles sf3pc-launcher.exe too), then sf3pc64.exe
-                         and SDL3.dll beside sf3install.cmd
+                         and SDL3.dll beside sf3install.cmd, and the licences: COPYING.txt (the GNU GPL version 3), LICENSE.txt
+                         (the Apache License 2.0) and SOURCE.txt (both projects' commits; licence_files below)
     smoke/               with --smoke: the install, the run file and the play checks' results
 
 Layout records: --layout takes records made before (a normal banks step leaves FOLDER/pipeline/banks/layout-<template>-*.json.gz;
@@ -58,6 +59,57 @@ NOTICES = [
     ('zlib / zlib-ng (inside python314.dll; the zlib licence)', 'Toolchain/sh-gcc-14.2.0/msys2/usr/share/licenses/zlib/LICENSE'),
 ]
 ART = os.path.join(WORK, 'builder', 'art')                # (the owner's art folder: bundle.py --art, when it is there)
+# (21 Dec 2026, the owner's choice of the GNU GPL version 3 for the SF3 Decomp project) a setup's licence texts, beside sf3pc64.exe
+LICENCE_FILES = (('COPYING.txt', os.path.join(REPO, 'docs', 'release', 'COPYING.txt')),   # the GPL-3.0: sf3pc64.exe as a whole
+                 ('LICENSE.txt', os.path.join(REPO, 'LICENSE')))                           # the Apache-2.0: SF3PC's own work
+SOURCES = (('SF3PC', 'https://github.com/Laditude/sf3pc'), ('SF3 Decomp', 'https://github.com/Laditude/sf3-decomp'))
+SOURCE_TXT = '''SOURCE
+The source code of the programs in this folder:
+- {sf3pc_url}, commit {sf3pc}{dirty}
+- {decomp_url}, commit {decomp}
+
+LICENCE
+- The GNU General Public License version 3 (COPYING.txt) covers the SF3 Decomp project's own work: its tools, data and
+  own C code in sf3sync_src.
+- The Apache License 2.0 (LICENSE.txt) covers the SF3PC project's own work: the runtime's own code, sf3pc-launcher.exe and
+  the installer folder.
+- sf3pc64.exe is built from both projects' code, so the program as a whole is released under the GNU General Public
+  License version 3 (COPYING.txt).
+Neither licence covers the game's code. sf3pc64.exe contains, and the decomp folder in sf3sync_src holds, C code
+decompiled from Shining Force III. That code, the game and everything on its discs belong to their owners. The
+translation belongs to the Shining Force III Translation Project.
+Other people's software in this folder keeps its own licence: see NOTICE.txt.
+This is a fan project. It is not made, supported or approved by SEGA.
+'''
+
+
+def sf3pc_commit():
+    """this checkout's commit (full) and whether its tracked files have local changes -> (sha or None, dirty)"""
+    try:
+        r = subprocess.run(['git', '-C', REPO, 'rev-parse', 'HEAD'], capture_output=True, text=True, timeout=60)
+        s = subprocess.run(['git', '-C', REPO, 'status', '--porcelain', '--untracked-files=no'], capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return None, False
+    return (r.stdout.strip() or None) if r.returncode == 0 else None, bool(s.stdout.strip())
+
+
+def licence_files(setup, decomp, sf3pc=None):
+    """(21 Dec 2026) the setup's licences beside sf3pc64.exe: COPYING.txt (the GNU GPL version 3, docs/release/COPYING.txt),
+    LICENSE.txt (this repository's Apache License 2.0) and SOURCE.txt, which names the source commits of the programs (this
+    checkout's, and DECOMP, the SF3 Decomp export's) and which licence covers what (the wording of the public R8 package's
+    README). SF3PC = (sha, dirty) for a test, else this checkout's; a checkout with local changes is named so in SOURCE.txt"""
+    sha, dirty = sf3pc if sf3pc else sf3pc_commit()
+    if not sha: raise SystemExit("SOURCE.txt: this checkout's commit could not be read (git)")
+    if not re.fullmatch(r'[0-9a-f]{8,40}', decomp or ''):
+        raise SystemExit(f'SOURCE.txt: the SF3 Decomp commit is not known ({decomp!r}): give --decomp-commit SHA')
+    for name, src in LICENCE_FILES:
+        if not os.path.isfile(src): raise SystemExit(f'the licence text {name} is not here: {src}')
+        shutil.copyfile(src, os.path.join(setup, name))
+    with open(os.path.join(setup, 'SOURCE.txt'), 'w', encoding='utf-8', newline='\r\n') as f:
+        f.write(SOURCE_TXT.format(sf3pc_url=SOURCES[0][1], sf3pc=sha, decomp_url=SOURCES[1][1], decomp=decomp,
+                                  dirty=' (with local changes that are not in that commit)' if dirty else ''))
+    if dirty: say('SOURCE.txt: this checkout has local changes that are not in its commit (named so in SOURCE.txt)')
+    return sha, dirty
 GATE = os.path.join(SF3PC, 'bdata', 'gate.ps1')
 RUNS = os.path.join(SF3PC, 'release_test', 'runs_us.json')
 OLD_INSTALL = os.path.join(SF3PC, 'release_test', 'smoke_us').replace('\\', '/')     # the install path inside the template run file
@@ -168,6 +220,7 @@ def step_bundle(a, out, env):
     # (11 Dec 2026) the front door: both start the one app (installer/front.py), not setup's own window
     if 'installer\\front.py' not in open(os.path.join(setup, 'sf3pc-setup.cmd'), encoding='utf-8', errors='replace').read():
         raise SystemExit('the bundle\'s sf3pc-setup.cmd does not start the one app (installer\\front.py)')
+    licence_files(setup, a.decomp_commit or os.path.basename(a.export.rstrip('\\/')).lower())
     say(f'bundle: {setup}')
     return setup
 
@@ -343,6 +396,8 @@ def main():
     ap.add_argument('--disc', action='append', default=[], metavar='SLOT=IMAGE', help="to make the records: S3, S1, S2 (bundle.py --record-layout, "
                     'one per edition the PC offers)')
     ap.add_argument('--jobs', type=int, default=4)
+    ap.add_argument('--decomp-commit', metavar='SHA', help="the SF3 Decomp commit EXPORT was made from, for SOURCE.txt (default: EXPORT's "
+                    'folder name, when it is a commit, as an export r9\\src\\<sha8>)')
     ap.add_argument('--embed', default=EMBED); ap.add_argument('--trace', default=TRACE); ap.add_argument('--expat', default=EXPAT)
     ap.add_argument('--setup', metavar='SF3PC-setup', help='use a bundle made before (no build, no bundling): with --smoke, to test it again')
     ap.add_argument('--no-gate', action='store_true', help='skip the CPU gate (bdata/gate.ps1)')
