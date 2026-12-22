@@ -201,8 +201,9 @@ def make_layout(a, export, template):
     if HERE not in sys.path: sys.path.insert(0, HERE)
     import banks
     tc = banks.toolchain(export)
-    if not tc: raise SystemExit("--record-layout: the SH-2 compiler is not here (SF3_SH2_TOOLCHAIN, or the folder SF3Sync's "
-                                'tools/decomp/hybrid.py names): a layout record needs one normal build')
+    if not tc: raise SystemExit("--record-layout: the SH-2 compiler is not here (the export's tools/build_paths.py finds none: "
+                                'SF3_SH2_TOOLCHAIN, the setup\'s saturn_toolchain, the developer\'s folder; an older export: '
+                                'SF3_SH2_TOOLCHAIN or the folder its tools/decomp/hybrid.py names): a layout record needs one normal build')
     discs = dict(d.split('=', 1) for d in a.disc)
     miss = [s for s in ('S3', 'S1', 'S2') if s not in discs]
     if miss: raise SystemExit(f'--record-layout needs --disc for {", ".join(miss)} (the all-in-one is built from S3, S1 and S2)')

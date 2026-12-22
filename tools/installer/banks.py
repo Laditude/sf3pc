@@ -41,8 +41,9 @@ matching record,
 a PLAYER'S install stops with a plain message (this setup has no build plan for this code): the normal build compiles
 everything with the SH-2 compiler and is known to drop bank bytes (Work/sf3pc/bdata_report.md), so it runs only on a
 developer's explicit opt-in: `sf3install.py install --normal-build`, or SF3PC_ALLOW_NORMAL_BUILD=1 in the environment (set
-ALLOW_NORMAL_BUILD). It then runs where the SH-2 compiler is (SF3Sync's tools/decomp/hybrid.py: SF3_SH2_TOOLCHAIN, else its
-fixed folder) and writes its own record beside the image; with no compiler either, the step stops and says so.
+ALLOW_NORMAL_BUILD). It then runs where the SH-2 compiler is (`toolchain` below: the export's tools/build_paths.py, or for an
+export before 22 Dec 2026 SF3_SH2_TOOLCHAIN, else hybrid.py's fixed folder) and writes its own record beside the image; with
+no compiler either, the step stops and says so.
 bundle.py --record-layout runs the builder itself and is not affected.
 """
 import os, re, sys, gzip, json, zlib, struct, hashlib, subprocess, time, threading
