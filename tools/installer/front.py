@@ -10,6 +10,9 @@ file sets the rest of the environment before the server starts:
 - SF3SYNC_BUILDER_DATA: the builder's data folder (its settings, pcapp.json, mods): --data, else the variable when it is set,
   else %APPDATA%\\SF3Sync\\SF3PC\\builder, beside SF3PC's own user data (the saves, the install pointer);
 - SF3_NO_DEV_DISCS=1: the builder suggests no developer's disc paths;
+- SF3_NO_DEV_TOOLCHAIN=1 (22 Dec 2026): a Saturn image build takes its compilers from the setup's own saturn_toolchain folder
+  (SF3 Decomp's tools/build_paths.py), never from the developer's folders, so a setup on the developer's computer builds as it
+  does on any other;
 - BROWSER, when it is not set: Edge's or Chrome's app window (--app, the way setup's window opened), so the builder's own
   start (Python's webbrowser) opens the page there; with neither, the default browser.
 
@@ -226,6 +229,7 @@ def main():
     data = os.path.abspath(a.data or os.environ.get('SF3SYNC_BUILDER_DATA') or default_data())
     os.environ['SF3SYNC_BUILDER_DATA'] = data
     os.environ['SF3_NO_DEV_DISCS'] = '1'
+    os.environ['SF3_NO_DEV_TOOLCHAIN'] = '1'
     if not os.environ.get('BROWSER'):
         b = app_browser()
         if b: os.environ['BROWSER'] = b

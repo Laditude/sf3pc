@@ -41,8 +41,9 @@ matching record,
 a PLAYER'S install stops with a plain message (this setup has no build plan for this code): the normal build compiles
 everything with the SH-2 compiler and is known to drop bank bytes (Work/sf3pc/bdata_report.md), so it runs only on a
 developer's explicit opt-in: `sf3install.py install --normal-build`, or SF3PC_ALLOW_NORMAL_BUILD=1 in the environment (set
-ALLOW_NORMAL_BUILD). It then runs where the SH-2 compiler is (SF3Sync's tools/decomp/hybrid.py: SF3_SH2_TOOLCHAIN, else its
-fixed folder) and writes its own record beside the image; with no compiler either, the step stops and says so.
+ALLOW_NORMAL_BUILD). It then runs where the SH-2 compiler is (`toolchain` below: the export's tools/build_paths.py, or for an
+export before 22 Dec 2026 SF3_SH2_TOOLCHAIN, else hybrid.py's fixed folder) and writes its own record beside the image; with
+no compiler either, the step stops and says so.
 bundle.py --record-layout runs the builder itself and is not affected.
 """
 import os, re, sys, gzip, json, zlib, struct, hashlib, subprocess, time, threading
@@ -303,18 +304,40 @@ def find_layout(dirs, template, switches, decomp_sha1):
 
 
 def toolchain(root):
-    """the SH-2 compiler's folder a normal build compiles with (SF3Sync tools/decomp/hybrid.py `TC`: SF3_SH2_TOOLCHAIN, else
-    its fixed folder), or None when sh2eb-elf-gcc is not there"""
-    tc = os.environ.get('SF3_SH2_TOOLCHAIN')
-    if not tc:
-        try:
-            m = re.search(r"^TC\s*=\s*os\.environ\.get\(\s*'SF3_SH2_TOOLCHAIN'\s*\)\s*or\s*r?'([^']+)'",
-                          open(os.path.join(root, 'tools', 'decomp', 'hybrid.py'), encoding='utf-8', errors='replace').read(), re.M)
-            tc = m and m.group(1)
-        except OSError:
-            tc = None
+    """the SH-2 compiler's folder a normal build compiles with, or None when sh2eb-elf-gcc is not there. Since SF3 Decomp's
+    fixed-paths-2 (22 Dec 2026) the export's tools/build_paths.py is the one place a build finds its compilers (hybrid.py's
+    `TC = build_paths.folder('sh2')`): its answer is asked here (`--json`, this process's environment: SF3_SH2_TOOLCHAIN,
+    then the setup's saturn_toolchain folder beside SF3PC_INSTALLER's, then the developer's folders unless
+    SF3_NO_DEV_TOOLCHAIN=1). An older export has no build_paths.py: SF3_SH2_TOOLCHAIN, else the folder hybrid.py names
+    (`TC = os.environ.get('SF3_SH2_TOOLCHAIN') or r'...'`)"""
+    tc = build_paths_folder(root, 'sh2')
+    if tc is False:                                  # (an export before build_paths.py)
+        tc = os.environ.get('SF3_SH2_TOOLCHAIN')
+        if not tc:
+            try:
+                m = re.search(r"^TC\s*=\s*os\.environ\.get\(\s*'SF3_SH2_TOOLCHAIN'\s*\)\s*or\s*r?'([^']+)'",
+                              open(os.path.join(root, 'tools', 'decomp', 'hybrid.py'), encoding='utf-8', errors='replace').read(), re.M)
+                tc = m and m.group(1)
+            except OSError:
+                tc = None
     if tc and any(os.path.isfile(os.path.join(tc, 'sh2eb-elf-gcc' + x)) for x in ('.exe', '')): return tc
     return None
+
+
+def build_paths_folder(root, name):
+    """the folder ROOT's tools/build_paths.py gives the set NAME (sh2, m68k, mingw) in this process's environment; None when it
+    names none or can't be asked; False when ROOT has no build_paths.py (an export before 22 Dec 2026)"""
+    bp = os.path.join(root, 'tools', 'build_paths.py')
+    if not os.path.isfile(bp): return False
+    try:
+        r = subprocess.run([sys.executable, '-I', '-B', bp, '--json'], cwd=root, capture_output=True, text=True,
+                           encoding='utf-8', errors='replace', timeout=120)
+        j = json.loads(r.stdout) if r.returncode == 0 else {}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    s = (j.get('sets') or j).get(name) if isinstance(j, dict) else None      # ({set: {folder, from}}; `sets` as the lead wrote it)
+    if not isinstance(s, dict) or s.get('from') == 'missing': return None
+    return s.get('folder') or None
 
 
 def plan_switches(root, env, discs, template=TEMPLATE):

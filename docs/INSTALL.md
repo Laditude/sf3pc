@@ -792,6 +792,59 @@ need `-B` on those steps (SF3Sync's `jobs`/launch code) or a cache folder: an op
   to `Work/sf3pc/downloads/cpython-3.14.2-expat/COPYING`; it is not in the repository, `build` reads it.
 - *Other notices* (30 Nov 2026, [LICENSES.md](LICENSES.md)). `build --notice TITLE=FILE` (repeatable) appends a licence text the same way, under an index at the top of NOTICE.txt. `release.py` passes four from the toolchain folders: SDL3's, the MinGW-w64 runtime's (statically linked; its notice is required in a binary), LLVM's `LICENSE.TXT` (libc++, libunwind, compiler-rt) and zlib's. A missing file stops the release. (Until 10 Dec 2026, branch `lexe`, release.py held the list but never passed it: the release bundles before then, up to `SF3PC-setup-7ef59ea8-353f088`, have Expat's notice only.)
 
+### Saturn images in the setup (22 Dec 2026, branch `sat-images`; the owner's A2, SF3 Decomp's `fixed-paths-2`)
+
+The one app builds Saturn images too, from the setup's own export. A setup then carries what that build runs:
+
+- **The compilers: `saturn_toolchain\`** (`sh2eb-elf\`, `m68k-elf\`, `mingw64\bin\`). SF3 Decomp's `tools/build_paths.py`
+  is the one place a build finds its compilers: a variable (`SF3_SH2_TOOLCHAIN`, `SF3_M68K_TOOLCHAIN`, `SF3_MINGW_BIN`), else
+  `<the folder above SF3PC_INSTALLER>\saturn_toolchain`, else the developer's folders unless `SF3_NO_DEV_TOOLCHAIN=1`.
+  `release.py`'s `step_toolchain` runs the export's `tools/build_paths.py copy SETUP\saturn_toolchain --from-this-pc` (the
+  export's list `tools/saturn_toolchain.json`: every file's size and SHA-1 checked), then asks `build_paths.py --json` with the
+  setup's environment that each set comes from the setup. An export before `fixed-paths-2` has no list: the release stops,
+  unless `--no-saturn-toolchain` (a setup that builds no Saturn image).
+- **The environment.** `front.py` sets `SF3PC_INSTALLER` (as before) and `SF3_NO_DEV_TOOLCHAIN=1`, so a setup takes only its
+  own copy, also on the developer's computer. Nothing in a setup sets the toolchain variables (one would win over the
+  setup's folder); the smoke test's app starts with them removed.
+- **The compiler check for the banks step** (`banks.toolchain`, used by the layout records and `setup_core`): it asks the
+  export's `build_paths.py --json` for the `sh2` folder. An export before `fixed-paths-2` is read as before (`SF3_SH2_TOOLCHAIN`,
+  else the folder hybrid.py's `TC` line names).
+- **numpy** (the Definitive's compact films, the export's `tools/video/cinepak.py`): `bundle.py build --site DIR` copies DIR's
+  packages into `python\site-packages` (no `__pycache__`) and names that folder on `python314._pth`. `release.py --site`
+  defaults to `Work/sf3pc/downloads/numpy-2.4.1-cp314-win_amd64/site` (numpy 2.4.1 for Python 3.14, 64-bit: `numpy`,
+  `numpy.libs`, `numpy-2.4.1.dist-info`, copied from a Python 3.14 install on 22 Dec 2026, not downloaded); `site_check`
+  checks the wheel tag and every file against the package's RECORD, and numpy's licence (its dist-info's
+  `licenses\LICENSE.txt`, which also holds OpenBLAS's, LAPACK's and the GCC runtime's) goes into NOTICE.txt. 52.9 MB.
+- **The whole Python.** `bundle.py build --whole-python` keeps every file of the embeddable package. The trace proves what an
+  install imports, and an image build runs about a hundred processes of the builder that no install trace saw; the
+  extension modules a trace drops are about 3 MB.
+- **The compilers' source: `SF3PC-toolchain-source\`, beside the setup folder** (22 Dec 2026; the lead's choice A of PC
+  Native's source offer plan). The GPL and the LGPL ask for the corresponding source with the programs, so the folder goes
+  wherever the setup goes. `release.py`'s `step_toolchain_source` (`toolchain_source.py`) writes it after the toolchain step:
+  - the GNU archives that SF3 Decomp's `tools/build_toolchain_sh2.sh` and `tools/drv68k/build_toolchain.sh` unpack (their
+    SHA-256 equal to the SH-2 script's pins);
+  - MSYS2's source package of every package a shipped DLL comes from, with its `.sig`. Which package: the one that owns this
+    PC's MSYS2 file of the same name and SHA-1 (MSYS2's package records, `var\lib\pacman\local`). Each archive is checked
+    against the `SHA256SUMS.txt` it was downloaded with, and each `.sig` with MSYS2's `gpgv` and keyring (the key not in
+    `msys2-revoked`);
+  - `BUILD_INFO.txt` (the SH-2 set's build record; this PC's folders become `<prefix>` and `<build>`), `README.txt` (which
+    shipped file comes from which archive under which licence, and how the programs were built) and `SHA256SUMS.txt`.
+  It also adds a section to `SOURCE.txt` (the archives and their SHA-256; `saturn_toolchain\SOURCE.txt` gets the same) and to
+  `NOTICE.txt` (the same file table, and every licence text besides the GPL: what each package installs under
+  `mingw64\share\licenses`, or for GMP, MPFR, MPC and isl the text read from the upstream archive in their source package: one
+  member of a fixed name, with a byte cap, never unpacked). The archives are copied byte for byte; a shipped file with no
+  known source stops the release. `--toolchain-src SRC` names where this PC keeps them (`SRC\m68k_src`, `SRC\msys2_src`; default
+  the `downloads` folder beside the export's MSYS2).
+- **The release check** (`toolchain_source.check`): `release.py --check SETUP` on its own, after the source step, and before
+  every smoke. It fails when the folder is not beside the setup, when a file is not the one its `SHA256SUMS.txt` names or is
+  not listed, when `SOURCE.txt` names an archive the folder doesn't hold, or when a text (`README.txt`, `BUILD_INFO.txt`,
+  `SHA256SUMS.txt`, the `SOURCE.txt` sections) names a drive path, a Users folder, an e-mail address or this PC's user name.
+
+Checks: finding 65 of the installer's suite (stand-ins for the export's `build_paths.py`, the package and the wheel), and
+finding 66 (the source folder, its gaps and the release check, on a stand-in MSYS2 and archives). The
+whole chain (a setup's one app building the owner's Definitive) is the release's acceptance check once the pin holds
+`fixed-paths-2`; the decomp side proved the same build from the 37-file copy alone (its sat1 handover, 22 Dec 2026).
+
 ## The window (27 Nov 2026, branch `installer-gui`)
 
 Since 11 Dec 2026 (branch `fd1`) the bundle's exe and .cmd no longer start this window. They open the one app instead:

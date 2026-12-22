@@ -3,7 +3,7 @@
     python -I tools/installer/bundle.py tracer  OUT_DIR  --embed UNPACKED
     python -I tools/installer/bundle.py build   OUT_DIR  --embed UNPACKED --export SF3SYNC_ROOT --trace LOG_DIR [--zip FILE] [--no-decomp | --whole-export]
                                                 [--record-layout --disc S3=IMAGE --disc S1=IMAGE --disc S2=IMAGE [--layout-work DIR] [--edition ID ...]]
-                                                [--layout [TEMPLATE=]RECORD ...] [--art DIR | --public]
+                                                [--layout [TEMPLATE=]RECORD ...] [--art DIR | --public] [--site DIR] [--whole-python]
     python -I tools/installer/bundle.py exe     OUT_EXE --export-name NAME [--icon ICO]    (sf3pc-launcher.exe alone, as `build` makes it)
 
 UNPACKED is python.org's embeddable package (python-3.x.y-embed-amd64.zip) unpacked; it is only read. SF3SYNC_ROOT is the
@@ -23,6 +23,11 @@ Nothing is listed by hand. What goes in is what a real install opened:
      run imported. The standard library itself (python314.zip) is kept whole: its modules import the optional ones
      (ssl, sqlite3 ...) inside try/except or inside functions, and the run can't prove those paths unused for every use
      of the installer, only that the extension is never loaded.
+   - (22 Dec 2026) --whole-python: every file of the package, none dropped. A setup that builds Saturn images runs the
+     builder's whole image build under this Python (about a hundred processes the install's trace never saw), so what an
+     install imported proves nothing for it; the extension modules a trace would drop are about 3 MB.
+   - (22 Dec 2026) --site DIR: DIR's packages (release.py: numpy, for a Saturn build's compact films) into
+     python/site-packages, copied whole (no __pycache__) and named on python314._pth.
    Then python314._pth (the search path: the stdlib zip, the python folder, the installer folder; no `import site`, so no
    user site, no PYTHONPATH, no registry), the launcher sf3install.cmd, NOTICE.txt (the package's LICENSE.txt) and
    MANIFEST.txt (every file's size and SHA-1) are written. With the front door (installer/front.py) and the builder's server
@@ -82,6 +87,7 @@ ART_FILES = tuple(f'{k}_card.webp' for k in ('base', 'definitive', 'enhanced', '
 
 # DLLs that only one extension module loads (the package's layout; checked by the full install's own run)
 DLL_OF = {'sqlite3.dll': '_sqlite3', 'libssl-3.dll': '_ssl', 'libffi-8.dll': '_ctypes'}
+SITE_DIR = 'site-packages'                       # (22 Dec 2026) --site's folder in python/, named on python314._pth
 DLL_OF_ANY = {'libcrypto-3.dll': ('_hashlib', '_ssl')}
 
 SITECUSTOMIZE = r'''import sys, os, atexit
@@ -195,8 +201,9 @@ def make_layout(a, export, template):
     if HERE not in sys.path: sys.path.insert(0, HERE)
     import banks
     tc = banks.toolchain(export)
-    if not tc: raise SystemExit("--record-layout: the SH-2 compiler is not here (SF3_SH2_TOOLCHAIN, or the folder SF3Sync's "
-                                'tools/decomp/hybrid.py names): a layout record needs one normal build')
+    if not tc: raise SystemExit("--record-layout: the SH-2 compiler is not here (the export's tools/build_paths.py finds none: "
+                                'SF3_SH2_TOOLCHAIN, the setup\'s saturn_toolchain, the developer\'s folder; an older export: '
+                                'SF3_SH2_TOOLCHAIN or the folder its tools/decomp/hybrid.py names): a layout record needs one normal build')
     discs = dict(d.split('=', 1) for d in a.disc)
     miss = [s for s in ('S3', 'S1', 'S2') if s not in discs]
     if miss: raise SystemExit(f'--record-layout needs --disc for {", ".join(miss)} (the all-in-one is built from S3, S1 and S2)')
@@ -365,6 +372,7 @@ def build(a):
     if os.path.exists(out) and os.listdir(out): raise SystemExit(f'{out} is not empty')
     if a.public and a.art:
         raise SystemExit('--public: a public bundle carries no art (the art is the owner\'s game art, for local setups only): not with --art')
+    if a.site and not os.path.isdir(a.site): raise SystemExit(f'--site {a.site}: no such folder')
     art = art_files(a.art) if a.art else {}       # (checked before the slow steps)
     if (a.record_layout or a.layout) and a.no_decomp:
         raise SystemExit('a layout record is for the banks step, which needs decomp/ (--whole-export): not with --no-decomp')
@@ -403,15 +411,26 @@ def build(a):
         src = os.path.join(a.embed, n)
         if n == 'python314._pth': continue
         mod = os.path.splitext(n)[0]
-        if n.endswith('.pyd') and mod not in modules: dropped.append(n); continue
-        if n in DLL_OF and DLL_OF[n] not in modules: dropped.append(n); continue
-        if n in DLL_OF_ANY and not any(m in modules for m in DLL_OF_ANY[n]): dropped.append(n); continue
+        if not a.whole_python:
+            if n.endswith('.pyd') and mod not in modules: dropped.append(n); continue
+            if n in DLL_OF and DLL_OF[n] not in modules: dropped.append(n); continue
+            if n in DLL_OF_ANY and not any(m in modules for m in DLL_OF_ANY[n]): dropped.append(n); continue
         keep.append(n)
         files['python/' + n] = src
     for dest, src in files.items():
         d = os.path.join(out, dest)
         os.makedirs(os.path.dirname(d), exist_ok=True)
         shutil.copyfile(src, d)
+    nsite = 0
+    if a.site:                                   # (22 Dec 2026) the site packages, whole: python/site-packages
+        for dp, dn, fn in os.walk(a.site):
+            dn[:] = [x for x in dn if x != '__pycache__']
+            for n in fn:
+                if n.endswith('.pyc'): continue
+                d = os.path.join(out, 'python', SITE_DIR, os.path.relpath(os.path.join(dp, n), a.site))
+                os.makedirs(os.path.dirname(d), exist_ok=True)
+                shutil.copyfile(os.path.join(dp, n), d)
+                nsite += 1
     if dsha:
         with open(os.path.join(out, PIPE + 'sf3pc_bundle.json'), 'w', encoding='utf-8', newline='\n') as f:
             json.dump(dict(decomp_sha1=dsha, export=os.path.basename(export), note='decomp/ left out of the bundle; this is the export\'s'), f, indent=1)
@@ -426,7 +445,7 @@ def build(a):
     def text(rel, s):
         with open(os.path.join(out, rel), 'w', encoding='utf-8', newline='\n') as f: f.write(s)
     with open(os.path.join(out, 'python', 'python314._pth'), 'w', encoding='ascii', newline='\r\n') as f:
-        f.write('python314.zip\n.\n..\\installer\nimport site\n')
+        f.write('python314.zip\n.\n' + (SITE_DIR + '\n' if a.site else '') + '..\\installer\nimport site\n')
     notice = open(os.path.join(a.embed, 'LICENSE.txt'), encoding='utf-8', newline='').read()
     # the other notices (docs/LICENSES.md): each TITLE=FILE under its own heading, the file's text as it is. --expat is the
     # first of them (pyexpat.pyd is Expat, MIT: the package's LICENSE.txt does not hold its notice)
@@ -461,7 +480,8 @@ def build(a):
     print(f'bundle {out}: {len(rows)} files, {tot:,} bytes; pipeline {sum(1 for k in files if k.startswith(PIPE))} files, '
           f'installer {sum(1 for k in files if k.startswith("installer/"))}, layout records {len(lays)}, art {len(art)}'
           + (' (public: no art)' if a.public else '') + f'; python kept {len(keep)}, '
-          f'dropped {", ".join(dropped) or "none"}')
+          f'dropped {", ".join(dropped) or "none"}' + (' (--whole-python)' if a.whole_python else '')
+          + (f'; site-packages {nsite} files' if a.site else ''))
     ndirs = [p for p in listed if p.startswith(norm(export) + os.sep) and os.path.isdir(p)]
     print(f'directories the run listed under the pipeline: {len(ndirs)}')
     if a.zip:
@@ -491,6 +511,10 @@ def main():
     b.add_argument('--art', metavar='DIR', help="the owner's art folder: its cards, Link painting and icons (ART_FILES) into OUT/art, and "
                    'app-icon.ico as sf3pc-launcher.exe\'s icon. Game art: local setups only')
     b.add_argument('--public', action='store_true', help='a bundle to publish: refuses --art (no game art in it)')
+    b.add_argument('--site', metavar='DIR', help='packages for the setup\'s Python (numpy for a Saturn build): DIR\'s contents into '
+                   'python/site-packages, named on python314._pth')
+    b.add_argument('--whole-python', action='store_true', help='every file of the embeddable package (a setup that builds Saturn '
+                   'images: the trace of an install does not cover an image build)')
     b.set_defaults(fn=build)
     e = sub.add_parser('exe', help='sf3pc-launcher.exe alone (build makes it in every bundle with the front door)')
     e.add_argument('out'); e.add_argument('--export-name', required=True, help="the export's folder name in sf3sync_src")
