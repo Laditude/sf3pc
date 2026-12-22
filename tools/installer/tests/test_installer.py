@@ -5360,7 +5360,7 @@ def t64_licence_files(inst):
         stopped = True
     check(64, 'an export whose commit is not known stops the release (--decomp-commit)', stopped)
     rs = open(os.path.join(inst, 'release.py'), encoding='utf-8').read()
-    check(64, "release.py's bundle step writes them into the setup", 'licence_files(setup, a.decomp_commit' in rs)
+    check(64, "release.py's bundle step writes them into the setup", 'licence_files(setup, decomp)' in rs)
 
 
 T65_BUILD_PATHS = r"""
@@ -5497,6 +5497,175 @@ def t65_saturn_images(inst):
         env(**{k: v for k, v in keep.items() if v is not None})
 
 
+def t66_toolchain_source(inst):
+    """(22 Dec 2026, the lead's choice A of PC Native's source_offer_plan) the compilers' source beside the setup
+    (toolchain_source.make), and the release check (toolchain_source.check, release.py --check)"""
+    sys.path.insert(0, inst)
+    try:
+        import toolchain_source as ts
+    finally: sys.path.remove(inst)
+    import hashlib, tarfile, io, json, re
+    F = fresh('inst66')
+    def put(p, data=b''):
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        open(p, 'wb').write(data if isinstance(data, bytes) else data.encode())
+    h256 = lambda b: hashlib.sha256(b).hexdigest()
+    h1 = lambda b: hashlib.sha1(b).hexdigest()
+    def tar_bytes(mode, members):
+        bio = io.BytesIO()
+        with tarfile.open(fileobj=bio, mode=mode) as t:
+            for name, data, kind in members:
+                ti = tarfile.TarInfo(name)
+                if kind == 'dir': ti.type = tarfile.DIRTYPE; t.addfile(ti)
+                elif kind == 'link': ti.type = tarfile.SYMTYPE; ti.linkname = '../x'; t.addfile(ti)
+                else: ti.size = len(data); t.addfile(ti, io.BytesIO(data))
+        return bio.getvalue()
+    # a stand-in world: the export (manifest, build scripts), this PC's MSYS2 (DLLs, package records, licences), the archives
+    def world(root, gmp_member=('gmp-6.3.0/COPYING.LESSERv3', b'GNU LESSER GENERAL PUBLIC LICENSE v3 (stand-in)\n', 'file'),
+              extra_file=None, dll_bytes=None):
+        exp, msys, src = (os.path.join(root, n) for n in ('export', 'msys64', 'downloads'))
+        gcc, binu = b'gcc archive', b'binutils archive'
+        put(os.path.join(src, 'm68k_src', 'gcc-1.0.tar.xz'), gcc); put(os.path.join(src, 'm68k_src', 'binutils-2.0.tar.xz'), binu)
+        put(os.path.join(exp, 'tools', 'build_toolchain_sh2.sh'),
+            f'GCC_SHA256={h256(gcc)}\nBINUTILS_SHA256={h256(binu)}\ntar xf "$SRC/binutils-2.0.tar.xz"\ntar xf "$SRC/gcc-1.0.tar.xz"\n')
+        put(os.path.join(exp, 'tools', 'drv68k', 'build_toolchain.sh'), 'tar xf binutils-2.0.tar.xz\ntar xf gcc-1.0.tar.xz\n')
+        put(os.path.join(exp, 'tools', 'build_paths.py'), f'THIS_PC = {{"sh2": r"{root}\\sh2\\bin", "m68k": "", "mingw": r"{msys}\\mingw64\\bin"}}\n')
+        put(os.path.join(root, 'sh2', 'BUILD_INFO.txt'), 'binutils: /d/b/src/binutils-2.0/configure --prefix=/p/tc/sh2 --target=sh-elf\n'
+            'gcc: D:/b/src/gcc-1.0/configure --prefix=/p/tc/sh2 --with-gmp=/mingw64\n')
+        dlls = {'libgmp-10.dll': dll_bytes or b'gmp dll', 'libzstd.dll': b'zstd dll', 'libgcc_s_seh-1.dll': b'libgcc dll'}
+        for n, b in dlls.items(): put(os.path.join(msys, 'mingw64', 'bin', n), b if n != 'libgmp-10.dll' else b'gmp dll')
+        pk = {'gmp': ('mingw-w64-gmp', '6.3.0-2', ['LGPL3', 'GPL'], ['mingw64/bin/libgmp-10.dll']),
+              'zstd': ('mingw-w64-zstd', '1.5.7-2', ['spdx:BSD-3-Clause OR GPL-2.0-or-later'], ['mingw64/bin/libzstd.dll', 'mingw64/share/licenses/',
+                       'mingw64/share/licenses/zstd/', 'mingw64/share/licenses/zstd/LICENSE']),
+              'libgcc': ('mingw-w64-gcc', '16.2.0-6', ['spdx:GPL-3.0-or-later WITH GCC-exception-3.1'], ['mingw64/bin/libgcc_s_seh-1.dll',
+                         'mingw64/share/licenses/libgcc/COPYING.RUNTIME'])}
+        put(os.path.join(msys, 'mingw64', 'share', 'licenses', 'zstd', 'LICENSE'), 'BSD License\nFor Zstandard (stand-in)\n')
+        put(os.path.join(msys, 'mingw64', 'share', 'licenses', 'libgcc', 'COPYING.RUNTIME'), 'GCC RUNTIME LIBRARY EXCEPTION\n\nVersion 3.1, 31 March 2009\n')
+        sums = ''
+        for k, (base, ver, lic, files) in pk.items():
+            d = os.path.join(msys, 'var', 'lib', 'pacman', 'local', f'mingw-w64-x86_64-{k}-{ver}')
+            put(os.path.join(d, 'desc'), f'%NAME%\nmingw-w64-x86_64-{k}\n\n%VERSION%\n{ver}\n\n%BASE%\n{base}\n\n%LICENSE%\n' + '\n'.join(lic) + '\n\n')
+            put(os.path.join(d, 'files'), '%FILES%\n' + '\n'.join(files) + '\n')
+            inner = [(f'{base}/PKGBUILD', b'pkgname=x\n', 'file')]
+            if k == 'gmp': inner.append((f'{base}/gmp-6.3.0.tar.xz', tar_bytes('w:xz', [('gmp-6.3.0', b'', 'dir'), gmp_member]), 'file'))
+            arc = tar_bytes('w:zst', inner)
+            put(os.path.join(src, 'msys2_src', f'{base}-{ver}.src.tar.zst'), arc); put(os.path.join(src, 'msys2_src', f'{base}-{ver}.src.tar.zst.sig'), b'sig')
+            sums += f'{h256(arc)} *{base}-{ver}.src.tar.zst\n'
+        put(os.path.join(src, 'msys2_src', 'SHA256SUMS.txt'), sums)
+        man = {'sets': {'sh2': {'root': 'sh2eb-elf', 'bin': 'bin', 'files': [['bin/sh2eb-elf-gcc.exe', 1, 'x'], ['bin/sh2eb-elf-as.exe', 1, 'x'],
+               ['lib/bfd-plugins/libdep.dll', 1, 'x'], ['libexec/gcc/sh-elf/1.0/libgmp-10.dll', 7, h1(dll_bytes or b'gmp dll')]]},
+               'm68k': {'root': 'm68k-elf', 'bin': 'bin', 'files': [['lib/gcc/m68k-elf/1.0/libgcc.a', 1, 'x'], ['m68k-elf/bin/ld.exe', 1, 'x']]
+                        + ([extra_file] if extra_file else [])},
+               'mingw': {'root': 'mingw64', 'bin': 'bin', 'files': [['bin/libzstd.dll', 8, h1(b'zstd dll')], ['bin/libgcc_s_seh-1.dll', 10, h1(b'libgcc dll')]]}}}
+        put(os.path.join(exp, 'tools', 'saturn_toolchain.json'), json.dumps(man))
+        setup = os.path.join(root, 'out', 'SF3PC-setup')
+        put(os.path.join(setup, 'SOURCE.txt'), 'SOURCE\nThe source code of the programs in this folder: (stand-in)\n')
+        put(os.path.join(setup, 'NOTICE.txt'), 'Third-party components of this package (the Python licence text first, then one section for each of:\n'
+            '  - Expat\n)\n\nPython licence (stand-in)\n')
+        put(os.path.join(setup, 'saturn_toolchain', 'sh2eb-elf', 'bin', 'sh2eb-elf-gcc.exe'), b'x')
+        return dict(exp=exp, msys=msys, src=src, setup=setup, dest=os.path.join(root, 'out', ts.FOLDER),
+                    mingw=os.path.join(msys, 'mingw64', 'bin'), sh2=os.path.join(root, 'sh2', 'bin'))
+    ok_sig = lambda sig, f: 'F' * 40
+    def mk(w, verify=ok_sig):
+        try: return ts.make(w['exp'], w['setup'], w['dest'], w['src'], w['mingw'], w['sh2'], 'aaaa1111', 'bbbb2222', verify=verify, log=lambda *a: None)
+        except ts.Stop as ex: return f'stopped: {ex}'
+    rd = lambda p: open(p, encoding='utf-8', errors='replace').read() if os.path.isfile(p) else ''
+    # (1) a complete world: the folder, its README and sums, the setup's three sections
+    w = world(os.path.join(F, 'good'))
+    r = mk(w)
+    have = sorted(os.listdir(w['dest'])) if os.path.isdir(w['dest']) else []
+    arcs = ['binutils-2.0.tar.xz', 'gcc-1.0.tar.xz', 'mingw-w64-gcc-16.2.0-6.src.tar.zst', 'mingw-w64-gmp-6.3.0-2.src.tar.zst', 'mingw-w64-zstd-1.5.7-2.src.tar.zst']
+    want = sorted(arcs + [a + '.sig' for a in arcs if a.startswith('mingw')] + ['BUILD_INFO.txt', 'README.txt', 'SHA256SUMS.txt'])
+    readme, notice, source = rd(os.path.join(w['dest'], 'README.txt')), rd(os.path.join(w['setup'], 'NOTICE.txt')), rd(os.path.join(w['setup'], 'SOURCE.txt'))
+    same = all(open(os.path.join(w['dest'], a), 'rb').read() == open(os.path.join(w['src'], 'm68k_src' if a.endswith('.xz') else 'msys2_src', a), 'rb').read()
+               for a in arcs)
+    check(66, 'toolchain_source.make: the folder beside the setup holds the GNU archives the build scripts pin, the MSYS2 source package and .sig of '
+          'every shipped DLL (byte for byte), BUILD_INFO.txt, README.txt and SHA256SUMS.txt', isinstance(r, dict) and have == want and same, (r, have))
+    rows = ['sh2eb-elf/bin/sh2eb-elf-gcc.exe', 'sh2eb-elf/bin/sh2eb-elf-as.exe', 'sh2eb-elf/lib/bfd-plugins/libdep.dll',
+            'sh2eb-elf/libexec/gcc/sh-elf/1.0/libgmp-10.dll', 'm68k-elf/lib/gcc/m68k-elf/1.0/libgcc.a', 'm68k-elf/m68k-elf/bin/ld.exe',
+            'mingw64/bin/libzstd.dll', 'mingw64/bin/libgcc_s_seh-1.dll']
+    pairs = [('sh2eb-elf-gcc.exe', 'gcc-1.0.tar.xz'), ('sh2eb-elf-as.exe', 'binutils-2.0.tar.xz'), ('libdep.dll', 'binutils-2.0.tar.xz'),
+             ('libgmp-10.dll', 'mingw-w64-gmp-6.3.0-2.src.tar.zst'), ('libgcc.a', 'gcc-1.0.tar.xz'), ('bin/ld.exe', 'binutils-2.0.tar.xz'),
+             ('libzstd.dll', 'mingw-w64-zstd-1.5.7-2.src.tar.zst'), ('libgcc_s_seh-1.dll', 'mingw-w64-gcc-16.2.0-6.src.tar.zst')]
+    cover = all(re.search(re.escape(f) + r'\s+' + re.escape(a) + r'\s+\S', readme) and re.search(re.escape(f) + r'\s+' + re.escape(a), notice)
+                for f, a in pairs) and all(f in readme and f in notice for f in rows)
+    check(66, '...README.txt and NOTICE.txt say which shipped file comes from which archive under which licence, for every file of the toolchain list',
+          cover and 'GPL-3.0-or-later WITH GCC-exception-3.1' in readme and 'LGPL3, GPL' in readme, readme[-1500:])
+    check(66, "...NOTICE.txt: an index line and a section with each package's licence text (installed ones, and gmp's read from its upstream "
+          "archive inside the source package); the GCC Runtime Library Exception named for libgcc.a",
+          'Saturn compilers (saturn_toolchain)' in notice.split(')\n\n')[0] and 'GNU LESSER GENERAL PUBLIC LICENSE v3 (stand-in)' in notice
+          and 'For Zstandard (stand-in)' in notice and 'Version 3.1, 31 March 2009' in notice and 'libgcc.a too' in notice, notice[-800:])
+    tsec = rd(os.path.join(w['setup'], 'saturn_toolchain', 'SOURCE.txt'))
+    check(66, '...SOURCE.txt gets the section (each archive with its SHA-256; the folder beside the setup), and saturn_toolchain\\SOURCE.txt the same',
+          ts.TITLE in source and all(a in source for a in arcs) and tsec.strip() and tsec.strip() in source
+          and h256(b'gcc archive') in source, source[-600:])
+    bi = rd(os.path.join(w['dest'], 'BUILD_INFO.txt'))
+    check(66, "...BUILD_INFO.txt: this PC's folders replaced (--prefix=<prefix>, <build>/src/...), nothing else changed",
+          '--prefix=<prefix>' in bi and '<build>/src/gcc-1.0/configure' in bi and '<build>/src/binutils-2.0/configure' in bi
+          and '--with-gmp=/mingw64' in bi and not ts.leaks(bi, user=''), bi)
+    c0 = ts.check(w['setup'], user='')
+    check(66, 'toolchain_source.check (the release check) passes that setup', c0 == [], c0)
+    # (2) the release check fails on a gap
+    import shutil as _sh
+    w2 = world(os.path.join(F, 'check')); mk(w2)
+    d2 = w2['dest']
+    p = os.path.join(d2, 'gcc-1.0.tar.xz'); b = open(p, 'rb').read(); open(p, 'wb').write(b + b'!')
+    c1 = ts.check(w2['setup'], user=''); open(p, 'wb').write(b)
+    os.rename(os.path.join(d2, 'mingw-w64-zstd-1.5.7-2.src.tar.zst'), os.path.join(F, 'moved'))
+    c2 = ts.check(w2['setup'], user=''); os.rename(os.path.join(F, 'moved'), os.path.join(d2, 'mingw-w64-zstd-1.5.7-2.src.tar.zst'))
+    put(os.path.join(d2, 'extra.txt'), 'x'); c3 = ts.check(w2['setup'], user=''); os.remove(os.path.join(d2, 'extra.txt'))
+    tp = os.path.join(w2['setup'], 'saturn_toolchain', 'SOURCE.txt'); t0 = rd(tp); put(tp, 'other'); c4 = ts.check(w2['setup'], user=''); put(tp, t0)
+    check(66, '...it fails, naming the file, when an archive is not the file SHA256SUMS.txt names, is missing, when a file is not listed, '
+          'or when saturn_toolchain\\SOURCE.txt is not the same section',
+          any('gcc-1.0.tar.xz: not the file' in x for x in c1) and any('zstd' in x and 'not in the folder' in x for x in c2)
+          and any('extra.txt: not in' in x for x in c3) and any('not the same section' in x for x in c4), (c1, c2, c3, c4))
+    rp = os.path.join(d2, 'README.txt'); r0 = rd(rp)
+    def resum():
+        files = sorted(n for n in os.listdir(d2) if n != 'SHA256SUMS.txt')
+        put(os.path.join(d2, 'SHA256SUMS.txt'), ''.join(f'{h256(open(os.path.join(d2, n), "rb").read())} *{n}\n' for n in files))
+    put(rp, r0 + 'built in C:\\Users\\someone\\x by someone@example.org\n'); resum()
+    c5 = ts.check(w2['setup'], user='someone')
+    put(rp, r0); resum()
+    _sh.move(d2, d2 + '.away'); c6 = ts.check(w2['setup'], user=''); _sh.move(d2 + '.away', d2)
+    check(66, "...a README.txt that names a drive path, a Users folder, an e-mail address or this PC's user name fails the leak check "
+          "(sums or not); the folder missing beside the setup fails", sum(1 for x in c5 if 'README.txt' in x) >= 4
+          and c6 and 'not beside' in c6[0], (c5, c6))
+    rs = subprocess.run([sys.executable, '-I', '-B', os.path.join(inst, 'release.py'), '--check', w2['setup']], capture_output=True, text=True, errors='replace')
+    _sh.move(d2, d2 + '.away')
+    rf = subprocess.run([sys.executable, '-I', '-B', os.path.join(inst, 'release.py'), '--check', w2['setup']], capture_output=True, text=True, errors='replace')
+    _sh.move(d2 + '.away', d2)
+    check(66, 'release.py --check SETUP: the release check alone (exit 0 with the folder, a failure naming it without)',
+          rs.returncode == 0 and 'PASS' in rs.stdout and rf.returncode != 0 and ts.FOLDER in rf.stdout + rf.stderr, (rs.stdout[-300:], rf.stderr[-300:]))
+    # (3) make() stops on a gap, before writing anything
+    stops = {}
+    w3 = world(os.path.join(F, 'gap_dll'), dll_bytes=b'another gmp'); stops['dll'] = mk(w3)
+    w4 = world(os.path.join(F, 'gap_unknown'), extra_file=['bin/strange.exe', 1, 'x']); stops['unknown'] = mk(w4)
+    w5 = world(os.path.join(F, 'gap_pin')); put(os.path.join(w5['src'], 'm68k_src', 'gcc-1.0.tar.xz'), b'changed'); stops['pin'] = mk(w5)
+    w6 = world(os.path.join(F, 'gap_sums')); put(os.path.join(w6['src'], 'msys2_src', 'mingw-w64-zstd-1.5.7-2.src.tar.zst'), b'changed'); stops['sums'] = mk(w6)
+    def bad_sig(sig, f): raise ts.Stop(f'{os.path.basename(sig)}: the signature does not verify')
+    w7 = world(os.path.join(F, 'gap_sig')); stops['sig'] = mk(w7, bad_sig)
+    w8 = world(os.path.join(F, 'gap_link'), gmp_member=('gmp-6.3.0/COPYING.LESSERv3', b'', 'link')); stops['link'] = mk(w8)
+    w9 = world(os.path.join(F, 'gap_big'), gmp_member=('gmp-6.3.0/COPYING.LESSERv3', b'x' * (ts.MEMBER_CAP + 1), 'file')); stops['big'] = mk(w9)
+    w10 = world(os.path.join(F, 'gap_path'), gmp_member=('gmp-6.3.0/sub/COPYING.LESSERv3', b'x', 'file')); stops['path'] = mk(w10)
+    written = [w for w in (w3, w4, w5, w6, w7, w8, w9, w10) if os.path.exists(w['dest'])]
+    check(66, "toolchain_source.make stops, naming it, when a shipped DLL is not this PC's MSYS2 file, a file has no known source, a GNU archive is "
+          "not the scripts' pin, an MSYS2 archive is not its downloaded sum, a signature fails; it writes no folder then",
+          'not the same file' in str(stops['dll']) and 'strange.exe' in str(stops['unknown']) and "build scripts' " in str(stops['pin'])
+          and 'zstd' in str(stops['sums']) and 'signature' in str(stops['sig']) and not written, (stops, written))
+    check(66, "...a licence text inside an upstream archive is read only as a plain file of a fixed name at the archive's top, with a byte cap "
+          "(a link, an oversized member or one in a sub folder stops it)",
+          'not a plain file' in str(stops['link']) and ('more than' in str(stops['big']) or 'not a plain file' in str(stops['big']))
+          and 'not in the archive' in str(stops['path']), (stops['link'], stops['big'], stops['path']))
+    lk = ts.leaks('see https://ftp.gnu.org/gnu/gcc/ and https://repo.msys2.org/mingw/sources/ --with-gmp=/mingw64', user='')
+    lk2 = ts.leaks('--prefix=/p/sf3 and P:\\x and D:/y and a@b.org', user='')
+    check(66, 'toolchain_source.leaks: web addresses and /mingw64 are fine; drive paths in both forms and e-mail addresses are found',
+          lk == [] and len(lk2) == 3, (lk, lk2))
+    rsrc = open(os.path.join(inst, 'release.py'), encoding='utf-8').read()
+    check(66, "release.py: the bundle step writes the source after the toolchain, the release check runs after it and before a smoke",
+          'step_toolchain_source(a, out, setup, sf3pc, decomp)' in rsrc and 'release_check(setup)' in rsrc
+          and rsrc.index('release_check(setup)                        #') < rsrc.index('i, r = smoke(a, out, setup)'))
+
+
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
@@ -5505,7 +5674,8 @@ TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped
          37: t37_launcher, 41: t41_launcher_direct, 47: t47_profile_data, 48: t48_renames, 49: t49_new_game, 50: t50_review_fixes,
          51: t51_launcher_exe, 52: t52_moved_install, 53: t53_pcapp, 54: t54_translation_update, 55: t55_page_modules, 56: t56_preset_template,
          57: t57_launch_editions, 58: t58_front_door, 59: t59_art, 60: t60_town_guide, 61: t61_font_pack, 62: t62_item_texts,
-         63: t63_stopped_update, 64: t64_licence_files, 65: t65_saturn_images, 99: t25_leftovers}
+         63: t63_stopped_update, 64: t64_licence_files, 65: t65_saturn_images, 66: t66_toolchain_source,
+         99: t25_leftovers}
 
 
 def main():

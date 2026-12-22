@@ -2,6 +2,8 @@
 
     python -I tools/installer/release.py EXPORT OUT [--layout [TEMPLATE=]RECORD ... | --disc S3=IMG --disc S1=IMG --disc S2=IMG]
                                          [--jobs 4] [--embed DIR] [--trace LOGDIR] [--expat COPYING] [--no-gate] [--art DIR | --no-art]
+                                         [--toolchain-src SRC]
+    python -I tools/installer/release.py --check SETUP      (the release check of a setup made before: toolchain_source.check)
                                          [--setup BUNDLE] [--smoke --discs owner-us|owner-linked|owner-originals [--template ID]
                                           [--carry-on FOLDER] [--runs FILE] [--runs-jobs 2] [--no-play]]
 
@@ -11,6 +13,7 @@ EXPORT is SF3Sync's tree (a checkout or a read-only export; only read). OUT gets
                          sf3pc-launcher.exe too), then sf3pc64.exe and SDL3.dll beside sf3install.cmd, and the licences:
                          COPYING.txt (the GNU GPL version 3), LICENSE.txt (the Apache License 2.0) and SOURCE.txt (both
                          projects' commits; licence_files below); then saturn_toolchain/ (step_toolchain below)
+    SF3PC-toolchain-source/  the compilers' source (step_toolchain_source below; it goes wherever SF3PC-setup goes)
     smoke/               with --smoke: the install, the run file and the play checks' results
 
 Layout records: --layout takes records made before (a normal banks step leaves FOLDER/pipeline/banks/layout-<template>-*.json.gz;
@@ -33,8 +36,13 @@ Saturn images (22 Dec 2026; the owner's A2: the setup builds Saturn images too; 
   3.14 install's site-packages, never downloaded by this script). site_check reads its wheel tag (cp314, win_amd64) and
   checks every file against the package's RECORD; its licence (the dist-info's licenses/LICENSE.txt, which holds the
   bundled libraries' too) goes into NOTICE.txt. --whole-python keeps the embeddable package whole.
-- Not yet for a public setup: the toolchain's source offer (GCC 14.2.0, binutils 2.43, the LGPL libraries; SF3 Decomp's
-  sat1 handover of 22 Dec 2026, "Phase 2" item 6) is not in SOURCE.txt.
+- the compilers' source (22 Dec 2026; the lead's choice A of PC Native's source_offer_plan): step_toolchain_source writes
+  OUT/SF3PC-toolchain-source beside the setup (toolchain_source.py: the GNU archives the export's build scripts pin, MSYS2's
+  source package and .sig of every shipped DLL, BUILD_INFO.txt, README.txt, SHA256SUMS.txt) and the sections of SOURCE.txt,
+  saturn_toolchain/SOURCE.txt and NOTICE.txt. --toolchain-src SRC: where this PC keeps the archives (SRC/m68k_src, SRC/msys2_src;
+  default the downloads folder beside the export's MSYS2). The folder goes wherever the setup goes: the release check
+  (toolchain_source.check; --check SETUP alone, and before every smoke) fails when it is not beside the setup, when a file is not
+  the one its SHA256SUMS.txt names, or when a text names a drive path, a Users folder, an e-mail address or the user's name.
 
 Smoke --template ID: the install's edition (sf3install install --template, as the PC app's Install tab sends the cards' edition;
 a preset such as Enhanced is installed as its base, so give the base: definitive or base-edition). Without it, the Definitive.
@@ -241,8 +249,9 @@ def step_bundle(a, out, env):
     # (11 Dec 2026) the front door: both start the one app (installer/front.py), not setup's own window
     if 'installer\\front.py' not in open(os.path.join(setup, 'sf3pc-setup.cmd'), encoding='utf-8', errors='replace').read():
         raise SystemExit('the bundle\'s sf3pc-setup.cmd does not start the one app (installer\\front.py)')
-    licence_files(setup, a.decomp_commit or os.path.basename(a.export.rstrip('\\/')).lower())
-    step_toolchain(a, out, setup)
+    decomp = a.decomp_commit or os.path.basename(a.export.rstrip('\\/')).lower()
+    sf3pc, _ = licence_files(setup, decomp)
+    if step_toolchain(a, out, setup): step_toolchain_source(a, out, setup, sf3pc, decomp)
     say(f'bundle: {setup}')
     return setup
 
@@ -300,6 +309,35 @@ def step_toolchain(a, out, setup):
     size = sum(os.path.getsize(p) for p in files)
     say(f'saturn_toolchain: {len(files)} files, {size:,} bytes; the setup finds {", ".join(sorted(sets))} there')
     return dict(files=len(files), bytes=size)
+
+
+def step_toolchain_source(a, out, setup, sf3pc, decomp):
+    """(22 Dec 2026) the compilers' source beside the setup (toolchain_source.make), then the release check on it"""
+    ts = _ts()
+    pc = ts.this_pc(a.export)
+    src = a.toolchain_src or ts.default_src(pc['mingw'])
+    try:
+        r = ts.make(a.export, setup, os.path.join(out, ts.FOLDER), src, pc['mingw'], pc['sh2'], sf3pc, decomp, log=say)
+    except ts.Stop as ex:
+        raise SystemExit(f'the compilers\' source: {ex}')
+    release_check(setup)
+    return r
+
+
+def _ts():
+    """toolchain_source, beside this script (python -I puts no script folder on sys.path)"""
+    if HERE not in sys.path: sys.path.insert(0, HERE)
+    import toolchain_source
+    return toolchain_source
+
+
+def release_check(setup):
+    """(22 Dec 2026) toolchain_source.check: SystemExit naming every problem"""
+    ts = _ts()
+    bad = ts.check(setup)
+    if bad: raise SystemExit('the release check failed:\n  ' + '\n  '.join(bad))
+    say(f'release check: {ts.FOLDER} beside {os.path.basename(setup)} and its texts PASS' if os.path.isdir(os.path.join(setup, ts.SETS_ROOT))
+        else 'release check: no saturn_toolchain, no source folder needed: PASS')
 
 
 def free_port():
@@ -468,7 +506,11 @@ def smoke(a, out, setup):
 def main():
     global ARGS
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('export'); ap.add_argument('out')
+    ap.add_argument('export', nargs='?'); ap.add_argument('out', nargs='?')
+    ap.add_argument('--check', metavar='SETUP', help='only the release check of a setup made before (toolchain_source.check): the '
+                    'compilers\' source beside it, its SHA256SUMS.txt, the texts\' leak check')
+    ap.add_argument('--toolchain-src', metavar='SRC', help="where this PC keeps the compilers' source archives (SRC/m68k_src, "
+                    "SRC/msys2_src; default: the downloads folder beside the export's MSYS2)")
     ap.add_argument('--layout', action='append', default=[], metavar='[TEMPLATE=]RECORD', help='a layout record (a glob is fine; TEMPLATE= when its '
                     'name does not say), instead of making them')
     ap.add_argument('--disc', action='append', default=[], metavar='SLOT=IMAGE', help="to make the records: S3, S1, S2 (bundle.py --record-layout, "
@@ -492,6 +534,10 @@ def main():
     ap.add_argument('--runs-jobs', type=int, default=2)
     ap.add_argument('--no-play', action='store_true', help='smoke: the install through the app only, not the play checks')
     a = ARGS = ap.parse_args()
+    if a.check:
+        release_check(os.path.abspath(a.check))
+        return
+    if not (a.export and a.out): ap.error('EXPORT and OUT are needed (or --check SETUP)')
     a.export, out = os.path.abspath(a.export), os.path.abspath(a.out)
     if not os.path.isfile(os.path.join(a.export, 'tools', 'builder', 'static', 'css', 'builder.css')): raise SystemExit(f'{a.export}: not an SF3Sync tree')
     os.makedirs(out, exist_ok=True)
@@ -505,6 +551,7 @@ def main():
         setup = step_bundle(a, out, env)
         say(f'release built in {(time.time() - t0) / 60:.1f} min')
     if a.smoke:
+        release_check(setup)                        # (22 Dec 2026: a setup without its compilers' source is not tested as a release)
         i, r = smoke(a, out, setup)
         print(f'SMOKE install: {"PASS" if i else "FAIL"}   play checks: {"PASS" if r else ("FAIL" if i and r is not None else "not run")}   (details: {out}\\smoke)')
         if not i or r is False: sys.exit(1)

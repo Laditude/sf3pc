@@ -818,9 +818,30 @@ The one app builds Saturn images too, from the setup's own export. A setup then 
 - **The whole Python.** `bundle.py build --whole-python` keeps every file of the embeddable package. The trace proves what an
   install imports, and an image build runs about a hundred processes of the builder that no install trace saw; the
   extension modules a trace drops are about 3 MB.
-- **Not yet for a public setup:** the toolchain's source offer (LICENSES.md, "Still open").
+- **The compilers' source: `SF3PC-toolchain-source\`, beside the setup folder** (22 Dec 2026; the lead's choice A of PC
+  Native's source offer plan). The GPL and the LGPL ask for the corresponding source with the programs, so the folder goes
+  wherever the setup goes. `release.py`'s `step_toolchain_source` (`toolchain_source.py`) writes it after the toolchain step:
+  - the GNU archives that SF3 Decomp's `tools/build_toolchain_sh2.sh` and `tools/drv68k/build_toolchain.sh` unpack (their
+    SHA-256 equal to the SH-2 script's pins);
+  - MSYS2's source package of every package a shipped DLL comes from, with its `.sig`. Which package: the one that owns this
+    PC's MSYS2 file of the same name and SHA-1 (MSYS2's package records, `var\lib\pacman\local`). Each archive is checked
+    against the `SHA256SUMS.txt` it was downloaded with, and each `.sig` with MSYS2's `gpgv` and keyring (the key not in
+    `msys2-revoked`);
+  - `BUILD_INFO.txt` (the SH-2 set's build record; this PC's folders become `<prefix>` and `<build>`), `README.txt` (which
+    shipped file comes from which archive under which licence, and how the programs were built) and `SHA256SUMS.txt`.
+  It also adds a section to `SOURCE.txt` (the archives and their SHA-256; `saturn_toolchain\SOURCE.txt` gets the same) and to
+  `NOTICE.txt` (the same file table, and every licence text besides the GPL: what each package installs under
+  `mingw64\share\licenses`, or for GMP, MPFR, MPC and isl the text read from the upstream archive in their source package: one
+  member of a fixed name, with a byte cap, never unpacked). The archives are copied byte for byte; a shipped file with no
+  known source stops the release. `--toolchain-src SRC` names where this PC keeps them (`SRC\m68k_src`, `SRC\msys2_src`; default
+  the `downloads` folder beside the export's MSYS2).
+- **The release check** (`toolchain_source.check`): `release.py --check SETUP` on its own, after the source step, and before
+  every smoke. It fails when the folder is not beside the setup, when a file is not the one its `SHA256SUMS.txt` names or is
+  not listed, when `SOURCE.txt` names an archive the folder doesn't hold, or when a text (`README.txt`, `BUILD_INFO.txt`,
+  `SHA256SUMS.txt`, the `SOURCE.txt` sections) names a drive path, a Users folder, an e-mail address or this PC's user name.
 
-Checks: finding 65 of the installer's suite (stand-ins for the export's `build_paths.py`, the package and the wheel). The
+Checks: finding 65 of the installer's suite (stand-ins for the export's `build_paths.py`, the package and the wheel), and
+finding 66 (the source folder, its gaps and the release check, on a stand-in MSYS2 and archives). The
 whole chain (a setup's one app building the owner's Definitive) is the release's acceptance check once the pin holds
 `fixed-paths-2`; the decomp side proved the same build from the 37-file copy alone (its sat1 handover, 22 Dec 2026).
 

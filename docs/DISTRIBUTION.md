@@ -93,7 +93,10 @@ Neither covers the decompiled game code, Sega's assets, or the translation proje
 owners. So a package with `sf3pc64.exe` ships `COPYING.txt` (the GPL-3.0) and `LICENSE.txt` (the Apache-2.0), and it names
 the exact source commits of both projects. `release.py` writes all three into every setup (`SOURCE.txt` holds the commits
 and which licence covers what). A public package's README says the same; the R8 package's README_R8.txt was the first
-(branch `installer-r8`). Third-party libraries keep their own licences: SDL3
+(branch `installer-r8`). A setup that builds Saturn images also has the folder `SF3PC-toolchain-source` beside it: the
+complete source of its compilers (GCC, GNU binutils and the MSYS2 libraries), which must go wherever the setup goes; the
+release check (`release.py --check SETUP`) fails without it (INSTALL.md, "Saturn images in the setup"). Third-party
+libraries keep their own licences: SDL3
 (zlib), Dear ImGui (MIT), dav1d and libchdr (BSD), Python (PSF, the installer's embedded Python above), LLVM (Apache-2.0 with LLVM exception) if a compiler
 ships.
 
