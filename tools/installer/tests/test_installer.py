@@ -5363,6 +5363,140 @@ def t64_licence_files(inst):
     check(64, "release.py's bundle step writes them into the setup", 'licence_files(setup, a.decomp_commit' in rs)
 
 
+T65_BUILD_PATHS = r"""
+import os, sys, json
+SETS = {'sh2': ('sh2eb-elf', 'sh2eb-elf-gcc.exe'), 'm68k': ('m68k-elf', 'm68k-elf-gcc.exe'), 'mingw': ('mingw64', 'libwinpthread-1.dll')}
+def find(k):
+    v = os.environ.get('T65_' + k.upper())
+    if v: return v, 'variable'
+    inst = os.environ.get('SF3PC_INSTALLER')
+    if inst:
+        d = os.path.join(os.path.dirname(inst), 'saturn_toolchain', SETS[k][0], 'bin')
+        if os.path.isfile(os.path.join(d, SETS[k][1])): return d, 'install'
+    return '<' + k + ': missing>', 'missing'
+if os.environ.get('T65_FAIL'): sys.exit(3)
+if sys.argv[1:2] == ['copy']:
+    if '--from-this-pc' not in sys.argv: sys.exit(4)
+    for k, (root, prog) in SETS.items():
+        d = os.path.join(sys.argv[2], root, 'bin'); os.makedirs(d, exist_ok=True)
+        open(os.path.join(d, prog), 'wb').write(b'stand-in ' + k.encode())
+    print('3 files copied'); sys.exit(0)
+print(json.dumps({k: dict(zip(('folder', 'from'), find(k))) for k in SETS}))
+"""
+
+
+def t65_saturn_images(inst):
+    """(22 Dec 2026, the owner's A2: the setup builds Saturn images; SF3 Decomp fixed-paths-2) the compiler lookup asks the export's
+    tools/build_paths.py; the setup's Python carries numpy (--site) and the whole package; release.py copies the toolchain"""
+    sys.path.insert(0, inst)
+    try:
+        import banks, release, bundle
+    finally: sys.path.remove(inst)
+    F = fresh('inst65')
+    keep = {k: os.environ.get(k) for k in ('SF3_SH2_TOOLCHAIN', 'SF3PC_INSTALLER', 'T65_SH2', 'T65_FAIL')}
+    def env(**kv):
+        for k in keep: os.environ.pop(k, None)
+        os.environ.update(kv)
+    def put(p, data=b''):
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        open(p, 'wb').write(data)
+    try:
+        # (1) banks.toolchain: an export with build_paths.py (a stand-in of its --json), and one before it (hybrid.py's old TC line)
+        new, old = os.path.join(F, 'new export'), os.path.join(F, 'old export')
+        put(os.path.join(new, 'tools', 'build_paths.py'), T65_BUILD_PATHS.encode())
+        tc = os.path.join(F, 'tc', 'bin'); put(os.path.join(tc, 'sh2eb-elf-gcc.exe'))
+        empty = os.path.join(F, 'empty', 'bin'); os.makedirs(empty)
+        setup = os.path.join(F, 'setup'); os.makedirs(os.path.join(setup, 'installer'))
+        stc = os.path.join(setup, 'saturn_toolchain', 'sh2eb-elf', 'bin'); put(os.path.join(stc, 'sh2eb-elf-gcc.exe'))
+        env(T65_SH2=tc); a1 = banks.toolchain(new)
+        env(); a2 = banks.toolchain(new)
+        env(T65_SH2=empty); a3 = banks.toolchain(new)
+        env(SF3PC_INSTALLER=os.path.join(setup, 'installer')); a4 = banks.toolchain(new)
+        env(T65_FAIL='1', SF3_SH2_TOOLCHAIN=tc); a5 = banks.toolchain(new)
+        put(os.path.join(old, 'tools', 'decomp', 'hybrid.py'), ("import os\nTC = os.environ.get('SF3_SH2_TOOLCHAIN') or r'" + tc + "'\n").encode())
+        env(); a6 = banks.toolchain(old)
+        env(SF3_SH2_TOOLCHAIN=stc); a7 = banks.toolchain(old)
+        check(65, "banks.toolchain asks the export's tools/build_paths.py (--json): its sh2 folder when the compiler is there, None when it "
+              "names none or a folder without it, the setup's saturn_toolchain through SF3PC_INSTALLER",
+              a1 == tc and a2 is None and a3 is None and a4 == stc, (a1, a2, a3, a4))
+        check(65, '...a build_paths.py that fails gives None (not the variable: the export\'s own answer is the one its build takes)', a5 is None, a5)
+        check(65, '...an export before build_paths.py: hybrid.py\'s TC line, and SF3_SH2_TOOLCHAIN over it, as before', a6 == tc and a7 == stc, (a6, a7))
+        # (2) bundle.py build --site --whole-python: a stand-in export, trace and package (finding 59's way)
+        emb, exp, trace, site = (os.path.join(F, n) for n in ('embed', 'export', 'trace', 'site'))
+        root = os.path.join(exp, 'exp65')
+        for d in (emb, trace, root): os.makedirs(d)
+        put(os.path.join(emb, 'LICENSE.txt'), b'stand-in licence\n'); put(os.path.join(emb, 'python.exe'))
+        put(os.path.join(emb, '_unused.pyd')); put(os.path.join(emb, 'python314._pth'), b'python314.zip\n.\n')
+        with open(os.path.join(trace, '1.txt'), 'w', encoding='utf-8') as f:
+            f.write('O\t' + os.path.join(inst, 'sf3install.py') + '\nX\tsys\n')
+        put(os.path.join(site, 'pkg', '__init__.py'), b'VERSION = 1\n'); put(os.path.join(site, 'pkg', 'sub', 'm.py'), b'')
+        put(os.path.join(site, 'pkg', '__pycache__', '__init__.cpython-314.pyc'), b'bytecode')
+        def build(out, *more):
+            return subprocess.run([sys.executable, '-I', '-B', os.path.join(inst, 'bundle.py'), 'build', out, '--embed', emb, '--export', root,
+                                   '--trace', trace, *more], capture_output=True, text=True, errors='replace')
+        o1, o2 = os.path.join(F, 'with site'), os.path.join(F, 'plain')
+        r1, r2 = build(o1, '--site', site, '--whole-python'), build(o2)
+        rd = lambda p: open(p, encoding='utf-8', errors='replace').read() if os.path.isfile(p) else ''
+        sp = os.path.join(o1, 'python', 'site-packages')
+        have = sorted(os.path.relpath(os.path.join(dp, n), sp).replace('\\', '/') for dp, _, fn in os.walk(sp) for n in fn)
+        pth1, pth2 = rd(os.path.join(o1, 'python', 'python314._pth')), rd(os.path.join(o2, 'python', 'python314._pth'))
+        check(65, "bundle.py build --site: the packages in python\\site-packages (no __pycache__), named on python314._pth before the installer folder",
+              r1.returncode == 0 and have == ['pkg/__init__.py', 'pkg/sub/m.py']
+              and pth1.splitlines() == ['python314.zip', '.', 'site-packages', '..\\installer', 'import site']
+              and 'python/site-packages/pkg/__init__.py' in rd(os.path.join(o1, 'MANIFEST.txt')), (r1.returncode, have, pth1, r1.stderr[-300:]))
+        check(65, "...--whole-python keeps an extension module no traced process imported; without it the module is dropped and the ._pth is as before",
+              os.path.isfile(os.path.join(o1, 'python', '_unused.pyd')) and r2.returncode == 0
+              and not os.path.isfile(os.path.join(o2, 'python', '_unused.pyd')) and not os.path.isdir(os.path.join(o2, 'python', 'site-packages'))
+              and pth2.splitlines() == ['python314.zip', '.', '..\\installer', 'import site'], (pth2, r2.stderr[-300:]))
+        # (3) release.site_check: the wheel tag and every file against the RECORD (pip's ../Scripts rows skipped)
+        import base64, hashlib
+        def wheel(d, tag, files, bad=None):
+            di = os.path.join(d, 'pkg-1.0.dist-info')
+            put(os.path.join(di, 'WHEEL'), f'Wheel-Version: 1.0\nTag: {tag}\n'.encode()); put(os.path.join(di, 'licenses', 'LICENSE.txt'), b'BSD\n')
+            rows = []
+            for rel, data in files.items():
+                put(os.path.join(d, *rel.split('/')), data if rel != bad else data + b'!')
+                rows.append(f'{rel},sha256={base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()},{len(data)}')
+            rows += ['../Scripts/pkg.exe,sha256=AAAA,4', 'pkg-1.0.dist-info/RECORD,,']
+            put(os.path.join(di, 'RECORD'), ('\n'.join(rows) + '\n').encode())
+        good, bad, other = (os.path.join(F, n) for n in ('w good', 'w bad', 'w other'))
+        fs = {'pkg/__init__.py': b'x = 1\n', 'pkg/core.pyd': b'\x00binary'}
+        wheel(good, 'cp314-cp314-win_amd64', fs); wheel(bad, 'cp314-cp314-win_amd64', fs, bad='pkg/core.pyd'); wheel(other, 'cp313-cp313-win_amd64', fs)
+        def sc(d):
+            try: return release.site_check(d)
+            except SystemExit as ex: return f'stopped: {ex}'
+        g, b_, o = sc(good), sc(bad), sc(other)
+        check(65, "release.site_check: a cp314 win_amd64 package whose files match its RECORD passes, with its licence file; a changed file "
+              "or another Python's wheel stops the release, naming it",
+              isinstance(g, list) and g[0][:2] == ('pkg', '1.0') and g[0][2].endswith('LICENSE.txt')
+              and 'pkg/core.pyd' in str(b_) and 'cp313' in str(o), (g, b_, o))
+        # (4) release.step_toolchain: the export's build_paths.py copy into SETUP\saturn_toolchain, then each set looked up as the setup will
+        class A: pass
+        a = A(); a.export, a.no_saturn_toolchain = new, False
+        setup2 = os.path.join(F, 'setup2'); os.makedirs(os.path.join(setup2, 'installer'))
+        put(os.path.join(new, 'tools', 'saturn_toolchain.json'), b'{}')
+        env(SF3_SH2_TOOLCHAIN=tc)                    # (the release's own variables: not passed to the copy or the check)
+        got = release.step_toolchain(a, F, setup2)
+        a.no_saturn_toolchain = True
+        none_ = release.step_toolchain(a, F, setup2)
+        a.no_saturn_toolchain, a.export = False, old
+        try: release.step_toolchain(a, F, setup2); stop = None
+        except SystemExit as ex: stop = str(ex)
+        check(65, "release.step_toolchain: the export's build_paths.py copy (--from-this-pc) fills SETUP\\saturn_toolchain and every set is then "
+              "found there as the setup's builds look (SF3PC_INSTALLER, SF3_NO_DEV_TOOLCHAIN=1, no toolchain variable)",
+              got == dict(files=3, bytes=sum(len(b'stand-in ' + k.encode()) for k in ('sh2', 'm68k', 'mingw')))
+              and os.path.isfile(os.path.join(setup2, 'saturn_toolchain', 'sh2eb-elf', 'bin', 'sh2eb-elf-gcc.exe')), got)
+        check(65, '...--no-saturn-toolchain copies nothing; an export with no toolchain list stops the release and names the option',
+              none_ is None and stop and '--no-saturn-toolchain' in stop, (none_, stop))
+        rs, fd = (open(os.path.join(inst, n), encoding='utf-8').read() for n in ('release.py', 'front.py'))
+        check(65, "release.py's bundle step: --whole-python and --site, then the toolchain step; the smoke's app gets no toolchain variable; "
+              "front.py sets SF3_NO_DEV_TOOLCHAIN=1",
+              "'--whole-python', '--site', a.site]" in rs and 'step_toolchain(a, out, setup)' in rs and '+ TOOLCHAIN_VARS: env.pop(k, None)' in rs
+              and "os.environ['SF3_NO_DEV_TOOLCHAIN'] = '1'" in fd)
+    finally:
+        env(**{k: v for k, v in keep.items() if v is not None})
+
+
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
@@ -5371,7 +5505,7 @@ TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped
          37: t37_launcher, 41: t41_launcher_direct, 47: t47_profile_data, 48: t48_renames, 49: t49_new_game, 50: t50_review_fixes,
          51: t51_launcher_exe, 52: t52_moved_install, 53: t53_pcapp, 54: t54_translation_update, 55: t55_page_modules, 56: t56_preset_template,
          57: t57_launch_editions, 58: t58_front_door, 59: t59_art, 60: t60_town_guide, 61: t61_font_pack, 62: t62_item_texts,
-         63: t63_stopped_update, 64: t64_licence_files, 99: t25_leftovers}
+         63: t63_stopped_update, 64: t64_licence_files, 65: t65_saturn_images, 99: t25_leftovers}
 
 
 def main():

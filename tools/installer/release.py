@@ -7,9 +7,10 @@
 
 EXPORT is SF3Sync's tree (a checkout or a read-only export; only read). OUT gets:
     build/ units/        m3/build.py --out OUT/build --units-dir OUT/units --jobs N (SF3SYNC_ROOT = EXPORT)
-    SF3PC-setup/         bundle.py build ... --whole-export --layout RECORD (it compiles sf3pc-launcher.exe too), then sf3pc64.exe
-                         and SDL3.dll beside sf3install.cmd, and the licences: COPYING.txt (the GNU GPL version 3), LICENSE.txt
-                         (the Apache License 2.0) and SOURCE.txt (both projects' commits; licence_files below)
+    SF3PC-setup/         bundle.py build ... --whole-export --layout RECORD --whole-python --site SITE (it compiles
+                         sf3pc-launcher.exe too), then sf3pc64.exe and SDL3.dll beside sf3install.cmd, and the licences:
+                         COPYING.txt (the GNU GPL version 3), LICENSE.txt (the Apache License 2.0) and SOURCE.txt (both
+                         projects' commits; licence_files below); then saturn_toolchain/ (step_toolchain below)
     smoke/               with --smoke: the install, the run file and the play checks' results
 
 Layout records: --layout takes records made before (a normal banks step leaves FOLDER/pipeline/banks/layout-<template>-*.json.gz;
@@ -20,6 +21,20 @@ templates whose base is the Definitive or the Base edition: bundle.py pc_edition
 The art (11 Dec 2026, art1): bundle.py --art DIR, DIR = --art, else <SF3_WORK>\builder\art when it is there (the owner's art
 folder: the edition cards' pictures and the app icon, which also becomes sf3pc-launcher.exe's icon). --no-art: a bundle with
 plain cards and no icon. The art is the owner's game art: such a setup stays local (docs/INSTALL.md "The art").
+
+Saturn images (22 Dec 2026; the owner's A2: the setup builds Saturn images too; SF3 Decomp's fixed-paths-2):
+- the compilers: step_toolchain runs the export's own `tools/build_paths.py copy SETUP/saturn_toolchain --from-this-pc`
+  (the export's list, tools/saturn_toolchain.json: every file's size and SHA-1 checked), then asks build_paths.py, as the
+  setup's processes will (SF3PC_INSTALLER = SETUP/installer, SF3_NO_DEV_TOOLCHAIN=1, no toolchain variable), that each set
+  is found in the setup's folder. An export without the list (before fixed-paths-2) stops the release unless
+  --no-saturn-toolchain (a setup that builds no Saturn image: say so to the owner).
+- numpy (the Definitive's compact films, the export's tools/video/cinepak.py): --site SITE, default
+  Work/sf3pc/downloads/numpy-2.4.1-cp314-win_amd64/site (numpy, numpy.libs, numpy-2.4.1.dist-info, copied from a Python
+  3.14 install's site-packages, never downloaded by this script). site_check reads its wheel tag (cp314, win_amd64) and
+  checks every file against the package's RECORD; its licence (the dist-info's licenses/LICENSE.txt, which holds the
+  bundled libraries' too) goes into NOTICE.txt. --whole-python keeps the embeddable package whole.
+- Not yet for a public setup: the toolchain's source offer (GCC 14.2.0, binutils 2.43, the LGPL libraries; SF3 Decomp's
+  sat1 handover of 22 Dec 2026, "Phase 2" item 6) is not in SOURCE.txt.
 
 Smoke --template ID: the install's edition (sf3install install --template, as the PC app's Install tab sends the cards' edition;
 a preset such as Enhanced is installed as its base, so give the base: definitive or base-edition). Without it, the Definitive.
@@ -59,6 +74,9 @@ NOTICES = [
     ('zlib / zlib-ng (inside python314.dll; the zlib licence)', 'Toolchain/sh-gcc-14.2.0/msys2/usr/share/licenses/zlib/LICENSE'),
 ]
 ART = os.path.join(WORK, 'builder', 'art')                # (the owner's art folder: bundle.py --art, when it is there)
+SITE = os.path.join(SF3PC, 'downloads', 'numpy-2.4.1-cp314-win_amd64', 'site')   # (22 Dec 2026) numpy for the setup's Python
+PY_TAG = 'cp314-cp314-win_amd64'                          # (the embeddable package's Python: 3.14, 64-bit)
+TOOLCHAIN_VARS = ('SF3_SH2_TOOLCHAIN', 'SF3_TOOLCHAIN', 'SF3_M68K_TOOLCHAIN', 'SF3_MINGW_BIN')   # (a variable wins over a setup's folder)
 # (21 Dec 2026, the owner's choice of the GNU GPL version 3 for the SF3 Decomp project) a setup's licence texts, beside sf3pc64.exe
 LICENCE_FILES = (('COPYING.txt', os.path.join(REPO, 'docs', 'release', 'COPYING.txt')),   # the GPL-3.0: sf3pc64.exe as a whole
                  ('LICENSE.txt', os.path.join(REPO, 'LICENSE')))                           # the Apache-2.0: SF3PC's own work
@@ -185,8 +203,11 @@ def step_bundle(a, out, env):
     if os.path.isdir(setup): raise SystemExit(f'{setup} exists: choose another OUT, or remove it')
     trace = step_trace(out)
     cmd = [sys.executable, '-I', '-B', os.path.join(HERE, 'bundle.py'), 'build', setup, '--embed', a.embed, '--export', a.export,
-           '--trace', trace, '--whole-export']
+           '--trace', trace, '--whole-export', '--whole-python', '--site', a.site]
     if os.path.isfile(a.expat): cmd += ['--expat', a.expat]
+    for name, ver, lic in site_check(a.site):     # (22 Dec 2026) the site packages' own licence texts
+        cmd += ['--notice', f'{name} {ver} (python\\site-packages; the compact films of a Saturn build. Its other licence files: '
+                f'python\\site-packages\\{os.path.relpath(os.path.dirname(lic), a.site)})={lic}']
     # the other licence texts (docs/LICENSES.md): each under its title in NOTICE.txt; a missing one stops the release
     for title, rel in NOTICES:
         p = os.path.join(PROJECT, *rel.split('/'))
@@ -221,8 +242,64 @@ def step_bundle(a, out, env):
     if 'installer\\front.py' not in open(os.path.join(setup, 'sf3pc-setup.cmd'), encoding='utf-8', errors='replace').read():
         raise SystemExit('the bundle\'s sf3pc-setup.cmd does not start the one app (installer\\front.py)')
     licence_files(setup, a.decomp_commit or os.path.basename(a.export.rstrip('\\/')).lower())
+    step_toolchain(a, out, setup)
     say(f'bundle: {setup}')
     return setup
+
+
+def site_check(site):
+    """(22 Dec 2026) SITE's packages for the setup's Python -> [(name, version, licence file)]: each *.dist-info's wheel tag is
+    PY_TAG (or py3-none-any) and every file its RECORD lists is there with that hash; SystemExit naming the first fault"""
+    import csv, base64, hashlib
+    if not os.path.isdir(site): raise SystemExit(f'--site {site}: no such folder (numpy for a Saturn build: docs/INSTALL.md "The bundle")')
+    pkgs = []
+    for di in sorted(n for n in os.listdir(site) if n.endswith('.dist-info')):
+        d = os.path.join(site, di)
+        tags = [ln.split(':', 1)[1].strip() for ln in open(os.path.join(d, 'WHEEL'), encoding='utf-8') if ln.startswith('Tag:')]
+        if not any(t in (PY_TAG, 'py3-none-any') for t in tags): raise SystemExit(f'{di}: wheel tag {tags}, not {PY_TAG}')
+        n = 0
+        for row in csv.reader(open(os.path.join(d, 'RECORD'), encoding='utf-8')):
+            if len(row) < 2 or not row[1] or row[0].startswith('../'): continue   # (../Scripts: pip's commands, not shipped)
+            p = os.path.join(site, *row[0].split('/'))
+            alg, _, want = row[1].partition('=')
+            if not os.path.isfile(p): raise SystemExit(f'{di}: {row[0]} is missing')
+            with open(p, 'rb') as f: got = base64.urlsafe_b64encode(hashlib.new(alg, f.read()).digest()).rstrip(b'=').decode()
+            if got != want: raise SystemExit(f'{di}: {row[0]} is not the file its RECORD names')
+            n += 1
+        name, _, ver = di[:-len('.dist-info')].partition('-')
+        lic = next((os.path.join(d, *x) for x in (('licenses', 'LICENSE.txt'), ('LICENSE.txt',)) if os.path.isfile(os.path.join(d, *x))), None)
+        if not lic: raise SystemExit(f'{di}: no licence file')
+        pkgs.append((name, ver, lic))
+        say(f'site: {name} {ver} ({", ".join(tags)}), {n} files as its RECORD names')
+    if not pkgs: raise SystemExit(f'--site {site}: no package (*.dist-info) in it')
+    return pkgs
+
+
+def step_toolchain(a, out, setup):
+    """(22 Dec 2026) the Saturn compilers into SETUP/saturn_toolchain: the export's tools/build_paths.py copy --from-this-pc
+    (its list tools/saturn_toolchain.json: size and SHA-1 of every file), then each set looked up as the setup will look"""
+    bp, man = (os.path.join(a.export, 'tools', n) for n in ('build_paths.py', 'saturn_toolchain.json'))
+    if a.no_saturn_toolchain:
+        say('saturn_toolchain: not copied (--no-saturn-toolchain): this setup builds no Saturn image')
+        return None
+    if not (os.path.isfile(bp) and os.path.isfile(man)):
+        raise SystemExit('the export has no Saturn toolchain list (tools/build_paths.py and tools/saturn_toolchain.json, SF3 Decomp '
+                         'fixed-paths-2): give --no-saturn-toolchain for a setup that builds no Saturn image')
+    dest = os.path.join(setup, 'saturn_toolchain')
+    env = {k: v for k, v in os.environ.items() if k not in TOOLCHAIN_VARS + ('SF3PC_INSTALLER', 'SF3_NO_DEV_TOOLCHAIN')}
+    r = run([sys.executable, '-I', '-B', bp, 'copy', dest, '--from-this-pc'], os.path.join(out, 'toolchain.log'), env, a.export)
+    if r: raise SystemExit(f'the toolchain copy failed (exit {r}; {out}\\toolchain.log)')
+    env.update(SF3PC_INSTALLER=os.path.join(setup, 'installer'), SF3_NO_DEV_TOOLCHAIN='1')
+    q = subprocess.run([sys.executable, '-I', '-B', bp, '--json'], env=env, cwd=a.export, capture_output=True, text=True, timeout=120)
+    try: got = json.loads(q.stdout)
+    except ValueError: raise SystemExit(f'build_paths.py --json gave no answer (exit {q.returncode}): {q.stderr.strip()[-200:]}')
+    sets = got.get('sets') or got
+    bad = {k: v.get('from') for k, v in sets.items() if v.get('from') != 'install'}
+    if bad: raise SystemExit(f'the setup\'s saturn_toolchain is not what its builds would take: {bad}')
+    files = [os.path.join(dp, n) for dp, _, fn in os.walk(dest) for n in fn]
+    size = sum(os.path.getsize(p) for p in files)
+    say(f'saturn_toolchain: {len(files)} files, {size:,} bytes; the setup finds {", ".join(sorted(sets))} there')
+    return dict(files=len(files), bytes=size)
 
 
 def free_port():
@@ -251,7 +328,8 @@ def app_up(setup, work, log=say):
     env = dict(os.environ, SF3SYNC_BUILDER_DATA=os.path.join(work, 'app data'), APPDATA=os.path.join(work, 'appdata'),
                LOCALAPPDATA=os.path.join(work, 'localappdata'), SF3PC_LAUNCHER_QUIET='1')
     # (the bundle's own export, installer and program; no pointer, browser or developer's folders of this machine)
-    for k in ('SF3SYNC_ROOT', 'SF3PC_INSTALLER', 'SF3PC_INSTALL_POINTER', 'SF3PC_PROGRAM', 'BROWSER', 'SF3_WORK', 'SF3_PATCH_FOLDER'): env.pop(k, None)
+    for k in ('SF3SYNC_ROOT', 'SF3PC_INSTALLER', 'SF3PC_INSTALL_POINTER', 'SF3PC_PROGRAM', 'BROWSER', 'SF3_WORK', 'SF3_PATCH_FOLDER') \
+            + TOOLCHAIN_VARS: env.pop(k, None)    # (a toolchain variable would win over the setup's own saturn_toolchain)
     for d in ('appdata', 'localappdata'): os.makedirs(os.path.join(work, d), exist_ok=True)
     exe = os.path.join(setup, 'sf3pc-launcher.exe')
     p = subprocess.Popen([exe, '--no-browser', '--port', str(port)], env=env, cwd=work)
@@ -399,6 +477,9 @@ def main():
     ap.add_argument('--decomp-commit', metavar='SHA', help="the SF3 Decomp commit EXPORT was made from, for SOURCE.txt (default: EXPORT's "
                     'folder name, when it is a commit, as an export r9\\src\\<sha8>)')
     ap.add_argument('--embed', default=EMBED); ap.add_argument('--trace', default=TRACE); ap.add_argument('--expat', default=EXPAT)
+    ap.add_argument('--site', default=SITE, help=f'packages for the setup\'s Python: numpy for a Saturn build (default {SITE})')
+    ap.add_argument('--no-saturn-toolchain', action='store_true', help='no saturn_toolchain folder (an export before SF3 Decomp '
+                    'fixed-paths-2): the setup builds no Saturn image')
     ap.add_argument('--setup', metavar='SF3PC-setup', help='use a bundle made before (no build, no bundling): with --smoke, to test it again')
     ap.add_argument('--no-gate', action='store_true', help='skip the CPU gate (bdata/gate.ps1)')
     g = ap.add_mutually_exclusive_group()

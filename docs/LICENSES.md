@@ -53,6 +53,13 @@ bundles carry Python's file and Expat's only.)
 | Installer web assets: `installer/gui/static` (index.html, app.js, setup.css) and the builder's `css/builder.css`, `img/icon.svg`, `js/dom.js`, `js/wording.js` (SF3Sync's tree, served as `/static/`) | n/a | The project's own code and art | No third-party font, script, image or `url(...)`/`@font-face`; the page makes no external request (checked in the files) | not needed |
 | `sf3sync_src` (the shared pipeline and layout records), `installer/*.py`, `known_discs.json`, `units_table.json` | n/a | The project's own | No (the layout records and any game-derived data are the Sega-material question of DISTRIBUTION.md, not a third-party licence) | not needed |
 
+### For Saturn images (22 Dec 2026, branch `sat-images`; INSTALL.md "Saturn images in the setup")
+
+| Component (files) | Version | Licence | In NOTICE |
+|---|---|---|---|
+| numpy (`python\site-packages\numpy`, `numpy.libs`: OpenBLAS with LAPACK and the GCC runtime) | 2.4.1 | BSD-3-Clause and the licences its `LICENSE.txt` lists (0BSD, MIT, Zlib, CC0-1.0; OpenBLAS BSD-3-Clause, LAPACK BSD-3-Clause-Open-MPI, the GCC runtime GPL-3.0-or-later with the GCC Runtime Library Exception 3.1) | yes (`--notice`: the dist-info's `licenses\LICENSE.txt`; the other files of that folder ship with it) |
+| `saturn_toolchain\` (GCC 14.2.0 and binutils 2.43 for SH-2 and 68000, the MinGW-w64 runtime DLLs) | as in SF3 Decomp's `tools/saturn_toolchain.json` | GPL-3.0 (the programs), LGPL (GMP, MPFR, MPC, libiconv), the GCC Runtime Library Exception, zlib, zstd, isl, winpthreads | not yet: see "Still open" 4 |
+
 ## Still open
 
 1. **Licence texts not found locally** (none were downloaded):
@@ -68,6 +75,11 @@ bundles carry Python's file and Expat's only.)
 2. `NOTICE.txt` is now Python's `LICENSE.txt` plus an index and the sections above; docs/DISTRIBUTION.md said "unchanged" (the
    Expat section already broke that).
 3. A release's `NOTICE.txt` must be checked again when the program gains Dear ImGui, dav1d, libchdr, or any shipped DXC file.
+4. **Before any public setup with `saturn_toolchain`** (22 Dec 2026): the toolchain's corresponding source and licence texts
+   (SF3 Decomp's sat1 handover, "Phase 2" item 6: GCC 14.2.0 and binutils 2.43 for both toolchains, the SH-2 toolchain's
+   build scripts, the LGPL libraries' sources, the licence texts) in SOURCE.txt and the release page, and their notices in
+   NOTICE.txt. Setups only the owner receives don't need it (the lead, 22 Dec 2026); the owner's question SAT1 (the SH-2
+   compiler's source) is on the Questions tab.
 4. The SF3PC licence itself (Apache-2.0) is not changed here. Since 21 Dec 2026 a setup also carries COPYING.txt (the GPL-3.0,
    which covers sf3pc64.exe as a whole), LICENSE.txt and SOURCE.txt (the source commits, and the notice that the game's code
    and assets are not covered): release.py licence_files.
