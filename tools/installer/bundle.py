@@ -367,6 +367,13 @@ def exe(a):
     print(f'{launcher_exe(a.out, a.export_name, a.icon)}: {os.path.getsize(a.out):,} bytes' + (f', icon {a.icon}' if a.icon else ', no icon'))
 
 
+# (23 Dec 2026, R10) the export's folders a setup leaves out: patches/sf3x, the SF3X project's research code, which the public
+# copy of the SF3 Decomp project leaves out too (the owner, 28 Nov 2026) and no build reads (the decomp's disc tools carry their
+# own copies since 19 Dec, tools/disc/iso_patch.py; R9's Saturn image build opened none of its files). The owner's art in
+# assets/user_art stays: the builder reads it (campsel_art.py) and it may ship with every build (the owner, 24 Nov 2026)
+EXPORT_LEAVE_OUT = ('patches/sf3x/',)
+
+
 def build(a):
     out = os.path.abspath(a.out)
     if os.path.exists(out) and os.listdir(out): raise SystemExit(f'{out} is not empty')
@@ -400,7 +407,9 @@ def build(a):
         # the one file of decomp/ the pipeline needs: SF3Sync's app_paths takes the tree for a repository only with it
         opened.add(norm(os.path.join(export, 'decomp', 'include', 'options.h')))
     for p in under(opened, export):
-        files[PIPE + os.path.relpath(p, export).replace('\\', '/')] = p
+        rel = os.path.relpath(p, export).replace('\\', '/')
+        if rel.startswith(EXPORT_LEAVE_OUT): continue
+        files[PIPE + rel] = p
     for p in under(opened, inst_dir):
         files['installer/' + os.path.relpath(p, inst_dir).replace('\\', '/')] = p
     if 'installer/sf3install.py' not in files: raise SystemExit('the trace holds no installer run')

@@ -133,7 +133,13 @@ function drawConfirm(el, ctx) {
   const pd = plan.profile_data;
   if (pd) rows.push([t('pcapp.confirm.data'), pd.made ? t('pcapp.confirm.data_ready', { folder: pd.folder || '' })
     : t('pcapp.confirm.data_first', { seconds: pd.seconds ?? '?', size: sizeText(pd.bytes) })]);
-  if (st.update && st.update.needed) rows.push([t('pcapp.confirm.update'), t('pcapp.confirm.update_text')]);
+  // (23 Dec 2026, R9's Update check) the row names the Update's reason as the Launch step's note does (launchState): the program
+  // alone, an Update stopped part of the way, else the discs or the translation
+  if (st.update && st.update.needed) {
+    const ls = launchState(st, plan);
+    rows.push([t('pcapp.confirm.update'), t(ls.program_only ? 'pcapp.confirm.update_text_program'
+      : ls.unfinished ? 'pcapp.confirm.update_text_unfinished' : 'pcapp.confirm.update_text')]);
+  }
   const ng = (plan.issues || []).find(x => (x.tech || '').startsWith('pc: new game switches'));
   if (ng) rows.push([t('pcapp.confirm.new_game'), ng.text, '', 'warn']);
   clear(el, h('dl', { class: 'cb-req', 'data-cb': 'requirements', dataset: { pc: 'confirm' } },

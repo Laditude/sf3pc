@@ -3511,6 +3511,13 @@ def t53_child(inst, root, work, lplan_file):
         and "s.unfinished ? 'pcapp.launch.update_note_unfinished'" in ljs and "s.unfinished ? 'pcapp.step.update_tip_unfinished'" in ljs,
         "an Update stopped part of the way in this session: Update offered with its own note (not 'up to date'); the Launch step's note and tip too",
         (u7, u8, [k for k in k7 if not wk.get(k)]))
+    # (23 Dec 2026, R9's Update check: the pop-up said 'Your discs or the translation changed' when only the program differed) the
+    # Launch pop-up's 'Update first' row names the same reason as the Launch step's note, from launchState
+    kc = ('pcapp.confirm.update_text', 'pcapp.confirm.update_text_program', 'pcapp.confirm.update_text_unfinished')
+    out(all(wk.get(k) for k in kc) and "const ls = launchState(st, plan);" in ljs
+        and "ls.program_only ? 'pcapp.confirm.update_text_program'" in ljs and "ls.unfinished ? 'pcapp.confirm.update_text_unfinished'" in ljs,
+        "...the Launch pop-up's 'Update first' row: the program alone, or an Update stopped part of the way, says so (as the step's note)",
+        [k for k in kc if not wk.get(k)])
     rj['sources']['translation']['path'] = cues
     json.dump(rj, open(rf, 'w', encoding='utf-8'))
     os.utime(rf, (time.time() - 3600, time.time() - 3600))
@@ -4766,6 +4773,13 @@ def t58_front_door(inst):
           os.path.isfile(exe) and os.path.isfile(os.path.join(out, 'installer', 'front.py')) and '"%~dp0installer\\front.py" %*' in cmd_text
           and f'sf3sync_src\\{name}"' in cmd_text and 'gui\\server.py' not in cmd_text and os.path.isfile(os.path.join(out, 'sf3sync_src', name, 'tools', 'builder', 'server.py')),
           cmd_text[-300:] + ' ' + blog)
+    # (23 Dec 2026, R10) the bundle's copy of the export leaves out patches/sf3x, as the public copy of the SF3 Decomp project does;
+    # the owner's art (assets/user_art, which the builder reads) stays
+    if os.path.isdir(os.path.join(one, 'patches', 'sf3x')):
+        ua = os.path.join('assets', 'user_art')
+        check(58, "...the bundle's copy of the export leaves out patches/sf3x and keeps the owner's art (assets/user_art)",
+              not os.path.exists(os.path.join(out, 'sf3sync_src', name, 'patches', 'sf3x'))
+              and sorted(os.listdir(os.path.join(out, 'sf3sync_src', name, ua))) == sorted(os.listdir(os.path.join(one, ua))), blog)
     if not os.path.isfile(exe): return
     # the synthetic install: the bundle's sf3install.py is a stand-in (T58_STANDIN, finding 53's), its template a launcher install
     T = os.path.join(F, 'template')
@@ -5353,8 +5367,15 @@ def t64_licence_files(inst):
           and 'Version 2.0, January 2004' in lc[:200], (cp[:60], lc[:60]))
     check(64, 'SOURCE.txt names both repositories with their commits, and the licences\' reach',
           'https://github.com/Laditude/sf3pc, commit 0123456789abcdef0123456789abcdef01234567\n' in src
-          and 'https://github.com/Laditude/sf3-decomp, commit 697d89c7\n' in src and 'local changes' not in src
+          and "- The SF3 Decomp project: in this folder, sf3sync_src\\697d89c7 (the project's own commit 697d89c7). Its public\n"
+              "  repository is https://github.com/Laditude/sf3-decomp, where a published commit has an id of its own.\n" in src
+          and 'sf3-decomp, commit' not in src and 'local changes' not in src
           and 'the program as a whole is released under the GNU General Public' in src and 'Neither licence covers the game' in src, src[:200])
+    # (23 Dec 2026, R9's setup) the decomp's line names the export's folder in the setup and the commit as the project's own (the
+    # public repository's history is a filtered copy: its commit ids differ)
+    release.licence_files(F, '697d89c7', sf3pc=('0123456789abcdef0123456789abcdef01234567', False), export='r9export')
+    check(64, "SOURCE.txt's SF3 Decomp line names the export's folder in sf3sync_src, the project's own commit and the public repository",
+          "in this folder, sf3sync_src\\r9export (the project's own commit 697d89c7)" in open(os.path.join(F, 'SOURCE.txt'), encoding='utf-8').read())
     release.licence_files(F, '697d89c7', sf3pc=('0123456789abcdef0123456789abcdef01234567', True))
     check(64, 'a checkout with local changes is named so', 'commit 0123456789abcdef0123456789abcdef01234567 (with local changes'
           in open(os.path.join(F, 'SOURCE.txt'), encoding='utf-8').read())
@@ -5365,7 +5386,8 @@ def t64_licence_files(inst):
         stopped = True
     check(64, 'an export whose commit is not known stops the release (--decomp-commit)', stopped)
     rs = open(os.path.join(inst, 'release.py'), encoding='utf-8').read()
-    check(64, "release.py's bundle step writes them into the setup", 'licence_files(setup, decomp)' in rs)
+    check(64, "release.py's bundle step writes them into the setup (SOURCE.txt naming the export's folder)",
+          "licence_files(setup, decomp, export=os.path.basename(a.export.rstrip(" in rs)
 
 
 T65_BUILD_PATHS = r"""

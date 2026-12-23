@@ -229,6 +229,8 @@ pcapp.confirm.not_installed	Not installed yet
 pcapp.confirm.target	Runs on
 pcapp.confirm.update	Update first
 pcapp.confirm.update_text	Your discs or the translation changed: the install is updated before the game starts.
+pcapp.confirm.update_text_program	This setup's program differs from the install's: the install is updated before the game starts.
+pcapp.confirm.update_text_unfinished	The last Update was stopped before it finished: the install is updated before the game starts.
 pcapp.disc.in_install	In the PC install: {summary}.
 pcapp.disc.not_in_install	Not in the PC install.
 pcapp.disc.will_update	Will be updated.

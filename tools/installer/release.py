@@ -92,7 +92,8 @@ SOURCES = (('SF3PC', 'https://github.com/Laditude/sf3pc'), ('SF3 Decomp', 'https
 SOURCE_TXT = '''SOURCE
 The source code of the programs in this folder:
 - {sf3pc_url}, commit {sf3pc}{dirty}
-- {decomp_url}, commit {decomp}
+- The SF3 Decomp project: in this folder, sf3sync_src\\{export} (the project's own commit {decomp}). Its public
+  repository is {decomp_url}, where a published commit has an id of its own.
 
 LICENCE
 - The GNU General Public License version 3 (COPYING.txt) covers the SF3 Decomp project's own work: its tools, data and
@@ -119,11 +120,14 @@ def sf3pc_commit():
     return (r.stdout.strip() or None) if r.returncode == 0 else None, bool(s.stdout.strip())
 
 
-def licence_files(setup, decomp, sf3pc=None):
+def licence_files(setup, decomp, sf3pc=None, export=None):
     """(21 Dec 2026) the setup's licences beside sf3pc64.exe: COPYING.txt (the GNU GPL version 3, docs/release/COPYING.txt),
     LICENSE.txt (this repository's Apache License 2.0) and SOURCE.txt, which names the source commits of the programs (this
     checkout's, and DECOMP, the SF3 Decomp export's) and which licence covers what (the wording of the public R8 package's
-    README). SF3PC = (sha, dirty) for a test, else this checkout's; a checkout with local changes is named so in SOURCE.txt"""
+    README). SF3PC = (sha, dirty) for a test, else this checkout's; a checkout with local changes is named so in SOURCE.txt.
+    (23 Dec 2026, R9's setup) the decomp's line names its folder in the setup, sf3sync_src\\EXPORT (default DECOMP), with the
+    commit as the project's own: the public repository's history is a filtered copy (publish_d: patches/sf3x and the owner's
+    art left out), so a commit id of the project is not one of the public repository's"""
     sha, dirty = sf3pc if sf3pc else sf3pc_commit()
     if not sha: raise SystemExit("SOURCE.txt: this checkout's commit could not be read (git)")
     if not re.fullmatch(r'[0-9a-f]{8,40}', decomp or ''):
@@ -132,7 +136,7 @@ def licence_files(setup, decomp, sf3pc=None):
         if not os.path.isfile(src): raise SystemExit(f'the licence text {name} is not here: {src}')
         shutil.copyfile(src, os.path.join(setup, name))
     with open(os.path.join(setup, 'SOURCE.txt'), 'w', encoding='utf-8', newline='\r\n') as f:
-        f.write(SOURCE_TXT.format(sf3pc_url=SOURCES[0][1], sf3pc=sha, decomp_url=SOURCES[1][1], decomp=decomp,
+        f.write(SOURCE_TXT.format(sf3pc_url=SOURCES[0][1], sf3pc=sha, decomp_url=SOURCES[1][1], decomp=decomp, export=export or decomp,
                                   dirty=' (with local changes that are not in that commit)' if dirty else ''))
     if dirty: say('SOURCE.txt: this checkout has local changes that are not in its commit (named so in SOURCE.txt)')
     return sha, dirty
@@ -250,7 +254,7 @@ def step_bundle(a, out, env):
     if 'installer\\front.py' not in open(os.path.join(setup, 'sf3pc-setup.cmd'), encoding='utf-8', errors='replace').read():
         raise SystemExit('the bundle\'s sf3pc-setup.cmd does not start the one app (installer\\front.py)')
     decomp = a.decomp_commit or os.path.basename(a.export.rstrip('\\/')).lower()
-    sf3pc, _ = licence_files(setup, decomp)
+    sf3pc, _ = licence_files(setup, decomp, export=os.path.basename(a.export.rstrip('\\/')))
     if step_toolchain(a, out, setup): step_toolchain_source(a, out, setup, sf3pc, decomp)
     say(f'bundle: {setup}')
     return setup
