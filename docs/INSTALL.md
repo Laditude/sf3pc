@@ -601,6 +601,18 @@ runs that recipe once and lays the image's directories out again as the install'
    55), 40,278,016 bytes in 3 containers ...`; the record's `banks.snow` (the table, the twins per bank, the containers' sizes).
    Measured on a full install of the owner's discs: 40,278,016 bytes in `banks/files`, 46,256,784 in the image (19,667 sectors of
    2,352 bytes), 1,840 for the two tables: 86,536,640 bytes in all.
+8. (23 Dec 2026, R10; the owner's PSN1-3 A) **The kept image without the snow.** The image's copy of the containers is a second copy
+   of the game's own. When the builder puts the three containers at the end of its data track (the PC installer's run, `SNOW_PC`:
+   a change in SF3 Decomp's layout, asked for R10), `banks.cut_image` cuts them off the track's file after `compose`
+   (about 46 MB) and writes the file's length before the cut beside it (`NAME.cut.json`: `ss`, `sectors`, `cut_at`, `freed`).
+   `cue_tracks` takes that length (`image_cut_sectors`), so the data track and the audio tracks after it keep their places for
+   `compose`; a sidecar that does not fit its file is not read. An Update that keeps the image takes a container past the cut
+   from `banks/files` when the record's `banks.snow` names it with that size and SHA-1 (`snow_copy`; `banks.snow.sha1`, new);
+   else (`SnowCopyGone`: a copy deleted or changed) the step drops the kept image's stamp and sidecar (`drop_kept`) and runs
+   the builder again (about 17 minutes). The record's `banks.image_cut` is the cut (or null: nothing cut, the containers
+   elsewhere in the image, as every builder before that change places them). A cut image is not a disc for an emulator any more
+   (the data track is short): a Beetle run on an install's image (`tools/m2_runs.json`'s `beetle_disc`) needs an install made
+   before the cut, or the builder's image made from the same export.
 
 `sf3pc64 FOLDER` runs `FOLDER/banks` when it is there (the Campaign select), else `FOLDER/S3`; `FOLDER/S3` itself stays
 S3's original disc as files. The step adds the image (about 640 MB), the builder's work folder and `banks/files`
