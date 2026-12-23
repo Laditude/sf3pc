@@ -138,6 +138,94 @@ def built_image(out):
     return (cue, recp) if cue and os.path.isfile(recp) else (None, None)
 
 
+# ---- (23 Dec 2026, R10: the owner's PSN1-3 A) the kept image without the snow ----
+# The install keeps the builder's image (run_builder) so that an Update whose builder inputs are unchanged skips the builder's run.
+# The snow ground's containers (SNOW_CONTAINERS) in it are a second copy of the game's own (banks/files: compose copies them as is).
+# When the builder puts them at the end of its data track (the PC installer's run, SNOW_PC), cut_image cuts that end off the
+# track's file after the install and writes the file's length before the cut beside it (NAME + CUT_SIDECAR), which sf3install's
+# cue_tracks reads, so the track's sectors and the audio tracks after it keep their places. compose then takes a container past the
+# cut from the game's copy, checked against the size and SHA-1 the install's record holds (its `snow` entry); a copy that is gone or
+# differs raises SnowCopyGone, and step_banks runs the builder again (drop_kept). With the containers anywhere else nothing is cut.
+CUT_SIDECAR = '.cut.json'           # (sf3install.IMAGE_CUT: the same name)
+
+
+class SnowCopyGone(RuntimeError):
+    """a snow container past the kept image's cut whose copy in the install is gone or is not the one the record names"""
+
+
+def cut_info(path):
+    """the cut of the image's track file PATH: {format, ss, sectors (the file's length before the cut), cut_at (its length now),
+    freed}, or None: no sidecar, or one that does not fit the file (a file the builder wrote again: its sidecar is not this file's)"""
+    p = path + CUT_SIDECAR
+    try: d = json.load(open(p, encoding='utf-8'))
+    except (OSError, ValueError): return None
+    try: ok = d.get('format') == 1 and os.path.getsize(path) == d['cut_at'] * d['ss'] and d['sectors'] > d['cut_at']
+    except (OSError, KeyError, TypeError): ok = False
+    return d if ok else None
+
+
+def drop_kept(folder):
+    """the kept image is not to be kept: its stamp and its cut's sidecars go, so run_builder builds it again"""
+    out = os.path.join(folder, 'pipeline', 'banks')
+    if not os.path.isdir(out): return
+    for n in os.listdir(out):
+        if n == STAMP or n.endswith(CUT_SIDECAR): os.remove(os.path.join(out, n))
+
+
+def snow_copy(bdir, dpath, name, size, had):
+    """the bytes of the snow container NAME (directory DPATH, SIZE bytes) past the kept image's cut: the game's copy in BDIR
+    (banks/files, where compose put it), when HAD (the install record's `snow` entry before this run) names it with this size
+    and the file's SHA-1 is the one it names; else SnowCopyGone"""
+    src = 'files/' + (dpath or 'root') + '/' + name
+    if name.upper().split(';')[0] not in SNOW_CONTAINERS:
+        raise SnowCopyGone(f'{src} lies past the kept image\'s cut but is not a snow container')
+    want, wsize = (had.get('sha1') or {}).get(src), (had.get('containers') or {}).get(src)
+    if not want or wsize != size: raise SnowCopyGone(f'the install\'s record names no copy of {src} of {size:,} bytes')
+    try: data = open(os.path.join(bdir, *src.split('/')), 'rb').read()
+    except OSError: raise SnowCopyGone(f'the game\'s copy of {src} is gone') from None
+    if len(data) != size or sha1(data) != want: raise SnowCopyGone(f'the game\'s copy of {src} is not the one the record names')
+    return data
+
+
+def cut_image(cue, cue_tracks, say):
+    """after compose: the kept image's data track without the snow containers, when they are its last files (no file or
+    directory of the track after the first of them). -> its cut_info (also when it was cut before), or None (not cut: no
+    containers, or a file after them)"""
+    t = cue_tracks(cue)[0]
+    path, ss = t['file'], t['ss']
+    done = cut_info(path)
+    if done: return done
+    if os.path.exists(path + CUT_SIDECAR): os.remove(path + CUT_SIDECAR)     # (another file's: not this one's)
+    img = Image(path)
+    try:
+        dirs, _ = directories(img)
+        snow, other = [], [(d['lba'], (d['size'] + 2047) // 2048) for d in dirs.values()]
+        for d in dirs.values():
+            for rr in d['recs'][2:]:
+                if rr['flags'] & 2 or rr['lba'] >= t['end'] or not rr['size']: continue
+                ext = (rr['lba'], (rr['size'] + 2047) // 2048)
+                (snow if rr['name'].upper().split(';')[0] in SNOW_CONTAINERS else other).append(ext)
+    finally:
+        img.f.close()
+    if not snow:
+        say('  the kept image: no snow containers in it (nothing cut)')
+        return None
+    at = min(l for l, _ in snow)
+    last = max(l + n for l, n in other)
+    if last > at:
+        say(f'  the kept image: the snow containers are not its last files (sector {at}; files up to {last}): kept whole')
+        return None
+    sectors = os.path.getsize(path) // ss
+    info = dict(format=1, ss=ss, sectors=sectors, cut_at=at, freed=(sectors - at) * ss,
+                why='the snow containers (SNOW_CONTAINERS) are the game\'s own copies in banks/files')
+    with open(path + CUT_SIDECAR + '.tmp', 'w', encoding='utf-8', newline='\n') as f: json.dump(info, f, indent=1)
+    os.replace(path + CUT_SIDECAR + '.tmp', path + CUT_SIDECAR)             # (the sidecar first: a stop before the cut leaves both whole)
+    with open(path, 'r+b') as f: f.truncate(at * ss)
+    say(f'  the kept image: the snow containers cut off its end ({len(snow)} files from sector {at}: {info["freed"]:,} bytes); '
+        f'an Update takes them from banks/files')
+    return info
+
+
 # ---- data-only or normal: the layout record, the SH-2 compiler ----
 # the builder template the banks are built from: the Definitive, unless the install names another edition (sf3install install
 # --template, kept in the record's `template`: the Base, ED1 10 Dec 2026). The functions below take the template; a layout
@@ -514,7 +602,8 @@ def run_builder(folder, discs, root, say, log, stamp=None, progress=None, decomp
         return cue, recp, dict(how, kept=True)
     if os.path.isfile(sp): os.remove(sp)
     for n in os.listdir(out):                 # (an earlier run's manifest or layout record: not this run's)
-        if n.endswith('.dataonly.json') or n.startswith('layout-') or n == LAYOUT_TMP: os.remove(os.path.join(out, n))
+        if n.endswith('.dataonly.json') or n.startswith('layout-') or n == LAYOUT_TMP or n.endswith(CUT_SIDECAR):
+            os.remove(os.path.join(out, n))   # (CUT_SIDECAR: the earlier image's cut, R10)
     cmd = [sys.executable, '-I', '-B', '-X', 'utf8', os.path.join(root, 'tools', 'builder', 'build.py'), template, '--out', out,
            '--replace', '--force'] + [f'--disc={s}={discs[s]}' for s in ('S3', 'S1', 'S2', 'PD') if s in discs] + setting_args(root)
     cmd += ['--data-only', '--layout', how['layout']] if how['mode'] == 'data-only' else \
@@ -880,6 +969,8 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
     tracks = cue_tracks(cue)
     img = Image(tracks[0]['file'])
     ndata = tracks[0]['end']
+    cut = cut_info(tracks[0]['file'])                  # (R10, PSN1-3 A) the kept image without its snow: those files from banks/files
+    had = ((rec.get('banks') or {}).get('snow') or {})
     dirs, pvd = directories(img)
     check_directories(dirs, say)
     film_end_s1 = 'FILM_END_S1' in r.get('switches', [])
@@ -970,6 +1061,11 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
             if name not in s3: raise RuntimeError(f'{key}: the builder built it for S3, but S3 has no {name}')
             src = '../S3/' + name; count('S3 file the builder compiled (its original)')
         else:
+            if cut and rr['lba'] + (rr['size'] + 2047) // 2048 > cut['cut_at']:
+                data = snow_copy(bdir, dpath, name, rr['size'], had)
+                src = put(dpath, name, data); count('snow container (the game\'s copy: the kept image is cut)')
+                out[lba] = dict(src=src, unit=unit, key=key)
+                continue
             data = img.read(rr['lba'], rr['size'])
             if not dpath and name in s3 and s3[name]['size'] == len(data) and s3[name]['sha1'] == sha1(data):
                 src = '../S3/' + name; count('S3 file')
@@ -1137,6 +1233,7 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
     say(f'  banks: {len(dirs)} directories ({", ".join(p or "root" for p in names)}), {len(out)} files; '
         + ', '.join(f'{v} {k}' for k, v in sorted(stats.items())))
     snow_files = {f['src']: f['size'] for f in out.values() if os.path.basename(f['src']).upper() in SNOW_CONTAINERS}
+    snow_sha1 = {s: sha1(open(os.path.join(bdir, *s.split('/')), 'rb').read()) for s in snow_files}   # (R10: an Update's check)
     say('  snow ground: ' + (f'{sum(snow[12:16])} twins (S3 {snow[12]}, S1 {snow[13]}, S2 {snow[14]}), {sum(snow_files.values()):,} bytes in '
                              f'{len(snow_files)} containers ({", ".join(sorted(snow_files))}); the table -> banks/{SNOW_TABLE}; the builder\'s own '
                              f'copies and the snow sets dropped from its folders ({snow_dropped:,} bytes)' if snow else 'none (the build made no table)'))
@@ -1153,6 +1250,6 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
                 banks={'0': 'root', '1': 'S1', '2': 'S2'}, ids=ids, switches=sw, switches_compile_time=left, switches_left_out=left_out,
                 dir_tables=rebaked, item_text=dict(file='banks/' + ITEM_TEXT, texts=parts) if table else None,
                 emblem_pc=('banks/' + EMBLEM_PC_FILE) if emb else None,
-                snow=dict(table='banks/' + SNOW_TABLE, twins=list(snow[12:16]), containers=snow_files) if snow else None,
+                snow=dict(table='banks/' + SNOW_TABLE, twins=list(snow[12:16]), containers=snow_files, sha1=snow_sha1) if snow else None,
                 files={f['key']: dict(src=f['src'], lba=f['lba'], size=f['size'], unit=f['unit']) for f in out.values()},
                 stats=stats)

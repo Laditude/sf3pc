@@ -276,6 +276,22 @@ def data_sector_size(path):
         return 2352 if f.read(12) == SYNC else 2048
 
 
+# (23 Dec 2026, R10: the owner's PSN1-3 A) a kept builder image whose data track's file was cut short (banks.cut_image: the snow
+# containers, the game's own copies in banks/files) names its length before the cut beside it, in FILE + IMAGE_CUT; cue_tracks takes
+# that length, so the track's sectors and the tracks after it keep their places. A sidecar that does not fit the file is not read
+IMAGE_CUT = '.cut.json'             # (banks.CUT_SIDECAR: the same name)
+
+
+def image_cut_sectors(f):
+    """the sectors of F before banks.cut_image cut it, or None (not cut)"""
+    try:
+        d = json.load(open(f + IMAGE_CUT, encoding='utf-8'))
+        if d.get('format') == 1 and os.path.getsize(f) == d['cut_at'] * d['ss'] and d['sectors'] > d['cut_at']: return d['sectors']
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
 def cue_tracks(path):
     """the tracks of a .cue (a file per track, or several tracks in one file): [dict(n, mode, file, ss: the file's sector
     size, base: the file's first LBA, start: the track's first LBA in the image (INDEX 00, else INDEX 01), index1: INDEX 01's
@@ -297,7 +313,7 @@ def cue_tracks(path):
     base_dir, out, base, cur_file = os.path.dirname(path), [], 0, None
     fss = {}                                           # file -> sector size (from its first track; an audio file is 2352)
 
-    def size_of(f): return os.path.getsize(f) // fss.get(f, 2352)
+    def size_of(f): return image_cut_sectors(f) or os.path.getsize(f) // fss.get(f, 2352)
     for ln in discid.read_cue(path):
         w = ln.strip().split()
         if not w: continue
@@ -1118,7 +1134,15 @@ def step_banks(folder, rec, discs):
         try:
             cue, recp, how = banks.run_builder(folder, discs, root, say, log, step_sig(rec, 'banks'), progress,
                                                rec.get('pipeline', {}).get('decomp_sha1'), LAYOUT_DIRS, edition(rec))
-            rec['banks'] = banks.compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress)
+            try:
+                rec['banks'] = banks.compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress)
+            except banks.SnowCopyGone as ex:      # (R10, PSN1-3 A) the cut image's snow is not in the install: the builder makes it
+                say(f'  {ex}: the builder runs again for the snow ground')
+                banks.drop_kept(folder)
+                cue, recp, how = banks.run_builder(folder, discs, root, say, log, step_sig(rec, 'banks'), progress,
+                                                   rec.get('pipeline', {}).get('decomp_sha1'), LAYOUT_DIRS, edition(rec))
+                rec['banks'] = banks.compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress)
+            rec['banks']['image_cut'] = banks.cut_image(cue, cue_tracks, say)
             rec['banks']['build'] = {k: v for k, v in how.items() if k not in ('switches', 'looked_in')}
             rec['banks']['text_also'] = list(banks.TEXT_ALSO)          # (the lines of the mods that start off: in these text banks)
             banks_translated(folder, rec)

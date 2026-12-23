@@ -5692,6 +5692,100 @@ def t66_toolchain_source(inst):
           'step_toolchain_source(a, out, setup, sf3pc, decomp)' in rsrc and 'release_check(setup)' in rsrc
           and rsrc.index('release_check(setup)                        #') < rsrc.index('i, r = smoke(a, out, setup)'))
 
+def t67_image_cut(inst):
+    """(23 Dec 2026, R10: the owner's PSN1-3 A) the kept builder image without the snow: banks.cut_image cuts the snow containers off
+    its data track's end when they are its last files and names the length before the cut beside it (cue_tracks keeps every track's
+    place); compose takes them from the game's copies, checked against the record (banks.snow_copy), else the builder runs again"""
+    m = load(inst)
+    import banks, hashlib
+    F = fresh('t67')
+    os.makedirs(F)
+    SYNC = b'\x00' + b'\xff' * 10 + b'\x00'
+    def drec(name, lba, size, flags=0):
+        nm = name if isinstance(name, bytes) else name.encode() + b';1' * (not flags & 2)
+        n = 33 + len(nm) + (len(nm) + 1) % 2
+        r = bytearray(n); r[0] = n
+        struct.pack_into('<I', r, 2, lba); struct.pack_into('>I', r, 6, lba); struct.pack_into('<I', r, 10, size); struct.pack_into('>I', r, 14, size)
+        r[25] = flags; r[32] = len(nm); r[33:33 + len(nm)] = nm
+        return bytes(r)
+    def image(name, files, n):
+        """a raw (2352) data track: the root at 18, S1 at 19; FILES [(directory, name, lba, size)], N sectors"""
+        sec = [bytearray(2048) for _ in range(n)]
+        sec[16][0:8] = b'\x01CD001\x01\x00'; sec[16][156:156 + 34] = drec(b'\x00', 18, 2048, 2)
+        root = drec(b'\x00', 18, 2048, 2) + drec(b'\x01', 18, 2048, 2) + drec('S1', 19, 2048, 2)
+        s1 = drec(b'\x00', 19, 2048, 2) + drec(b'\x01', 18, 2048, 2)
+        for d, nm, lba, size in files:
+            if d: s1 += drec(nm, lba, size)
+            else: root += drec(nm, lba, size)
+            for k in range((size + 2047) // 2048): sec[lba + k][:4] = nm.encode()[:4]
+        sec[18][:len(root)] = root; sec[19][:len(s1)] = s1
+        with open(os.path.join(F, name), 'wb') as f:
+            for k, d in enumerate(sec): f.write(SYNC + bytes(4) + bytes(d) + bytes(288))
+        open(os.path.join(F, name + '_a.bin'), 'wb').write(bytes(2352 * 10))
+        cue = os.path.join(F, name[:-4] + '.cue')
+        open(cue, 'w').write(f'FILE "{name}" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\nFILE "{name}_a.bin" BINARY\n'
+                             f'  TRACK 02 AUDIO\n    INDEX 01 00:00:00\n')
+        return cue, os.path.join(F, name)
+    said = []
+    # the snow last: A.BIN 20-21, _SNOW3.BIN 22-24, S1/_SMFFFF.BIN 25; 30 sectors (four empty at the end)
+    cue, t1 = image('last.bin', [('', 'A.BIN', 20, 3000), ('', '_SNOW3.BIN', 22, 5000), ('S1', '_SMFFFF.BIN', 25, 2048)], 30)
+    before = [(t['start'], t['end']) for t in m.cue_tracks(cue)]
+    info = banks.cut_image(cue, m.cue_tracks, said.append)
+    after = [(t['start'], t['end']) for t in m.cue_tracks(cue)]
+    check(67, 'the snow containers last: the data track is cut at the first of them, its length before the cut beside it, every track in its place',
+          info and info['cut_at'] == 22 and info['sectors'] == 30 and info['freed'] == 8 * 2352 and os.path.getsize(t1) == 22 * 2352
+          and os.path.isfile(t1 + banks.CUT_SIDECAR) and before == after == [(0, 30), (30, 40)] and 'cut off' in said[-1], (info, before, after, said))
+    check(67, 'cut again: nothing more (the same cut)', banks.cut_image(cue, m.cue_tracks, said.append) == info and os.path.getsize(t1) == 22 * 2352)
+    check(67, "the installer's name for the sidecar is banks'", m.IMAGE_CUT == banks.CUT_SIDECAR, (m.IMAGE_CUT, banks.CUT_SIDECAR))
+    img = banks.Image(t1)
+    try: dirs, _ = banks.directories(img); short = img.read(25, 2048)
+    finally: img.f.close()
+    check(67, "the cut image's directories are read as before; a container past the cut reads short (compose takes the game's copy)",
+          [r['name'] for r in dirs['']['recs'][2:]] == ['S1', 'A.BIN', '_SNOW3.BIN'] and len(short) < 2048, [r['name'] for r in dirs['']['recs']])
+    open(t1, 'ab').write(b'x')
+    check(67, 'a sidecar that does not fit its file (one the builder wrote again) is not read', banks.cut_info(t1) is None
+          and m.image_cut_sectors(t1) is None and m.cue_tracks(cue)[0]['end'] == 22)
+    # the snow before another file: nothing cut
+    cue2, t2 = image('mid.bin', [('', '_SNOW3.BIN', 20, 5000), ('', 'A.BIN', 23, 3000)], 30)
+    check(67, 'the snow containers before another file: nothing cut, the image whole', banks.cut_image(cue2, m.cue_tracks, said.append) is None
+          and os.path.getsize(t2) == 30 * 2352 and not os.path.exists(t2 + banks.CUT_SIDECAR) and 'kept whole' in said[-1], said[-1:])
+    cue3, t3 = image('none.bin', [('', 'A.BIN', 20, 3000)], 30)
+    check(67, 'no snow containers: nothing cut', banks.cut_image(cue3, m.cue_tracks, said.append) is None and os.path.getsize(t3) == 30 * 2352)
+    # snow_copy: the game's copy when the record names it with its size and SHA-1, else SnowCopyGone
+    bdir = os.path.join(F, 'banks')
+    os.makedirs(os.path.join(bdir, 'files', 'root'))
+    data = bytes(range(256)) * 20
+    open(os.path.join(bdir, 'files', 'root', '_SNOW3.BIN'), 'wb').write(data)
+    had = dict(containers={'files/root/_SNOW3.BIN': len(data)}, sha1={'files/root/_SNOW3.BIN': hashlib.sha1(data).hexdigest()})
+    def gone(*a):
+        try: banks.snow_copy(*a); return ''
+        except banks.SnowCopyGone as ex: return str(ex)
+    ok = banks.snow_copy(bdir, '', '_SNOW3.BIN', len(data), had) == data
+    open(os.path.join(bdir, 'files', 'root', '_SNOW3.BIN'), 'r+b').write(b'X')
+    differs = gone(bdir, '', '_SNOW3.BIN', len(data), had)
+    os.remove(os.path.join(bdir, 'files', 'root', '_SNOW3.BIN'))
+    missing = gone(bdir, '', '_SNOW3.BIN', len(data), had)
+    norec = gone(bdir, '', '_SNOW3.BIN', len(data), dict(containers=had['containers']))
+    other = gone(bdir, '', 'A.BIN', 10, had)
+    check(67, "a container past the cut: the game's copy when the record names it; a copy that differs, is gone or is not in the record, "
+              'or a file that is not a container, stops compose (SnowCopyGone)',
+          ok and 'not the one the record names' in differs and 'is gone' in missing and 'names no copy' in norec and 'not a snow container' in other,
+          (ok, differs, missing, norec, other))
+    # drop_kept: the stamp and the cut's sidecars go, the image stays
+    kb = os.path.join(F, 'inst', 'pipeline', 'banks')
+    os.makedirs(kb)
+    for n in (banks.STAMP, 'X (Track 1).bin' + banks.CUT_SIDECAR, 'X (Track 1).bin'): open(os.path.join(kb, n), 'w').write('x')
+    banks.drop_kept(os.path.join(F, 'inst'))
+    check(67, "an Update whose snow copies are not the install's: the kept image's stamp and sidecar go, so the builder runs again",
+          sorted(os.listdir(kb)) == ['X (Track 1).bin'], os.listdir(kb))
+    src = open(os.path.join(inst, 'sf3install.py'), encoding='utf-8').read()
+    bsrc = open(os.path.join(inst, 'banks.py'), encoding='utf-8').read()
+    check(67, 'the banks step: SnowCopyGone runs the builder again (drop_kept), then compose; the image is cut after compose; a build drops '
+              "the earlier image's sidecar; compose records each container's SHA-1",
+          'except banks.SnowCopyGone' in src and 'banks.drop_kept(folder)' in src and "rec['banks']['image_cut'] = banks.cut_image(cue, cue_tracks, say)" in src
+          and 'n.endswith(CUT_SIDECAR)' in bsrc and 'sha1=snow_sha1' in bsrc and 'data = snow_copy(bdir, dpath, name' in bsrc)
+
+
 
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
@@ -5701,7 +5795,7 @@ TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped
          37: t37_launcher, 41: t41_launcher_direct, 47: t47_profile_data, 48: t48_renames, 49: t49_new_game, 50: t50_review_fixes,
          51: t51_launcher_exe, 52: t52_moved_install, 53: t53_pcapp, 54: t54_translation_update, 55: t55_page_modules, 56: t56_preset_template,
          57: t57_launch_editions, 58: t58_front_door, 59: t59_art, 60: t60_town_guide, 61: t61_font_pack, 62: t62_item_texts,
-         63: t63_stopped_update, 64: t64_licence_files, 65: t65_saturn_images, 66: t66_toolchain_source,
+         63: t63_stopped_update, 64: t64_licence_files, 65: t65_saturn_images, 66: t66_toolchain_source, 67: t67_image_cut,
          99: t25_leftovers}
 
 
