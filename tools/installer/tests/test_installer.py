@@ -3403,7 +3403,10 @@ def t53_child(inst, root, work, lplan_file):
     # Scenario 3 alone (launcher.over.item.<id>.description)
     cw_ = [i for i in ('changing-weather', 'select-weather') if 'definitive' in ((cat.items.get(i) or {}).get('cart_in') or [])]
     pw_ = core.plan(dict(dsel, enabled=dsel['enabled'] + cw_), planned=True, since_launch=False)
-    cart_ = [x.get('text') for x in pw_.get('issues') or [] if 'cart' in (x.get('tech') or '') or 'cartridge' in (x.get('text') or '').lower()]
+    # (23 Dec 2026, the decomp's wfw1) the larger-save note (catalog: tech 'unified save ... SU_BIG', level info) says "no cartridge is
+    # needed": not a cartridge issue
+    cart_ = [x.get('text') for x in pw_.get('issues') or [] if not (x.get('level') == 'info' and 'SU_BIG' in (x.get('tech') or ''))
+             and ('cart' in (x.get('tech') or '') or 'cartridge' in (x.get('text') or '').lower())]
     out(all(i in pw_['on'] for i in cw_) and 'CART_CODE' not in (pw_.get('switches') or []) and not cart_ and not any('cartridge' in r.lower() for r in pw_['reasons']),
         'cartridge: a PC plan of the Definitive with Changing Weather and Select Weather (cart_in, %d in this catalog) brings no CART_CODE, no cartridge issue or reason' % len(cw_),
         (cw_, [i for i in cw_ if i not in pw_['on']], cart_, pw_['reasons']))

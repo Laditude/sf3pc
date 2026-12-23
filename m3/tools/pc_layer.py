@@ -83,7 +83,9 @@ def buffer_bytes(root):
 # *relinked* layout only: the PC runs X039 in its own layout (the original's, whose code and data cover that range), so
 # the record and the second waiting place (SPLIT_TMP_ADDR; the Saturn's is the slave stack's unused depth) take PC
 # ranges: the last MB of units.py's block area (dispatch.cpp maps it), the record first, the second place 512 KB above (the record's room).
-# The save carries the record (su_cont, save_unified.h SU_CONT_REC = SPLIT_REC_ADDR), the second place isn't saved
+# The save carries the record (su_cont, save_unified.h SU_CONT_REC = SPLIT_REC_ADDR) and, since the decomp's wfw1 (22 Dec 2026, the
+# owner's WX3 A), the waterfall's restart copy (split.h SPLIT_RST_ADDR = SPLIT_TMP_ADDR + SPLIT_REC_MAX, 0x1CF80640 here: SU_RST_REC,
+# SU_RST_BYTES); the second place's own record (SPLIT_TMP) isn't saved
 SPLIT_REC_ADDR = 0x1CF00000
 SPLIT_TMP_ADDR = 0x1CF80000         # (was +0x1000: the record has 512 KB now)
 
