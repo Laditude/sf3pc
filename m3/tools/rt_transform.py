@@ -432,6 +432,37 @@ class FileT:
                      if kw in ('define', 'undef') and rest.strip()})
         if ms: self.sites[-1]['macros'] = ms
 
+    # ---- a site that gives up leaves no edit (pcm2, 23 Dec 2026) --------------------------------------------------
+    def keep(self):
+        """what a site's rewrite can change, copied: this file's lines and records (every attribute: a list, dict or set
+        by its contents, anything else by itself) and the build's gates (Gates.get adds one per new condition)"""
+        st = {}
+        for k, v in vars(self).items():
+            if isinstance(v, collections.defaultdict): st[k] = (v, {a: list(b) if isinstance(b, list) else b for a, b in v.items()})
+            elif isinstance(v, list): st[k] = (v, list(v))
+            elif isinstance(v, (dict, set)): st[k] = (v, v.copy())
+            else: st[k] = (v, None)
+        return st, dict(self.tr.gates.ids), list(self.tr.gates.exprs)
+
+    def undo(self, kept):
+        """KEPT (keep()) put back, so a site that gives up (NotRuntime: compile_time() next) starts from the lines as
+        they were. Before, file_arms() had already removed a group's #else and #endif lines when a later step gave up (the
+        ORIG gate of an arm under `#if !PCM_LEAN`, a macro whose value depends on a builder define: the SF3 Decomp's pcm2,
+        23 Dec 2026), and compile_time() rewrote only the #if lines: the message "unterminated conditional directive" (pc_check)."""
+        st, ids, exprs = kept
+        for k in [k for k in vars(self) if k not in st]: delattr(self, k)
+        for k, (v, c) in st.items():
+            setattr(self, k, v)
+            if c is None: continue
+            if isinstance(v, list): v[:] = c
+            else:
+                v.clear()
+                v.update(c)
+        g = self.tr.gates
+        g.ids.clear()
+        g.ids.update(ids)
+        g.exprs[:] = exprs
+
     def compile_time(self, g, reason, values=None):
         """the group's conditions fixed: the switches as numbers (today's values unless values says otherwise)"""
         for a in g.arms:
@@ -620,9 +651,11 @@ class FileT:
             self.compile_time(g, 'a function head\'s attributes or Saturn placement per arm (HELPER, ORIG address, '
                                  'GCC optimize): the same C on PC')
             return
+        kept = self.keep()
         try:
             self.file_arms(g)
         except NotRuntime as e:
+            self.undo(kept)
             self.compile_time(g, str(e))
 
     def error_checks(self, g):
@@ -1187,6 +1220,7 @@ class FileT:
         name = self.s.funcs[fi][0]
         force = (self.display, name) in self.tr.force_variants
         var = [g for g in gs if force or not self.ifable(g)]
+        kept = self.keep()
         try:
             if not var:
                 lines = {}
@@ -1200,6 +1234,7 @@ class FileT:
                 return
             self.variants(fi, gs, var)
         except NotRuntime as e:
+            self.undo(kept)
             if isinstance(e, CapRefused):
                 print(f'rt_transform: CAP: {self.display}: {name} stays compile-time: {e}', flush=True)
             for g in gs: self.compile_time(g, f'{name}: {e}')

@@ -15,6 +15,11 @@ decomp tree (macro names DEMO_*) is written to a temporary folder and put throug
 4. (optimp) Macro-only switch blocks: a string per arm (`"L"` / `"Lv"`) is one runtime expression when every use is a value
    (concatenation and sizeof keep it compile-time, with the reason); a helper an arm defines and #undefs inside itself does
    not stop the merge of the group's other macros. With --clang, the transformed file compiles (-fsyntax-only).
+5. (pcm2, 23 Dec 2026) A site that gives up part-way leaves no edit: a value per arm of a switch group that a builder
+   define also decides (`#if OPT_DEMO_A && defined(DEMO_LINKED) && !defined(PLATFORM_PC)` / `#define DEMO_LEAN 1` /
+   `#else` / `#define DEMO_LEAN 0`), then an ORIG() function under `#if !DEMO_LEAN` with an #else: the group stays
+   compile-time with its #else and #endif lines (before, they were gone: "unterminated conditional directive"), and no
+   gate is left over from the attempt. With --clang, the file compiles.
 Exit 0 when every case behaves, 1 otherwise.
 """
 import os, sys, re, json, shutil, tempfile, subprocess, argparse
@@ -303,6 +308,26 @@ def main():
             r = subprocess.run([clang, '-fsyntax-only', '-include', hdr2, '-DPLATFORM_PC=1', '-I', os.path.join(mr, 'out', 'decomp', 'include'),
                                 mp[os.path.normpath(os.path.join(mr, 'decomp', 's3', 'm.c'))]], capture_output=True, text=True)
             check('clang -fsyntax-only: the merged string and helper macros compile', r.returncode == 0, r.stderr[:600])
+        # (pcm2, 23 Dec 2026) a site that gives up part-way (the ORIG gate of an arm whose condition a builder define also
+        # decides) is compile-time with its #else and #endif lines kept, and no gate is left from the attempt
+        lr = os.path.join(tmp, 'lean')
+        write(lr, {k: v for k, v in FILES.items() if k.startswith('include/')})
+        write(lr, {'s3/l_lib.h': NL.join(['#if OPT_DEMO_A && defined(DEMO_LINKED) && !defined(PLATFORM_PC)', '#define DEMO_LEAN 1',
+                                          '#else', '#define DEMO_LEAN 0', '#endif', '']),
+                   's3/l.c': NL.join(['#include "sf3.h"', '#include "options.h"', '#include "l_lib.h"', '#if !DEMO_LEAN',
+                                      'ORIG(0x06002000) int l_full(int x) { return x + 1; }', '#else', 'int l_trap(void);', '#endif',
+                                      'int l_other(int x) { return x; }', ''])})
+        lp, lg, ls = rts.transform_build(lr, [], os.path.join(lr, 'out'), log=lambda *x: None)
+        lt = open(lp[os.path.normpath(os.path.join(lr, 'decomp', 's3', 'l.c'))], encoding='utf-8').read()
+        l4 = next((x for x in ls if x['file'] == 's3/l.c' and x['line'] == 4), {})
+        check('a site that gives up part-way: compile-time, its #else and #endif kept, no gate left',
+              l4.get('disposition') == 'compile-time' and lt.split(NL)[3:8] == ['#if !(0)', 'ORIG(0x06002000) int l_full(int x) { return x + 1; }',
+                                                                              '#else', 'int l_trap(void);', '#endif'] and not lg,
+              str(l4) + NL + lt + str(lg))
+        if clang and os.path.exists(clang):
+            r = subprocess.run([clang, '-fsyntax-only', '-include', hdr2, '-DPLATFORM_PC=1', '-I', os.path.join(lr, 'out', 'decomp', 'include'),
+                                lp[os.path.normpath(os.path.join(lr, 'decomp', 's3', 'l.c'))]], capture_output=True, text=True)
+            check('clang -fsyntax-only: the file whose site gave up compiles', r.returncode == 0, r.stderr[:600])
         # (wcpc, 4 Dec 2026) `defined(__has_include)` / `__has_include("x_gen.h")`: the compiler's names are not "names no file defines"
         hr = os.path.join(tmp, 'hasinc')
         write(hr, {k: v for k, v in FILES.items() if k.startswith('include/')})
