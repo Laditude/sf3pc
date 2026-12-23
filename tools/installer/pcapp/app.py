@@ -97,7 +97,7 @@ def attach(ctx):
 
 def app_state(data=None):
     """pcapp.json of the builder's data folder (DATA: that folder before attach, the front door's question)"""
-    try: st = json.load(open(os.path.join(data or A['data'], STATE_FILE), encoding='utf-8'))
+    try: st = setup_core.shared.read_json(os.path.join(data or A['data'], STATE_FILE))
     except (OSError, ValueError): st = {}
     return st if isinstance(st, dict) else {}
 

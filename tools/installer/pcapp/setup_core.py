@@ -125,7 +125,7 @@ def existing(folder):
     if pid is not None: return dict(found=os.path.isfile(p), readable=True, running=True, pid=pid, unfinished=[], steps={})
     if not os.path.isfile(p): return dict(found=False)
     try:
-        rec = json.load(open(p, encoding='utf-8'))
+        rec = shared.read_json(p)
         steps = {k: (v or {}).get('state') for k, v in (rec.get('steps') or {}).items() if k in shared.KNOWN_STEPS}
         unfinished = unfinished_steps(rec)
     except (OSError, ValueError, AttributeError):

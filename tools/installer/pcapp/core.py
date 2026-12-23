@@ -14,6 +14,7 @@ discs, wording, app_paths, renames, get_catalog, RUNNER, Failed). The caller fil
 """
 import os, re, sys, json, time, shutil, filecmp, hashlib, threading, subprocess, contextlib
 from . import words
+from .setup_core import shared          # (the installer's shared.py: setup_core puts the installer's folder on the path)
 
 OVER_PREFIX = 'launcher.over.'     # a wording key launcher.over.<builder key>: the PC's text for that builder key
 SLOTS = ('S1', 'S2', 'S3', 'PD')
@@ -230,9 +231,10 @@ def record():
     try: sig = (os.path.getmtime(p), os.path.getsize(p))
     except OSError: return {}
     if L.get('rsig') != sig:
-        try: L['rec'] = json.load(open(p, encoding='utf-8'))
-        except (OSError, ValueError): L['rec'] = {}
-        L['rsig'] = sig
+        # (23 Dec 2026) read whole, then parsed (shared.read_json): an install's save meets the record open only while it is read.
+        # A read that fails is not remembered as the record's: the next call reads it again (before, {} stood until the file changed)
+        try: L['rec'], L['rsig'] = shared.read_json(p), sig
+        except (OSError, ValueError): return {}
     return L['rec']
 
 
@@ -498,7 +500,7 @@ def write_json(path, obj):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + '.tmp'
     with open(tmp, 'w', encoding='utf-8', newline='\n') as f: json.dump(obj, f, indent=1)
-    os.replace(tmp, path)
+    shared.replace_retry(tmp, path)
 
 
 def profiles():
@@ -569,7 +571,7 @@ def current():
 def launcher_state():
     """DATA/launcher.json: {format, profile: the last profile used, usual_saves: the usual saves folder, once the launcher
     has written sf3pc.ini}"""
-    try: st = json.load(open(os.path.join(L['data'], 'launcher.json'), encoding='utf-8'))
+    try: st = shared.read_json(os.path.join(L['data'], 'launcher.json'))
     except (OSError, ValueError): st = {}
     return st if isinstance(st, dict) else {}
 
@@ -1275,7 +1277,7 @@ def record_launch(prof, on, off):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + '.tmp'
     with open(tmp, 'w', encoding='utf-8', newline='\n') as f: f.write('\n'.join(lines + [f'{n}={v}' for n, v in sorted(sw.items())]) + '\n')
-    os.replace(tmp, path)
+    shared.replace_retry(tmp, path)
     return path
 
 
@@ -1385,7 +1387,7 @@ def ini_update(path, values):
         sec_end[s] = at
     tmp = path + '.tmp'
     with open(tmp, 'w', encoding='utf-8', newline='\n') as f: f.write('\n'.join(lines) + '\n')
-    os.replace(tmp, path)
+    shared.replace_retry(tmp, path)
 
 
 def program_default_saves():

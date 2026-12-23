@@ -5671,6 +5671,69 @@ def t66_toolchain_source(inst):
           and rsrc.index('release_check(setup)                        #') < rsrc.index('i, r = smoke(a, out, setup)'))
 
 
+def t68_record_replace(inst):
+    """(23 Dec 2026, the owner's R8 -> R9 Update: "Updating the install stopped with code 1", save_record's os.replace refused with
+    PermissionError, WinError 5, a second after the first save in identify) the install record held open by another process for a
+    moment (Python's open(): no delete sharing, as the window's page reads it while it polls): a plain replace is refused, save_record
+    waits for the reader (shared.replace_retry); the window reads the record whole, then parses it (shared.read_json), and a read that
+    fails is read again on the next call"""
+    m = load(inst)
+    F = fresh('t68')
+    os.makedirs(F)
+    rec = {'format': m.FORMAT, 'kind': 'portable', 'note': 'x' * 300000}
+    m.save_record(F, rec)
+    p = os.path.join(F, m.RECORD)
+    check(68, 'a record saved and read back (shared.read_json)', m.load_record(F) == rec)
+    held = open(p, 'rb')
+    try:
+        open(p + '.x', 'w').close()
+        try: os.replace(p + '.x', p); plain = 'replaced'
+        except PermissionError: plain = 'refused'
+    finally:
+        held.close()
+        if os.path.exists(p + '.x'): os.remove(p + '.x')
+    check(68, 'the owner\'s failure: while another process has the record open, a plain os.replace onto it is refused', plain == 'refused', plain)
+    held = open(p, 'rb')
+    timer = threading.Timer(1.2, held.close)
+    rec2 = dict(rec, note='y')
+    t0 = time.time()
+    timer.start()
+    try:
+        m.save_record(F, rec2); saved = 'saved'
+    except PermissionError as ex:
+        saved = f'PermissionError {ex}'
+    finally:
+        timer.join(); held.close()
+    took = time.time() - t0
+    check(68, 'save_record with the record held open for 1.2 s: saved once the reader closes it, within the retry time', saved == 'saved'
+          and m.load_record(F) == rec2 and 1.0 <= took < 4.5 and not os.path.exists(p + '.part'), f'{saved}, {took:.1f} s')
+    core = importlib.import_module('pcapp.core')
+    keep, real, calls = dict(core.L), core.shared.read_json, []
+    def once(path):
+        calls.append(path)
+        if len(calls) == 1: raise PermissionError(13, 'Access is denied', path)
+        return real(path)
+    try:
+        for k in ('rsig', 'rec'): core.L.pop(k, None)
+        core.L['install'] = F
+        core.shared.read_json = once
+        a, b = core.record(), core.record()
+    finally:
+        core.shared.read_json = real
+        core.L.clear(); core.L.update(keep)
+    check(68, 'the window: a record read that fails gives {} once and is read again on the next call (before: {} until the file changed)',
+          a == {} and (b or {}).get('note') == 'y' and len(calls) == 2, f'{len(calls)} reads')
+    src = open(os.path.join(inst, 'sf3install.py'), encoding='utf-8').read()
+    csrc = open(os.path.join(inst, 'pcapp', 'core.py'), encoding='utf-8').read()
+    ssrc = open(os.path.join(inst, 'pcapp', 'setup_core.py'), encoding='utf-8').read()
+    part_plain = [ln.strip() for ln in src.splitlines() if 'os.replace(' in ln and '.part' in ln]
+    check(68, "the installer's .part saves use replace_retry (the program's copy_atomic keeps its own \"close SF3PC\" refusal); the "
+              "record is read with shared.read_json by the installer, the window's setup check and its state",
+          part_plain == ["os.replace(dst + '.part', dst)"] and 'replace_retry = shared.replace_retry' in src and 'r = shared.read_json(p)' in src
+          and "L['rec'], L['rsig'] = shared.read_json(p), sig" in csrc and 'rec = shared.read_json(p)' in ssrc
+          and 'def write_json(path, obj)' in csrc and csrc.count('shared.replace_retry(tmp, path)') == 3, str(part_plain))
+
+
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
@@ -5680,6 +5743,7 @@ TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped
          51: t51_launcher_exe, 52: t52_moved_install, 53: t53_pcapp, 54: t54_translation_update, 55: t55_page_modules, 56: t56_preset_template,
          57: t57_launch_editions, 58: t58_front_door, 59: t59_art, 60: t60_town_guide, 61: t61_font_pack, 62: t62_item_texts,
          63: t63_stopped_update, 64: t64_licence_files, 65: t65_saturn_images, 66: t66_toolchain_source,
+         68: t68_record_replace,
          99: t25_leftovers}
 
 
