@@ -1,94 +1,63 @@
 # SF3PC
 
-A native PC version of Shining Force III, built on the C decompilation of the SF3Sync project. It runs the game's own
-logic as native code on a modern machine, with a GPU renderer (internal resolution up to 8x, output filters, a CRT
-shader), a model of the Saturn's sound chip, controller and keyboard input, and a mod manager.
+A native Windows version of Shining Force III, made from your own discs. Scenarios 1, 2 and 3 play in one program, one at a time or together in story order. The same app also builds disc images for the Sega Saturn.
 
-**You need your own discs.** SF3PC contains no game code from Sega, no game assets and no BIOS. It reads the player's
-own disc images (Scenario 1, 2, 3 and the Premium Disc) and builds an installed data folder from them. Nothing from
-the discs is ever stored in this repository.
+**[Download the latest release](https://github.com/Laditude/sf3pc/releases/latest)**. This is an early test version: keep copies of saves you care about.
 
-## Status
+## What you need
 
-Early. All of the game's C compiles into one 64-bit Windows program, which boots from the player's Scenario 3 disc
-through the opening movie to the title screen and round its attract loop, with the slave CPU's code run from the disc,
-a model of the CD block under the game's own file system, and its game logic equal to the reference emulator's from
-the start-up's random rolls on ([docs/PC_NATIVE.md](docs/PC_NATIVE.md) section 11). Since M1 it runs in a window
-through the GPU renderer at the game's own rate, with keyboard and gamepads: the title, the start menu and a new game
-to its first scene ([runtime/app/README.md](runtime/app/README.md)), and with sound: the 68000 driver's own C runs
-natively over the SCSP model, out through SDL3 or to a WAV file ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-"Audio"). The game saves and loads through the BIOS's backup library over a save folder, and imports and
-exports emulator backup images ([docs/SAVES.md](docs/SAVES.md)). See [docs/PLAN.md](docs/PLAN.md).
+- Windows 10 or 11, 64-bit, and a graphics card with Direct3D 12 or Vulkan.
+- Your own disc images (`.cue`, `.bin` or `.iso`):
 
-## v1 goals
+  | Disc | Version |
+  |---|---|
+  | Scenario 1 | US release, MK-81383, version 1.001 |
+  | Scenario 2 | Japanese Rev A, GS-9188, version 2.000 |
+  | Scenario 3 | Japanese, GS-9203, version 1.001 |
 
-- Windows first; Linux and Steam Deck next (a spike first, Proton as the fallback); macOS last.
-- Scenarios 1, 2, 3 and the Premium Disc as content packs on Scenario 3's engine, Scenario 3 tested first.
-- Faithful graphics by default, with enhancement options; sound through a model of the SCSP.
-- A mod manager (profiles, switches, data mods, SH-2 code mods) and an installer.
+  Scenario 3 can be installed on its own. Scenarios 1 and 2 need all three discs.
+- For Scenarios 2 and 3 in English: the Shining Force III Translation Project's disc images, or its Patches folder.
+- About 5 GB of free space to install, and about 3 to 3.5 GB afterwards with all three discs.
 
-## Documents
+The game's files and the translation are not in the download.
+
+## Start
+
+1. Extract the whole zip into a folder of its own.
+2. Start `sf3pc-launcher.exe`. The programs are not signed, so Windows may show a warning.
+3. Link your discs, then choose Install. It took 30 to 40 minutes with all three discs on the test PC.
+4. Choose Launch.
+
+## What it does
+
+- Runs the game's logic as native code, at 30 or 60 frames per second and up to 8 times the original resolution.
+- Shows the picture in 4:3, 16:9 or 21:9.
+- Takes a keyboard or a controller, and brings in saves from Saturn emulators.
+- Has three editions, Base, Definitive and Enhanced, with settings for each change to the game.
+- Builds Saturn disc images of the same editions. These were tested in an emulator only, not on a real Saturn.
+
+The Premium Disc can't be installed yet. Each [release](https://github.com/Laditude/sf3pc/releases) lists what is new, what is missing and the known faults.
+
+## For developers
+
+The game's C is in [sf3-decomp](https://github.com/Laditude/sf3-decomp). This repository holds the PC side: the runtime, the renderer, the sound model, the saves and the installer.
 
 | | |
 |---|---|
+| [docs/DEVELOPING.md](docs/DEVELOPING.md) | Building and running from source |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Memory model, renderer, audio, files, saves, input, testing |
-| [docs/PLAN.md](docs/PLAN.md) | Phases, order, platforms, what comes after v1 |
-| [docs/MOD_SYSTEM.md](docs/MOD_SYSTEM.md) | Mod levels, format, load order, saves, default profile |
-| [docs/SAVES.md](docs/SAVES.md) | The backup devices and library as measured, the save folder, the container, emulator images |
-| [docs/INSTALL.md](docs/INSTALL.md) | The installer: disc identification by hash, the install folder and its record, the program on an installed folder |
-| [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md) | How a release can be shaped; the licence's reach |
-| [docs/DECISIONS.md](docs/DECISIONS.md) | The project owner's decisions, by date |
-| [docs/PC_NATIVE.md](docs/PC_NATIVE.md) | The P0 spike (22 Nov 2026), the 64-bit spike (25 Nov), P1's build of all the game C and its boot to the title's attract loop (26 Nov) |
+| [docs/INSTALL.md](docs/INSTALL.md) | The installer |
+| [docs/SAVES.md](docs/SAVES.md) | Save files and emulator images |
+| [docs/MOD_SYSTEM.md](docs/MOD_SYSTEM.md) | Mods and profiles |
+| [docs/PC_NATIVE.md](docs/PC_NATIVE.md) | How the PC version was built, step by step |
+| [docs/PLAN.md](docs/PLAN.md), [docs/DECISIONS.md](docs/DECISIONS.md) | The plan, and the decisions by date |
 
-## Building
-
-The build needs a local checkout of the SF3Sync project (the game's C and its build tools stay there and are read at
-build time; its Work folder's analysis caches and scene originals too), the pinned llvm-mingw toolchain (clang for i686
-and x86-64) and Python 3.
-
-```
-set SF3SYNC_ROOT=P:\path\to\SF3Sync\sf3sync   (default: ..\SF3Sync\sf3sync next to this repository;
-                                               releases: an export of the commit in decomp.lock)
-set SF3PC_LLVM=P:\path\to\llvm-mingw\bin       (default: ..\Toolchain\llvm-mingw-20261117\...\bin)
-python -I m3/build.py                          the 64-bit program, every unit of the game C (Work/pc_p1/build)
-python -I m3/build.py --units boot             only 1ST, X001 and X002 (a quick boot check)
-python -I p0/build.py --out build              the 32-bit cross-check (P0's three modules)
-```
-
-The output is `sf3pc64.exe` (`sf3pc.exe` for the 32-bit build). `python -I m3/build.py --relink` builds the platform
-layer again over the last build's units. `docs/PC_NATIVE.md` section 10 describes the build. The 64-bit build also
-needs SDL3 3.4.20 and DXC (`runtime/video/gpu/README.md`); `SDL3.dll` is copied next to the program.
-
-## Running
-
-```
-sf3pc64.exe DISC.cue                                         the window (settings sf3pc.ini, pad input.ini, written
-                                                             next to the program when missing; runtime/app/README.md)
-sf3pc64.exe DISC.cue --headless --frames 20000               the boot, counted time, no window
-    [--dump-at 6100,8000 --dump PREFIX]                      work RAM and a VDP snapshot (.vdps) at those frames
-    [--logic-log FILE --logic ADDR:LEN,...]                  the game-logic ranges whenever they change
-    [--input FILE]                                           scripted pad input (p0/src/pad.cpp)
-    [--rng-seed SEED]                                        the emulator's random seed, for lockstep from power-on
-    [--audio] [--wav FILE] [--vol master=N,music=N,...]      the sound to the audio device (paced by it) / a WAV
-python -I p0/tools/lockstep_pc.py compare EMU.logic PC.logic   against the emulator's log (lockstep_pc.py beetle)
-python -I p0/tests/rt_check.py DISC.cue                       the runtime helpers against the disc's own code
-python -I tools/drv/build.py; python -I tools/drv/drv_bench.py state STATE   the native sound driver on the tick bench
-sf3pc64.exe --import-saves FILE [--to internal|cartridge] [--replace]   an emulator backup image into the save folder
-sf3pc64.exe --export-saves FILE --format bkr|bcr|...         the save folder's files as an emulator image
-    [--saves DIR]                                            another save folder (default sf3pc.ini [saves], else
-                                                             %APPDATA%\SF3Sync\SF3PC\saves)
-python -I p0/tests/bup_check.py MEASURED_DIR                  the backup library against the BIOS's measured answers
-```
-
-A test output (`--dump-at`, `--logic-log`, `--stop`, `--trace`, `--vdp2`) without `--window` runs headless too.
-
-A snapshot renders with the CPU reference renderer's replay tool (`runtime/video/ref`). See `docs/PC_NATIVE.md`
-section 11.
+Building from source isn't ready for other people yet: the build also reads analysis files that are not published.
 
 ## Licence
 
-Apache-2.0 for the original parts of this repository (see [LICENSE](LICENSE)). The program, `sf3pc64.exe`, is built
-from this repository's code and the SF3 Decomp project's, which is under the GNU GPL version 3, so the program as a
-whole is released under the GPL-3.0 ([docs/release/COPYING.txt](docs/release/COPYING.txt)). Neither licence covers,
-and this repository does not contain, Sega's code and assets, the decompiled game code, or the translation's text and
-art. See [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md).
+This repository's own work is under the GNU General Public License version 3 ([LICENSE](LICENSE)). The released program, `sf3pc64.exe`, also contains the SF3 Decomp project's work, which is under the same licence.
+
+The licence does not cover the game. The released program contains C code decompiled from Shining Force III. That code, the game and everything on its discs belong to their owners. The translation belongs to the Shining Force III Translation Project.
+
+This is a fan project. It is not made, supported or approved by SEGA.
