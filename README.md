@@ -17,7 +17,7 @@ A native Windows version of Shining Force III, made from your own discs. Scenari
 
   Scenario 3 can be installed on its own. Scenarios 1 and 2 need all three discs.
 - For Scenarios 2 and 3 in English: the Shining Force III Translation Project's disc images, or its Patches folder.
-- About 5 GB of free space to install, and 2.9 GB afterwards.
+- About 5 GB of free space to install, and about 3 to 3.5 GB afterwards with all three discs.
 
 The game's files and the translation are not in the download.
 
@@ -25,7 +25,7 @@ The game's files and the translation are not in the download.
 
 1. Extract the whole zip into a folder of its own.
 2. Start `sf3pc-launcher.exe`. The programs are not signed, so Windows may show a warning.
-3. Link your discs, then choose Install. It took about 30 minutes with all three discs on the test PC.
+3. Link your discs, then choose Install. It took 30 to 40 minutes with all three discs on the test PC.
 4. Choose Launch.
 
 ## What it does
