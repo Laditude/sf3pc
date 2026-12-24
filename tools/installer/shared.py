@@ -5,7 +5,9 @@
   from before portable installs, read by both;
 - KNOWN_STEPS: the step names a record may hold;
 - the run lock (FileLock, install_lock, lock_holder): one install at a time in a folder;
-- program_candidates: where the program (sf3pc64.exe) is looked for.
+- program_candidates: where the program (sf3pc64.exe) is looked for;
+- replace_retry / read_json: the install record's writes and reads (and the window's own files'): a replace Windows refuses for
+  a moment is tried again, and a reader holds the file only while it reads its bytes.
 """
 import os, time
 
@@ -252,3 +254,27 @@ def clean_stale_scratch(folder, prefix):
         shutil.rmtree(d, ignore_errors=True)
         if not os.path.isdir(d): gone.append(n)
     return gone
+
+
+def replace_retry(src, dst, tries=10, wait=0.5):
+    """os.replace, tried again for a few seconds when Windows refuses it (PermissionError, "Access is denied"): a file just
+    written can be held for a moment by another program, a virus scanner or the search indexer (seen 9 Dec 2026 on a
+    from_disc folder that renamed fine by hand a minute later; code review rev3 P7). Windows does not replace a file that
+    another process has open without delete sharing, and Python's open() opens a file that way. 23 Dec 2026, the owner's
+    R8 -> R9 Update: the install record's second save in identify, a second after the first, was refused (WinError 5) and the
+    Update stopped; the window's page reads the record while it polls (pcapp/core.py record(): 5 MB, parsed with the file
+    open), and a virus scanner reads a new file"""
+    for k in range(tries):
+        try:
+            return os.replace(src, dst)
+        except PermissionError:
+            if k == tries - 1: raise
+            time.sleep(wait)
+
+
+def read_json(path):
+    """a JSON file (the install record, the window's own files) read whole and closed, then parsed: the file is open only while
+    its bytes are read, not while a 5 MB record is parsed, so a save (replace_retry) meets it open as briefly as can be"""
+    import json
+    with open(path, 'rb') as f: data = f.read()
+    return json.loads(data.decode('utf-8'))

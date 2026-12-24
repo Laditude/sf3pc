@@ -160,7 +160,7 @@ def sha1_file(p):
 def load_record(folder):
     p = os.path.join(folder, RECORD)
     if not os.path.isfile(p): return None
-    r = json.load(open(p, encoding='utf-8'))
+    r = shared.read_json(p)
     if r.get('format') != FORMAT: raise SystemExit(f'{p}: not an install record of this installer ({r.get("format")})')
     return r
 
@@ -172,7 +172,7 @@ def save_record(folder, rec):
         f.write('\n')
         f.flush()
         os.fsync(f.fileno())
-    os.replace(p + '.part', p)
+    replace_retry(p + '.part', p)        # (23 Dec 2026: a reader or a virus scanner can hold the record for a moment: shared.replace_retry)
 
 
 def write_file(path, data):
@@ -180,7 +180,7 @@ def write_file(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path + '.part', 'wb') as f:
         f.write(data)
-    os.replace(path + '.part', path)
+    replace_retry(path + '.part', path)
 
 
 def git_head(repo):
@@ -466,7 +466,7 @@ def english_folder(folder, rec, slot):
     replace_retry(tmp, out)
     with open(meta + '.part', 'w', encoding='utf-8', newline='\n') as f:
         json.dump(want, f, indent=1)
-    os.replace(meta + '.part', meta)
+    replace_retry(meta + '.part', meta)
     say(f'  {slot}: made in {round(time.time() - t0)} s ({ENGLISH_DIR}/{slot})')
     return out
 
@@ -724,16 +724,7 @@ def clear_stale_views(folder):
     return gone
 
 
-def replace_retry(src, dst, tries=10, wait=0.5):
-    """os.replace, tried again for a few seconds when Windows refuses it (PermissionError, "Access is denied"): a folder just
-    written can be held for a moment by another program, a virus scanner or the search indexer (seen 9 Dec 2026 on a
-    from_disc folder that renamed fine by hand a minute later; code review rev3 P7)"""
-    for k in range(tries):
-        try:
-            return os.replace(src, dst)
-        except PermissionError:
-            if k == tries - 1: raise
-            time.sleep(wait)
+replace_retry = shared.replace_retry    # (os.replace tried again while Windows refuses it; in shared.py since 23 Dec 2026: the window's writes use it too)
 
 
 def patch_folder_env(rec, folder=None):
@@ -904,7 +895,7 @@ def trv_file(folder, slot):
 def write_trv(tv, values, p, doc):
     """VALUES as the trv file P (the pipeline's write_json, by a .part file renamed when whole)"""
     tv.write_json(values, p + '.part', doc)
-    os.replace(p + '.part', p)
+    replace_retry(p + '.part', p)
 
 
 def trv_tools_sha():
@@ -1052,7 +1043,7 @@ def step_wcdata(folder, rec):
         return
     os.makedirs(os.path.dirname(p), exist_ok=True)
     with open(p + '.part', 'wb') as f: f.write(blob)
-    os.replace(p + '.part', p)
+    replace_retry(p + '.part', p)
     rec['weapon_colours'] = dict(state='done', file=f'{WC_DIR}/weapon_colours.bin', images=[s for s, _, _ in images],
                                  models=d['models'], textured=d['texn'], items_bytes=len(d['wc_items']), roles_bytes=len(d['wc_roles']),
                                  body_models=[x for x in d['wc_body'] if x >= 0], tools_sha1=wc_tools_sha())
@@ -1290,7 +1281,7 @@ def write_pointer(folder, rec, arg=None, again=False):
     with open(p + '.part', 'w', encoding='utf-8', newline='\n') as f:
         json.dump(d, f, indent=1, ensure_ascii=False)
         f.write('\n')
-    os.replace(p + '.part', p)
+    replace_retry(p + '.part', p)
     say(f'pointer: {p} -> {folder}')
     say_json(pointer=p, install=folder)
 
@@ -1328,7 +1319,7 @@ def place_program(folder, kind, exe_arg):
         return None
     with open(mark + '.part', 'w', encoding='utf-8', newline='\r\n') as f:
         f.write(PORTABLE_TEXT)
-    os.replace(mark + '.part', mark)
+    replace_retry(mark + '.part', mark)
     exe = find_program(exe_arg)
     if not exe:
         say(f'program: sf3pc64.exe is not beside the installer: copy it and SDL3.dll into {folder} (it then runs this install by itself)')
