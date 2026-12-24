@@ -78,6 +78,8 @@ struct Entry {
     u8 depth_shift = 0;                                     // the depth key's shift in force (GBR+173, type 52)
     u32 cmd = 0;                                            // the command's address in the stream
     u32 submitter = 0;                                      // the game function that submitted it (not 1ST's)
+    u32 x014_model = 0;                                     // (R9) OBJECT, a part of an X014 combat model: the model (*0x0609CFCC when
+                                                            // it was drawn); 0: none. The interpolator's model hold (SGL_PATH 9.33)
     u32 rec_first = 0, rec_count = 0;                       // its records in SceneFrame::recs, in the slave's push order
     MeshRef mesh;                                           // OBJECT
     s32 modelview[12] = {};                                 // OBJECT: the 3x4 matrix as submitted (16.16, rows)

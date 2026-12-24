@@ -78,6 +78,12 @@ struct InterpParams {
     int sprite_depth = 1;
     // (R9) a window that one slide takes onto B is paired by it (or stays at A's place past the limit); TEST (--interp-sprite-window 0): as R9
     int sprite_window = 1;
+    // (R9, the owner's combat flicker) an object's pose is a rotation times a scale when its normalised columns are no more than this off
+    // square (the largest |dot product|); beyond 0.03 it takes the nearest rotation. TEST (--interp-pose-skew 0.03): R9's limit
+    float pose_skew = 0.25f;
+    // (R9) degrees: a part of an X014 combat model (Entry::x014_model) that turns more than this between two lists cuts its model's
+    // pose: every part of the model keeps A's pose for the in-between. TEST (--interp-model-cut 0): part by part, as R9
+    float model_cut = 90.0f;
 };
 
 // VDP2's scroll planes between two V-blanks' states (phase 4). The registers are VDP2's 0x120 bytes (Saturn byte order), the
@@ -115,6 +121,9 @@ struct InterpPair {
     u32 sprites_text_held = 0;              // (R6, P24) matched text glyphs on a whole-row step: drawn at A's place
     u32 sprites_far = 0;                    // no partner, but look-alikes exist in A (all farther than the limit or out of order)
     u32 sprites_unmatched = 0;              // no partner
+    u32 poses_skewed = 0;                   // (R9) of the interpolated: poses whose matrices were 0.03 to pose_skew off square (no longer element by element)
+    u32 models_held = 0;                    // (R9) models whose pose was cut (a part turned more than model_cut): drawn at A's pose
+    u32 parts_held = 0;                     // (R9) their parts that would have been interpolated
     u32 sprites_regrouped = 0;              // (R9) of the matched: paired after the alignment (in any group, mirrored or not)
     u32 sprites_mirrored = 0;               // (R9) of the matched: the flip bits differ (A's record moved as a whole)
     u32 sprites_depth_refused = 0;          // (R9) alignment pairs undone: the depth key changed more than the list's median change allows

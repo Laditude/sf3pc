@@ -113,8 +113,30 @@ void quat_to_rot(const double *q, double *R)
     R[6] = 2 * (x * z - w * y);     R[7] = 2 * (y * z + w * x);     R[8] = 1 - 2 * (x * x + y * y);
 }
 
-// a 3x4 matrix as scale * quaternion * translation; ok = false when its 3x3 is not a rotation times a scale
-void decompose(const Aff &a, double s[3], double q[4], double t[3], bool &ok)
+// (R9) the nearest rotation to R (row-major, determinant > 0): the polar decomposition's rotation, R <- (R + R^-T) / 2 until it settles
+void nearest_rotation(double *R)
+{
+    for (int it = 0; it < 16; it++) {
+        double c[9];                                // the cofactors: R^-T = c / det
+        c[0] = R[4] * R[8] - R[5] * R[7]; c[1] = R[5] * R[6] - R[3] * R[8]; c[2] = R[3] * R[7] - R[4] * R[6];
+        c[3] = R[2] * R[7] - R[1] * R[8]; c[4] = R[0] * R[8] - R[2] * R[6]; c[5] = R[1] * R[6] - R[0] * R[7];
+        c[6] = R[1] * R[5] - R[2] * R[4]; c[7] = R[2] * R[3] - R[0] * R[5]; c[8] = R[0] * R[4] - R[1] * R[3];
+        const double det = R[0] * c[0] + R[1] * c[1] + R[2] * c[2];
+        if (std::fabs(det) < 1e-9) return;
+        double d = 0;
+        for (int k = 0; k < 9; k++) {
+            const double v = 0.5 * (R[k] + c[k] / det);
+            d = std::max(d, std::fabs(v - R[k]));
+            R[k] = v;
+        }
+        if (d < 1e-12) return;
+    }
+}
+
+// a 3x4 matrix as scale * quaternion * translation; ok = false when its 3x3 is not a rotation times a scale: its normalised columns
+// more than `tol` off square (the largest |dot product|; the caller's 9.26 err keeps the rest). Up to 0.03 the columns are the rotation;
+// beyond, (R9) the nearest rotation to them
+void decompose(const Aff &a, double s[3], double q[4], double t[3], bool &ok, double tol = 0.03, bool *skewed = nullptr)
 {
     double c[3][3];                                 // the columns
     for (int j = 0; j < 3; j++) { c[j][0] = a.R[j]; c[j][1] = a.R[3 + j]; c[j][2] = a.R[6 + j]; }
@@ -128,7 +150,8 @@ void decompose(const Aff &a, double s[3], double q[4], double t[3], bool &ok)
     if (!ok) return;
     double r[3][3];
     for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++) r[j][i] = c[j][i] / s[j];
-    if (std::fabs(dot3(r[0], r[1])) > 0.03 || std::fabs(dot3(r[0], r[2])) > 0.03 || std::fabs(dot3(r[1], r[2])) > 0.03) { ok = false; return; }
+    const double off = std::max({std::fabs(dot3(r[0], r[1])), std::fabs(dot3(r[0], r[2])), std::fabs(dot3(r[1], r[2]))});
+    if (off > tol) { ok = false; return; }
     double cx[3] = {r[0][1] * r[1][2] - r[0][2] * r[1][1], r[0][2] * r[1][0] - r[0][0] * r[1][2], r[0][0] * r[1][1] - r[0][1] * r[1][0]};
     if (dot3(cx, r[2]) < 0) {                       // a mirror: the sign goes to the first axis' scale
         s[0] = -s[0];
@@ -136,6 +159,8 @@ void decompose(const Aff &a, double s[3], double q[4], double t[3], bool &ok)
     }
     double R[9];
     for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) R[3 * i + j] = r[j][i];
+    if (off > 0.03) nearest_rotation(R);
+    if (skewed) *skewed = off > 0.03;
     rot_to_quat(R, q);
 }
 
@@ -681,6 +706,7 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
     };
     // each pair's move
     u32 jumps = 0;
+    std::vector<char> over(EB.size(), 0);            // (R9) a part that turns more than model_cut degrees: its model's pose is cut
     for (size_t j = 0; j < EB.size(); j++) {
         const Entry &e = EB[j];
         if (!is_object(e)) continue;
@@ -714,8 +740,15 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
             mulv(RT, q, Bp.t);
             mul3(RT, MB[j].R, Bp.R);
             Pose &A = pa_[ia], &B = pb_[ia];
-            decompose(MA[ia], A.s, A.q, A.t, A.ok);
-            decompose(Bp, B.s, B.q, B.t, B.ok);
+            // (R9, the owner's "slight flicking of defender models during combat scenes") the combat models' matrices stand up to 0.12 off
+            // square (the game's fixed-point hierarchy). Taken element by element, the in-between of two poses turned by an angle shrinks
+            // the part by cos(angle / 2): 13 % at 60 degrees, and parts the game snaps round at a hit (S1 battle 1, the list pair 12534..12535,
+            // up to 173 degrees) collapsed nearly flat for one refresh; and the jump limit (max_degrees) never saw them. Poses up to
+            // pose_skew off square now take the nearest rotation (the err below keeps the rest). TEST (--interp-pose-skew 0.03): as before
+            bool skew_a = false, skew_b = false;
+            decompose(MA[ia], A.s, A.q, A.t, A.ok, params.pose_skew, &skew_a);
+            decompose(Bp, B.s, B.q, B.t, B.ok, params.pose_skew, &skew_b);
+            if (A.ok && B.ok && (skew_a || skew_b)) pr_.poses_skewed++;
             // (9.26) a pose drops what is not a rotation times a scale (a matrix whose columns are up to 0.03 off square): the difference
             // from the real matrix is kept, so the pose at u = 0 and u = 1 is the matrix itself and in between the difference runs from A's to B's
             for (int w = 0; w < 2; w++) {
@@ -730,6 +763,7 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
             double dx = B.t[0] - A.t[0], dy = B.t[1] - A.t[1], dz = B.t[2] - A.t[2];
             dist = std::sqrt(dx * dx + dy * dy + dz * dz);
             if (A.ok && B.ok) deg = rot_degrees(A.q, B.q);
+            if (params.model_cut > 0 && deg > params.model_cut) over[j] = 1;
             if (trace()) fprintf(trace(), "%u %u %u %08X %.2f %.1f %d\n", pr_.serial_b, e.seq, e.submitter, e.mesh.points, dist, deg, (int)(A.ok && B.ok));
             pr_.max_move = std::max(pr_.max_move, (float)dist);
             pr_.max_degrees = std::max(pr_.max_degrees, (float)deg);
@@ -749,6 +783,37 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
             if (worst <= jump) { role_[ia] |= 2; pr_.points++; }
         }
     }
+
+    // (R9, the lead's rule of 24 Dec 2026) a model whose pose is cut: at a hit X014 cuts the defender's animation (x014_anim_seek,
+    // 0x06097490), and all its parts change pose between two pictures. Part by part, those that turned past max_degrees stayed at A's pose
+    // and the rest were drawn half way: the model came apart, or stood in a pose the game never shows, for one refresh (S1 refresh 26592,
+    // lists 12791..12792: 22 of the defender's 26 parts turned more than 60 degrees, 11 more than 90). When a part turns more than
+    // model_cut degrees (90: in the S1, S2 and S3 combat runs the largest turns below it are 87 degrees, of one to three parts; the
+    // hits' cut poses turn 110 to 177), every part of its model keeps A's pose for the refresh (with the camera's move, as a still
+    // object): the other model, the camera and the scenery stay smooth. A model is a run of consecutive object entries of one X014
+    // model in B's list (Entry::x014_model, the model x014_part_draw drew them for); other objects are interpolated part by part.
+    // (X014's animation id +0x66 and clock +0x5C do not mark these cuts: at lists 12792 and 12535 the model keeps its animation and
+    // its clock moves one step; the turn comes from the animation itself.) TEST (--interp-model-cut 0): part by part, as before
+    if (params.model_cut > 0)
+        for (size_t j = 0; j < EB.size();) {
+            if (!is_object(EB[j]) || !EB[j].x014_model) { j++; continue; }
+            size_t k = j;
+            bool cut = false;
+            while (k < EB.size() && is_object(EB[k]) && EB[k].x014_model == EB[j].x014_model) cut |= over[k++] != 0;
+            if (cut) {
+                u32 n = 0;
+                for (size_t m = j; m < k; m++) {
+                    const int ia = partner_[m];
+                    if (ia < 0 || !role_[ia]) continue;
+                    if (role_[ia] & 1) n++;
+                    role_[ia] = 0;
+                }
+                pr_.models_held++;
+                pr_.parts_held += n;
+                if (trace()) fprintf(trace(), "H %u entries %zu..%zu model %08X parts held %u\n", pr_.serial_b, j, k - 1, EB[j].x014_model, n);
+            }
+            j = k;
+        }
 
     // ---- the sprites: textured sprite commands of the master's 2D ----
     {

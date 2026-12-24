@@ -2013,8 +2013,54 @@ one 7 dots off a 28-dot move. Refresh 8050: A1A0 at 128 / 128 / 128 (A, in-betwe
 with A's look. In the three combat runs the window step re-paired 511 / 338 / 560 windows: 8 / 56 / 48 (S1 / S2 / S3) the 60-dot
 slides of the spell and item windows, the rest still windows (slide 0) with about one piece changed (a digit, a cursor), which the
 alignment had paired with a look-alike elsewhere in the window and now stays in place. The owner's Synchronology save (S2 battle 10,
-a full turn of the camera): of 63 mirrored sprites none of the units' bodies is off its way (two other sprites are off it: an 80 x 49
-sprite at 6416 by 10 dots, one by 2 dots). With the three TEST switches off (and 9.33's), the program's interp.log P lines equal R9's
-at all 3,923 list pairs of the rotation run, and S1 combat's 191 dumped refreshes equal R9's.
+a full turn of the camera): of 63 mirrored sprites none of the units' bodies is off its way, two other sprites are (an 80 x 49 sprite
+at 6416 by 10 dots, one by 2 dots); on the camera's turn R9 drew 10 of 40 mirrored sprites 2 to 9 dots off their way. With the three
+TEST switches off (and 9.33's), the program's interp.log P lines equal R9's at all 3,923 list pairs of the rotation run, and S1
+combat's 191 dumped refreshes equal R9's.
 *Not yet*: the window's dark ground is on VDP2 (no VDP1 command draws it); the in-between's VDP2 memory, mixed word by word (it equals
 neither picture's), shows it at B's place, 30 dots right of the window's pieces (R9 the same).
+
+### 9.33 60 fps: combat models shrunk, or drawn in a pose of neither picture (R9 report, 24 Dec 2026)
+
+**R9, the owner: "some slight flicking of defender models during combat scenes".** The same runs as 9.32 (combat: battle 1 of S1, S2
+and S3, the AI playing both sides; the owner's save in S2 battle 10). Two faults, in the in-between pictures only (the game's own
+pictures have neither):
+1. *Skew.* X014's part matrices stand up to 0.12 off square at times (the columns' largest dot product). Past 0.03 `decompose` (R9
+   `interp.cpp` line 129) gave no pose, and the part's matrix was mixed element by element (lines 1126 to 1134), which shrinks a part
+   that turns by cos(angle / 2): a part turning 80 degrees was drawn at 0.77 of its size, one turning 170 degrees at 0.09.
+2. *Snaps.* At some pictures most parts of a fighter turn 60 to 177 degrees at once: S1 V-blank 26592 (lists 12791..12792: 22 of
+   26 parts more than 60 degrees, 11 more than 90), S1 26035 (7 parts more than 90, the largest 166), S2 18301 (as at 26592). The
+   in-between drew each part half way (those turning more than `max_degrees`, 150, at A's place): the model came apart, in a pose of
+   neither picture, for one refresh.
+
+X014's own animation state (the animation id +0x66 and clock +0x5C, read for each part while it is drawn: a trace program, not kept)
+does not mark these snaps: at lists 12792, 12535 and S2 8540 the model keeps animation 48 and its clock moves one step; the turns
+come from the animation's keys. The state does mark the animation changes (X014 `x014_anim_seek` / `x014_anim_start`: an id change
+or a clock jump: 42, 189 and 99 model pairs in the S1, S2 and S3 runs), two thirds or more of them with no part turning more than 15
+degrees. Every model pair with a part turning more than 90 degrees in the three runs is either such a change (S1 28461; S2 13292,
+17029, 17645; S3 19030, 21869, 22369, 23856, 23898, 26336) or a snap inside one animation (the three above and their repeats; S2
+13324, 14061, 15909, 17061; S3 23907); the ordinary animation's largest turns are 82 to 89 degrees (S1 26535, S2 13897, S3 19429,
+23905: in the pictures smooth and whole).
+
+*Fix* (`interp.cpp` set_pair, `p0/src/sgltap.cpp`):
+- `decompose` takes a tolerance, `InterpParams::pose_skew` (0.25; TEST `--interp-pose-skew 0.03`: as R9). Up to 0.03 the columns are
+  the rotation as before; beyond, the nearest rotation to them (the polar decomposition's rotation, `nearest_rotation`), so a skewed
+  part turns at its size (P lines: `skewed`).
+- The capture keeps, for each part of an X014 combat model (submitter 0x06098AA8, `x014_ramp_of`, which `x014_part_draw` calls for
+  each part of the model *0x0609CFCC), that model (`Entry::x014_model`). `InterpParams::model_cut` (90 degrees; TEST
+  `--interp-model-cut 0`: part by part, as before): when a part of an X014 model turns more than that, every part of that model
+  keeps A's pose for the refresh (drawn as a still object, with the camera's move); the other model, the camera and the scenery stay
+  smooth. Other objects (the battle map's) are interpolated part by part as before. P lines: `models_held` (models, parts).
+- The 6-picture change of the defender's shading at a hit is X014's own (the game's pictures have it) and is left as it is.
+
+*Checks*: SYNTHETIC unit test `tests/interp_unit/interp_poses_test.cpp` (hand-made scene lists): four cases (a part 0.08 off square
+turning 80 and 170 degrees; two X014 models beside scenery, one with a part turning 120 degrees, one turning 20; the first model's
+parts as battle-map objects); R9's code fails cases 1 to 3, this code passes all. The combat runs with this code: the hold fired at 6
+/ 14 / 9 model pairs (S1 / S2 / S3), all X014 models (060B4800, 060B49C0), none on the battle map; in the rotation run once, at a
+fight. In the pictures, at S1 26592 and 26035 and S2 18301 the defender in the in-between is the picture before it (its parts within
+3 dots of A's places, which is the camera's move), and the next picture is the game's own (not repeated or skipped); the ordinary
+animation at S1 26536 (a part turning 85 degrees) is smooth and whole. The cost: an animation change with a part turning more than 90
+degrees is held too (S2 13292, wings flapping 113 degrees: one 30 fps step). The owner's save (S2 battle 10): one hold, the fight at
+refresh 6527 (6526's pose; 6528 the game's next), where R9 drew the model's parts part way (57 of the list's objects mixed element by
+element). With the TEST switches of 9.32 and these two off, the P lines equal R9's at all 3,923 list pairs of the rotation run (the
+new counters 0) and S1 combat's 191 dumped refreshes equal R9's.
