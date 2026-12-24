@@ -104,6 +104,9 @@ struct CmdLine {
     int interp_b_mem = 1;                   // (13 Dec 2026) the in-between pictures draw the polygons A's VDP1 memory can't serve from B's memory
                                             // (enh::InterpParams::b_mem); --interp-b-mem 0: left out, as before
     int interp_game_camera = 1;             // (R7) the camera from 1ST's look-at (enh::InterpParams::game_camera); --interp-game-camera 0: the vote alone
+    int interp_sprite_regroup = 1;          // (R9) unpaired sprites pair in any group, mirrored or not (enh::InterpParams::sprite_regroup); 0: as R9
+    int interp_sprite_depth = 1;            // (R9) crossed units' pairs undone, units without a partner move with a neighbour (sprite_depth); 0: as R9
+    int interp_sprite_window = 1;           // (R9) a sliding window is paired by its slide (sprite_window); 0: as R9
     int interp_vdp2 = 1;                    // SG8 (test): --interp-vdp2 0, VDP2's planes move only with their own steps (phase 3)
     float interp_vdp2_limit = 0;            // SG8 (test): --interp-vdp2-limit D, the scroll move (dots) above which a plane cuts
     std::string interp_log;                 // SG8 (test): --interp-log FILE
@@ -881,6 +884,9 @@ void interp_new_frame(FrameOut *f)
     P.ip.params.enter = g_cl.interp_enter;
     P.ip.params.b_mem = g_cl.interp_b_mem;
     P.ip.params.game_camera = g_cl.interp_game_camera;
+    P.ip.params.sprite_regroup = g_cl.interp_sprite_regroup;
+    P.ip.params.sprite_depth = g_cl.interp_sprite_depth;
+    P.ip.params.sprite_window = g_cl.interp_sprite_window;
     const bool vram_ok = !P.va.vram.empty() && P.va.vram.size() == P.vb.vram.size();
     const enh::InterpPair &pr = P.ip.set_pair(P.A, P.B, P.fr_a, P.fr_b, vram_ok ? P.va.vram.data() : nullptr, vram_ok ? P.vb.vram.data() : nullptr,
                                               vram_ok ? P.vb.vram.size() : 0);
@@ -897,12 +903,14 @@ void interp_new_frame(FrameOut *f)
     if (P.log)
         fprintf(P.log, "P frame=%u serial=%u..%u vblanks=%u..%u span=%u objects=%u matched=%u interp=%u jumped=%u unmatched=%u points=%u fallback=%u "
                         "polys=%u/%u cut=%d%s%s maxmove=%.1f maxdeg=%.1f statics=%u cam=%d camgame=%d caminl=%u camuniq=%u cammove=%.1f camdeg=%.2f sprites=%u spr_matched=%u spr_moved=%u spr_far=%u spr_held=%u "
-                        "focal=%d..%d fkinds=%u zoom=%d reused=%u rebased=%u variants=%u enter=%u replaced=%u rkept=%u enter_left=%u brecs=%u/%u gmoved=%u bfail=%u,%u,%u enter_bmem=%u\n",
+                        "focal=%d..%d fkinds=%u zoom=%d reused=%u rebased=%u variants=%u enter=%u replaced=%u rkept=%u enter_left=%u brecs=%u/%u gmoved=%u bfail=%u,%u,%u enter_bmem=%u spr_regroup=%u spr_mirror=%u spr_depth=%u spr_near=%u spr_uheld=%u win_slid=%u win_held=%u,%u\n",
                 f->frame, pr.serial_a, pr.serial_b, P.vb_a, P.vb_b, P.span, pr.objects, pr.matched, pr.interpolated, pr.jumped, pr.unmatched,
                 pr.points, pr.fallback, pr.polys_interp, pr.polys_total, pr.cut ? 1 : 0, pr.cut ? " why=" : "", pr.why, pr.max_move, pr.max_degrees,
                 pr.statics, pr.cam_known ? 1 : 0, pr.cam_game ? 1 : 0, pr.cam_inliers, pr.cam_unique, pr.cam_move, pr.cam_degrees, pr.sprites, pr.sprites_matched, pr.sprites_moved, pr.sprites_far, pr.sprites_text_held,
                 pr.focal_a, pr.focal_b, pr.focal_kinds, pr.zoom ? 1 : 0, pr.reused, pr.rebased, pr.variants, pr.entering, pr.replaced, pr.replaced_kept, pr.entering_left, pr.b_recs_usable, pr.b_recs, pr.b_gouraud_moved,
-                pr.b_fail_tex, pr.b_fail_lut, pr.b_fail_gouraud, pr.entering_b_mem);
+                pr.b_fail_tex, pr.b_fail_lut, pr.b_fail_gouraud, pr.entering_b_mem, pr.sprites_regrouped, pr.sprites_mirrored,
+                pr.sprites_depth_refused, pr.sprites_unit_near, pr.sprites_unit_held, pr.sprite_windows_slid, pr.sprite_windows_held,
+                pr.sprites_window_held);
 }
 
 // the VDP2 ring's slot for the V-blank `want`: the newest one not after it (else the oldest after it); null when the ring is empty
@@ -2334,6 +2342,9 @@ int frontend_arg(int argc, char **argv, int i)
     if (a == "--interp-hold" && v) { g_cl.interp_hold = atoi(n); return 2; }
     if (a == "--interp-b-mem" && v) { g_cl.interp_b_mem = atoi(n); return 2; }
     if (a == "--interp-game-camera" && v) { g_cl.interp_game_camera = atoi(n); return 2; }
+    if (a == "--interp-sprite-regroup" && v) { g_cl.interp_sprite_regroup = atoi(n); return 2; }
+    if (a == "--interp-sprite-depth" && v) { g_cl.interp_sprite_depth = atoi(n); return 2; }
+    if (a == "--interp-sprite-window" && v) { g_cl.interp_sprite_window = atoi(n); return 2; }
     if (a == "--interp-vdp2" && v) { g_cl.interp_vdp2 = atoi(n); return 2; }
     if (a == "--interp-vdp2-limit" && v) { g_cl.interp_vdp2_limit = (float)atof(n); return 2; }
     if (a == "--window-sync" && v) { g_cl.window_sync = atoi(n); return 2; }

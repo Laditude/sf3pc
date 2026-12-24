@@ -1956,3 +1956,65 @@ than R5's, and at 110 the largest move left unexplained grew by 5 units or more 
 each of a look of their own, so the move of one fighter (9 parts) was taken for the camera's where R5 read a still camera from
 18 objects. The choice is R5's again; `Cam::unique` is still counted (`camuniq`). P25 stays open for a rule that weighs how well
 each candidate explains all the objects.
+
+### 9.32 60 fps: units drawn off their path while the camera turns; a sliding window torn (R9 reports, 24 Dec 2026)
+
+**R9, the owner at 16:9 and 60 fps: "sprites flickering when holding down the camera rotation, once every 360 degrees or so"; and
+the lead's measures of the same day (mirrored units every half turn, units paired crosswise, a window torn in S2 combat).**
+Headless runs with the owner's sf3pc.ini and switches and R9's program (BATTLE_PREP left out: the story harness does not pass the
+preparation screen); the stretches below dumped refresh by refresh as VDP1 command lists, the in-between pictures included. The
+rotation: S1 battle 2 from the owner's S1 file (a copy), the opening lines, then L held 1,200 frames and R 600 (two full turns), at
+16:9 and at 4:3. Combat: battle 1 of S1, S2 and S3 with the AI playing both sides. The faults are in the in-between pictures only;
+R8's program has them too (the interpolator is the same in R8 and R9), and the game's own pictures have none.
+
+*Causes* (`interp.cpp` set_pair, the sprites). The sprites are paired group by group (a group: one submitter's entries of one kind
+and command) by a monotone alignment that keeps the lists' order; an A sprite left without a partner follows its group's common move
+(the median of the group's pairs, `sprite_follow_` in build). While the camera turns, that median is the far sprites' move, 25 to 31
+dots a picture. Four ways a unit was drawn off its path for one refresh:
+1. *Groups.* The battle map's unit bodies come from two functions (0603CCCC and 06039F7C): in each picture one body is sent by the
+   other function, and which body that is changes from picture to picture. A body that changed groups had no partner: lists 3550 and
+   3551, the mage's body (CMDSRCA A6C0) drawn 14 dots right of both game pictures.
+2. *Mirrors.* Every half turn the units face the other way: the same texture and size with the other flip bits (CMDCTRL 0x30), which
+   the alignment does not pair. List 3554 (refresh 8050): A1A0 at 128 / 142 / 128 (A, in-between, B), A340 96 / 111 / 96, A6C0
+   64 / 79 / 64; list 3552 (8046) A520 159 / 172 / 159; every 32 list pairs (serials 3106, 3138, ... 3554).
+3. *Depth.* Two units whose order in the list changed were paired crosswise: list 3554, one unit's upper half (depth key 03C8 in A)
+   with the other's (0421 in B), and 0419 with 03CC; drawn 15 to 20 dots off. Of the rotation run's keyed pairs, those whose depth
+   key changed more than 0x20 beyond the list's median change disagreed with their neighbours' move in 85 of 89; below that, in 4 %.
+4. *Windows.* A window's pieces are many look-alikes (its edges, the letters); when it slides farther than their spacing the
+   alignment pairs some pieces with their neighbours' look-alikes. S2 combat, list 7839 (refresh 16832): the "Blaze L1" window slides
+   60 dots; its corners were drawn 30 dots on, edge pieces 5 back, letters 13 to 17 on: torn for one refresh.
+
+*Fix*, after the alignment (each step has its TEST switch; all three off give R9's pairing):
+- Depth (`InterpParams::sprite_depth`, TEST `--interp-sprite-depth 0`): a pair of keyed sprites whose key changed more than
+  `SPRITE_KEY_JUMP` (0x20) beyond the list's median change is undone. A unit's sprite left without a partner moves like its nearest
+  paired sprite of about its depth within `SPRITE_NEAR` (32 dots: its other half, its shadow), else it stays at A's place; sprites
+  without a key (windows) keep the group's common move (9.27).
+- Groups and mirrors (`sprite_regroup`, TEST `--interp-sprite-regroup 0`): the sprites left without a partner pair with a look-alike
+  left without one in the other list, in any group: the same CMDCTRL but for the flip bits, size, texture and colour, both with a key
+  or both without, and by the depth rule; the nearest first, within the limit after the common move. A pair whose flip bits differ is
+  drawn as A's record moved as a whole by the centre's move (A's flip until B).
+- Windows (`sprite_window`, TEST `--interp-sprite-window 0`): a window is a set of sprites without a key whose boxes touch in A.
+  When one slide takes at least 90 % of its pieces onto look-alikes of their own in B (within 1 dot) and the alignment paired any of
+  them otherwise, its pieces are paired by that slide (a piece with no look-alike there follows it); a slide farther than the limit
+  leaves the whole window at A's place for the refresh. A window whose pieces move each their own way (one that opens, a marker that
+  spreads) has no such slide and keeps the alignment's pairs.
+P lines: `spr_regroup`, `spr_mirror`, `spr_depth` (pairs undone), `spr_near` / `spr_uheld` (units without a partner moved with a
+neighbour / left at A), `win_slid`, `win_held`.
+
+*Checks*: SYNTHETIC unit test `tests/interp_unit` (`interp_sprites_test.cpp`, hand-made scene lists: `python -I
+tests/interp_unit/run.py`): ten cases (a unit's body changing groups, identical sprites changing places, a piece leaving, a HUD,
+mirrored units, crossed halves, a half without a partner, the window sliding 60 and 10 dots, four arrows spreading from one place);
+R9's code fails cases 1, 2 and 5 to 8 (case 5 draws the mirrored units at 142 / 111 / 79 as in list 3554), this code passes all. The
+rotation run with this code (16:9 / 4:3): of the sprites whose flip bits differ between the two game pictures (75 / 46), none is
+drawn more than 2 dots off the way from A's place to B's (R9: 17 / 20); in-between sprites more than 6 dots from the middle of their
+two places (flip bits left out of the match) 3 / 1 (R9: 85 / 58): a unit held at A's place and two 6 dots off a 35-dot move; at 4:3
+one 7 dots off a 28-dot move. Refresh 8050: A1A0 at 128 / 128 / 128 (A, in-between, B; R9 142 in between), A340 96 / 96 / 96 (R9
+111), A6C0 64 / 65 / 64 (R9 79); 8046: A520 159 / 159 / 159 (R9 172). S2 combat 16832: the window's 15 pieces drawn 30 dots on, all
+with A's look. In the three combat runs the window step re-paired 511 / 338 / 560 windows: 8 / 56 / 48 (S1 / S2 / S3) the 60-dot
+slides of the spell and item windows, the rest still windows (slide 0) with about one piece changed (a digit, a cursor), which the
+alignment had paired with a look-alike elsewhere in the window and now stays in place. The owner's Synchronology save (S2 battle 10,
+a full turn of the camera): of 63 mirrored sprites none of the units' bodies is off its way (two other sprites are off it: an 80 x 49
+sprite at 6416 by 10 dots, one by 2 dots). With the three TEST switches off (and 9.33's), the program's interp.log P lines equal R9's
+at all 3,923 list pairs of the rotation run, and S1 combat's 191 dumped refreshes equal R9's.
+*Not yet*: the window's dark ground is on VDP2 (no VDP1 command draws it); the in-between's VDP2 memory, mixed word by word (it equals
+neither picture's), shows it at B's place, 30 dots right of the window's pieces (R9 the same).

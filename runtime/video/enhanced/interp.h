@@ -70,6 +70,14 @@ struct InterpParams {
     // camera, scene::FrameState::look) whenever both lists have it, unless no object stands still under it while 10 or more share
     // another move; the vote among the objects otherwise. TEST (--interp-game-camera 0): the vote alone, as before
     int game_camera = 1;
+    // (R9, the owner's rotation flicker; docs/SGL_PATH.md 9.32) sprites the alignment left without a partner pair with a look-alike left
+    // without one in any group, mirrored or not; TEST (--interp-sprite-regroup 0): as R9
+    int sprite_regroup = 1;
+    // (R9) a keyed pair whose depth changes more than the list's (crossed units) is undone, and a unit's sprite with no partner moves like
+    // its nearest paired neighbour or stays; TEST (--interp-sprite-depth 0): as R9
+    int sprite_depth = 1;
+    // (R9) a window that one slide takes onto B is paired by it (or stays at A's place past the limit); TEST (--interp-sprite-window 0): as R9
+    int sprite_window = 1;
 };
 
 // VDP2's scroll planes between two V-blanks' states (phase 4). The registers are VDP2's 0x120 bytes (Saturn byte order), the
@@ -107,6 +115,14 @@ struct InterpPair {
     u32 sprites_text_held = 0;              // (R6, P24) matched text glyphs on a whole-row step: drawn at A's place
     u32 sprites_far = 0;                    // no partner, but look-alikes exist in A (all farther than the limit or out of order)
     u32 sprites_unmatched = 0;              // no partner
+    u32 sprites_regrouped = 0;              // (R9) of the matched: paired after the alignment (in any group, mirrored or not)
+    u32 sprites_mirrored = 0;               // (R9) of the matched: the flip bits differ (A's record moved as a whole)
+    u32 sprites_depth_refused = 0;          // (R9) alignment pairs undone: the depth key changed more than the list's median change allows
+    u32 sprites_unit_near = 0;              // (R9) units' sprites without a partner that move like a paired neighbour
+    u32 sprites_unit_held = 0;              // (R9) ... that stay at A's place (no such neighbour)
+    u32 sprite_windows_slid = 0;            // (R9) windows paired by one slide (the alignment had paired some pieces otherwise)
+    u32 sprite_windows_held = 0;            // (R9) ... whose slide is farther than the limit: drawn at A's place
+    u32 sprites_window_held = 0;            // (R9) matched sprites in them that would have moved
     u32 cam_inliers = 0;                    // the objects the camera explains exactly (position and orientation)
     u32 cam_unique = 0;                     // (R6, P25) of them: the objects whose look is the only one of its kind in A and in B
     bool cam_known = false;

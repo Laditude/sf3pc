@@ -25,6 +25,8 @@ constexpr float DEFAULT_JUMP = 400.0f;      // view-space units; see docs/SGL_PA
 constexpr double STATIC_POS = 0.75;         // view-space units: an object the camera explains lies this near where D puts it (the measured residual is 0)
 constexpr double STATIC_ROT = 0.01;         // and its matrix differs this little (largest element)
 constexpr float DEFAULT_SPRITE_JUMP = 64.0f;    // dots
+constexpr double SPRITE_KEY_JUMP = 32.0;        // (R9) a pair whose depth key changes this much more than the list's median change crossed two units
+constexpr double SPRITE_NEAR = 32.0;            // (R9) dots: a unit's sprite with no partner moves like a paired sprite this near (of about its depth)
 constexpr float DEFAULT_ZOOM_LIMIT = 1.25f;     // a focal changing by more than this factor between two lists is a cut (docs 9.21)
 constexpr u32 ENTER_SEQ = 0x40000000u;      // the seq of an entry of B drawn before it is A: ENTER_SEQ + its index in B
 constexpr double SAME_BLOCK = 1.0;          // view-space units: a map object whose rewritten points stand this near A's (seen from A's camera) is the same block
@@ -750,7 +752,7 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
 
     // ---- the sprites: textured sprite commands of the master's 2D ----
     {
-        struct Rf { u32 rec, group; int cx, cy; u16 ctrl, size, srca, colr; };
+        struct Rf { u32 rec, group; int cx, cy; u16 ctrl, size, srca, colr, key; int x0, y0, x1, y1; };
         auto gather = [&](const scene::SceneFrame &F, std::vector<Rf> &out, std::map<std::tuple<u32, u8, u16>, u32> &groups) {
             for (const Entry &e : F.entries) {
                 if (e.kind == scene::OBJECT) continue;
@@ -766,6 +768,24 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
                         f.cx = (s16w(r, 6) + s16w(r, 8) + s16w(r, 10) + s16w(r, 12)) / 4;
                         f.cy = (s16w(r, 7) + s16w(r, 9) + s16w(r, 11) + s16w(r, 13)) / 4;
                     } else { f.cx = s16w(r, 6); f.cy = s16w(r, 7); }
+                    // (R9) the depth key (0: a sprite of the 2D, a window's piece) and the box it covers (for the window rule below)
+                    f.key = r.key();
+                    if (cmd == 2) {
+                        f.x0 = f.x1 = s16w(r, 6); f.y0 = f.y1 = s16w(r, 7);
+                        for (int k = 1; k < 4; k++) {
+                            f.x0 = std::min(f.x0, s16w(r, 6 + 2 * k)); f.x1 = std::max(f.x1, s16w(r, 6 + 2 * k));
+                            f.y0 = std::min(f.y0, s16w(r, 7 + 2 * k)); f.y1 = std::max(f.y1, s16w(r, 7 + 2 * k));
+                        }
+                    } else if (cmd == 1 && ((ctrl >> 8) & 15) == 0) {
+                        f.x0 = std::min(s16w(r, 6), s16w(r, 10)); f.x1 = std::max(s16w(r, 6), s16w(r, 10));
+                        f.y0 = std::min(s16w(r, 7), s16w(r, 11)); f.y1 = std::max(s16w(r, 7), s16w(r, 11));
+                    } else if (cmd == 1) {              // the zoom point and the drawn size: a box about the point that holds it at any anchor
+                        const int w = std::abs(s16w(r, 8)), h = std::abs(s16w(r, 9));
+                        f.x0 = f.cx - w; f.x1 = f.cx + w; f.y0 = f.cy - h; f.y1 = f.cy + h;
+                    } else {
+                        f.x0 = f.cx; f.y0 = f.cy;
+                        f.x1 = f.cx + ((f.size >> 8) & 0x3F) * 8 - 1; f.y1 = f.cy + (f.size & 0xFF) - 1;
+                    }
                     auto gk = std::make_tuple(e.submitter, e.kind, (u16)(ctrl & 15));
                     auto it = groups.find(gk);
                     if (it == groups.end()) it = groups.emplace(gk, (u32)groups.size()).first;
@@ -865,6 +885,152 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
         align(0, 0, limit * 2, true, &dxs, &dys);
         double shx = median(dxs), shy = median(dys);
         align(shx, shy, limit, false, nullptr, nullptr);
+        // (R9, the owner's "sprites flickering when holding down the camera rotation, once every 360 degrees or so", and the lead's
+        // measures of 24 Dec 2026) four ways the battle map's units were drawn off their path for one refresh while the camera turns. The
+        // alignment above pairs within a group and keeps the lists' order; then:
+        // 1. Depth. The units' sprites carry a depth key (record word 15). Two units whose order in the list changed between the pictures
+        //    were paired crosswise (one unit's upper half with the other's: lists 3553 and 3554, keys 03C8 -> 0421 and 0419 -> 03CC, drawn
+        //    15 to 20 dots off). Of the R9 rotation run's keyed pairs, those whose key changed more than 0x20 beyond the list's median change
+        //    were crossed in 85 of 89 (their move disagreed with their neighbours'); below that, in 4 % of them. Such a pair is undone here
+        //    and its sprites take part in step 2.
+        // TEST (--interp-sprite-depth 0): as R9 (steps 1 and 4's units)
+        double key_move = 0;                            // the list's median change of the depth key (the camera's move in depth)
+        bool key_known = false;
+        if (params.sprite_depth) {
+            std::vector<double> kd;
+            for (size_t j = 0; j < SB.size(); j++)
+                if (mate[j] >= 0 && pre[j] < 0 && SB[j].key && SA[mate[j]].key) kd.push_back((double)SB[j].key - SA[mate[j]].key);
+            if (kd.size() >= 4) { key_move = median(kd); key_known = true; }
+            if (key_known)
+                for (size_t j = 0; j < SB.size(); j++) {
+                    const int i = mate[j];
+                    if (i < 0 || pre[j] >= 0 || !SB[j].key || !SA[i].key) continue;
+                    if (std::fabs((double)SB[j].key - SA[i].key - key_move) > SPRITE_KEY_JUMP) { mate[j] = -1; mate_a[i] = -1; pr_.sprites_depth_refused++; }
+                }
+        }
+        // 2. Groups and mirrors. The units' bodies come from more than one submitter: in each picture one body is sent by another
+        //    function, and which body that is changes from picture to picture (S1 battle 2: submitters 0603CCCC and 06039F7C), so a body
+        //    that changed groups had no partner (lists 3550 and 3551: a unit that moved 1 dot was drawn 14 dots off). And every half turn
+        //    the units face the other way: the same texture and size with the other flip bits (CMDCTRL 0x30; list 3554: A1A0 0012 -> 0002,
+        //    drawn 15 dots off). The sprites left without a partner pair with a look-alike left without one in the other list, in any
+        //    group: the same CMDCTRL but for the flip bits, size, texture, colour, both with a depth key or both without, and by step 1's
+        //    rule; the nearest first, within the limit after the common move. A pair whose flip bits differ is drawn with A's record
+        //    moved as a whole (A's flip until B).
+        // TEST (--interp-sprite-regroup 0): as R9
+        if (params.sprite_regroup) {
+            auto look = [&](const Rf &x, const Rf &y) {
+                return ((x.ctrl ^ y.ctrl) & 0x0F0F) == 0 && x.size == y.size && x.srca == y.srca && x.colr == y.colr && (x.key == 0) == (y.key == 0);
+            };
+            std::vector<int> la, lb;
+            for (size_t i = 0; i < SA.size(); i++) if (mate_a[i] < 0) la.push_back((int)i);
+            for (size_t j = 0; j < SB.size(); j++) if (mate[j] < 0) lb.push_back((int)j);
+            std::vector<std::tuple<double, int, int>> cand;
+            if (la.size() * lb.size() <= 250000)
+                for (int i : la)
+                    for (int j : lb) {
+                        if (!look(SA[i], SB[j])) continue;
+                        if (key_known && SA[i].key && std::fabs((double)SB[j].key - SA[i].key - key_move) > SPRITE_KEY_JUMP) continue;
+                        double dx = SB[j].cx - SA[i].cx - shx, dy = SB[j].cy - SA[i].cy - shy, d = std::sqrt(dx * dx + dy * dy);
+                        if (d <= limit) cand.emplace_back(d, i, j);
+                    }
+            std::sort(cand.begin(), cand.end());
+            for (const auto &[d, i, j] : cand)
+                if (mate_a[i] < 0 && mate[j] < 0) { mate_a[i] = j; mate[j] = i; pr_.sprites_regrouped++; }
+        }
+        // 3. Windows. A window's pieces are many look-alikes (its edges, the letters); when it slides farther than their spacing, the
+        //    alignment pairs some pieces with their neighbours' look-alikes, and the window was drawn torn for a refresh (S2 combat, list
+        //    7839: the "Blaze L1" window slides 60 dots; its corners moved 30, edge pieces -5, letters 13 to 17). A window is a set of
+        //    sprites without a depth key whose boxes touch in A. When one slide T takes at least 90 % of its pieces onto look-alikes in B
+        //    (within 1 dot) and the alignment paired any of them otherwise, its pieces are paired by T (a piece with no look-alike at T
+        //    follows T), so the window moves as one; a slide farther than the limit (after the common move) leaves the whole window at A's
+        //    place for the refresh. A window whose pieces move each their own way (one that opens or closes, a marker that spreads) has no
+        //    such slide and keeps the alignment's pairs: its pieces move together or not at all.
+        // TEST (--interp-sprite-window 0): as R9
+        std::vector<char> hold_a(SA.size(), 0);
+        std::vector<std::array<double, 2>> win_t(SA.size(), {0.0, 0.0});
+        std::vector<char> win_follow(SA.size(), 0);
+        if (params.sprite_window) {
+            std::vector<int> W;
+            for (size_t i = 0; i < SA.size(); i++) if (!SA[i].key) W.push_back((int)i);
+            if (W.size() <= 2000) {
+                std::vector<int> root(W.size());
+                for (size_t k = 0; k < W.size(); k++) root[k] = (int)k;
+                auto find = [&](int a) { while (root[a] != a) a = root[a] = root[root[a]]; return a; };
+                for (size_t a = 0; a < W.size(); a++)
+                    for (size_t b = a + 1; b < W.size(); b++) {
+                        const Rf &x = SA[W[a]], &y = SA[W[b]];
+                        if (x.x0 <= y.x1 + 1 && y.x0 <= x.x1 + 1 && x.y0 <= y.y1 + 1 && y.y0 <= x.y1 + 1) root[find((int)a)] = find((int)b);
+                    }
+                std::map<int, std::vector<int>> windows;
+                for (size_t k = 0; k < W.size(); k++) windows[find((int)k)].push_back(W[k]);
+                std::vector<int> WB;                                    // B's sprites without a depth key
+                for (size_t j = 0; j < SB.size(); j++) if (!SB[j].key) WB.push_back((int)j);
+                auto same = [&](const Rf &x, const Rf &y) { return x.ctrl == y.ctrl && x.size == y.size && x.srca == y.srca && x.colr == y.colr; };
+                for (const auto &[w, mem] : windows) {
+                    if (mem.size() < 4 || mem.size() * WB.size() > 400000) continue;
+                    // the slides that take a piece onto a look-alike (one vote per piece and slide)
+                    std::map<std::pair<int, int>, int> votes;
+                    for (int i : mem) {
+                        std::vector<std::pair<int, int>> mine;
+                        for (int j : WB) {
+                            if (!same(SA[i], SB[j])) continue;
+                            const int tx = SB[j].cx - SA[i].cx, ty = SB[j].cy - SA[i].cy;
+                            if (std::abs(tx) > 2 * limit || std::abs(ty) > 2 * limit) continue;
+                            if (std::find(mine.begin(), mine.end(), std::make_pair(tx, ty)) == mine.end()) mine.emplace_back(tx, ty);
+                        }
+                        for (const auto &t : mine) votes[t]++;
+                    }
+                    std::vector<std::pair<int, std::pair<int, int>>> cands;     // the slides with the most votes first
+                    for (const auto &[t, v] : votes) if (v * 10 >= (int)mem.size() * 9) cands.push_back({-v, t});
+                    std::sort(cands.begin(), cands.end());
+                    // each piece's look-alike at T (within 1 dot), a look-alike of B taken once: the slide must take 90 % of the pieces onto
+                    // look-alikes of their own (identical pieces at one place that spread out take one); the pieces the alignment paired otherwise
+                    std::pair<int, int> T{0, 0};
+                    std::vector<int> at;
+                    int differ = 0, found = 0;
+                    bool slide = false;
+                    for (size_t c = 0; c < cands.size() && c < 3 && !slide; c++) {
+                        T = cands[c].second;
+                        at.assign(mem.size(), -1);
+                        std::vector<int> taken;
+                        differ = 0; found = 0;
+                        for (size_t k = 0; k < mem.size(); k++) {
+                            const int i = mem[k];
+                            for (int j : WB) {
+                                if (!same(SA[i], SB[j]) || std::abs(SB[j].cx - SA[i].cx - T.first) > 1 || std::abs(SB[j].cy - SA[i].cy - T.second) > 1) continue;
+                                if (std::find(taken.begin(), taken.end(), j) != taken.end()) continue;
+                                if (at[k] < 0 || mate[j] == i) at[k] = j;
+                            }
+                            if (at[k] >= 0) { found++; taken.push_back(at[k]); }
+                            if (at[k] >= 0 ? mate_a[i] != at[k] : mate_a[i] >= 0) differ++;
+                        }
+                        slide = found * 10 >= (int)mem.size() * 9;
+                    }
+                    if (!slide || !differ) continue;
+                    if (std::hypot(T.first - shx, T.second - shy) > limit) {        // too far: the window stays at A's place
+                        for (int i : mem) hold_a[i] = 1;
+                        pr_.sprite_windows_held++;
+                    } else {
+                        for (size_t k = 0; k < mem.size(); k++) {
+                            const int i = mem[k], j = at[k];
+                            if (mate_a[i] >= 0 && mate_a[i] != j) mate[mate_a[i]] = -1;
+                            mate_a[i] = -1;
+                            if (j >= 0) {
+                                if (mate[j] >= 0) mate_a[mate[j]] = -1;
+                                mate_a[i] = j; mate[j] = i;
+                            } else { win_follow[i] = 1; win_t[i] = {(double)T.first, (double)T.second}; }
+                        }
+                        pr_.sprite_windows_slid++;
+                    }
+                    if (sprite_trace()) {
+                        int x0 = SA[mem[0]].x0, y0 = SA[mem[0]].y0, x1 = SA[mem[0]].x1, y1 = SA[mem[0]].y1;
+                        for (int i : mem) { x0 = std::min(x0, SA[i].x0); y0 = std::min(y0, SA[i].y0); x1 = std::max(x1, SA[i].x1); y1 = std::max(y1, SA[i].y1); }
+                        fprintf(sprite_trace(), "%u window %s: %zu pieces, slide (%d,%d) for %d, %d paired otherwise, box (%d,%d)-(%d,%d)\n",
+                                pr_.serial_b, hold_a[mem[0]] ? "held" : "slid", mem.size(), T.first, T.second, found, differ, x0, y0, x1, y1);
+                    }
+                }
+            }
+        }
         // per group: the common move of its pairs
         std::vector<double> gx(ng, 0.0), gy(ng, 0.0);
         for (u32 g = 0; g < ng; g++) {
@@ -888,9 +1054,12 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
             mv.rec_a = x.rec; mv.moves = false;
             int first; u8 pm, sm;
             sprite_words(x.ctrl, first, pm, sm);
+            const bool mirrored = ((x.ctrl ^ y.ctrl) & 0x30) != 0;     // (R9, step 2) A's record moved as a whole: its places by the centre's move
+            if (mirrored) pr_.sprites_mirrored++;
             for (int k = 0; k < SPR_WORDS; k++) {
                 mv.d[k] = 0;
-                if (((pm | sm) >> k) & 1) mv.d[k] = s16w(rb, 6 + k) - s16w(ra, 6 + k);
+                if (mirrored) { if ((pm >> k) & 1) mv.d[k] = (k & 1) ? y.cy - x.cy : y.cx - x.cx; }
+                else if (((pm | sm) >> k) & 1) mv.d[k] = s16w(rb, 6 + k) - s16w(ra, 6 + k);
                 mv.moves |= mv.d[k] != 0;
             }
             mv.key_a = ra.key(); mv.key_b = rb.key();
@@ -900,11 +1069,30 @@ const InterpPair &Interpolator::set_pair(std::shared_ptr<const scene::SceneFrame
             // between the rows for a refresh, a place the game never shows. Text glyphs on such a step stay at A's place; a window that
             // slides keeps its text moving with it (that is no whole-row step)
             if (mv.moves && text_glyph(ra) && text_glyph(rb) && row_step(mv.d, pm | sm)) { mv.moves = false; pr_.sprites_text_held++; }
+            if (mv.moves && hold_a[mate[j]]) { mv.moves = false; pr_.sprites_window_held++; }        // (R9, step 3)
             if (mv.moves) { smoves_.push_back(mv); pr_.sprites_moved++; }
             if (sprite_trace()) fprintf(sprite_trace(), "%u g%u rec %u->%u (%d,%d)->(%d,%d) key %04X->%04X\n", pr_.serial_b, y.group, x.rec, y.rec, x.cx, x.cy, y.cx, y.cy, mv.key_a, mv.key_b);
         }
         for (size_t i = 0; i < SA.size(); i++) {         // the sprites of A with no partner follow their group's common move
-            if (mate_a[i] >= 0) continue;
+            if (mate_a[i] >= 0 || hold_a[i]) continue;
+            if (win_follow[i]) { sprite_follow_.push_back({SA[i].rec, {win_t[i][0], win_t[i][1]}}); continue; }      // (R9, step 3)
+            // (R9) 4. A unit's sprite (a depth key) with no partner: the group's common move is the move of sprites anywhere on the map
+            // (while the camera turns, the far ones' 25 to 30 dots). It moves like its nearest paired sprite of about its depth within
+            // SPRITE_NEAR dots (its other half, its shadow), else it stays at A's place. Windows (no key) keep the common move (9.27)
+            if (params.sprite_depth && SA[i].key) {
+                int best = -1;
+                double bd = SPRITE_NEAR + 0.5;
+                for (size_t k = 0; k < SA.size(); k++) {
+                    if (mate_a[k] < 0 || !SA[k].key || std::abs((int)SA[k].key - (int)SA[i].key) > SPRITE_KEY_JUMP) continue;
+                    const double d = std::hypot((double)(SA[k].cx - SA[i].cx), (double)(SA[k].cy - SA[i].cy));
+                    if (d < bd) { bd = d; best = (int)k; }
+                }
+                if (best < 0) { pr_.sprites_unit_held++; continue; }
+                const double nx = SB[mate_a[best]].cx - SA[best].cx, ny = SB[mate_a[best]].cy - SA[best].cy;
+                pr_.sprites_unit_near++;
+                if (nx != 0 || ny != 0) sprite_follow_.push_back({SA[i].rec, {nx, ny}});
+                continue;
+            }
             double mx = gx[SA[i].group], my = gy[SA[i].group];
             if (mx == 0 && my == 0) continue;
             sprite_follow_.push_back({SA[i].rec, {mx, my}});
