@@ -11,8 +11,9 @@ EXPORT is SF3Sync's tree (a checkout or a read-only export; only read). OUT gets
     build/ units/        m3/build.py --out OUT/build --units-dir OUT/units --jobs N (SF3SYNC_ROOT = EXPORT)
     SF3PC-setup/         bundle.py build ... --whole-export --layout RECORD --whole-python --site SITE (it compiles
                          sf3pc-launcher.exe too), then sf3pc64.exe and SDL3.dll beside sf3install.cmd, and the licences:
-                         COPYING.txt (the GNU GPL version 3), LICENSE.txt (the Apache License 2.0) and SOURCE.txt (both
-                         projects' commits; licence_files below); then saturn_toolchain/ (step_toolchain below)
+                         COPYING.txt (the GNU GPL version 3: both projects' own work and sf3pc64.exe as a whole) and
+                         SOURCE.txt (both projects' commits; licence_files below); then saturn_toolchain/ (step_toolchain
+                         below)
     SF3PC-toolchain-source/  the compilers' source (step_toolchain_source below; it goes wherever SF3PC-setup goes)
     smoke/               with --smoke: the install, the run file and the play checks' results
 
@@ -85,9 +86,10 @@ ART = os.path.join(WORK, 'builder', 'art')                # (the owner's art fol
 SITE = os.path.join(SF3PC, 'downloads', 'numpy-2.4.1-cp314-win_amd64', 'site')   # (22 Dec 2026) numpy for the setup's Python
 PY_TAG = 'cp314-cp314-win_amd64'                          # (the embeddable package's Python: 3.14, 64-bit)
 TOOLCHAIN_VARS = ('SF3_SH2_TOOLCHAIN', 'SF3_TOOLCHAIN', 'SF3_M68K_TOOLCHAIN', 'SF3_MINGW_BIN')   # (a variable wins over a setup's folder)
-# (21 Dec 2026, the owner's choice of the GNU GPL version 3 for the SF3 Decomp project) a setup's licence texts, beside sf3pc64.exe
-LICENCE_FILES = (('COPYING.txt', os.path.join(REPO, 'docs', 'release', 'COPYING.txt')),   # the GPL-3.0: sf3pc64.exe as a whole
-                 ('LICENSE.txt', os.path.join(REPO, 'LICENSE')))                           # the Apache-2.0: SF3PC's own work
+# (21 Dec 2026, the owner's choice of the GNU GPL version 3 for the SF3 Decomp project) a setup's licence texts, beside sf3pc64.exe.
+# (24 Dec 2026, the owner's change of SF3PC's LICENSE to the GPL-3.0) one text: the GPL-3.0 covers both projects' own work and
+# sf3pc64.exe as a whole; no Apache LICENSE.txt (the third-party Apache parts keep their text in NOTICE.txt)
+LICENCE_FILES = (('COPYING.txt', os.path.join(REPO, 'docs', 'release', 'COPYING.txt')),)
 SOURCES = (('SF3PC', 'https://github.com/Laditude/sf3pc'), ('SF3 Decomp', 'https://github.com/Laditude/sf3-decomp'))
 SOURCE_TXT = '''SOURCE
 The source code of the programs in this folder:
@@ -95,13 +97,9 @@ The source code of the programs in this folder:
 - {decomp_url}, commit {decomp}
 
 LICENCE
-- The GNU General Public License version 3 (COPYING.txt) covers the SF3 Decomp project's own work: its tools, data and
-  own C code in sf3sync_src.
-- The Apache License 2.0 (LICENSE.txt) covers the SF3PC project's own work: the runtime's own code, sf3pc-launcher.exe and
-  the installer folder.
-- sf3pc64.exe is built from both projects' code, so the program as a whole is released under the GNU General Public
-  License version 3 (COPYING.txt).
-Neither licence covers the game's code. sf3pc64.exe contains, and the decomp folder in sf3sync_src holds, C code
+- The GNU General Public License version 3 (COPYING.txt) covers the SF3PC and SF3 Decomp projects' own work, and
+  sf3pc64.exe as a whole.
+No licence here covers the game's code. sf3pc64.exe contains, and the decomp folder in sf3sync_src holds, C code
 decompiled from Shining Force III. That code, the game and everything on its discs belong to their owners. The
 translation belongs to the Shining Force III Translation Project.
 Other people's software in this folder keeps its own licence: see NOTICE.txt.
@@ -120,10 +118,11 @@ def sf3pc_commit():
 
 
 def licence_files(setup, decomp, sf3pc=None):
-    """(21 Dec 2026) the setup's licences beside sf3pc64.exe: COPYING.txt (the GNU GPL version 3, docs/release/COPYING.txt),
-    LICENSE.txt (this repository's Apache License 2.0) and SOURCE.txt, which names the source commits of the programs (this
-    checkout's, and DECOMP, the SF3 Decomp export's) and which licence covers what (the wording of the public R8 package's
-    README). SF3PC = (sha, dirty) for a test, else this checkout's; a checkout with local changes is named so in SOURCE.txt"""
+    """(21 Dec 2026) the setup's licences beside sf3pc64.exe: COPYING.txt (the GNU GPL version 3, docs/release/COPYING.txt;
+    since 24 Dec 2026 it covers SF3PC's own work too, so no Apache LICENSE.txt) and SOURCE.txt, which names the source commits
+    of the programs (this checkout's, and DECOMP, the SF3 Decomp export's) and which licence covers what (the wording of the
+    public R9 package's README). SF3PC = (sha, dirty) for a test, else this checkout's; a checkout with local changes is named
+    so in SOURCE.txt"""
     sha, dirty = sf3pc if sf3pc else sf3pc_commit()
     if not sha: raise SystemExit("SOURCE.txt: this checkout's commit could not be read (git)")
     if not re.fullmatch(r'[0-9a-f]{8,40}', decomp or ''):

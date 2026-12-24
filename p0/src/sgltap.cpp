@@ -149,6 +149,25 @@ u32 submitter(void)
     return 0;
 }
 
+// ---- (R9) X014's combat models: the model a part belongs to, for the interpolator's model hold (a model one of whose parts turns
+// past model_cut keeps A's pose in the in-between: docs/SGL_PATH.md 9.33). x014_part_draw (0x06095950) draws the parts of the model
+// *0x0609CFCC (set by x014_model_render); each part's polygons follow its call of x014_ramp_of (0x06098AA8), the entry's submitter ----
+const u32 X014_RAMP_OF = 0x06098AA8, X014_MODEL = 0x0609CFCC;
+u32 g_x014_serial = ~0u;
+bool g_x014;
+u32 x014_model_of(void)
+{
+    if (g_x014_serial != g_serial) {                    // X014 resident there (looked up once a list)
+        g_x014_serial = g_serial;
+        const char *u = unit_resident_at(X014_RAMP_OF);
+        size_t n = u ? strlen(u) : 0;
+        g_x014 = n >= 5 && !strcmp(u + n - 5, "_x014");
+    }
+    if (!g_x014) return 0;
+    const u32 m = rd32(X014_MODEL);
+    return mem_mapped(m) && !is_io(m) ? m : 0;
+}
+
 // ---- the mesh cache ----
 // Slots in an open-addressed table keyed by the object data's three addresses and counts; each holds a copy of the
 // data's bytes (in one arena) and the mesh of that content. A submission compares its bytes with the copy; only when
@@ -441,6 +460,7 @@ void cmd_end(u32 next)
     e.cmd = a;
     if (g_submitter_due) { g_submitter = submitter(); g_submitter_due = false; }
     e.submitter = g_submitter;
+    if (kind == scene::OBJECT && e.submitter == X014_RAMP_OF) e.x014_model = x014_model_of();
     e.depth_shift = rd8(fold(g + 173));
     e.focal = (s32)rd32(fold(g + 108));
     e.rec_first = (u32)f.recs.size();
