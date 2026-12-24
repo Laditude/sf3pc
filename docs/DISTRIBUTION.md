@@ -13,7 +13,7 @@ The repository has been public since 8 Dec 2026.
 
 | Part | Whose | Source |
 |---|---|---|
-| Runtime (platform layer, renderer, SCSP model, CD and file layer, BIOS replacement, SH-2 interpreter, launcher, mod manager) | The project's own code | This repository (Apache-2.0) |
+| Runtime (platform layer, renderer, SCSP model, CD and file layer, BIOS replacement, SH-2 interpreter, launcher, mod manager) | The project's own code | This repository (GPL-3.0) |
 | Build and install tools (IR pass, dispatch generator, switch transform, port and bank tools, data writers) | The project's own code | This repository; the port tools are in SF3Sync |
 | **Game code** (S3's engine, 1ST, Sega's libraries, scenes, the 68000 driver) | Decompiled from Sega's program: the project wrote the C, but it is derived from Sega's code | Compiled (model A) or source (model C) |
 | Assets (graphics, models, maps, music, voices, films, text) | Sega's | The player's own discs, read on the player's machine; never shipped |
@@ -80,18 +80,20 @@ SF3Sync's tools (the project's own code).
 
 ## The licence
 
-Two licences, since 21 Dec 2026 (the owner chose the GNU GPL version 3 for the SF3 Decomp project, decided 23 Nov 2026 and
-confirmed 21 Dec 2026):
+One licence, since 24 Dec 2026: the GNU GPL version 3. The owner chose it for the SF3 Decomp project (decided 23 Nov 2026,
+confirmed 21 Dec 2026) and changed this repository's `LICENSE` from the Apache-2.0 to it on 24 Dec 2026 (public commit
+71f00de). From 21 to 24 Dec 2026 the Apache-2.0 covered the SF3PC project's own work. Two R9 packages differ here: the
+owner's local R9 setup (SF3PC-setup-a899c294-97b2bc0) says Apache-2.0, as R8's texts do; the public R9 package
+(SF3PC-R9.zip) says GPL-3.0 for SF3PC's own work, with a note in its SOURCE.txt.
 
-- The Apache-2.0 `LICENSE` covers the SF3PC project's own work: the runtime's own code, sf3pc-launcher.exe, the installer
-  and the tools.
-- The GNU GPL version 3 covers the SF3 Decomp project's own work: its tools, data and own C code (its repository's
-  `LICENSE`; here `docs/release/COPYING.txt`, the same text).
-- `sf3pc64.exe` is built from both projects' code, so the program as a whole is released under the GNU GPL version 3.
+- The GNU GPL version 3 covers the SF3PC project's own work (the runtime's own code, sf3pc-launcher.exe, the installer and
+  the tools: this repository's `LICENSE`) and the SF3 Decomp project's own work (its tools, data and own C code: its
+  repository's `LICENSE`; here `docs/release/COPYING.txt`, the same licence).
+- `sf3pc64.exe`, built from both projects' code, is released as a whole under the GNU GPL version 3.
 
-Neither covers the decompiled game code, Sega's assets, or the translation project's text and art: they belong to their
-owners. So a package with `sf3pc64.exe` ships `COPYING.txt` (the GPL-3.0) and `LICENSE.txt` (the Apache-2.0), and it names
-the exact source commits of both projects. `release.py` writes all three into every setup (`SOURCE.txt` holds the commits
+It does not cover the decompiled game code, Sega's assets, or the translation project's text and art: they belong to their
+owners. So a package with `sf3pc64.exe` ships `COPYING.txt` (the GPL-3.0) and names the exact source commits of both
+projects. `release.py` writes both into every setup (`SOURCE.txt` holds the commits
 and which licence covers what). A public package's README says the same; the R8 package's README_R8.txt was the first
 (branch `installer-r8`). A setup that builds Saturn images also has the folder `SF3PC-toolchain-source` beside it: the
 complete source of its compilers (GCC, GNU binutils and the MSYS2 libraries), which must go wherever the setup goes; the

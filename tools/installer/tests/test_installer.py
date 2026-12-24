@@ -5337,8 +5337,9 @@ def t63_stopped_update(inst):
 
 
 def t64_licence_files(inst):
-    """(21 Dec 2026, the owner's GPL-3.0 for the SF3 Decomp project) release.py puts COPYING.txt (the GNU GPL version 3), LICENSE.txt
-    (the Apache License 2.0) and SOURCE.txt (both commits, the licences' reach) into every setup"""
+    """(21 Dec 2026, the owner's GPL-3.0 for the SF3 Decomp project) release.py puts COPYING.txt (the GNU GPL version 3) and
+    SOURCE.txt (both commits, the licences' reach) into every setup; (24 Dec 2026, the owner's GPL-3.0 for SF3PC too) no Apache
+    LICENSE.txt: the GPL-3.0 covers both projects' own work"""
     sys.path.insert(0, inst)
     try: import release
     finally: sys.path.remove(inst)
@@ -5346,15 +5347,15 @@ def t64_licence_files(inst):
     os.makedirs(F, exist_ok=True)
     release.licence_files(F, '697d89c7', sf3pc=('0123456789abcdef0123456789abcdef01234567', False))
     cp = open(os.path.join(F, 'COPYING.txt'), encoding='utf-8').read()
-    lc = open(os.path.join(F, 'LICENSE.txt'), encoding='utf-8').read()
     src = open(os.path.join(F, 'SOURCE.txt'), encoding='utf-8').read()
-    check(64, 'COPYING.txt is the GNU GPL version 3 and LICENSE.txt the Apache License 2.0',
-          'GNU GENERAL PUBLIC LICENSE' in cp[:200] and 'Version 3, 29 June 2007' in cp[:200] and 'Apache License' in lc[:200]
-          and 'Version 2.0, January 2004' in lc[:200], (cp[:60], lc[:60]))
+    check(64, 'COPYING.txt is the GNU GPL version 3, and no LICENSE.txt (SF3PC\'s own work is under the GPL-3.0 too)',
+          'GNU GENERAL PUBLIC LICENSE' in cp[:200] and 'Version 3, 29 June 2007' in cp[:200]
+          and not os.path.exists(os.path.join(F, 'LICENSE.txt')), (cp[:60], sorted(os.listdir(F))))
     check(64, 'SOURCE.txt names both repositories with their commits, and the licences\' reach',
           'https://github.com/Laditude/sf3pc, commit 0123456789abcdef0123456789abcdef01234567\n' in src
           and 'https://github.com/Laditude/sf3-decomp, commit 697d89c7\n' in src and 'local changes' not in src
-          and 'the program as a whole is released under the GNU General Public' in src and 'Neither licence covers the game' in src, src[:200])
+          and "covers the SF3PC and SF3 Decomp projects' own work, and\n  sf3pc64.exe as a whole." in src and 'Apache' not in src
+          and 'No licence here covers the game' in src, src[:200])
     release.licence_files(F, '697d89c7', sf3pc=('0123456789abcdef0123456789abcdef01234567', True))
     check(64, 'a checkout with local changes is named so', 'commit 0123456789abcdef0123456789abcdef01234567 (with local changes'
           in open(os.path.join(F, 'SOURCE.txt'), encoding='utf-8').read())

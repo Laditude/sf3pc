@@ -1,8 +1,9 @@
 # Third-party licences in a release (audit of 30 Nov 2026)
 
-Facts from local files only, **not legal advice**. SF3PC's own licence (Apache-2.0, `LICENSE`) is unchanged. Since 21 Dec
-2026 the program as a whole is under the GNU GPL version 3 (the SF3 Decomp project's licence): docs/DISTRIBUTION.md "The
-licence".
+Facts from local files only, **not legal advice**. Since 24 Dec 2026 SF3PC's own licence (`LICENSE`) is the GNU GPL
+version 3, the SF3 Decomp project's licence too (the Apache-2.0 before; the owner's change, public commit 71f00de); since
+21 Dec 2026 the program as a whole is under it: docs/DISTRIBUTION.md "The licence". The third-party parts below keep their
+own licences.
 Audited: the bundle `Work/sf3pc/fixB/rel/SF3PC-setup` (its `NOTICE.txt` and `MANIFEST.txt`) and the program build
 `Work/sf3pc/fixB/rel/build` (`sf3pc64.exe`, `SDL3.dll`). Method: `llvm-objdump -p` (imports), string and version scans of the
 binaries, the licence files in `Toolchain/` and the Python package's own `LICENSE.txt`. No downloads.
@@ -78,6 +79,8 @@ bundles carry Python's file and Expat's only.)
 4. **Closed (22 Dec 2026): the toolchain's corresponding source.** The owner allowed the nine MSYS2 source downloads; the lead
    chose to ship them in a folder beside the setup (`SF3PC-toolchain-source`, with the GNU archives, the build record,
    README.txt and SHA256SUMS.txt), and their notices in NOTICE.txt (INSTALL.md, "Saturn images in the setup").
-4. The SF3PC licence itself (Apache-2.0) is not changed here. Since 21 Dec 2026 a setup also carries COPYING.txt (the GPL-3.0,
-   which covers sf3pc64.exe as a whole), LICENSE.txt and SOURCE.txt (the source commits, and the notice that the game's code
-   and assets are not covered): release.py licence_files.
+4. The SF3PC licence itself: the GNU GPL version 3 since 24 Dec 2026 (the Apache-2.0 before). A setup carries COPYING.txt
+   (the GPL-3.0: both projects' own work and sf3pc64.exe as a whole; since 21 Dec 2026) and SOURCE.txt (the source commits,
+   and the notice that the game's code and assets are not covered): release.py licence_files. R8's setup and the owner's
+   local R9 setup (SF3PC-setup-a899c294-97b2bc0) also had the Apache-2.0 LICENSE.txt; the public R9 package (SF3PC-R9.zip)
+   has only COPYING.txt.
