@@ -4,6 +4,15 @@
 #ifndef VDPGPU_SHARED_H
 #define VDPGPU_SHARED_H
 
+#ifdef __HLSL_VERSION
+// (26 Dec 2026) Every storage buffer of the shaders is a ByteAddressBuffer / RWByteAddressBuffer of 32-bit words, read and
+// written word by word through these. SDL 3.4's D3D12 back end makes each storage buffer view a raw one (R32_TYPELESS, the
+// RAW flag, no structure stride); a StructuredBuffer declared over a raw view is a mismatch D3D12 leaves undefined (an NVIDIA
+// card took the shader's stride; a player's AMD card showed a black picture). In SPIR-V both are the same storage buffer.
+#define LDW(b, i) ((b).Load((uint)(i) * 4u))
+#define STW(b, i, v) ((b).Store((uint)(i) * 4u, (uint)(v)))
+#endif
+
 // ---- VDP1 ------------------------------------------------------------------------------------------------------------
 // One record per drawing command, in list order, with the state the list had at that command (local coordinates added,
 // clipping rectangles, Gouraud table read) and the coordinates already at the internal resolution.

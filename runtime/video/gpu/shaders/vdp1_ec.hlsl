@@ -9,8 +9,8 @@
 #define VDP1_LINEBASE_REG t4
 #include "vdp1_common.hlsli"
 
-StructuredBuffer<uint> ec_line_cmd : register(t2, space0);   // per table entry: its command
-RWStructuredBuffer<uint> ec_end : register(u0, space1);
+ByteAddressBuffer ec_line_cmd : register(t2, space0);   // per table entry: its command
+RWByteAddressBuffer ec_end : register(u0, space1);
 
 bool is_end(Cmd c, int cu, int v)
 {
@@ -25,7 +25,7 @@ void main(uint3 id : SV_DispatchThreadID)
 {
     uint e = id.x;
     if (e >= p_ec_lines) return;
-    Cmd c = load_cmd(ec_line_cmd[e]);
+    Cmd c = load_cmd(LDW(ec_line_cmd, e));
     int i = (int)(e - c.ecoff);
     Line L = load_line(c, i);
     Walk w = make_walk(L, c.kind != K_LINES);
@@ -57,5 +57,5 @@ void main(uint3 id : SV_DispatchThreadID)
             }
         }
     }
-    ec_end[e] = (uint)endj;
+    STW(ec_end, e, (uint)endj);
 }

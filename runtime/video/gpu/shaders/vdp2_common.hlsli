@@ -7,9 +7,9 @@
 
 ByteAddressBuffer vram2 : register(t0, space0);   // VDP2 VRAM, 512 KB, Saturn byte order
 ByteAddressBuffer cram : register(t1, space0);    // colour RAM, 4 KB, Saturn byte order
-StructuredBuffer<uint> sfb : register(t2, space0);    // the VDP1 framebuffer (q_fb_w x q_fb_h)
-StructuredBuffer<uint> fc : register(t3, space0);     // frame constants
-StructuredBuffer<uint> lp : register(t4, space0);     // per-line parameters
+ByteAddressBuffer sfb : register(t2, space0);    // the VDP1 framebuffer (q_fb_w x q_fb_h)
+ByteAddressBuffer fc : register(t3, space0);     // frame constants
+ByteAddressBuffer lp : register(t4, space0);     // per-line parameters
 
 cbuffer Vdp2Params : register(b0, space2)
 {
@@ -57,7 +57,7 @@ uint rgb555(uint c) { return ((c & 31) << 3) | (((c >> 5) & 31) << 11) | (((c >>
 
 uint colour(uint idx, out bool msb)
 {
-    uint mode = fc[FC_CRAMMODE];
+    uint mode = LDW(fc, FC_CRAMMODE);
     if (mode == 2) {
         uint w = cram32((idx & 0x3FF) * 4);
         msb = (w >> 31) != 0;
@@ -68,11 +68,11 @@ uint colour(uint idx, out bool msb)
     return rgb555(w);
 }
 
-uint LY(uint l, uint f) { return fc[FC_LAYER(l) + f]; }
+uint LY(uint l, uint f) { return LDW(fc, FC_LAYER(l) + f); }
 
 bool special_code(uint layer, uint dot)
 {
-    uint sel = fc[FC_SFSEL], code = fc[FC_SFCODE];
+    uint sel = LDW(fc, FC_SFSEL), code = LDW(fc, FC_SFCODE);
     uint cb = ((sel >> layer) & 1) != 0 ? ((code >> 8) & 0xFF) : (code & 0xFF);
     return ((cb >> ((dot & 15) >> 1)) & 1) != 0;
 }
@@ -115,7 +115,7 @@ uint lv16(uint lock, uint a) { return ((lock >> ((a >> 17) & 3)) & 1) != 0 ? 0u 
 bool scroll_dot(uint l, uint x, uint y, out Dot d)
 {
     d = no_dot();
-    uint lock = l < 4 ? fc[FC_NBGLOCK] : 0u;
+    uint lock = l < 4 ? LDW(fc, FC_NBGLOCK) : 0u;
     uint chcn = LY(l, LY_CHCN);
     uint bpp = chcn == 0 ? 4u : chcn == 1 ? 8u : chcn <= 3 ? 16u : chcn == 4 ? 32u : 8u;
     uint pal = 0, dot = 0;
@@ -273,7 +273,7 @@ bool masked(uint ctl, int x, bool sw, int4 win)
 struct I64 { uint lo; uint hi; };
 I64 i64(uint lo, uint hi) { I64 r; r.lo = lo; r.hi = hi; return r; }
 I64 i64s(int v) { return i64((uint)v, v < 0 ? 0xFFFFFFFFu : 0u); }
-I64 ld64(uint off) { return i64(lp[off], lp[off + 1]); }
+I64 ld64(uint off) { return i64(LDW(lp, off), LDW(lp, off + 1)); }
 I64 add64(I64 a, I64 b) { I64 r; r.lo = a.lo + b.lo; r.hi = a.hi + b.hi + (r.lo < a.lo ? 1u : 0u); return r; }
 I64 sub64(I64 a, I64 b) { I64 r; r.lo = a.lo - b.lo; r.hi = a.hi - b.hi - (a.lo < b.lo ? 1u : 0u); return r; }
 void umul32(uint a, uint b, out uint lo, out uint hi)
@@ -304,18 +304,18 @@ struct Rot { bool transparent; int k; I64 X; I64 Y; };
 Rot rot_eval(int x, int y)
 {
     uint lb = (uint)y * LP_WORDS;
-    uint rpmd = fc[FC_RPMD], ktctl = fc[FC_KTCTL], ktaof = fc[FC_KTAOF];
+    uint rpmd = LDW(fc, FC_RPMD), ktctl = LDW(fc, FC_KTCTL), ktaof = LDW(fc, FC_KTAOF);
     int k = rpmd == 1 ? 1 : 0;
     bool transparent = false;
     int kx = 0, ky = 0;
     I64 xp = i64(0, 0);
     for (int attempt = 0; attempt < 2; attempt++) {
         transparent = false;
-        kx = (int)fc[FC_KX0 + 3 * k]; ky = (int)fc[FC_KY0 + 3 * k];
+        kx = (int)LDW(fc, FC_KX0 + 3 * k); ky = (int)LDW(fc, FC_KY0 + 3 * k);
         xp = ld64(lb + LP_ROT(k) + 4);
         uint kt = (ktctl >> (8 * k)) & 0xFF;
         if ((kt & 1) != 0) {
-            I64 ka = add64(ld64(lb + LP_ROT(k) + 12), mul64s(i64s((int)fc[FC_DKAX0 + 3 * k]), x));
+            I64 ka = add64(ld64(lb + LP_ROT(k) + 12), mul64s(i64s((int)LDW(fc, FC_DKAX0 + 3 * k)), x));
             uint idx = ka.lo >> 16;
             uint base = ((ktaof >> (8 * k)) & 7) << 16;
             int coef;

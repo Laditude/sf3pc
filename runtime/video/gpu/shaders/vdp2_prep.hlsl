@@ -10,12 +10,12 @@
 // computing them per output dot (the 1x composition does not use this pass).
 #include "vdp2_common.hlsli"
 
-RWStructuredBuffer<uint> prep : register(u0, space1);
+RWByteAddressBuffer prep : register(u0, space1);
 
 [numthreads(16, 16, 1)]
 void main(uint3 id : SV_DispatchThreadID)
 {
-    uint w1 = fc[FC_WIDTH] + 2u * q_wpad, h1 = fc[FC_HEIGHT], S = q_scale;     // (W0 A) every column of the wide frame
+    uint w1 = LDW(fc, FC_WIDTH) + 2u * q_wpad, h1 = LDW(fc, FC_HEIGHT), S = q_scale;     // (W0 A) every column of the wide frame
     if (id.x >= w1 || id.y >= h1) return;
     int x = (int)id.x - (int)q_wpad, y = (int)id.y;                         // the screen's x (negative left of the 4:3 picture)
     uint pb = (id.y * w1 + id.x) * PR_WORDS;
@@ -26,7 +26,7 @@ void main(uint3 id : SV_DispatchThreadID)
     [unroll] for (uint n = 0; n < 4; n++) {
         uint w = 0;
         if (LY(n, LY_ON) != 0 && LY(n, LY_PRIO) != 0) {
-            int sx0 = (int)lp[lb + LP_SX(n)], py = (int)lp[lb + LP_PY(n)], step = (int)lp[lb + LP_STEP(n)];
+            int sx0 = (int)LDW(lp, lb + LP_SX(n)), py = (int)LDW(lp, lb + LP_PY(n)), step = (int)LDW(lp, lb + LP_STEP(n));
             int px = sx0 + step * x;
             float zy = (float)(int)LY(n, LY_ZY);
             int tx0 = (int)floor(((float)px + (float)step * a0) * (1.0f / 256.0f));
@@ -40,7 +40,7 @@ void main(uint3 id : SV_DispatchThreadID)
                     w |= PR_ON | (d.rgb & 0xFFFFFF) | (d.prio << 24) | (d.cc ? PR_CC : 0u) | (d.direct ? PR_DIRECT : 0u);
             }
         }
-        prep[pb + n] = w;
+        STW(prep, pb + n, w);
     }
     uint flags = 0;
     if (LY(4, LY_ON) != 0 && LY(4, LY_PRIO) != 0) {
@@ -57,14 +57,14 @@ void main(uint3 id : SV_DispatchThreadID)
                 Rot ry = rot_eval(x, ny);
                 if (!ry.transparent && ry.k == r0.k) { C = sg * f64(sub64(ry.X, r0.X)); D = sg * f64(sub64(ry.Y, r0.Y)); }
             }
-            prep[pb + PR_RX] = sar16(r0.X).lo;
-            prep[pb + PR_RY] = sar16(r0.Y).lo;
-            prep[pb + PR_RFRAC] = (r0.X.lo & 0xFFFF) | (r0.Y.lo << 16);
-            prep[pb + PR_RDXX] = asuint(A);
-            prep[pb + PR_RDYX] = asuint(B);
-            prep[pb + PR_RDXY] = asuint(C);
-            prep[pb + PR_RDYY] = asuint(D);
+            STW(prep, pb + PR_RX, sar16(r0.X).lo);
+            STW(prep, pb + PR_RY, sar16(r0.Y).lo);
+            STW(prep, pb + PR_RFRAC, (r0.X.lo & 0xFFFF) | (r0.Y.lo << 16));
+            STW(prep, pb + PR_RDXX, asuint(A));
+            STW(prep, pb + PR_RDYX, asuint(B));
+            STW(prep, pb + PR_RDXY, asuint(C));
+            STW(prep, pb + PR_RDYY, asuint(D));
         }
     }
-    prep[pb + PR_RFLAGS] = flags;
+    STW(prep, pb + PR_RFLAGS, flags);
 }

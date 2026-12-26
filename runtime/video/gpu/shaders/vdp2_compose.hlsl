@@ -11,8 +11,8 @@
 #include "vdp2_common.hlsli"
 
 RWTexture2D<unorm float4> outtex : register(u0, space1);
-StructuredBuffer<uint> prep : register(t5, space0);   // above 1x: the 1x pre-pass's records (vdp2_prep.hlsl)
-StructuredBuffer<uint> sfb24 : register(t6, space0);  // SG4c: the 24-bit colour plane beside sfb (q_plane; gpu_shared.h PL_*)
+ByteAddressBuffer prep : register(t5, space0);   // above 1x: the 1x pre-pass's records (vdp2_prep.hlsl)
+ByteAddressBuffer sfb24 : register(t6, space0);  // SG4c: the 24-bit colour plane beside sfb (q_plane; gpu_shared.h PL_*)
 
 void put(uint2 p, uint rgb)
 {
@@ -54,19 +54,19 @@ void main(uint3 id : SV_DispatchThreadID)
     int x = xo - (int)q_wpad;           // (W0 A) the screen's x: negative left of the 4:3 picture, past q_core_w - 1 right of it
     float fxo = ((float)(id.x % S) + 0.5f) / (float)S - 0.5f;
     float fyo = ((float)(id.y % S) + 0.5f) / (float)S - 0.5f;
-    if (fc[FC_DISPON] == 0) { put(id.xy, 0); return; }
+    if (LDW(fc, FC_DISPON) == 0) { put(id.xy, 0); return; }
     if (q_bars != 0 && (x < 0 || x >= (int)q_core_w)) { put(id.xy, 0); return; }     // (W0 A) the side bars
     uint lb = (uint)y * LP_WORDS;
-    int4 win = int4((int)lp[lb + LP_W0X0], (int)lp[lb + LP_W0X1], (int)lp[lb + LP_W1X0], (int)lp[lb + LP_W1X1]);
+    int4 win = int4((int)LDW(lp, lb + LP_W0X0), (int)LDW(lp, lb + LP_W0X1), (int)LDW(lp, lb + LP_W1X0), (int)LDW(lp, lb + LP_W1X1));
     bool have_fb = id.x < q_fb_w && id.y < q_fb_h;
-    uint p = have_fb ? sfb[id.y * q_fb_w + id.x] : 0u;
-    uint sptype = fc[FC_SPTYPE];
-    bool spmixed = fc[FC_SPMIXED] != 0;
-    bool sw = fc[FC_SPWINEN] != 0 && sptype >= 2 && sptype < 8 && (p & 0x8000) != 0 && !(spmixed && (p & 0x8000) != 0);
+    uint p = have_fb ? LDW(sfb, id.y * q_fb_w + id.x) : 0u;
+    uint sptype = LDW(fc, FC_SPTYPE);
+    bool spmixed = LDW(fc, FC_SPMIXED) != 0;
+    bool sw = LDW(fc, FC_SPWINEN) != 0 && sptype >= 2 && sptype < 8 && (p & 0x8000) != 0 && !(spmixed && (p & 0x8000) != 0);
 
     // above 1x: the 1x pre-pass's results (vdp2_prep.hlsl) where they hold for every output dot, for the layers that are not filtered
     bool use_prep = S > 1 && q_filter != 0x1F && q_pad0 == 0;     // (q_pad0: the pre-pass skipped, timing only)
-    uint pb = ((uint)y * (fc[FC_WIDTH] + 2u * q_wpad) + (uint)xo) * PR_WORDS;
+    uint pb = ((uint)y * (LDW(fc, FC_WIDTH) + 2u * q_wpad) + (uint)xo) * PR_WORDS;
     Dot layer[6];
     [unroll] for (int li = 0; li < 6; li++) layer[li] = no_dot();
 
@@ -77,7 +77,7 @@ void main(uint3 id : SV_DispatchThreadID)
         if (wctl != 0 && masked(wctl, x, sw, win)) continue;
         bool filt = ((q_filter >> n) & 1) != 0;
         if (use_prep && !filt) {
-            uint pw = prep[pb + PR_NBG(n)];
+            uint pw = LDW(prep, pb + PR_NBG(n));
             if ((pw & PR_FLAT) != 0) {
                 if ((pw & PR_ON) != 0) {
                     Dot e = no_dot();
@@ -88,7 +88,7 @@ void main(uint3 id : SV_DispatchThreadID)
                 continue;
             }
         }
-        int sx0 = (int)lp[lb + LP_SX(n)], py = (int)lp[lb + LP_PY(n)], step = (int)lp[lb + LP_STEP(n)];
+        int sx0 = (int)LDW(lp, lb + LP_SX(n)), py = (int)LDW(lp, lb + LP_PY(n)), step = (int)LDW(lp, lb + LP_STEP(n));
         int px = sx0 + step * x;
         Dot d;
         if (S == 1 && !filt) {
@@ -108,7 +108,7 @@ void main(uint3 id : SV_DispatchThreadID)
         Rot r0;
         bool filt = (q_filter & 16) != 0;
         bool rprep = use_prep && !filt;
-        uint rflags = rprep ? prep[pb + PR_RFLAGS] : 0u;
+        uint rflags = rprep ? LDW(prep, pb + PR_RFLAGS) : 0u;
         if (rprep) { r0.transparent = (rflags & 2) != 0; r0.k = 0; r0.X = i64(0, 0); r0.Y = i64(0, 0); }
         else r0 = rot_eval(x, y);
         if (!r0.transparent) {
@@ -116,13 +116,13 @@ void main(uint3 id : SV_DispatchThreadID)
             if (rprep) {
                 // the pre-pass's position and changes, weighted as below
                 float ax = fxo + 0.5f, ay = fyo + 0.5f;
-                ox += ax * asfloat(prep[pb + PR_RDXX]);
-                oy += ax * asfloat(prep[pb + PR_RDYX]);
-                ox += ay * asfloat(prep[pb + PR_RDXY]);
-                oy += ay * asfloat(prep[pb + PR_RDYY]);
-                uint fr = prep[pb + PR_RFRAC];
-                r0.X = i64(((uint)prep[pb + PR_RX] << 16) | (fr & 0xFFFF), (uint)((int)prep[pb + PR_RX] >> 16));
-                r0.Y = i64(((uint)prep[pb + PR_RY] << 16) | (fr >> 16), (uint)((int)prep[pb + PR_RY] >> 16));
+                ox += ax * asfloat(LDW(prep, pb + PR_RDXX));
+                oy += ax * asfloat(LDW(prep, pb + PR_RDYX));
+                ox += ay * asfloat(LDW(prep, pb + PR_RDXY));
+                oy += ay * asfloat(LDW(prep, pb + PR_RDYY));
+                uint fr = LDW(prep, pb + PR_RFRAC);
+                r0.X = i64(((uint)LDW(prep, pb + PR_RX) << 16) | (fr & 0xFFFF), (uint)((int)LDW(prep, pb + PR_RX) >> 16));
+                r0.Y = i64(((uint)LDW(prep, pb + PR_RY) << 16) | (fr >> 16), (uint)((int)LDW(prep, pb + PR_RY) >> 16));
             } else if (S > 1 || filt) {
                 // the position at this output dot's centre: the change toward the next dot and line, weighted by the
                 // centre's offset from the 1x dot's left and top edges (the 1x sample point)
@@ -132,7 +132,7 @@ void main(uint3 id : SV_DispatchThreadID)
                     ox += ax * f64(sub64(rx.X, r0.X));
                     oy += ax * f64(sub64(rx.Y, r0.Y));
                 }
-                int h = (int)fc[FC_HEIGHT];
+                int h = (int)LDW(fc, FC_HEIGHT);
                 int ny = y + 1 < h ? y + 1 : y - 1;
                 float sg = y + 1 < h ? 1.0f : -1.0f;
                 if (ny >= 0) {
@@ -144,7 +144,7 @@ void main(uint3 id : SV_DispatchThreadID)
                 }
             }
             int ix = S > 1 ? coord16(r0.X, ox) : (int)sar16(r0.X).lo, iy = S > 1 ? coord16(r0.Y, oy) : (int)sar16(r0.Y).lo;
-            uint rovr = fc[FC_ROVR];
+            uint rovr = LDW(fc, FC_ROVR);
             bool over = false;
             if (LY(4, LY_BITMAP) != 0) {
                 int bw = 512, bh = LY(4, LY_BMSZ) != 0 ? 512 : 256;
@@ -186,34 +186,34 @@ void main(uint3 id : SV_DispatchThreadID)
                 pri_i = (p >> SP_PSH[sptype]) & SP_PM[sptype];
                 cc_i = (p >> SP_CSH[sptype]) & SP_CM[sptype];
                 if (dc == dm - 1) d.shadow = true;      // (colour code 0 is drawn: only a word of 0 is transparent)
-                d.rgb = colour(dc + (fc[FC_SPCAOS] << 8), msb);
+                d.rgb = colour(dc + (LDW(fc, FC_SPCAOS) << 8), msb);
             }
         }
         if (ok) {
-            d.prio = fc[FC_SPRIO + pri_i];
+            d.prio = LDW(fc, FC_SPRIO + pri_i);
             ok = d.prio != 0;
             // the 24-bit plane: the dot's colour from the plane where it has one (priority, colour calculation and shadow
             // came from the 16-bit word above)
             if (ok && q_plane != 0) {
-                uint pl = sfb24[id.y * q_fb_w + id.x];
+                uint pl = LDW(sfb24, id.y * q_fb_w + id.x);
                 if (pl != 0) { d.rgb = pl & 0xFFFFFF; spr_t7 = (pl >> 24) & 127u; }
                 if (spr_t7 == 127u) ok = false;     // a clear dot of a smooth glyph: the layers below show as if no sprite were here
             }
         }
         if (ok) {
-            d.ratio = fc[FC_SRATIO + cc_i];
-            bool cc = fc[FC_SPCCEN] != 0;
+            d.ratio = LDW(fc, FC_SRATIO + cc_i);
+            bool cc = LDW(fc, FC_SPCCEN) != 0;
             if (cc) {
-                uint cs = fc[FC_SPCCCS], cn = fc[FC_SPCCN];
+                uint cs = LDW(fc, FC_SPCCCS), cn = LDW(fc, FC_SPCCN);
                 cc = cs == 0 ? d.prio <= cn : cs == 1 ? d.prio == cn : cs == 2 ? d.prio >= cn : msb;
             }
             d.cc = cc;
-            uint wc = fc[FC_WCTLSPR];
+            uint wc = LDW(fc, FC_WCTLSPR);
             if (!(wc != 0 && masked(wc, x, sw, win))) layer[L_SPR] = d;
         }
     }
 
-    uint back = lp[lb + LP_BACK];
+    uint back = LDW(lp, lb + LP_BACK);
 
     // compose: the three highest layers here (ties: sprite, RBG0, NBG0-3), then the back screen. Done with fixed
     // indices only (keys prio << 3 | 7 - tie order, the top three kept in registers): indexing the layer array with a
@@ -239,7 +239,7 @@ void main(uint3 id : SV_DispatchThreadID)
     uint tc = rgb_of(layer, topl, back), sc = rgb_of(layer, secl, back), thc = rgb_of(layer, thdl, back);
     if (shadow_here && topl != L_SPR) {
         int bit = topl == L_BACK ? 5 : topl;
-        if (((fc[FC_SDCTL] >> bit) & 1) != 0) tc = (tc >> 1) & 0x7F7F7F;
+        if (((LDW(fc, FC_SDCTL) >> bit) & 1) != 0) tc = (tc >> 1) & 0x7F7F7F;
     }
     // a partly clear dot of a smooth glyph (spr_t7 1-126) on top: mixed with what shows below it (the second layer as it would show
     // on top: with its own colour calculation with the third, as below)
@@ -247,7 +247,7 @@ void main(uint3 id : SV_DispatchThreadID)
         uint under = sc;
         if (secl != L_BACK && sel(layer, secl).cc) {
             uint ur = sel(layer, secl).ratio, u2 = 0;
-            bool add = (fc[FC_CCCTL] & 0x100) != 0;
+            bool add = (LDW(fc, FC_CCCTL) & 0x100) != 0;
             [unroll] for (uint sh2 = 0; sh2 < 24; sh2 += 8) {
                 uint a = (sc >> sh2) & 0xFF, b = (thc >> sh2) & 0xFF;
                 u2 |= (add ? min(a + b, 255u) : (a * (31 - ur) + b * (ur + 1)) >> 5) << sh2;
@@ -263,10 +263,10 @@ void main(uint3 id : SV_DispatchThreadID)
     }
     uint res = tc;
     bool cc = topl == L_BACK ? false : sel(layer, topl).cc;
-    uint wcc = fc[FC_WCTLCC];
+    uint wcc = LDW(fc, FC_WCTLCC);
     if (cc && wcc != 0 && masked(wcc, x, sw, win)) cc = false;
-    uint sec_ratio = secl == L_BACK ? fc[FC_BKRATIO] : sel(layer, secl).ratio;
-    uint ccctl = fc[FC_CCCTL], lncl = fc[FC_LNCL], crammode = fc[FC_CRAMMODE];
+    uint sec_ratio = secl == L_BACK ? LDW(fc, FC_BKRATIO) : sel(layer, secl).ratio;
+    uint ccctl = LDW(fc, FC_CCCTL), lncl = LDW(fc, FC_LNCL), crammode = LDW(fc, FC_CRAMMODE);
     bool cc_add = (ccctl & 0x100) != 0, cc_second = (ccctl & 0x200) != 0, excc = (ccctl & 0x400) != 0;
     bool lcccen = (ccctl & 0x20) != 0;
     bool ccen_sec = secl != L_BACK && ((ccctl >> (secl == L_SPR ? 6 : secl)) & 1) != 0;
@@ -274,13 +274,13 @@ void main(uint3 id : SV_DispatchThreadID)
     int lcbit = topl == L_SPR ? 5 : topl;
     if (cc && topl != L_BACK && ((lncl >> lcbit) & 1) != 0) {
         // line colour screen inserted as the second image; the old second and third move down
-        uint lc = lp[lb + LP_LC];
+        uint lc = LDW(lp, lb + LP_LC);
         if (excc && ccen_sec && (crammode == 0 || (secl != L_BACK && sel(layer, secl).direct)))
             sc = (lcccen && thdl != L_BACK && ccen_thd)
                 ? ((lc >> 1) & 0x7F7F7F) + ((sc >> 2) & 0x3F3F3F) + ((thc >> 2) & 0x3F3F3F)
                 : avg(lc, sc);
         else sc = lc;
-        sec_ratio = fc[FC_LCRATIO];
+        sec_ratio = LDW(fc, FC_LCRATIO);
     } else if (cc && excc && secl != L_BACK && ccen_sec && (crammode == 0 || thdl == L_BACK || sel(layer, thdl).direct)) {
         sc = avg(sc, thc);
     }
@@ -295,11 +295,11 @@ void main(uint3 id : SV_DispatchThreadID)
         }
     }
     int cbit = topl == L_SPR ? 6 : topl == L_BACK ? 5 : topl;
-    if (((fc[FC_CLOFEN] >> cbit) & 1) != 0) {
-        uint k = (fc[FC_CLOFSL] >> cbit) & 1;
+    if (((LDW(fc, FC_CLOFEN) >> cbit) & 1) != 0) {
+        uint k = (LDW(fc, FC_CLOFSL) >> cbit) & 1;
         uint r2 = 0;
         [unroll] for (uint ch = 0; ch < 3; ch++) {
-            int v = (int)((res >> (8 * ch)) & 0xFF) + (int)fc[FC_OFF + 3 * k + ch];
+            int v = (int)((res >> (8 * ch)) & 0xFF) + (int)LDW(fc, FC_OFF + 3 * k + ch);
             r2 |= (uint)clamp(v, 0, 255) << (8 * ch);
         }
         res = r2;

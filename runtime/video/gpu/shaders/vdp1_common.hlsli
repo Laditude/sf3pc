@@ -6,7 +6,7 @@
 #include "vdp1_rules.hlsli"
 
 ByteAddressBuffer vram1 : register(t0, space0);         // VDP1 VRAM, 512 KB, Saturn byte order
-StructuredBuffer<uint> cmds : register(t1, space0);      // CMD_WORDS per command
+ByteAddressBuffer cmds : register(t1, space0);      // CMD_WORDS per command
 
 cbuffer Vdp1Params : register(b0, space2)
 {
@@ -76,7 +76,7 @@ Cmd make_cmd(uint w[CMD_WORDS])
 Cmd load_cmd(uint index)
 {
     uint w[CMD_WORDS];
-    [unroll] for (uint k = 0; k < CMD_WORDS; k++) w[k] = cmds[index * CMD_WORDS + k];
+    [unroll] for (uint k = 0; k < CMD_WORDS; k++) w[k] = LDW(cmds, index * CMD_WORDS + k);
     return make_cmd(w);
 }
 
@@ -324,18 +324,18 @@ Line line_setup(Cmd c, int i)
 
 #ifdef VDP1_LINES_REG
 // the lines set up by vdp1_lines.hlsl: record r's line i is entry line_base[r] + i
-StructuredBuffer<uint> lines : register(VDP1_LINES_REG, space0);
-StructuredBuffer<uint> line_base : register(VDP1_LINEBASE_REG, space0);
+ByteAddressBuffer lines : register(VDP1_LINES_REG, space0);
+ByteAddressBuffer line_base : register(VDP1_LINEBASE_REG, space0);
 Line load_line(Cmd c, int i)
 {
-    uint b = (line_base[c.index] + (uint)i) * LN_WORDS;
+    uint b = (LDW(line_base, c.index) + (uint)i) * LN_WORDS;
     Line L;
-    L.x0 = (int)lines[b + LN_X0]; L.y0 = (int)lines[b + LN_Y0]; L.x1 = (int)lines[b + LN_X1]; L.y1 = (int)lines[b + LN_Y1];
-    uint v = lines[b + LN_V], g = lines[b + LN_G];
+    L.x0 = (int)LDW(lines, b + LN_X0); L.y0 = (int)LDW(lines, b + LN_Y0); L.x1 = (int)LDW(lines, b + LN_X1); L.y1 = (int)LDW(lines, b + LN_Y1);
+    uint v = LDW(lines, b + LN_V), g = LDW(lines, b + LN_G);
     L.v = (int)(v & 0x7FFFFFFF); L.skip = (v >> 31) != 0;
     L.g0 = g & 0xFFFF; L.g1 = g >> 16;
-    L.tc = asfloat(lines[b + LN_TC]);
-    L.ext = lines[b + LN_EXT]; L.c1 = lines[b + LN_C1];
+    L.tc = asfloat(LDW(lines, b + LN_TC));
+    L.ext = LDW(lines, b + LN_EXT); L.c1 = LDW(lines, b + LN_C1);
     return L;
 }
 #endif

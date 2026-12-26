@@ -26,7 +26,7 @@
 #ifndef VDP1_FQUAD_HLSLI
 #define VDP1_FQUAD_HLSLI
 
-StructuredBuffer<uint> hd_pix : register(t5, space0);       // HD textures: the table (HD_TAB_WORDS a slot), then the pixels
+ByteAddressBuffer hd_pix : register(t5, space0);       // HD textures: the table (HD_TAB_WORDS a slot), then the pixels
 
 float fq_cross(float2 a, float2 b) { return a.x * b.y - a.y * b.x; }
 
@@ -124,7 +124,7 @@ uint fq_hd_at(uint off, uint w, uint h, bool filt, float sf, float tf)
 {
     float fu = sf * (float)w, fv = tf * (float)h;
     uint nx = (uint)clamp((int)floor(fu), 0, (int)w - 1), ny = (uint)clamp((int)floor(fv), 0, (int)h - 1);
-    uint npx = hd_pix[off + ny * w + nx];
+    uint npx = LDW(hd_pix, off + ny * w + nx);
     uint nearest = npx >> 24 == 0 ? 0xFFFFFFFFu : npx & 0xFFFFFF;       // a clear pixel: 0xFFFFFFFF, the dot keeps the original's colour
     if (!filt) return nearest;
     fu -= 0.5f; fv -= 0.5f;
@@ -133,7 +133,7 @@ uint fq_hd_at(uint off, uint w, uint h, bool filt, float sf, float tf)
     [unroll] for (int k = 0; k < 4; k++) {
         int dx = k & 1, dy = k >> 1;
         uint x = (uint)clamp((int)x0 + dx, 0, (int)w - 1), y = (uint)clamp((int)y0 + dy, 0, (int)h - 1);
-        uint px = hd_pix[off + y * w + x];
+        uint px = LDW(hd_pix, off + y * w + x);
         float wt = (dx != 0 ? ax : 1.0f - ax) * (dy != 0 ? ay : 1.0f - ay) * (float)(px >> 24);
         wsum += wt;
         acc[0] += wt * (float)(px & 255); acc[1] += wt * (float)((px >> 8) & 255); acc[2] += wt * (float)((px >> 16) & 255);
@@ -145,22 +145,22 @@ uint fq_hd_at(uint off, uint w, uint h, bool filt, float sf, float tf)
 }
 
 // hdmip: the number of mip levels the slot's image holds (1: none)
-uint fq_hd_levels(uint slot) { return max((hd_pix[(slot - 1) * HD_TAB_WORDS + 3] >> 8) & 255u, 1u); }
+uint fq_hd_levels(uint slot) { return max((LDW(hd_pix, (slot - 1) * HD_TAB_WORDS + 3) >> 8) & 255u, 1u); }
 // HDT_ALPHA (gpu_renderer.h): the image's alpha is coverage (the smooth fonts)
-bool fq_hd_alpha_img(uint slot) { return ((hd_pix[(slot - 1) * HD_TAB_WORDS + 3] >> 24) & 1u) != 0; }
+bool fq_hd_alpha_img(uint slot) { return ((LDW(hd_pix, (slot - 1) * HD_TAB_WORDS + 3) >> 24) & 1u) != 0; }
 // an alpha image's colour and coverage at (sf, tf) (0..1 of the texture): bilinear over premultiplied pixels always (the image is
 // finer than the dots it is drawn on, so its smooth edges need the mean). -> 0xAABBGGRR, A the coverage
 uint fq_hd_alpha(uint slot, float sf, float tf)
 {
     uint e = (slot - 1) * HD_TAB_WORDS;
-    uint off = hd_pix[e], w = hd_pix[e + 1], h = hd_pix[e + 2];
+    uint off = LDW(hd_pix, e), w = LDW(hd_pix, e + 1), h = LDW(hd_pix, e + 2);
     float fu = sf * (float)w - 0.5f, fv = tf * (float)h - 0.5f;
     float x0 = floor(fu), y0 = floor(fv), ax = fu - x0, ay = fv - y0;
     float acc[3] = {0, 0, 0}, asum = 0;
     [unroll] for (int k = 0; k < 4; k++) {
         int dx = k & 1, dy = k >> 1;
         uint x = (uint)clamp((int)x0 + dx, 0, (int)w - 1), y = (uint)clamp((int)y0 + dy, 0, (int)h - 1);
-        uint px = hd_pix[off + y * w + x];
+        uint px = LDW(hd_pix, off + y * w + x);
         float a = (dx != 0 ? ax : 1.0f - ax) * (dy != 0 ? ay : 1.0f - ay) * (float)(px >> 24) / 255.0f;
         asum += a;
         acc[0] += a * (float)(px & 255); acc[1] += a * (float)((px >> 8) & 255); acc[2] += a * (float)((px >> 16) & 255);
@@ -180,7 +180,7 @@ uint fq_hd_alpha(uint slot, float sf, float tf)
 uint fq_hd(uint slot, bool filt, float sf, float tf, float fp, bool bound)
 {
     uint e = (slot - 1) * HD_TAB_WORDS;
-    uint off = hd_pix[e], w = hd_pix[e + 1], h = hd_pix[e + 2], meta = hd_pix[e + 3];
+    uint off = LDW(hd_pix, e), w = LDW(hd_pix, e + 1), h = LDW(hd_pix, e + 2), meta = LDW(hd_pix, e + 3);
     uint levels = max((meta >> 8) & 255u, 1u), scale = max(meta & 255u, 1u);
     float lod = 0;
     if (levels > 1 && fp > 0) {

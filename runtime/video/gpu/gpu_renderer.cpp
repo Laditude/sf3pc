@@ -500,14 +500,13 @@ void GpuRenderer::run_vdp1(SDL_GPUCommandBuffer *cmd, uint32_t mesh_parity)
     rw[1].buffer = bufs[B_FB24].b;      // the 24-bit plane (SG4c); written only when plane_flags is set
     rw[1].cycle = true;
     SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(cmd, nullptr, 0, rw, 2);
-    // the tiles no command reaches: the erase value, one thread per dot
-    uint32_t ndots = (uint32_t)(v1.area_w * v1.area_h);
+    // the tiles no command reaches: the erase value, one thread per dot (a grid: one row of groups per frame-buffer row)
     if (v1.tile_list.size() < (size_t)v1.tiles_x * v1.tiles_y) {
         SDL_BindGPUComputePipeline(pass, p_fill);
         SDL_PushGPUComputeUniformData(cmd, 0, &P, sizeof P);
         SDL_GPUBuffer *fro[3] = {bufs[B_VRAM1].b, bufs[B_CMDS].b, bufs[B_RANGES].b};
         SDL_BindGPUComputeStorageBuffers(pass, 0, fro, 3);
-        SDL_DispatchGPUCompute(pass, (ndots + 63) / 64, 1, 1);
+        SDL_DispatchGPUCompute(pass, ((Uint32)v1.area_w + 63) / 64, (Uint32)v1.area_h, 1);
     }
     // the tiles with commands: one workgroup each
     if (!v1.tile_list.empty()) {

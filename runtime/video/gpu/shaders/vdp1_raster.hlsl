@@ -22,13 +22,13 @@
 #define VDP1_LINEBASE_REG t7
 #include "vdp1_common.hlsli"
 
-StructuredBuffer<uint> tile_ranges : register(t2, space0);   // per tile: first entry, count
-StructuredBuffer<uint> tile_cmds : register(t3, space0);     // command indices, in list order per tile
-StructuredBuffer<uint> ec_end : register(t4, space0);        // end-code table (vdp1_ec.hlsl)
+ByteAddressBuffer tile_ranges : register(t2, space0);   // per tile: first entry, count
+ByteAddressBuffer tile_cmds : register(t3, space0);     // command indices, in list order per tile
+ByteAddressBuffer ec_end : register(t4, space0);        // end-code table (vdp1_ec.hlsl)
 // (t5: the HD textures, vdp1_fquad.hlsli. The tiles with commands, one workgroup each, follow the per-tile ranges in tile_ranges:
 // one buffer fewer, as SDL's D3D12 allows 8 read-only storage buffers a shader)
-RWStructuredBuffer<uint> fb : register(u0, space1);          // the framebuffer, one 16-bit value per word
-RWStructuredBuffer<uint> fb24 : register(u1, space1);        // the 24-bit colour plane (SG4c, gpu_shared.h PL_*), same layout
+RWByteAddressBuffer fb : register(u0, space1);          // the framebuffer, one 16-bit value per word
+RWByteAddressBuffer fb24 : register(u1, space1);        // the 24-bit colour plane (SG4c, gpu_shared.h PL_*), same layout
 
 #define TN 256                 // threads
 #define TP (TILE * TILE)       // framebuffer dots of a tile (each thread owns TP / TN of them)
@@ -94,7 +94,7 @@ void line_span(Cmd c, int i, Line L, Walk w, int tx0, int ty0, out int jlo, out 
     jlo = 1; jhi = 0;
     if (!line_reaches(L, tx0, ty0)) return;
     walk_range(w, tx0, tx0 + TILE - 1, ty0, ty0 + TILE - 1, jlo, jhi);
-    if (c.ecoff != EC_NONE) jhi = min(jhi, (int)ec_end[c.ecoff + (uint)i] - 1);
+    if (c.ecoff != EC_NONE) jhi = min(jhi, (int)LDW(ec_end, c.ecoff + (uint)i) - 1);
 }
 
 // can any of lines i0..i1 reach the tile? Edge points move monotonically with the line index, so the lines' bounding
@@ -240,7 +240,7 @@ Cmd shared_cmd(uint b)
 [numthreads(TN, 1, 1)]
 void main(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
 {
-    uint tile = tile_ranges[p_tiles_x * ((p_area_h + TILE - 1) / TILE) * 2 + gid.x];
+    uint tile = LDW(tile_ranges, p_tiles_x * ((p_area_h + TILE - 1) / TILE) * 2 + gid.x);
     int tx0 = (int)(tile % p_tiles_x) * TILE, ty0 = (int)(tile / p_tiles_x) * TILE;
     for (uint d0 = gi; d0 < TP; d0 += TN) {
         int px = tx0 + (int)(d0 % TILE), py = ty0 + (int)(d0 / TILE);
@@ -252,10 +252,10 @@ void main(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
         tcnt[d0] = 0;
         tdbg[d0] = 0;
     }
-    uint start = tile_ranges[tile * 2], count = tile_ranges[tile * 2 + 1];
+    uint start = LDW(tile_ranges, tile * 2), count = LDW(tile_ranges, tile * 2 + 1);
     if (gi < 2) tflag[gi] = 0;
     if (gi < 4) srng[gi] = (gi & 1) != 0 ? 0u : 0xFFFFFFFFu;
-    if (count > 0 && gi < CMD_WORDS) scmd[gi] = cmds[tile_cmds[start] * CMD_WORDS + gi];
+    if (count > 0 && gi < CMD_WORDS) scmd[gi] = LDW(cmds, LDW(tile_cmds, start) * CMD_WORDS + gi);
     GroupMemoryBarrierWithGroupSync();
     for (uint ci = 0; ci < count; ci++) {
         uint b = ci & 1;
@@ -304,7 +304,7 @@ void main(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
         seq = mode == M_HALF && tflag[b] != 0;
         }
         // 4. resolve
-        if (ci + 1 < count && gi < CMD_WORDS) scmd[(b ^ 1) * CMD_WORDS + gi] = cmds[tile_cmds[start + ci + 1] * CMD_WORDS + gi];
+        if (ci + 1 < count && gi < CMD_WORDS) scmd[(b ^ 1) * CMD_WORDS + gi] = LDW(cmds, LDW(tile_cmds, start + ci + 1) * CMD_WORDS + gi);
         if (gi == 0) tflag[b ^ 1] = 0;
         if (gi == 1) { srng[(b ^ 1) * 2] = 0xFFFFFFFFu; srng[(b ^ 1) * 2 + 1] = 0; }
         if (!fq)
@@ -323,8 +323,8 @@ void main(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
     for (uint d2 = gi; d2 < TP; d2 += TN) {
         uint px = (uint)tx0 + d2 % TILE, py = (uint)ty0 + d2 / TILE;
         if (px < p_area_w && py < p_area_h) {
-            fb[py * p_area_w + px] = tpix[d2] | (p_debug != 0 ? tdbg[d2] << 16 : 0u);
-            if ((p_plane & PL_ON) != 0) fb24[py * p_area_w + px] = tdir[d2];
+            STW(fb, py * p_area_w + px, tpix[d2] | (p_debug != 0 ? tdbg[d2] << 16 : 0u));
+            if ((p_plane & PL_ON) != 0) STW(fb24, py * p_area_w + px, tdir[d2]);
         }
     }
 }

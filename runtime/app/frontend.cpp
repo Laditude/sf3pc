@@ -440,7 +440,8 @@ void load_settings(const std::string &path)
     s.sgl_enhanced = ini.geti("video.sgl_enhanced", 0) != 0;
     s.sgl_persp = ini.geti("video.sgl_persp", 0) != 0;
     s.sgl_color24 = ini.geti("video.sgl_color24", 0) != 0;
-    s.hd_pool_mb = std::clamp(ini.geti("video.hd_pool_mb", 128), 1, 2048);
+    // (26 Dec 2026) at most 512: the pool is one raw view of 32-bit words, and D3D12 allows 2^27 elements a view
+    s.hd_pool_mb = std::clamp(ini.geti("video.hd_pool_mb", 128), 1, 512);
     s.hd_mipmaps = ini.geti("video.hd_mipmaps", 1) != 0;
     s.frame_rate = norm_rate(ini.geti("video.frame_rate", 60));
     {   // hd_preload: empty = auto, 0 | 1
@@ -483,7 +484,7 @@ void load_settings(const std::string &path)
     if (g_cl.sgl_enhanced >= 0) s.sgl_enhanced = g_cl.sgl_enhanced != 0;
     if (g_cl.sgl_persp >= 0) s.sgl_persp = g_cl.sgl_persp != 0;
     if (g_cl.sgl_color24 >= 0) s.sgl_color24 = g_cl.sgl_color24 != 0;
-    if (g_cl.hd_pool_mb > 0) s.hd_pool_mb = std::clamp(g_cl.hd_pool_mb, 1, 2048);
+    if (g_cl.hd_pool_mb > 0) s.hd_pool_mb = std::clamp(g_cl.hd_pool_mb, 1, 512);
     if (!g_cl.hd_pack.empty()) s.hd_pack = g_cl.hd_pack;
     if (g_cl.text_font >= 0) s.text_font = std::clamp(g_cl.text_font, 0, fontpk::STYLES - 1);
     if (g_cl.text_icons >= 0) s.text_icons = std::clamp(g_cl.text_icons, 0, 1);

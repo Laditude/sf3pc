@@ -221,3 +221,31 @@ floors and models sample finely while windows, the HUD and sprites keep the Satu
 filtering applies to (NBG0 and RBG0; bit n of `Q.filter`), the cell layers' windows and text stay sharp. No classes (a Beetle snapshot, a frame without a
 scene list): the command is drawn as before r23. Test hooks: `VDPGPU_CLS=0` ignores the classes, `VDPGPU_FLT=<hex>` sets the filtered VDP2 layers
 (`1F` = all, as before r23); `vdpgpu` reads `NAME.cls` beside `NAME.vdps` (sf3pc's `--dump-frames`). docs/SGL_PATH.md 9.17.
+
+## rawbuf: every storage buffer raw (26 Dec 2026)
+
+A player's AMD card (Radeon RX 7800 XT, D3D12, R9's defaults) showed a black picture while the sound and the Esc menu worked.
+The same card drew the right picture with `[video] driver = vulkan`. SDL 3.4's D3D12 back end makes each storage buffer view a
+raw one (`R32_TYPELESS`, the RAW flag, no structure stride), and 17 of the shaders' 20 storage buffers were declared
+`StructuredBuffer<uint>` / `RWStructuredBuffer<uint>` (only `vram1`, `vram2` and `cram` were raw): a structured declaration
+over a raw view is left undefined by D3D12. That is the likely cause of the black picture, not a shown one: the developer's
+NVIDIA card took the shader's stride, and the fixed D3D12 path has not yet been run on an AMD card.
+
+- Every storage buffer is a `ByteAddressBuffer` / `RWByteAddressBuffer`, read and written word by word through `LDW(b, i)` /
+  `STW(b, i, v)` (`gpu_shared.h`: the word index times 4). In SPIR-V both declarations are the same storage buffer. The C++
+  side is unchanged. The atomic operations are on group-shared arrays only, so none changed.
+- `build.py` reads the resource table of every DXIL it compiles (`dxc -dumpbin`, `dxil_buffers` / `raw_check`): a buffer
+  (r/o or r/w) that is not a byte-address one stops the build (vdpgpu's and the game's), so a structured buffer can't come
+  back. On R9's shaders it stops all six compute shaders; on these it passes.
+- The erase fill (`vdp1_fill.hlsl`) dispatched one row of ceil(dots / 64) groups: 71,680 at 8x, 85,248 at 6x with the
+  widescreen's sides, past the 65,535 a dimension D3D12 allows (more is undefined). Now a grid: ceil(area_w / 64) groups
+  across, one row of groups per frame-buffer row (at most 74 x 2,048). The rasteriser's one group per tile stays below
+  38,000 (16-dot tiles, 8x with the sides).
+- The HD pixel pool is one raw view of 32-bit words; D3D12 allows 2^27 elements a view, so `[video] hd_pool_mb` is capped at
+  512 (it was 2,048).
+- Also read for what one card forgives and another does not, and found right: group-shared memory written before it is
+  read and between barriers in uniform control flow (`vdp1_raster.hlsl`), every local and out parameter set on every path,
+  every buffer index inside what the C++ side allocates, no wave intrinsics (AMD may run 64 lanes), no shift of 32 or more,
+  no integer division by zero.
+- Checked: the GPU = CPU gate at 1x on 199 snapshots (the 65 test states and three battle sets of R9) on D3D12 and on Vulkan,
+  all equal; the pictures at 1x, 4x and 8x byte for byte the same as R9's renderer on both drivers (597 a driver).
