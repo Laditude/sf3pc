@@ -14,7 +14,7 @@ The Saturn's video hardware on the GPU through SDL3's GPU API (D3D12 or Vulkan; 
 | `shaders/vdp1_common.hlsli`, `vdp1_lines.hlsl`, `vdp1_ec.hlsl`, `vdp1_fill.hlsl`, `vdp1_raster.hlsl` | VDP1 compute passes |
 | `shaders/vdp2_common.hlsli`, `vdp2_prep.hlsl`, `vdp2_compose.hlsl` | VDP2: the shared per-dot functions, the 1x pre-pass above 1x, the composition per output dot |
 | `shaders/present.hlsl` | output pass: scaling viewport, filters, CRT, mesh blend, the film scaler (a bicubic over one rectangle of the 1x frame: `PresentOptions::film`, `film_rect`; `vdpview --shot film=1,fx0=..,fy0=..,fx1=..,fy1=..,bench=N`) |
-| `gpu_selftest.*` | the check of the renderer the game runs before its window shows (a test frame, GPU against CPU; R10) |
+| `gpu_selftest.*` | the check of the renderer the game runs before its window shows (a test frame, GPU against CPU; the R9 hotfix, R10) |
 | `gpucmp.cpp` | `vdpgpu`: GPU against CPU on snapshots (the gate), synthetic lists, timings, pictures |
 | `viewer.cpp` | `vdpview`: an SDL3 window over snapshots with the options switched live; screenshots |
 | `build.py` | DXC (HLSL to DXIL and SPIR-V, embedded) and clang++ |
@@ -252,7 +252,7 @@ NVIDIA card took the shader's stride, and the fixed D3D12 path has not yet been 
 - Checked: the GPU = CPU gate at 1x on 199 snapshots (the 65 test states and three battle sets of R9) on D3D12 and on Vulkan,
   all equal; the pictures at 1x, 4x and 8x byte for byte the same as R9's renderer on both drivers (597 a driver).
 
-### The check before the window (R10)
+### The check before the window (the R9 hotfix, R10)
 
 `gpu_selftest.*`: a test frame made in code (not a state the game made; VDP1 a polygon, a Gouraud polygon, a line, a
 polyline, an RGB sprite at its own size and scaled 2x, a palette sprite, the erase window over the left half; VDP2 the back
@@ -260,14 +260,22 @@ screen and an RGB bitmap on NBG0 under the sprites) drawn by the GPU and by the 
 picture must be equal dot for dot; at the internal resolution set, the middle of every 1x dot whose 3 x 3 neighbours have
 its colour (the edges fall between 1x dots; this covers the passes only used above 1x).
 
-- The game (`runtime/app/frontend.cpp` `gpu_open`) runs it before the window shows, on the driver set (`[video] driver`,
-  `--driver`; empty: SDL's choice). A driver that does not start, or draws the frame wrong, is left for that run and the
-  other one taken when it draws the frame right; when neither does, the first that started is kept. The log names the card
-  (`sf3pc: graphics card ...`, with SDL's driver name and version), each check's result and the driver taken; the setting
-  is not changed.
+- The driver tried first: the one set (`[video] driver`, `--driver`: the command line over the ini), always. With none
+  set, by the card's maker, read from DXGI before any device is made (`runtime/app/gpu_vendor.cpp`: the adapter SDL's
+  Direct3D 12 back end takes, its PCI vendor id): an NVIDIA card (0x10DE) Direct3D 12 first, any other card, or a maker
+  that can't be read, Vulkan first. The player's AMD card drew a black picture on Direct3D 12 and the right one on Vulkan,
+  and the fixed Direct3D 12 path has not been seen on another maker's card yet; when it has, one default can come back.
+- The game (`runtime/app/frontend.cpp` `gpu_open`) runs the check before the window shows. A driver that does not start,
+  or draws the frame wrong, is left for that run and the other one taken when it draws the frame right; when neither does,
+  the first that started is kept and a message box says so in plain words, naming the card (the game then starts, so the
+  Esc menu can set the other driver); when none starts, an error box names the card and the start ends. The log names
+  the card's maker and the order, the card (`sf3pc: graphics card ...`, with SDL's driver name and version), each check's
+  result and time, and the driver taken and why; the setting is not changed.
 - The Esc menu's Display page: Graphics Driver (Automatic, Direct3D 12, Vulkan; from the next start; the driver in use in
   brackets when it is not the one set).
 - `sf3pc64 --gpu-check [--driver D] [--scale N] [--config FILE]`: the same choice and check, then exit (no disc, no window):
-  0 the driver set drew the frame right, 4 another was taken, 1 none started. `--gpu-check-fail D[,D]` (a test) makes the
-  check report those drivers' frames wrong.
+  0 the first driver drew the frame right, 4 the other was taken, 5 neither drew it right (the first kept), 1 none started;
+  the box a start would show is printed. Test switches: `--gpu-check-fail D[,D]` (the check reports those drivers' frames
+  wrong), `--gpu-vendor-test HEX|none` (the maker as if DXGI gave that vendor id), `--gpu-no-start D[,D]` (those drivers
+  fail to start, as a missing one does).
 - `vdpgpu --selftest [--scales 1,2,4,8] [--driver D] [--out DIR]`: the check alone, with its pictures.

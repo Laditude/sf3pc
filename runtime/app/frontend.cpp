@@ -33,6 +33,7 @@
 #include "frontend.h"
 #include "../video/gpu/gpu_renderer.h"
 #include "../video/gpu/gpu_selftest.h"
+#include "gpu_vendor.h"
 #include "../video/ref/png_write.h"
 #include "../video/ref/vdp1_ref.h"
 #include "../video/ref/vdp2_ref.h"
@@ -127,6 +128,8 @@ struct CmdLine {
     bool update_ini = false;                // --update-ini (launcher phase 3): sf3pc.ini's missing keys added with their defaults, then exit
     bool gpu_check = false;                 // --gpu-check (26 Dec 2026): the graphics driver chosen and checked as a start does, then exit
     std::string gpu_fail;                   // --gpu-check-fail DRIVER[,DRIVER] (TEST): the check reports those drivers' frames wrong
+    std::string gpu_vendor;                 // --gpu-vendor-test HEX|none (TEST): the card's maker as if DXGI gave that PCI vendor id
+    std::string gpu_nostart;                // --gpu-no-start DRIVER[,DRIVER] (TEST): those drivers fail to start, as a missing one does
     int text_font = -1;                     // --text-font 0-5 (over [text] font)
     int text_icons = -1;                    // --text-icons 0|1 (over [text] icons)
     int spr_outl = -1;                      // --sprite-outlines 0|1|2 (over [video] sprite_outlines)
@@ -400,7 +403,8 @@ double warm_up(GpuRenderer &g, SDL_GPUDevice *dev, SDL_Window *win, int scale)
     return (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
 }
 
-// (26 Dec 2026) The graphics driver ([video] driver, --driver; empty: SDL's choice), checked before the window shows with the
+// (26 Dec 2026) The graphics driver ([video] driver, --driver; empty: by the card's maker, DXGI's vendor id before any device:
+// NVIDIA Direct3D 12 first, any other card Vulkan first), checked before the window shows with the
 // renderer's test frame (runtime/video/gpu/gpu_selftest.cpp: drawn by the GPU and by the CPU reference, compared at 1x and at
 // the internal resolution set). A player's AMD card on D3D12 drew a black picture while the sound and the Esc menu worked; a
 // driver that draws the frame wrong, or does not start, is left for this run and the other one taken when it draws the frame
@@ -419,48 +423,121 @@ void gpu_say(GpuRenderer &g)
            *ver ? " " : "", ver);
 }
 
+// the name a message gives a driver
+const char *driver_label(const std::string &d) { return d == "direct3d12" ? "Direct3D 12" : d == "vulkan" ? "Vulkan" : d.c_str(); }
+
+std::string other_driver(const std::string &d) { return d == "direct3d12" ? "vulkan" : d == "vulkan" ? "direct3d12" : ""; }
+
+// D in the comma list LIST (the test switches)
+bool listed(const std::string &list, const std::string &d)
+{
+    return !d.empty() && (std::string(",") + list + ",").find(std::string(",") + d + ",") != std::string::npos;
+}
+
+std::string device_name(GpuRenderer &g)
+{
+    SDL_PropertiesID p = SDL_GetGPUDeviceProperties(g.device());
+    const char *name = p ? SDL_GetStringProperty(p, SDL_PROP_GPU_DEVICE_NAME_STRING, "") : "";
+    return name ? name : "";
+}
+
 bool gpu_check(GpuRenderer &g, int scale)
 {
+    Uint64 t0 = SDL_GetTicksNS();
     gpucheck::Result r = gpucheck::run(g, std::max(1, scale));
-    bool forced = (std::string(",") + g_cl.gpu_fail + ",").find(std::string(",") + g.driver_name() + ",") != std::string::npos;
-    printf("sf3pc: graphics check on %s: %s (%s)%s\n", g.driver_name(), r.ok && !forced ? "right" : "WRONG", r.report.c_str(),
-           forced ? " (made wrong by --gpu-check-fail, a test)" : "");
+    double ms = (SDL_GetTicksNS() - t0) / 1e6;
+    bool forced = listed(g_cl.gpu_fail, g.driver_name());
+    printf("sf3pc: graphics check on %s: %s (%s) in %.0f ms%s\n", g.driver_name(), r.ok && !forced ? "right" : "WRONG", r.report.c_str(),
+           ms, forced ? " (made wrong by --gpu-check-fail, a test)" : "");
     return r.ok && !forced;
 }
 
+// one driver started ("": SDL's choice); --gpu-no-start (TEST) makes the listed ones fail as a driver that is missing does
+bool gpu_start(GpuRenderer &g, const std::string &d, std::string &err)
+{
+    if (listed(g_cl.gpu_nostart, d)) { err = "made not to start by --gpu-no-start (a test)"; return false; }
+    return g.init(d.empty() ? nullptr : d.c_str(), false, err);
+}
+
+// (26 Dec 2026, the R9 hotfix) the message the start shows in a box (frontend_run; --gpu-check prints it): no driver drew the
+// check's frame right (the game starts, its picture may be wrong), or none started (g_gpu_box_stop: the start ends). "": none
+std::string g_gpu_box;
+bool g_gpu_box_stop;
+
 bool gpu_open(GpuRenderer &g, const std::string &want, int scale, std::string &err)
 {
-    std::string asked = want.empty() ? "SDL's choice" : want;
-    bool started = g.init(want.empty() ? nullptr : want.c_str(), false, err);
+    g_gpu_box.clear();
+    g_gpu_box_stop = false;
+    std::string card;                                      // the card's name: DXGI's, else the first device's
+    unsigned vid = gpu_vendor_id(card);
+    std::string vtest;
+    if (!g_cl.gpu_vendor.empty()) {                         // (--gpu-vendor-test HEX|none, a test)
+        vid = g_cl.gpu_vendor == "none" ? 0u : (unsigned)strtoul(g_cl.gpu_vendor.c_str(), nullptr, 16);
+        vtest = "; made so by --gpu-vendor-test, a test";
+    }
+    std::string a, b;                                       // the drivers in the order they are tried
+    if (!want.empty()) {
+        a = want;
+        b = other_driver(want);                             // (an unknown name set: then SDL's choice)
+        printf("sf3pc: graphics driver %s first, as set (sf3pc.ini [video] driver, or --driver)\n", want.c_str());
+    } else {
+        // with no driver set: an NVIDIA card on Direct3D 12 first, any other card (or a maker not read) on Vulkan first. A
+        // player's AMD card drew a black picture on Direct3D 12 and the right one on Vulkan; the fixed Direct3D 12 path has not
+        // been seen on another maker's card yet
+        bool nv = vid == 0x10DE;
+        a = nv ? "direct3d12" : "vulkan";
+        b = other_driver(a);
+        printf("sf3pc: graphics driver: none set; the card's maker %s (PCI vendor id 0x%04X%s%s%s): %s first, then %s%s\n",
+               gpu_vendor_name(vid), vid, card.empty() ? "" : ", ", card.c_str(), vtest.c_str(), a.c_str(), b.c_str(),
+               nv ? "" : " (Direct3D 12 is not yet seen to draw right on other makers' cards)");
+    }
+    bool started = gpu_start(g, a, err);
     std::string first;
     if (started) {
         first = g.driver_name();
+        if (card.empty()) card = device_name(g);
         gpu_say(g);
         if (gpu_check(g, scale)) { g_gpu_now = first; return true; }
         g.shutdown();
         g = GpuRenderer();
-    } else printf("sf3pc: graphics driver %s did not start: %s\n", asked.c_str(), err.c_str());
-    std::string a = started ? first : want;
-    std::string other = a == "direct3d12" ? "vulkan" : a == "vulkan" ? "direct3d12" : "";
+    } else printf("sf3pc: graphics driver %s did not start: %s\n", a.c_str(), err.c_str());
+    if (card.empty()) card = "this computer's graphics card";
     std::string err2;
-    if (g.init(other.empty() ? nullptr : other.c_str(), false, err2)) {     // (an unknown name set: SDL's choice)
+    if (gpu_start(g, b, err2)) {
+        if (card == "this computer's graphics card" && !device_name(g).empty()) card = device_name(g);
         gpu_say(g);
         bool ok = gpu_check(g, scale);
         if (ok || !started) {
             g_gpu_now = g.driver_name();
-            g_gpu_why = started ? first + " drew the check's frame wrong" : asked + " did not start";
+            g_gpu_why = started ? first + " drew the check's frame wrong"
+                      : ok ? a + " did not start" : a + " did not start and " + g_gpu_now + " drew the check's frame wrong";
             printf("sf3pc: graphics driver %s taken for this run: %s (the setting: sf3pc.ini [video] driver, or the Esc menu's "
                    "Display page)\n", g_gpu_now.c_str(), g_gpu_why.c_str());
+            if (!ok)
+                g_gpu_box = "Before the game starts, SF3PC draws a test picture to check its graphics. On " + card + ", " +
+                            driver_label(a) + " did not start and " + driver_label(g_gpu_now) + " drew the test picture wrong.\n\n"
+                            "The game will start with " + driver_label(g_gpu_now) + ", but its picture may be black or wrong. "
+                            "Updating the graphics card's driver may help.";
             return true;
         }
         g.shutdown();
         g = GpuRenderer();
-    } else printf("sf3pc: graphics driver %s did not start: %s\n", other.empty() ? "SDL's choice" : other.c_str(), err2.c_str());
-    if (!started) return false;
-    if (!g.init(first.c_str(), false, err)) return false;
+    } else printf("sf3pc: graphics driver %s did not start: %s\n", b.empty() ? "SDL's choice" : b.c_str(), err2.c_str());
+    if (!started) {
+        g_gpu_box_stop = true;
+        g_gpu_box = "SF3PC could not start Direct3D 12 or Vulkan on " + card + ", so the game cannot start.\n\n"
+                    "Updating the graphics card's driver may help.";
+        err += "; " + err2;
+        return false;
+    }
+    if (!gpu_start(g, first, err)) return false;
     g_gpu_now = g.driver_name();
     g_gpu_why = "no driver drew the check's frame right";
     printf("sf3pc: no graphics driver drew the check's frame right: %s kept (the picture may be wrong)\n", g_gpu_now.c_str());
+    g_gpu_box = "Before the game starts, SF3PC draws a test picture to check its graphics. On " + card + ", neither Direct3D 12 "
+                "nor Vulkan drew it right.\n\nThe game will start with " + driver_label(g_gpu_now) + ", but its picture may be "
+                "black or wrong. Updating the graphics card's driver may help; the Esc menu's Display page can set the other "
+                "driver for the next start.";
     return true;
 }
 
@@ -2247,7 +2324,9 @@ int frontend_update_ini(void)
 
 // --gpu-check (26 Dec 2026): the graphics driver chosen and checked as a play start does (gpu_open: sf3pc.ini [video] driver
 // and scale, or --driver / --scale), the log lines a start writes, then exit (no disc, no window: tests, and a player's report).
-// 0: the driver set drew the check's frame right; 4: another driver was taken; 1: none started. -1 when not asked
+// 0: the first driver (the one set, or the maker's) drew the check's frame right; 4: the other was taken; 5: neither drew it
+// right (the first kept); 1: none started. The message box a start would show is printed ("the message a start shows").
+// -1 when not asked
 int frontend_gpu_check(void)
 {
     if (!g_cl.gpu_check) return -1;
@@ -2258,10 +2337,12 @@ int frontend_gpu_check(void)
     bool ok = gpu_open(g, g_set.driver, g_set.scale, err);
     printf("sf3pc: --gpu-check: %s%s%s\n", ok ? g_gpu_now.c_str() : "no graphics driver started", g_gpu_why.empty() ? "" : ": ",
            g_gpu_why.c_str());
+    if (!g_gpu_box.empty()) printf("sf3pc: --gpu-check: the message a start shows (%s): %s\n", g_gpu_box_stop ? "error" : "warning",
+                                   g_gpu_box.c_str());
     fflush(stdout);
     g.shutdown();
     SDL_Quit();
-    return !ok ? 1 : g_gpu_why.empty() ? 0 : 4;
+    return !ok ? 1 : g_gpu_why.empty() ? 0 : g_gpu_why == "no driver drew the check's frame right" || !g_gpu_box.empty() ? 5 : 4;
 }
 
 // (2 Dec 2026, bankguard) a play start refused before the game runs (p0/src/main.cpp: the install could not be opened,
@@ -2386,6 +2467,8 @@ int frontend_arg(int argc, char **argv, int i)
     if (a == "--update-ini") { g_cl.update_ini = true; return 1; }
     if (a == "--gpu-check") { g_cl.gpu_check = true; return 1; }
     if (a == "--gpu-check-fail" && v) { g_cl.gpu_fail = n; return 2; }
+    if (a == "--gpu-vendor-test" && v) { g_cl.gpu_vendor = n; return 2; }
+    if (a == "--gpu-no-start" && v) { g_cl.gpu_nostart = n; return 2; }
     if (a == "--input-map" && v) { g_cl.input_map = n; return 2; }
     if (a == "--scale" && v) { g_cl.scale = atoi(n); return 2; }
     if (a == "--text-font" && v) { g_cl.text_font = atoi(n); return 2; }
@@ -2958,8 +3041,9 @@ void menu_build(menu::Menu &m, MenuCtx c)
                      g_set.driver = val[cycle(k, d, 3)];
                      mp->status = "The graphics driver changes when the game starts again";
                  }, {},
-                 g_gpu_why.empty() ? std::string("From the next start. Each start checks the driver with a test picture and takes the "
-                                                 "other one if the picture comes out wrong")
+                 g_gpu_why.empty() ? std::string("From the next start. Automatic: Direct3D 12 on an NVIDIA card, Vulkan on any other. "
+                                                 "Each start checks the driver with a test picture and takes the other one if the "
+                                                 "picture comes out wrong")
                                    : "This run: " + g_gpu_why + ", so " + g_gpu_now + " was taken. From the next start"});
 
     auto &S = m.pages[P_SOUND].items;
@@ -3080,7 +3164,13 @@ int frontend_run(const char *disc, void *(*start_game)(void))
     }
     GpuRenderer g;
     std::string err;
-    if (!gpu_open(g, g_set.driver, g_set.scale, err)) {
+    bool gpu_ok = gpu_open(g, g_set.driver, g_set.scale, err);
+    if (!g_gpu_box.empty()) {          // (26 Dec 2026) no driver drew the check's frame right, or none started: said in plain words
+        printf("sf3pc: the message shown: %s\n", g_gpu_box.c_str());
+        if (!g_no_boxes)
+            SDL_ShowSimpleMessageBox(g_gpu_box_stop ? SDL_MESSAGEBOX_ERROR : SDL_MESSAGEBOX_WARNING, "SF3PC", g_gpu_box.c_str(), nullptr);
+    }
+    if (!gpu_ok) {
         fprintf(stderr, "sf3pc: no graphics driver started: %s\n", err.c_str());
         return 1;
     }
