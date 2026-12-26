@@ -37,7 +37,7 @@ SHADERS = [
     ('present_vs', 'present.hlsl', 'vs_main', 'vs_6_0', []),
     ('present_ps', 'present.hlsl', 'ps_main', 'ps_6_0', []),
 ]
-COMMON = ['gpu_renderer.cpp', 'vdp1_setup.cpp', 'vdp2_setup.cpp']
+COMMON = ['gpu_renderer.cpp', 'vdp1_setup.cpp', 'vdp2_setup.cpp', 'gpu_selftest.cpp']
 REF_SOURCES = ['vdp_snapshot.cpp', 'vdp1_ref.cpp', 'vdp2_ref.cpp', 'png_write.cpp']
 PROGRAMS = {'vdpgpu' + T['exe']: ['gpucmp.cpp'], 'vdpview' + T['exe']: ['viewer.cpp']}
 

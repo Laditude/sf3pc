@@ -32,6 +32,7 @@
 #include "sat.h"
 #include "frontend.h"
 #include "../video/gpu/gpu_renderer.h"
+#include "../video/gpu/gpu_selftest.h"
 #include "../video/ref/png_write.h"
 #include "../video/ref/vdp1_ref.h"
 #include "../video/ref/vdp2_ref.h"
@@ -124,6 +125,8 @@ struct CmdLine {
     std::vector<u32> shot_at;
     std::string dump_dir;                   // --dump-frames DIR (test, r23): each --shot-at frame's snapshot (.vdps) and command classes (.cls)
     bool update_ini = false;                // --update-ini (launcher phase 3): sf3pc.ini's missing keys added with their defaults, then exit
+    bool gpu_check = false;                 // --gpu-check (26 Dec 2026): the graphics driver chosen and checked as a start does, then exit
+    std::string gpu_fail;                   // --gpu-check-fail DRIVER[,DRIVER] (TEST): the check reports those drivers' frames wrong
     int text_font = -1;                     // --text-font 0-5 (over [text] font)
     int text_icons = -1;                    // --text-icons 0|1 (over [text] icons)
     int spr_outl = -1;                      // --sprite-outlines 0|1|2 (over [video] sprite_outlines)
@@ -397,6 +400,70 @@ double warm_up(GpuRenderer &g, SDL_GPUDevice *dev, SDL_Window *win, int scale)
     return (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
 }
 
+// (26 Dec 2026) The graphics driver ([video] driver, --driver; empty: SDL's choice), checked before the window shows with the
+// renderer's test frame (runtime/video/gpu/gpu_selftest.cpp: drawn by the GPU and by the CPU reference, compared at 1x and at
+// the internal resolution set). A player's AMD card on D3D12 drew a black picture while the sound and the Esc menu worked; a
+// driver that draws the frame wrong, or does not start, is left for this run and the other one taken when it draws the frame
+// right; when neither does, the first that started is kept. The log names the card, each driver tried and what the check
+// found; the setting itself is not changed (the Esc menu's Graphics Driver row changes it).
+std::string g_gpu_now;          // the driver in use (SDL's name: direct3d12, vulkan)
+std::string g_gpu_why;          // why it is not the one set ("" when it is)
+
+void gpu_say(GpuRenderer &g)
+{
+    SDL_PropertiesID p = SDL_GetGPUDeviceProperties(g.device());
+    const char *name = p ? SDL_GetStringProperty(p, SDL_PROP_GPU_DEVICE_NAME_STRING, "") : "";
+    const char *dn = p ? SDL_GetStringProperty(p, SDL_PROP_GPU_DEVICE_DRIVER_NAME_STRING, "") : "";
+    const char *ver = p ? SDL_GetStringProperty(p, SDL_PROP_GPU_DEVICE_DRIVER_VERSION_STRING, "") : "";
+    printf("sf3pc: graphics card %s, %s%s%s%s%s\n", *name ? name : "(no name given)", g.driver_name(), *dn ? ", driver " : "", dn,
+           *ver ? " " : "", ver);
+}
+
+bool gpu_check(GpuRenderer &g, int scale)
+{
+    gpucheck::Result r = gpucheck::run(g, std::max(1, scale));
+    bool forced = (std::string(",") + g_cl.gpu_fail + ",").find(std::string(",") + g.driver_name() + ",") != std::string::npos;
+    printf("sf3pc: graphics check on %s: %s (%s)%s\n", g.driver_name(), r.ok && !forced ? "right" : "WRONG", r.report.c_str(),
+           forced ? " (made wrong by --gpu-check-fail, a test)" : "");
+    return r.ok && !forced;
+}
+
+bool gpu_open(GpuRenderer &g, const std::string &want, int scale, std::string &err)
+{
+    std::string asked = want.empty() ? "SDL's choice" : want;
+    bool started = g.init(want.empty() ? nullptr : want.c_str(), false, err);
+    std::string first;
+    if (started) {
+        first = g.driver_name();
+        gpu_say(g);
+        if (gpu_check(g, scale)) { g_gpu_now = first; return true; }
+        g.shutdown();
+        g = GpuRenderer();
+    } else printf("sf3pc: graphics driver %s did not start: %s\n", asked.c_str(), err.c_str());
+    std::string a = started ? first : want;
+    std::string other = a == "direct3d12" ? "vulkan" : a == "vulkan" ? "direct3d12" : "";
+    std::string err2;
+    if (g.init(other.empty() ? nullptr : other.c_str(), false, err2)) {     // (an unknown name set: SDL's choice)
+        gpu_say(g);
+        bool ok = gpu_check(g, scale);
+        if (ok || !started) {
+            g_gpu_now = g.driver_name();
+            g_gpu_why = started ? first + " drew the check's frame wrong" : asked + " did not start";
+            printf("sf3pc: graphics driver %s taken for this run: %s (the setting: sf3pc.ini [video] driver, or the Esc menu's "
+                   "Display page)\n", g_gpu_now.c_str(), g_gpu_why.c_str());
+            return true;
+        }
+        g.shutdown();
+        g = GpuRenderer();
+    } else printf("sf3pc: graphics driver %s did not start: %s\n", other.empty() ? "SDL's choice" : other.c_str(), err2.c_str());
+    if (!started) return false;
+    if (!g.init(first.c_str(), false, err)) return false;
+    g_gpu_now = g.driver_name();
+    g_gpu_why = "no driver drew the check's frame right";
+    printf("sf3pc: no graphics driver drew the check's frame right: %s kept (the picture may be wrong)\n", g_gpu_now.c_str());
+    return true;
+}
+
 }  // namespace
 
 // The threads' scheduling. Once a frame the window's thread (events, render, present) and the game's thread each wait
@@ -510,6 +577,7 @@ void save_settings(const std::string &path, SDL_Window *win)
     v["video.texture_filter"] = s.tex ? "1" : "0";
     v["video.film_upscale"] = s.film_scaler == 0 ? "off" : s.film_scaler == 1 ? "bicubic" : "sharp";
     v["video.vsync"] = s.vsync ? "1" : "0";
+    v["video.driver"] = s.driver;
     v["text.font"] = std::to_string(s.text_font);
     v["text.icons"] = std::to_string(s.text_icons);
     v["video.sprite_outlines"] = std::to_string(s.spr_outl);
@@ -2177,6 +2245,25 @@ int frontend_update_ini(void)
     return 0;
 }
 
+// --gpu-check (26 Dec 2026): the graphics driver chosen and checked as a play start does (gpu_open: sf3pc.ini [video] driver
+// and scale, or --driver / --scale), the log lines a start writes, then exit (no disc, no window: tests, and a player's report).
+// 0: the driver set drew the check's frame right; 4: another driver was taken; 1: none started. -1 when not asked
+int frontend_gpu_check(void)
+{
+    if (!g_cl.gpu_check) return -1;
+    if (!SDL_Init(SDL_INIT_VIDEO)) { fprintf(stderr, "sf3pc: --gpu-check: SDL_Init: %s\n", SDL_GetError()); return 1; }
+    load_settings(g_cl.config.empty() ? exe_dir() + "sf3pc.ini" : g_cl.config);
+    GpuRenderer g;
+    std::string err;
+    bool ok = gpu_open(g, g_set.driver, g_set.scale, err);
+    printf("sf3pc: --gpu-check: %s%s%s\n", ok ? g_gpu_now.c_str() : "no graphics driver started", g_gpu_why.empty() ? "" : ": ",
+           g_gpu_why.c_str());
+    fflush(stdout);
+    g.shutdown();
+    SDL_Quit();
+    return !ok ? 1 : g_gpu_why.empty() ? 0 : 4;
+}
+
 // (2 Dec 2026, bankguard) a play start refused before the game runs (p0/src/main.cpp: the install could not be opened,
 // e.g. its scenario files are of another version than the program): the reason in a box, as the console closes with
 // the program; no window is open yet (main thread, before frontend_run)
@@ -2297,6 +2384,8 @@ int frontend_arg(int argc, char **argv, int i)
     const char *n = v ? argv[i + 1] : "";
     if (a == "--config" && v) { g_cl.config = n; return 2; }
     if (a == "--update-ini") { g_cl.update_ini = true; return 1; }
+    if (a == "--gpu-check") { g_cl.gpu_check = true; return 1; }
+    if (a == "--gpu-check-fail" && v) { g_cl.gpu_fail = n; return 2; }
     if (a == "--input-map" && v) { g_cl.input_map = n; return 2; }
     if (a == "--scale" && v) { g_cl.scale = atoi(n); return 2; }
     if (a == "--text-font" && v) { g_cl.text_font = atoi(n); return 2; }
@@ -2856,6 +2945,22 @@ void menu_build(menu::Menu &m, MenuCtx c)
     D.push_back({"Film upscaling", [] { static const char *n[3] = {"Off", "Bicubic", "Sharp"}; return std::string(n[std::clamp(g_set.film_scaler, 0, 2)]); },
                  [](int d) { g_set.film_scaler = cycle(g_set.film_scaler, d, 3); }, {},
                  "Upscales the films: Bicubic is smooth, Sharp keeps edges crisp (Shift+F4)"});
+    // (26 Dec 2026) the graphics driver, from the next start (gpu_open checks it and may take the other one for a run)
+    D.push_back({"Graphics Driver", [] {
+                     static const char *lab[3] = {"Automatic", "Direct3D 12", "Vulkan"};
+                     int k = g_set.driver == "direct3d12" ? 1 : g_set.driver == "vulkan" ? 2 : 0;
+                     std::string now = g_gpu_now == "direct3d12" ? "Direct3D 12" : g_gpu_now == "vulkan" ? "Vulkan" : g_gpu_now;
+                     return std::string(lab[k]) + (k == 0 || now != lab[k] ? " (" + now + " now)" : "");
+                 },
+                 [mp](int d) {
+                     static const char *val[3] = {"", "direct3d12", "vulkan"};
+                     int k = g_set.driver == "direct3d12" ? 1 : g_set.driver == "vulkan" ? 2 : 0;
+                     g_set.driver = val[cycle(k, d, 3)];
+                     mp->status = "The graphics driver changes when the game starts again";
+                 }, {},
+                 g_gpu_why.empty() ? std::string("From the next start. Each start checks the driver with a test picture and takes the "
+                                                 "other one if the picture comes out wrong")
+                                   : "This run: " + g_gpu_why + ", so " + g_gpu_now + " was taken. From the next start"});
 
     auto &S = m.pages[P_SOUND].items;
     // the rows' order and words; k is the volume's index (sound.cpp: master, music, sfx, voice, films, menu, battle)
@@ -2975,8 +3080,8 @@ int frontend_run(const char *disc, void *(*start_game)(void))
     }
     GpuRenderer g;
     std::string err;
-    if (!g.init(g_set.driver.empty() ? nullptr : g_set.driver.c_str(), false, err)) {
-        fprintf(stderr, "sf3pc: %s\n", err.c_str());
+    if (!gpu_open(g, g_set.driver, g_set.scale, err)) {
+        fprintf(stderr, "sf3pc: no graphics driver started: %s\n", err.c_str());
         return 1;
     }
     SDL_GPUDevice *dev = g.device();
@@ -3068,7 +3173,7 @@ int frontend_run(const char *disc, void *(*start_game)(void))
     g.hd_pool_mb = (uint32_t)g_set.hd_pool_mb;
     GpuRenderer gref;
     if (g_cmp.f && g_cl.hd_pool_mb > 0) {       // SG4d: the same frames from a second renderer with the default 128 MB pool
-        if (!gref.init(g_set.driver.empty() ? nullptr : g_set.driver.c_str(), false, err)) { fprintf(stderr, "sf3pc: second renderer: %s\n", err.c_str()); return 1; }
+        if (!gref.init(g.driver_name(), false, err)) { fprintf(stderr, "sf3pc: second renderer: %s\n", err.c_str()); return 1; }
         gref.hd_pool_mb = 128;
         gref.hd_upload_budget_mb = 0;
         g_cmp.ref = &gref;

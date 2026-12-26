@@ -16,6 +16,7 @@
 // One CSV line per snapshot on stdout; a summary on stderr. --out writes NAME_gpu1x.png (and NAME_gpuSx.png for
 // --scales, NAME_diff.png where the 1x frames differ). --time N renders each snapshot N times at 1x, 4x, 8x and 2x.
 #include "gpu_renderer.h"
+#include "gpu_selftest.h"
 #include "../ref/png_write.h"
 #include "../ref/vdp1_ref.h"
 #include "../ref/vdp2_ref.h"
@@ -606,6 +607,7 @@ int main(int argc, char **argv)
     int nx_thresh = 16;
     bool nx_fb = false;
     int time_n = 0, fuzz = 0, fuzz_cmds = 200, long_list = -1;
+    bool selftest = false;
     uint32_t seed = 1;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
@@ -619,6 +621,7 @@ int main(int argc, char **argv)
         else if (a == "--vram" && i + 1 < argc) po.force_vram = atoi(argv[++i]);
         else if (a == "--max-cmds" && i + 1 < argc) po.max_cmds = atoi(argv[++i]);
         else if (a == "--debug") debug = true;
+        else if (a == "--selftest") selftest = true;                    // (26 Dec 2026) the game's check of the renderer (gpu_selftest.cpp) at --scales (default 1,2,4,8)
         else if (a == "--verbose") verbose = true;
         else if (a == "--filter") filter = true;
         else if (a == "--mesh") mesh = true;
@@ -642,7 +645,7 @@ int main(int argc, char **argv)
             snaps.insert(snaps.end(), v.begin(), v.end());
         } else snaps.push_back(a);
     }
-    if (snaps.empty()) { fprintf(stderr, "usage: vdpgpu SNAP.vdps... | --dir DIR [options]\n"); return 2; }
+    if (snaps.empty() && !selftest) { fprintf(stderr, "usage: vdpgpu SNAP.vdps... | --dir DIR [options] | --selftest\n"); return 2; }
     if (!SDL_Init(SDL_INIT_VIDEO)) { fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return 1; }
     GpuRenderer g;
     std::string err;
@@ -651,6 +654,22 @@ int main(int argc, char **argv)
     const char *gpu_name = props ? SDL_GetStringProperty(props, SDL_PROP_GPU_DEVICE_NAME_STRING, "?") : "?";
     fprintf(stderr, "device: %s (%s)\n", gpu_name, g.driver_name());
     if (!out.empty()) std::filesystem::create_directories(out);
+    if (selftest) {
+        int bad = 0;
+        for (int sc : scales.empty() ? std::vector<int>{1, 2, 4, 8} : scales) {
+            gpucheck::Result r = gpucheck::run(g, sc);
+            printf("selftest %dx: %s: %s\n", sc, r.ok ? "PASS" : "FAIL", r.report.c_str());
+            bad += !r.ok;
+            if (!out.empty()) {
+                if (sc == 1 && !r.cpu_pic.empty()) write_png((out + "/selftest_cpu1x.png").c_str(), r.w, r.h, r.cpu_pic.data());
+                if (sc == 1 && !r.gpu_pic.empty()) write_png((out + "/selftest_gpu1x.png").c_str(), r.w, r.h, r.gpu_pic.data());
+                if (sc > 1 && !r.gpu_nx.empty()) write_png((out + "/selftest_gpu" + std::to_string(sc) + "x.png").c_str(), r.nx_w, r.nx_h, r.gpu_nx.data());
+            }
+        }
+        g.shutdown();
+        SDL_Quit();
+        return bad ? 3 : 0;
+    }
     FILE *cf = csv.empty() ? nullptr : fopen(csv.c_str(), "w");
     const char *hdr = "name,w,h,fb_diff,fb_area,vdp2_diff,full_diff,area,commands,records,ec_lines,cpu_ms_1x,total_ms_1x,"
                       "cpu_ms_4x,total_ms_4x,cpu_ms_8x,total_ms_8x,vram_lag,vram_split,vram_cmd,vram_copies,min_ms_1x,min_ms_4x,min_ms_8x,"

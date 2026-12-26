@@ -90,6 +90,7 @@ extern "C" u32 sf3_pc_wide_pad;                                   // game_abi.cp
 void frontend_start_refused(const char *why);                     // a play start refused before the game: the message in a box
 void frontend_no_boxes(void);                                     // --play-settings (TEST): those messages in the console only
 int frontend_display_rates(void);                                 // --display-rates (the launcher, F3): the displays' refresh rates as JSON
+int frontend_gpu_check(void);                                     // --gpu-check: the graphics driver chosen and checked, then exit (-1: not asked)
 #endif
 extern "C" const char *sf3_opt_conflict(void);                    // the build's opts.cpp: the message of a dropped #error check that holds, else 0
 bool sound_option(int argc, char **argv, int *i);                 // runtime/audio/sound.cpp: its options
@@ -491,6 +492,10 @@ int main(int argc, char **argv)
 #ifdef SF3PC_FRONTEND
     {   // (launcher phase 3) --update-ini: the settings file's missing keys with their defaults and comments, then exit
         int r = frontend_update_ini();
+        if (r >= 0) return r;
+    }
+    {   // (26 Dec 2026) --gpu-check: the graphics driver chosen and checked as a start does, then exit (no disc, no window)
+        int r = frontend_gpu_check();
         if (r >= 0) return r;
     }
 #endif

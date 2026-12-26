@@ -14,6 +14,7 @@ The Saturn's video hardware on the GPU through SDL3's GPU API (D3D12 or Vulkan; 
 | `shaders/vdp1_common.hlsli`, `vdp1_lines.hlsl`, `vdp1_ec.hlsl`, `vdp1_fill.hlsl`, `vdp1_raster.hlsl` | VDP1 compute passes |
 | `shaders/vdp2_common.hlsli`, `vdp2_prep.hlsl`, `vdp2_compose.hlsl` | VDP2: the shared per-dot functions, the 1x pre-pass above 1x, the composition per output dot |
 | `shaders/present.hlsl` | output pass: scaling viewport, filters, CRT, mesh blend, the film scaler (a bicubic over one rectangle of the 1x frame: `PresentOptions::film`, `film_rect`; `vdpview --shot film=1,fx0=..,fy0=..,fx1=..,fy1=..,bench=N`) |
+| `gpu_selftest.*` | the check of the renderer the game runs before its window shows (a test frame, GPU against CPU; R10) |
 | `gpucmp.cpp` | `vdpgpu`: GPU against CPU on snapshots (the gate), synthetic lists, timings, pictures |
 | `viewer.cpp` | `vdpview`: an SDL3 window over snapshots with the options switched live; screenshots |
 | `build.py` | DXC (HLSL to DXIL and SPIR-V, embedded) and clang++ |
@@ -23,6 +24,7 @@ The Saturn's video hardware on the GPU through SDL3's GPU API (D3D12 or Vulkan; 
     python -I runtime/video/gpu/build.py                 # Work/sf3pc/gpu/bin: vdpgpu.exe, vdpview.exe, SDL3.dll
     vdpgpu --dir Work/sf3pc/vdp_ref/batch/snaps --pick-vram --pick-fb --pick-vram-split --pick-vram-cmd [--driver vulkan]
     vdpgpu SNAP.vdps --fuzz 200                          # synthetic VDP1 lists (labelled fuzz_N)
+    vdpgpu --selftest [--scales 1,2,4,8]                 # the game's check before its window (gpu_selftest.cpp)
     vdpgpu SNAP.vdps --time 20 --scales 2,4,8 --out DIR  # timings at 1x/4x/8x, pictures
     vdpview SNAP.vdps...                                 # keys: 1-8, S, F, C, [ ], M, T, Left/Right, P
 
@@ -249,3 +251,23 @@ NVIDIA card took the shader's stride, and the fixed D3D12 path has not yet been 
   no integer division by zero.
 - Checked: the GPU = CPU gate at 1x on 199 snapshots (the 65 test states and three battle sets of R9) on D3D12 and on Vulkan,
   all equal; the pictures at 1x, 4x and 8x byte for byte the same as R9's renderer on both drivers (597 a driver).
+
+### The check before the window (R10)
+
+`gpu_selftest.*`: a test frame made in code (not a state the game made; VDP1 a polygon, a Gouraud polygon, a line, a
+polyline, an RGB sprite at its own size and scaled 2x, a palette sprite, the erase window over the left half; VDP2 the back
+screen and an RGB bitmap on NBG0 under the sprites) drawn by the GPU and by the CPU reference. At 1x the frame buffer and the
+picture must be equal dot for dot; at the internal resolution set, the middle of every 1x dot whose 3 x 3 neighbours have
+its colour (the edges fall between 1x dots; this covers the passes only used above 1x).
+
+- The game (`runtime/app/frontend.cpp` `gpu_open`) runs it before the window shows, on the driver set (`[video] driver`,
+  `--driver`; empty: SDL's choice). A driver that does not start, or draws the frame wrong, is left for that run and the
+  other one taken when it draws the frame right; when neither does, the first that started is kept. The log names the card
+  (`sf3pc: graphics card ...`, with SDL's driver name and version), each check's result and the driver taken; the setting
+  is not changed.
+- The Esc menu's Display page: Graphics Driver (Automatic, Direct3D 12, Vulkan; from the next start; the driver in use in
+  brackets when it is not the one set).
+- `sf3pc64 --gpu-check [--driver D] [--scale N] [--config FILE]`: the same choice and check, then exit (no disc, no window):
+  0 the driver set drew the frame right, 4 another was taken, 1 none started. `--gpu-check-fail D[,D]` (a test) makes the
+  check report those drivers' frames wrong.
+- `vdpgpu --selftest [--scales 1,2,4,8] [--driver D] [--out DIR]`: the check alone, with its pictures.
