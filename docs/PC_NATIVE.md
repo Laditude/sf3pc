@@ -1516,7 +1516,8 @@ generic program runs it: no program per image any more for S1 and S2.
   compound literal on PC, `pc_layer.PREP`). The build's own choices: BANK_ALL=1 (a directory per bank), BANK_DIR_ON_CART=1
   with BANK_DIR_HIGH=1 (GFS's table on the RAM cartridge at 0x22400000, 1,536 entries; R9.1: until R9 it was in work RAM-L
   from 0x0020B800, and the original Japanese S3's X5SAMPLE.BIN, loaded by 1ST at the boot to 0x0020FAEC, wrote over it:
-  the game's CD error screen at frame 355), BANK_BUFFER_BYTES (banks_build's). None of
+  the game's CD error screen at frame 355; the build stops if the table's place is not on the cartridge,
+  `pc_layer.check_dir_place`, and an install's banks are refused with `--ram-cart 0`), BANK_BUFFER_BYTES (banks_build's). None of
   them does anything while SCENARIO_BANKS is off. (BANK_SYNC was off here, compiled as 0; since `sync` it is a runtime
   switch that follows the install, §21.2.)
 - *Switches.* SCENARIO_BANKS and SPLIT_BATTLE are runtime switches now (rt_hand.json "fixed" kept BANK_BATTLES and

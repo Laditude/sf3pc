@@ -137,9 +137,37 @@ def check_snow_table(root):
     return True
 
 
+# (R9.1, 26 Dec 2026) GFS's bank directory table must not be in the text banks' area: they load to 0x00200000 and the original
+# Japanese ones reach 0x0020FFFC (banks.h). Until R9 the generic program had it at 0x0020B800 (BANK_DIR_HIGH alone), and an
+# install of the original Japanese S3 stopped at its start on the game's CD error screen. The build stops on it now
+TEXT_AREA = (0x00200000, 0x00210000)
+
+
+def check_dir_place(root):
+    """the table's place in the generic program: banks.h's BANK_DIR_CART (with -DBANK_DIR_ON_CART=1 in FIXED_DEFINES),
+    inside p0/src/addrplan.h's cartridge, with its entries in cart_map.h's 64 KB; never the text area"""
+    if '-DBANK_DIR_ON_CART=1' not in FIXED_DEFINES:
+        raise SystemExit("pc_layer: GFS's bank directory table would be in work RAM-L (banks.h BANK_DIR_RAML, inside the text "
+                         "banks' area 0x00200000-0x0020FFFF, where the original Japanese banks load): the generic program needs "
+                         "-DBANK_DIR_ON_CART=1 (R9.1)")
+    bh = open(os.path.join(root, 'decomp', 'include', 'banks.h'), encoding='utf-8').read()
+    m = re.search(r'^#define\s+BANK_DIR_CART\s+(0x[0-9A-Fa-f]+)', bh, re.M)
+    ap = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'p0', 'src', 'addrplan.h'), encoding='utf-8').read()
+    c = re.search(r'^#define\s+PC_CART_AT\s+(0x[0-9A-Fa-f]+)u', ap, re.M)
+    if not m or not c:
+        raise SystemExit('pc_layer: banks.h BANK_DIR_CART or p0/src/addrplan.h PC_CART_AT not found')
+    at, cart = int(m.group(1), 16), int(c.group(1), 16)
+    ent = 1536 if '-DBANK_DIR_HIGH=1' in FIXED_DEFINES else 1621
+    if not (cart <= at and at + 12 * ent <= cart + 0x10000) or TEXT_AREA[0] <= (at & 0x0FFFFFFF) < TEXT_AREA[1]:
+        raise SystemExit(f"pc_layer: GFS's bank directory table at 0x{at:08X} ({ent} entries) is not in the cartridge's first "
+                         f"64 KB (PC_CART_AT 0x{cart:08X}, addrplan.h)")
+    return at
+
+
 def generic_defines(root):
     """the -D flags every unit of the generic program gets"""
     check_split_record(root)
+    check_dir_place(root)
     snow = [f'-DSNOW_TAB_AT=0x{SNOW_TAB_PC:08X}'] if check_snow_table(root) else []
     return FIXED_DEFINES + [f'-DBANK_BUFFER_BYTES={buffer_bytes(root)}'] + [f'-D{n}=sf3_pc_id_{n}' for n in ID_MACROS] + [
         f'-DSPLIT_REC_ADDR=0x{SPLIT_REC_ADDR:08X}', f'-DSPLIT_TMP_ADDR=0x{SPLIT_TMP_ADDR:08X}'] + snow

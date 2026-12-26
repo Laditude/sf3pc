@@ -643,6 +643,13 @@ bool open_folder(std::string dir, char *why, size_t n)
         std::map<u32, std::string> paths;
         for (const Ext &e : ext) paths[e.lba] = e.path;
         if (!bank_guard(dir, ids, paths, why, n)) return false;
+        // (R9.1, 26 Dec 2026) GFS's bank directory table is on the RAM cartridge (m3/tools/pc_layer.py FIXED_DEFINES:
+        // BANK_DIR_ON_CART, 0x22400000): without it (--ram-cart 0, a test switch) the table would read 0xFF
+        if (!g_ramcart) {
+            snprintf(why, n, "this install's scenario banks need the RAM cartridge (their file table is on it): "
+                             "--ram-cart 0 can't be used with an install");
+            return false;
+        }
     }
     cache_start();
     at_build();
