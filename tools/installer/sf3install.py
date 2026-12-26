@@ -1580,6 +1580,7 @@ def install_run(a):
     absent_linked = dict(getattr(a, 'absent_linked', None) or {})
     pipeline_env(folder)
     old_rec = load_record(folder)
+    FRESH['before'] = fresh_before(folder, old_rec)     # (a new install's folder as it was: what a refused try made, A)
     rec = old_rec or dict(format=FORMAT, created=now(), steps={}, files={})
     kind = install_kind(a, old_rec)
     rec['kind'] = kind
@@ -1718,7 +1719,9 @@ def install_run(a):
         # then another input to every step that reads it, and the steps below are compared with what the images are now
         if not run('identify', identify_all, always=True): return 2
         if not preflight(folder, rec, steps, pdiscs_all, a):
+            if PREFLIGHT.get('refused'): refused_note(folder, rec)
             return 2
+        if rec.pop('refused_new', None) is not None: save_record(folder, rec)     # (the check passed: an install from here on)
         try:
             own_exe = place_program(folder, kind, getattr(a, 'program', None))     # (after identify: nothing is placed for a disc that is refused)
         except StepFailed as ex:
@@ -1798,11 +1801,42 @@ def install_run(a):
     return 0
 
 
+FRESH = {}         # before: a new install's folder before its first try (fresh_before), None for one that held an install
+PREFLIGHT = {}     # refused: the builder's check refused the discs (not a disk error)
+
+
+def fresh_before(folder, old_rec):
+    """(26 Dec 2026, the lead: A) the names in FOLDER before the first try of a new install: no record yet, or one that only
+    tries the check refused left (refused_new, no step but identify, no files); None for a folder that holds an install"""
+    try: names = set(os.listdir(folder)) - {shared.LOCK}
+    except OSError: return None
+    if old_rec is None: return sorted(names)
+    ref = old_rec.get('refused_new')
+    if isinstance(ref, dict) and not set(old_rec.get('steps') or {}) - {'identify'} and not old_rec.get('files'):
+        return sorted(names - set(ref.get('made') or []))
+    return None
+
+
+def refused_note(folder, rec):
+    """(26 Dec 2026, the lead: A) the check refused the discs, nothing was built: a new install's record keeps what its tries
+    made in FOLDER (refused_new.made, for setup's "Change the discs": pcapp.setup_core.forget_refused); the window is told"""
+    before = FRESH.get('before')
+    if before is None:
+        say_json(preflight_refused=True, new_install=False)
+        return
+    try: made = sorted(set(os.listdir(folder)) - set(before) - {shared.LOCK, RECORD + '.part'} | {RECORD})
+    except OSError: made = [RECORD]
+    rec['refused_new'] = dict(made=made, at=now())
+    save_record(folder, rec)
+    say_json(preflight_refused=True, new_install=True)
+
+
 def preflight(folder, rec, steps, pdiscs, a):
     """the builder's check-only run (`build.py <the edition> --check`) right after identify, with the discs the banks step's build
     will use: False (after the problems in the log: "failed:" and "builder said:" lines the window shows) when the discs or
     choices cannot build, so nothing is built. Skipped, with one line, when the banks step will not run, is kept, the pipeline
     has no --check (an older one), or --no-preflight is given. Not a recorded step: it makes nothing."""
+    PREFLIGHT.clear()
     if getattr(a, 'no_preflight', False): return True
     if not (a.pipeline and not getattr(a, 'no_banks', False) and all(s in pdiscs for s in ('S3', 'S1', 'S2'))):
         return True                                              # (no banks build: nothing for the check to guard)
@@ -1831,6 +1865,7 @@ def preflight(folder, rec, steps, pdiscs, a):
     if ok:
         say(f'  preflight: no problems ({round(time.time() - t)} s)')
         return True
+    PREFLIGHT['refused'] = True
     say(f'  failed: the builder cannot build this from these discs, so nothing was built ({len(problems)} problem(s); logs/preflight.log)')
     for pr in problems: say('    builder said:', pr)
     say_json(log_file=os.path.join(folder, 'logs', 'preflight.log'))

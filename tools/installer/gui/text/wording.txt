@@ -187,6 +187,7 @@ msg.disc_type_cue	{name} is one of a disc image's track files. SF3PC takes a dis
 msg.folder_is_drive	{folder} is a whole drive: choose a folder of its own for the install (for example {example})
 msg.folder_not_empty	{folder} already holds other files ({others}) and no SF3PC install: choose an empty folder or a new one, so nothing of yours is mixed with the install or removed by it
 msg.folder_too_long	{folder} is too long a path ({n} characters; at most {max}): the install makes folders and files many levels below it, and the installer is tested to this length. Choose a shorter folder, for example {example}
+msg.forget_not	{folder} is not a new install that the check refused: nothing was removed.
 msg.gb	{n} GB
 msg.launcher_no_install	{folder} holds no SF3PC install: there is no sf3pc_install.json in it. Choose the install folder itself.
 msg.launcher_not_ready	This install isn't complete yet, so the launcher can't open it.
@@ -513,10 +514,12 @@ ui.resume.running	{folder} is being installed into right now, by a setup that is
 ui.resume.running_head	An install is running in this folder
 ui.resume.text	{folder} holds an install that did not finish (stopped at: {steps}). Carry on keeps what is done and runs the rest, with the same discs.
 ui.run.attempt	Attempt {n}: trying again
+ui.run.before_change	Before the discs were changed (try {n})
 ui.run.build	Building the scenario banks: the game's code with Scenarios 1, 2 and 3 together
 ui.run.build_help	The longest step: it compiles the game's code and its scene files. The line below is what it is doing now.
 ui.run.builder_said	The builder said:
 ui.run.cause_head	What stopped it
+ui.run.change_discs	Change the discs
 ui.run.compose	Laying the banks out as the install's files
 ui.run.details	Show the details
 ui.run.done	The install is finished

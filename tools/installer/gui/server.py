@@ -67,7 +67,7 @@ LOCK = threading.RLock()
 GET_API = ('/api/state', '/api/wording', '/api/job', '/api/ping')
 NO_TOKEN = ('/api/wording',)
 POST_API = ('/api/pick', '/api/scan', '/api/patch', '/api/existing', '/api/space', '/api/install', '/api/saves', '/api/job',
-            '/api/reveal', '/api/play', '/api/quit', '/api/launcher') + GET_API
+            '/api/reveal', '/api/play', '/api/quit', '/api/launcher', '/api/forget') + GET_API
 
 
 # ------------------------------------------------------------------ jobs: a run of sf3install.py
@@ -152,6 +152,10 @@ def api(path, body, query):
         return setup_core.space(body['path'], body.get('check'))
     if path == '/api/install':
         return dict(job=start_job('install', setup_core.install_args(body, program(), CFG.get('pointer'))).id)
+    if path == '/api/forget':                     # (26 Dec 2026, the lead: A) "Change the discs" after the check refused them
+        with LOCK:
+            if JOB[0] and JOB[0].status == 'running': raise RuntimeError(t('msg.busy'))
+        return setup_core.forget_refused(body.get('folder', ''))
     if path == '/api/saves':
         args = setup_core.saves_args(body['paths'], body['saves'], program(), body['action'], body.get('replace'))
         return dict(job=start_job('saves-' + body['action'], args).id)

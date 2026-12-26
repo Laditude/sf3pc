@@ -235,6 +235,34 @@ def installed_folder(install=None, pointer=None):
     return None
 
 
+def forget_refused(folder):
+    """(26 Dec 2026, the lead: A) setup's "Change the discs" after the builder's check refused a new install's discs: what
+    those tries made in FOLDER (the record's refused_new.made: the record, logs, the pipeline's folder) is removed, so nothing of
+    them is left there; anything else in the folder stays. Only for such a folder (that note, no step but identify, no files)
+    with no install running there; else a RuntimeError. -> {removed: [names], log: the preflight log's text}"""
+    folder = absdir(folder)
+    try: rec = json.load(open(os.path.join(folder, RECORD), encoding='utf-8'))
+    except (OSError, ValueError): rec = None
+    ref = rec.get('refused_new') if isinstance(rec, dict) else None
+    if not isinstance(ref, dict) or set(rec.get('steps') or {}) - {'identify'} or rec.get('files'):
+        raise RuntimeError(t('msg.forget_not', folder=folder))
+    pid = shared.lock_holder(os.path.join(folder, shared.LOCK))
+    if pid is not None: raise RuntimeError(t('msg.running_here', folder=folder, pid=pid or '?'))
+    names = [n for n in ref.get('made') or [] if isinstance(n, str) and n and n == os.path.basename(n) and n not in ('.', '..')]
+    log = ''
+    lp = os.path.join(folder, 'logs', 'preflight.log')
+    if 'logs' in names and os.path.isfile(lp):
+        with open(lp, encoding='utf-8', errors='replace') as f: log = f.read()[-200000:]
+    removed = []
+    for n in sorted(names, key=lambda n: n == RECORD):       # (the record last: a stop half-way leaves the note to try again)
+        q = shared.long_path(os.path.join(folder, n))
+        if os.path.isdir(q) and not os.path.islink(q): shutil.rmtree(q)
+        elif os.path.lexists(q): os.remove(q)
+        else: continue
+        removed.append(n)
+    return dict(removed=removed, log=log)
+
+
 def install_args(body, exe, pointer=None):
     """sf3install.py's arguments for an install of the page's BODY: {folder, kind (portable | per-user), discs {slot: image},
     linked {slot: image}, translation, shortcut (setup: both places) or shortcuts [desktop, startmenu] (pcapp), pointer,

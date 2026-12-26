@@ -5991,6 +5991,68 @@ def t71_disc_types(inst):
           and "t('ui.discs.saved_dropped'" in js and 'st.disc_types && st.disc_types[slot]' in dj and "t('pcapp.disc.moved'" in dj)
 
 
+def t72_change_discs(inst):
+    """(26 Dec 2026, the lead: A) the builder's check refused a new install's discs, nothing built: the record keeps what the tries
+    made, setup's "Change the discs" removes only that (nothing of the tries is left, the player's own files stay); a run whose
+    check passes drops the note; a folder that holds an install gets the plain refusal; the pages: the button only then"""
+    m = load(inst)
+    stub(m)
+    from pcapp import setup_core
+    m.step_banks = lambda folder, rec, discs: None
+    old_hook = os.environ.get('SF3PC_TEST_STEPS')
+    os.environ['SF3PC_TEST_STEPS'] = 'preflight=fail'
+    try:
+        args = ('--per-user', '--pointer', 'none', '--pipeline')
+        F = fresh('t72')
+        os.makedirs(os.path.join(F, 'saves'))
+        open(os.path.join(F, 'saves', 'mine.sav'), 'wb').write(b'x')        # (the player's own file: allowed in a new install's folder)
+        rc, out = install(m, F, *args, discs=('S3', 'S1', 'S2'))
+        made = (json.load(open(os.path.join(F, m.RECORD), encoding='utf-8')).get('refused_new') or {}).get('made')
+        check(72, 'a refused new install: exit 2, "@json" says so, the record notes what the try made (not the player\'s saves)',
+              rc == 2 and '"preflight_refused": true' in out and '"new_install": true' in out and isinstance(made, list)
+              and m.RECORD in made and 'logs' in made and 'saves' not in made, (rc, made, out[-300:]))
+        rc2, out2 = install(m, F, *args, discs=('S3', 'S1', 'S2'))
+        made2 = json.load(open(os.path.join(F, m.RECORD), encoding='utf-8'))['refused_new']['made']
+        check(72, 'Try again, refused again: still a new install, the first try\'s names kept', rc2 == 2 and '"new_install": true' in out2
+              and set(made2) >= set(made) and 'saves' not in made2, (rc2, made2))
+        r = setup_core.forget_refused(F)
+        left = sorted(os.listdir(F))
+        check(72, 'Change the discs: what the tries made is removed, the player\'s saves stay, the preflight log\'s text comes back',
+              left == ['saves'] and os.path.isfile(os.path.join(F, 'saves', 'mine.sav')) and 'test hook' in r['log']
+              and m.RECORD in r['removed'], (left, r['removed'], r['log'][-200:]))
+        try: setup_core.forget_refused(F); e1 = ''
+        except RuntimeError as ex: e1 = str(ex)
+        check(72, '... once more: nothing to remove, refused in words', 'nothing was removed' in e1, e1)
+        H = fresh('t72c')
+        install(m, H, *args, discs=('S3', 'S1', 'S2'))
+        rc3, out3 = install(m, H, *(args + ('--no-preflight',)), discs=('S3', 'S1', 'S2'))
+        rec3 = json.load(open(os.path.join(H, m.RECORD), encoding='utf-8'))
+        try: setup_core.forget_refused(H); e2 = ''
+        except RuntimeError as ex: e2 = str(ex)
+        check(72, 'a run after the refusal whose check passes (here: none) drops the note; Change the discs then removes nothing',
+              rc3 == 0 and 'refused_new' not in rec3 and 'nothing was removed' in e2 and os.path.isfile(os.path.join(H, m.RECORD)), (rc3, e2, out3[-200:]))
+        G = fresh('t72d')
+        rc5, _ = install(m, G, '--per-user', '--pointer', 'none', discs=('S3',))          # (an S3-only install: no banks)
+        rc4, out4 = install(m, G, *args, discs=('S3', 'S1', 'S2'))
+        n_before = sorted(os.listdir(G))
+        try: setup_core.forget_refused(G); e3 = ''
+        except RuntimeError as ex: e3 = str(ex)
+        check(72, 'a folder that holds an install, refused by the check: the plain refusal (new_install false), nothing removed',
+              rc5 == 0 and rc4 == 2 and '"new_install": false' in out4 and 'nothing was removed' in e3 and sorted(os.listdir(G)) == n_before, (rc5, rc4, e3, out4[-200:]))
+    finally:
+        if old_hook is None: os.environ.pop('SF3PC_TEST_STEPS', None)
+        else: os.environ['SF3PC_TEST_STEPS'] = old_hook
+    js = open(os.path.join(inst, 'gui', 'static', 'app.js'), encoding='utf-8').read()
+    srv = open(os.path.join(inst, 'gui', 'server.py'), encoding='utf-8').read()
+    check(72, "the pages: the button only when the check refused a new install's discs; back to the discs with the choices kept, "
+          "the step buttons as before a run; the tries before keep their lines and log; /api/forget refused while a run goes on",
+          "R.refused = !!(j.facts && j.facts.preflight_refused && j.facts.new_install);" in js and "R.refused ? h('button'" in js
+          and "t('ui.run.change_discs')" in js and "S.run = null; S.result = null; S.started = false;" in js
+          and "S.earlier.push(" in js and "cause: { ...R.cause, log: '' }, log: kept.log || ''" in js and "t('ui.run.before_change'" in js and "refused: false" in js
+          and "if path == '/api/forget':" in srv and "setup_core.forget_refused(body.get('folder', ''))" in srv
+          and "'/api/launcher', '/api/forget') + GET_API" in srv)
+
+
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
@@ -6003,6 +6065,7 @@ TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped
          68: t68_record_replace,
          70: t70_no_audio,
          71: t71_disc_types,
+         72: t72_change_discs,
          99: t25_leftovers}
 
 

@@ -48,7 +48,7 @@ const S = {
   install: '', noDefault: false, free: null,
   kind: 'portable', shortcut: false, installTouched: false, saveTouched: false,      // (portable by default: the folder next to the setup; the saves follow the install)
   savePaths: [], saveFolder: '', plan: null, planning: false, planNote: '', choice: {},
-  run: null, result: null,
+  run: null, result: null, earlier: [],       // (earlier: the tries before "Change the discs", their lines and log kept)
 };
 
 // ---------------------------------------------------------------- the discs
@@ -562,7 +562,7 @@ async function runAll() {
     R0.history.push({ n: R0.attempt, cause: R0.cause });
     R0.attempt++;
     R0.lines.push('', '----- ' + t('ui.run.attempt', { n: R0.attempt }) + ' -----');
-    Object.assign(R0, { from: R0.lines.length, phase: 'install', cause: null, progress: null, step: null, rc: null, elapsed: 0 });
+    Object.assign(R0, { from: R0.lines.length, phase: 'install', cause: null, progress: null, step: null, rc: null, elapsed: 0, refused: false });
   } else {
     S.run = { phase: 'install', lines: [], from: 0, attempt: 1, history: [], cause: null, progress: null, step: null, rc: null, savesNote: '', gone: false };
   }
@@ -579,6 +579,7 @@ async function runAll() {
     if (j.status !== 'done') {
       R.phase = 'failed';
       R.cause = causeOf(R.lines.slice(R.from), j.facts);
+      R.refused = !!(j.facts && j.facts.preflight_refused && j.facts.new_install);    // (the check refused a new install's discs: nothing built)
       renderRun(); nav(); return;
     }
     const ptr = (j.facts || {}).pointer;                        // (an "@json" line from the engine, not the text of the "pointer:" line)
@@ -598,6 +599,17 @@ async function runAll() {
   renderRun(); nav();
 }
 const lastWords = lines => lines.filter(l => l.trim()).slice(-4).join('\n');
+// (26 Dec 2026, the lead: A) "Change the discs": the check refused a new install's discs and nothing was built. What those tries
+// made in the folder is removed (/api/forget), their lines and log stay in the page; back to the discs with every choice kept,
+// the step buttons and Previous as before a run; the next Install is a new run.
+async function changeDiscs() {
+  const R = S.run;
+  let kept;
+  try { kept = await call('/api/forget', { folder: S.install }); } catch (e) { toast(e.message, 8000); return; }
+  S.earlier.push({ n: S.earlier.length + 1, lines: R.lines.slice(), cause: { ...R.cause, log: '' }, log: kept.log || '' });     // (its log file is gone: its text is kept)
+  S.run = null; S.result = null; S.started = false;
+  goStep(0);
+}
 
 let runBox = null;
 function stageRow(label, state, extra) {
@@ -651,9 +663,12 @@ function renderRun() {
       h('div', { class: 'small muted' }, t('ui.run.cause_head')),
       h('pre', { class: 'errtext' }, causeText(R.cause)),
       !R.gone && !S.gone ? h('div', { class: 'row' },
+        R.refused ? h('button', { class: 'btn', type: 'button', onclick: changeDiscs }, icon('disc'), t('ui.run.change_discs')) : null,
         h('button', { class: 'btn', type: 'button', onclick: () => call('/api/reveal', { path: R.cause.log ? dirOf(R.cause.log) : S.install + '\\logs' }).catch(e => toast(e.message, 6000)) }, icon('folderOpen'), t('ui.run.open_logs'))) : null,
       h('p', { class: 'small' }, R.gone || S.gone ? t('msg.server_gone') : t('ui.run.retry_help')))) : null,
     ...(R.phase === 'done' ? [] : R.history).map(x => h('details', { class: 'run-details' }, h('summary', null, t('ui.run.earlier', { n: x.n })), h('pre', { class: 'errtext' }, causeText(x.cause)))),
+    ...S.earlier.map(x => h('details', { class: 'run-details' }, h('summary', null, t('ui.run.before_change', { n: x.n })),
+      h('pre', { class: 'errtext' }, [causeText(x.cause), x.lines.join('\n'), x.log].filter(Boolean).join('\n\n')))),
     R.savesNote ? h('div', { class: 'callout warn' }, icon('alert'), h('div', null, t('ui.run.saves_problem'), h('pre', { class: 'errtext' }, R.savesNote))) : null,
     failed && !R.gone && !S.gone ? h('button', { class: 'btn btn-primary', type: 'button', onclick: runAll }, icon('refresh'), t('ui.run.retry')) : null,
     h('details', { class: 'run-details run-main', open: was }, h('summary', null, t('ui.run.details')), logBody));
