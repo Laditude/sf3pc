@@ -128,7 +128,8 @@ public static class SF3FolderPick {
 def pick(kind, start='', title=''):
     """the paths the player chose ([] if cancelled). Windows' own dialogs through PowerShell (Windows PowerShell 5.1 is
     on every Windows 10 and 11), because the bundled python has no tkinter and no ctypes."""
-    flt = {'disc': t('msg.dialog.disc_images') + '|*.cue;*.iso;*.bin;*.img|' + t('msg.dialog.all_files') + '|*.*',
+    # (26 Dec 2026, the owner's request) a disc image as its .cue or as an .iso, and nothing else (no all-files row)
+    flt = {'disc': t('msg.dialog.disc_images') + '|*.cue;*.iso',
            'files': t('msg.dialog.all_files') + '|*.*'}.get(kind, t('msg.dialog.all_files') + '|*.*')
     env = dict(os.environ, SF3_PICK_KIND='files' if kind == 'files' else ('folder' if kind == 'folder' else 'file'),
                SF3_PICK_START=start or '', SF3_PICK_TITLE=title or '', SF3_PICK_FILTER=flt, SF3_PICK_CS=PICK_CS)

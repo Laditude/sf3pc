@@ -180,8 +180,10 @@ launcher.profiles.use	Use
 msg.banks_need_all	Scenarios 1 and 2 are installed together with Scenario 3: setup needs all three discs ticked.
 msg.busy	Setup is busy with something else.
 msg.dialog.all_files	All files
-msg.dialog.disc_images	Disc images
+msg.dialog.disc_images	Disc images (.cue, .iso)
 msg.dialog.no_dialog	The folder dialog could not be shown. Type the path instead.
+msg.disc_type	{name} is not a .cue or .iso file. SF3PC takes a disc image's .cue file (in the folder with its .bin track files) or an .iso.
+msg.disc_type_cue	{name} is one of a disc image's track files. SF3PC takes a disc image's .cue file or an .iso: choose {cue}, in the same folder.
 msg.folder_is_drive	{folder} is a whole drive: choose a folder of its own for the install (for example {example})
 msg.folder_not_empty	{folder} already holds other files ({others}) and no SF3PC install: choose an empty folder or a new one, so nothing of yours is mixed with the install or removed by it
 msg.folder_too_long	{folder} is too long a path ({n} characters; at most {max}): the install makes folders and files many levels below it, and the installer is tested to this length. Choose a shorter folder, for example {example}
@@ -230,7 +232,9 @@ pcapp.confirm.target	Runs on
 pcapp.confirm.update	Update first
 pcapp.confirm.update_text	Your discs or the translation changed: the install is updated before the game starts.
 pcapp.disc.in_install	In the PC install: {summary}.
+pcapp.disc.moved	The saved link to {old} now goes to {new}, the .cue beside it that names it.
 pcapp.disc.not_in_install	Not in the PC install.
+pcapp.disc.refused	Not taken for the PC install: {message}
 pcapp.disc.will_update	Will be updated.
 pcapp.install.again_back	Back to this install
 pcapp.install.again_text	Installing again for the {edition}. This install ({folder}) is the {have}: keep its folder to replace it, or choose another folder to keep both.
@@ -416,7 +420,7 @@ ui.discs.expect_s3	the Japanese disc, GS-9203 version 1.001
 ui.discs.find_discs_in_a_folder	Find discs in a folder
 ui.discs.folder_label	Folder with your disc images
 ui.discs.folder_placeholder	For example D:\Games\Saturn
-ui.discs.intro	Link a disc image for each scenario: the original disc or the English translation's image of it (.cue, .bin or .iso). Setup reads them and only reads them. Scenario 3 installs on its own, quickly; Scenarios 1 and 2 install together with it. The Premium Disc is recognised but cannot be installed yet. Each path can be typed or chosen with Browse; the folder search at the end fills the empty ones.
+ui.discs.intro	Link a disc image for each scenario: the original disc or the English translation's image of it (its .cue file, or an .iso). Setup reads them and only reads them. Scenario 3 installs on its own, quickly; Scenarios 1 and 2 install together with it. The Premium Disc is recognised but cannot be installed yet. Each path can be typed or chosen with Browse; the folder search at the end fills the empty ones.
 ui.discs.language	Language
 ui.discs.look	Look for discs
 ui.discs.looking	Reading your disc images… {n} looked at so far.
@@ -448,11 +452,12 @@ ui.discs.patch_placeholder	The patcher's Patches folder
 ui.discs.patch_sub	The SF3 Translation Project's "Patches" folder (optional).
 ui.discs.patch_title	Translation patch folder
 ui.discs.patch_used	recorded with the install; the English text and engine values come from the translation images
-ui.discs.path_placeholder	Path to the .cue, .bin or .iso
+ui.discs.path_placeholder	Path to the .cue or .iso
 ui.discs.pick_title	Choose the folder with your disc images
 ui.discs.product_code	Product code
 ui.discs.put_disc	Put in {slot}
 ui.discs.ready	Ready
+ui.discs.saved_dropped	The install's saved link was to {name}, a track file with no .cue beside it that names it. Choose this scenario's .cue file or .iso.
 ui.discs.size	Size
 ui.discs.the_english_translation_s_image	The English translation's image
 ui.discs.this_is_found_not_slot	This is {found}, not {slot}.
@@ -469,6 +474,7 @@ ui.discs.waits_help	The Premium Disc is linked so you can see it was recognised;
 ui.discs.what_it_is	What it is
 ui.discs.where_help	Point setup at a folder that holds your disc images (the .cue files). It looks in that folder and the folders inside it and fills the slots above that have no path yet; a path you set yourself is never changed.
 ui.discs.which_form	Which form
+ui.discs.wrong_type	Not a .cue or .iso
 ui.discs.your_discs	Your discs
 ui.nav.brand	SF3PC
 ui.nav.brand_sub	 Setup

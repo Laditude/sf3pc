@@ -86,6 +86,8 @@ def attach(ctx):
     L.update(host=Host, planned='developer', first_selection=lambda: app_state().get('selection'), first_name=lambda: app_state().get('profile_name'),
              root=os.path.dirname(os.path.dirname(bdir)), app='pcapp')
     use_install(found_install())
+    try: L['disc_moved'] = migrate_saved_discs(B['app_paths'])
+    except Exception as ex: L['disc_moved'] = {}; print(f'pcapp: the saved disc links were not looked at: {ex}', file=sys.stderr)
     if not A.get('atexit'):
         atexit.register(at_exit)
         A['atexit'] = True
@@ -208,7 +210,39 @@ def state_hook(st=None):
         p = core.current() if installed_here() else None
         return {'available': True, 'version': CONTRACT_VERSION, 'installed': installed_here(), 'install': L.get('install'),
                 'profile': {'id': p['id'], 'name': p.get('name')} if p else None, 'target': this_pc(), 'install_time': install_time(),
-                'update': update_offer(st)}
+                'update': update_offer(st), 'disc_types': disc_types(st), 'disc_moved': L.get('disc_moved') or {}}
+
+
+def page_discs(st=None):
+    s = (st or {}).get('settings') if isinstance(st, dict) else None
+    if not isinstance(s, dict): s = B['app_paths'].load_settings()
+    return {k: v for k, v in (s.get('discs') or {}).items() if isinstance(v, str) and v.strip()}
+
+
+def disc_types(st=None):
+    """(26 Dec 2026, the owner: a .cue or an .iso only) {slot: the plain message} for the page's discs the PC does not take (the
+    Link step's disc detail says so at once; the Install refuses them; no Update is offered for them)"""
+    return {k: why for k, v in page_discs(st).items() for why in [setup_core.disc_refusal(v)] if why}
+
+
+def migrate_saved_discs(paths):
+    """(26 Dec 2026) the Builder's saved disc links (its settings, PATHS = app_paths) from before the .cue-or-.iso rule: a link
+    to a .bin moves to the .cue beside it that names it (the same disc for the Saturn side too). One without such a .cue stays
+    for the Saturn side; the PC's Link step asks for a .cue or .iso there (disc_types). {slot: [old, new]}. Once a start, at
+    attach: a .bin typed later in the run is refused, not moved. The install's record is not touched"""
+    s = paths.load_settings()
+    discs = s.get('discs') if isinstance(s.get('discs'), dict) else {}
+    moved = {k: [v, setup_core.saved_disc(v)] for k, v in discs.items() if isinstance(v, str) and v.strip() and setup_core.disc_refusal(v)}
+    moved = {k: v for k, v in moved.items() if v[1]}
+    if moved: paths.save_settings({'discs': dict(discs, **{k: v[1] for k, v in moved.items()})})
+    return moved
+
+
+def same_disc(page, inst):
+    """the page's disc is the install's: the same path, or the .cue beside the install's track file that names it (a saved
+    link moved by migrate_saved_discs: no Update for it, so an install made from a .bin goes on as it is)"""
+    if norm(page) == norm(inst): return True
+    return bool(inst) and os.path.splitext(page)[1].lower() == '.cue' and setup_core.cue_names(page, inst)
 
 
 def norm(path):
@@ -247,7 +281,8 @@ def update_offer(st=None):
     have = rec.get('discs') or {}
     # (the scenarios setup installs: READY_SLOTS. A PD disc on the page is not one yet: it joins when it is in the banks)
     discs = {slot: {'page': path, 'install': have.get(slot)} for slot, path in sorted((s.get('discs') or {}).items())
-             if slot in setup_core.READY_SLOTS and isinstance(path, str) and path.strip() and norm(path) != norm(have.get(slot))}
+             if slot in setup_core.READY_SLOTS and isinstance(path, str) and path.strip() and not same_disc(path, have.get(slot))
+             and not setup_core.disc_refusal(path)}       # (26 Dec 2026: a page's .bin is refused, not an Update)
     tr = ((rec.get('sources') or {}).get('translation') or {}).get('path')
     page = s.get('patch_folder') if isinstance(s.get('patch_folder'), str) else ''
     translation = None
@@ -481,6 +516,9 @@ def r_state(m, b, q):
                      'copies': copies_folder() if os.path.isdir(copies_folder()) else None},
             'selection': None if inst else app_state().get('selection'),
             'installed': bool(inst), 'update': update_offer(),
+            # (26 Dec 2026, the owner: a .cue or an .iso only) the Link step's PC detail (static/js/disc.js) reads these here:
+            # the page's discs the PC does not take, and the saved links moved to their .cue at attach
+            'disc_types': disc_types(), 'disc_moved': L.get('disc_moved') or {},
             # (phase 2: the Install step's suggestions and the scenarios it installs: S3 alone, or S1, S2 and S3 with the banks)
             'defaults': {'portable': setup_core.default_portable(), 'per_user': setup_core.default_install()},
             'slots': {'ready': list(setup_core.READY_SLOTS), 'banks': list(setup_core.BANKS_SLOTS)}}
@@ -488,6 +526,8 @@ def r_state(m, b, q):
 
 @route('/api/pc/identify')
 def r_identify(m, b, q):
+    why = setup_core.disc_refusal(b.get('file')) if b.get('file') else ''
+    if why: return {'started': False, 'count': 0, 'refused': why}                  # (26 Dec 2026: a .cue or an .iso only)
     cues = setup_core.cues_of(b)
     if cues is None: return {'started': False, 'count': 0, 'missing': True}       # (a typed path that is not a file)
     if not cues: return {'started': False, 'count': 0}
@@ -541,6 +581,7 @@ def r_edition(m, b, q):
 @route('/api/pc/install')
 def r_install(m, b, q):
     not_busy()
+    setup_core.refuse_disc_types(b)             # (26 Dec 2026, the owner: a .cue or an .iso only)
     if b.get('template') is not None:
         # the edition chosen on the cards (ED1): the banks are built from it; refused at once when setup can't make its banks
         b = dict(b, template=edition_of(b['template']))
@@ -569,6 +610,7 @@ def target_folder(b):
 @route('/api/pc/update')
 def r_update(m, b, q):
     not_busy()
+    setup_core.refuse_disc_types(b)
     folder = target_folder(b)
     args = ['upgrade', folder]
     # (this setup's program: a portable install takes it in, so a newer setup folder's Update brings its program; the install's own

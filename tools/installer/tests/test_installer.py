@@ -3122,7 +3122,7 @@ def t53_child(inst, root, work, lplan_file):
 
     # install: a job with the stand-in; when it ends well, the app's install, its first profile the selection kept (D4)
     F = os.path.join(work, 'Install Here')
-    img = os.path.join(cues, 'S3.img')
+    img = os.path.join(cues, 'S3.iso')            # (26 Dec 2026: pcapp's Install takes a .cue or an .iso only, finding 71)
     open(img, 'wb').close()
     st, r = R('/api/pc/install', 'POST', {'folder': F, 'kind': 'portable', 'discs': {'S3': img}, 'shortcuts': ['desktop']})
     j = wait_job(srv.RUNNER)
@@ -5867,6 +5867,118 @@ def t70_no_audio(inst):
           and "r['audio'] = cue_audio(path, r['tracks'])" in dsrc)
 
 
+def t71_disc_types(inst):
+    """(26 Dec 2026, the owner's request) a disc image is taken as its .cue or as an .iso only: the file window lists those two; a
+    typed path to another type is refused at once, naming the .cue beside a .bin that names it; a saved link to a .bin moves to
+    that .cue, else setup's slot asks for a new file; the PC's Install refuses one; a moved link is the install's disc (no Update)"""
+    load(inst)
+    from pcapp import setup_core, dialogs, app, words
+    srv = importlib.import_module('server')
+    F = fresh('t71')
+    os.makedirs(F)
+    b1, b2, lone = os.path.join(F, 'S3 (Track 1).bin'), os.path.join(F, 'S3 (Track 2).bin'), os.path.join(F, 'lone.bin')
+    for p in (b1, b2, lone): open(p, 'wb').write(bytes(2352))
+    cue, other = os.path.join(F, 'S3.cue'), os.path.join(F, 'a_other.cue')
+    open(cue, 'w').write('FILE "S3 (Track 1).bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n'
+                         'FILE "S3 (Track 2).bin" BINARY\n  TRACK 02 AUDIO\n    INDEX 01 00:00:00\n')
+    open(other, 'w').write('FILE other.bin BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n')
+    iso, img = os.path.join(F, 'S3.iso'), os.path.join(F, 'S3.img')
+    open(iso, 'wb').write(bytes(2048))
+    open(img, 'wb').write(bytes(2352))
+    # (a) the file window: *.cue and *.iso, no all-files row
+    seen = {}
+    real = dialogs.subprocess.run
+
+    def fake(cmd, **k):
+        seen['filter'] = (k.get('env') or {}).get('SF3_PICK_FILTER')
+        return type('R', (), dict(returncode=0, stdout=b'', stderr=b''))()
+    dialogs.subprocess.run = fake
+    try: dialogs.pick('disc')
+    finally: dialogs.subprocess.run = real
+    flt = seen.get('filter') or ''
+    check(71, "the disc file window lists *.cue and *.iso only, with no all-files row", flt.endswith('|*.cue;*.iso') and flt.count('|') == 1, flt)
+    # (b) the plain message
+    R = {n: setup_core.disc_refusal(p) for n, p in (('cue', cue), ('iso', iso), ('CUE', os.path.join(F, 'UP.CUE')), ('none', ''),
+                                                    ('b1', b1), ('b2', b2), ('lone', lone), ('img', img), ('chd', os.path.join(F, 'gone.chd')))}
+    check(71, "disc_refusal: none for a .cue or .iso (any case, or no path); a .bin: the .cue in its folder that names it (a .cue "
+          "naming another file passed over); a .bin with none, an .img, a typed .chd: the plain message",
+          not R['cue'] and not R['iso'] and not R['CUE'] and not R['none']
+          and R['b1'] == words.t('msg.disc_type_cue', name='S3 (Track 1).bin', cue='S3.cue') and "S3.cue" in R['b2']
+          and R['lone'] == words.t('msg.disc_type', name='lone.bin') and 'S3.img' in R['img'] and 'gone.chd' in R['chd']
+          and '{' not in R['b1'] + R['lone'] and R['b1'] != 'msg.disc_type_cue', R)
+    check(71, "cue_file_names: quoted and unquoted FILE lines", setup_core.cue_file_names(cue) == ['S3 (Track 1).bin', 'S3 (Track 2).bin']
+          and setup_core.cue_file_names(other) == ['other.bin'] and setup_core.cue_file_names(os.path.join(F, 'no.cue')) == [])
+    # (c) setup's page server: refused at once, no identify run
+    out = srv.api('/api/scan', {'file': b1}, {})
+    gone = srv.api('/api/scan', {'file': os.path.join(F, 'gone.cue')}, {})
+    check(71, "setup's /api/scan: a typed .bin refused at once (no job), naming the .cue; a .cue that isn't there: not found as before",
+          out.get('started') is False and 'job' not in out and 'S3.cue' in (out.get('refused') or '') and gone.get('missing') is True, (out, gone))
+    # (d) saved links: a .bin moves to its .cue, one without is left out (the slot asks for a new file)
+    check(71, "saved_disc: a .cue or .iso as it is; a .bin: the .cue that names it; a .bin with none: ''",
+          setup_core.saved_disc(b1) == cue and setup_core.saved_disc(b2) == cue and setup_core.saved_disc(lone) == ''
+          and setup_core.saved_disc(cue) == cue and setup_core.saved_disc(iso) == iso and setup_core.saved_disc('') == '')
+    G = os.path.join(F, 'inst')
+    os.makedirs(G)
+    with open(os.path.join(G, setup_core.RECORD), 'w', encoding='utf-8') as f:
+        json.dump({'discs': {'S3': b1, 'S1': lone, 'S2': cue}, 'linked': {'S3': b1}, 'steps': {}}, f)
+    e = setup_core.existing(G)
+    check(71, "existing: the record's links as the page takes them (page_discs, page_linked) and the one left out (dropped); its "
+          "discs as recorded", e.get('page_discs') == {'S3': cue, 'S1': '', 'S2': cue} and e.get('page_linked') == {'S3': cue}
+          and e.get('dropped') == {'S1': 'lone.bin'} and e.get('discs') == {'S3': b1, 'S1': lone, 'S2': cue}, e)
+    # (e) pcapp: Install and Update refuse one; /api/pc/identify refuses at once; a moved link is the install's disc
+    try: setup_core.refuse_disc_types({'discs': {'S3': cue}, 'linked': {'S3': b1}}); e1 = ''
+    except RuntimeError as ex: e1 = str(ex)
+    try: setup_core.refuse_disc_types({'discs': {'S3': cue, 'S1': iso}, 'linked': {'S3': iso}}); e2 = ''
+    except RuntimeError as ex: e2 = 'refused: ' + str(ex)
+    ident = app.r_identify(None, {'file': img}, {})
+    check(71, "pcapp: an Install or Update body with a .bin is refused with the plain message, .cue and .iso pass; /api/pc/identify "
+          "refuses an .img at once", 'S3.cue' in e1 and not e2 and ident.get('started') is False and 'S3.img' in (ident.get('refused') or ''),
+          (e1, e2, ident))
+    check(71, "same_disc: the same path, or the .cue beside the install's .bin that names it; not a .cue naming another file",
+          app.same_disc(cue, b1) and app.same_disc(b1, b1) and not app.same_disc(other, b1) and not app.same_disc(cue, lone)
+          and not app.same_disc(cue, ''))
+
+    class Paths:
+        def __init__(self, discs): self.s = {'discs': dict(discs), 'other': 1}; self.saved = []
+        def load_settings(self): return json.loads(json.dumps(self.s))
+        def save_settings(self, ch): self.saved.append(ch); self.s.update(ch); return self.s
+    P = Paths({'S3': b1, 'S1': lone, 'S2': iso, 'PD': ''})
+    moved = app.migrate_saved_discs(P)
+    Q = Paths({'S3': cue})
+    check(71, "migrate_saved_discs: the Builder's saved .bin link moves to its .cue; one with none stays (for the Saturn side); "
+          "nothing saved when nothing moves", moved == {'S3': [b1, cue]} and P.s['discs'] == {'S3': cue, 'S1': lone, 'S2': iso, 'PD': ''}
+          and len(P.saved) == 1 and app.migrate_saved_discs(Q) == {} and Q.saved == [], (moved, P.s, Q.saved))
+    st = {'settings': {'discs': {'S3': cue, 'S1': lone, 'S2': ''}}}
+    dt = app.disc_types(st)
+    check(71, "disc_types: the page's discs the PC does not take, with the plain message (the Link step's PC detail)",
+          list(dt) == ['S1'] and dt['S1'] == words.t('msg.disc_type', name='lone.bin'), dt)
+    import inspect
+    rsrc = inspect.getsource(app.r_state)
+    check(71, "/api/pc/state (the state the page's modules read, common.js refreshState) and the state hook both carry "
+          "disc_types and disc_moved", "'disc_types': disc_types(), 'disc_moved': L.get('disc_moved') or {}" in rsrc
+          and "'disc_types': disc_types(st), 'disc_moved': L.get('disc_moved') or {}" in inspect.getsource(app.state_hook), rsrc[-400:])
+    usrc = inspect.getsource(app.update_offer)
+    check(71, "update_offer: no Update for a page's disc that is the install's (same_disc) or that the PC does not take",
+          'not same_disc(path, have.get(slot))' in usrc and 'not setup_core.disc_refusal(path)' in usrc
+          and 'setup_core.refuse_disc_types(b)' in inspect.getsource(app.r_install) and 'setup_core.refuse_disc_types(b)' in inspect.getsource(app.r_update))
+    # (f) the texts and the pages
+    gui = os.path.join(inst, 'gui')
+    wx = {r[0].strip(): r[2] for r in words.read_xlsx(os.path.join(gui, 'text', 'wording.xlsx'))}
+    mirror = dict(ln.rstrip('\r\n').split('\t', 1) for ln in open(os.path.join(gui, 'text', 'wording.txt'), encoding='utf-8') if '\t' in ln)
+    keys = ('msg.disc_type', 'msg.disc_type_cue', 'ui.discs.wrong_type', 'ui.discs.saved_dropped', 'pcapp.disc.refused', 'pcapp.disc.moved')
+    named = ('ui.discs.intro', 'ui.discs.path_placeholder', 'msg.dialog.disc_images')
+    check(71, "the wording: the new keys in wording.xlsx and its mirror alike; the disc texts name .cue and .iso, not .bin",
+          all(k in wx and wx[k] == mirror.get(k) for k in keys + named) and all('.bin' not in wx[k] and '.iso' in wx[k] for k in named),
+          [(k, wx.get(k)) for k in named])
+    js = open(os.path.join(gui, 'static', 'app.js'), encoding='utf-8').read()
+    dj = open(os.path.join(inst, 'pcapp', 'static', 'js', 'disc.js'), encoding='utf-8').read()
+    check(71, "the pages: setup's identify takes a refusal and its card shows it; Carry on takes the record's links as the page "
+          "takes them and opens the discs step when one was left out; the Link step's PC detail shows a refusal and a moved link",
+          "else if (r.refused) info = { refused: r.refused };" in js and "if (info.refused) return out(['bad', t('ui.discs.wrong_type')]" in js
+          and 'e.page_discs || e.discs' in js and 'goStep(Object.keys(S.dropped).length ? 0 : 2);' in js
+          and "t('ui.discs.saved_dropped'" in js and 'st.disc_types && st.disc_types[slot]' in dj and "t('pcapp.disc.moved'" in dj)
+
+
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
@@ -5878,6 +5990,7 @@ TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped
          63: t63_stopped_update, 64: t64_licence_files, 65: t65_saturn_images, 66: t66_toolchain_source,
          68: t68_record_replace,
          70: t70_no_audio,
+         71: t71_disc_types,
          99: t25_leftovers}
 
 

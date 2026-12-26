@@ -70,6 +70,71 @@ def cues_of(body):
     return find_cues(absdir(body['folder']))
 
 
+# (26 Dec 2026, the owner's request: the R9 hotfix) the disc images a page takes: a .cue (in the folder with its track files) or
+# an .iso. A typed path to another type (a track's .bin, an .img, a .chd) is refused at once, naming the .cue beside it that names
+# it; a saved link to a .bin moves to that .cue, else the slot asks for a new file. sf3install's command line still takes a .bin
+DISC_TYPES = ('.cue', '.iso')
+
+
+def cue_file_names(cue):
+    """the file names a .cue sheet's FILE lines give (quoted or not; the type word after them dropped), [] if unreadable"""
+    try:
+        with open(cue, 'rb') as f: text = f.read(1 << 16).decode('utf-8', 'replace')
+    except OSError:
+        return []
+    out = []
+    for ln in text.splitlines():
+        ln = ln.strip()
+        if ln[:5].upper() != 'FILE ': continue
+        rest = ln[5:].strip()
+        if rest.startswith('"') and '"' in rest[1:]: out.append(rest[1:rest.index('"', 1)])
+        elif ' ' in rest: out.append(rest.rsplit(' ', 1)[0].strip())
+        elif rest: out.append(rest)
+    return out
+
+
+def cue_names(cue, path):
+    """the .cue CUE is in PATH's folder and one of its FILE lines names PATH's file"""
+    if os.path.normcase(os.path.dirname(os.path.abspath(cue))) != os.path.normcase(os.path.dirname(os.path.abspath(path))): return False
+    name = os.path.basename(path).lower()
+    return any(os.path.basename(n.replace('\\', '/')).lower() == name for n in cue_file_names(cue))
+
+
+def cue_naming(path):
+    """the .cue in PATH's folder whose FILE lines name PATH's file (the first by name), '' if none"""
+    folder = os.path.dirname(os.path.abspath(path))
+    try: cues = sorted(f for f in os.listdir(folder) if f.lower().endswith('.cue'))
+    except OSError: return ''
+    return next((os.path.join(folder, c) for c in cues if cue_names(os.path.join(folder, c), path)), '')
+
+
+def disc_refusal(path):
+    """'' for a .cue or an .iso (or no path); else the plain message refusing PATH, naming the .cue beside it that names it"""
+    if not str(path or '').strip(): return ''
+    p = absdir(path)
+    if os.path.splitext(p)[1].lower() in DISC_TYPES: return ''
+    cue = cue_naming(p)
+    if cue: return t('msg.disc_type_cue', name=os.path.basename(p), cue=os.path.basename(cue))
+    return t('msg.disc_type', name=os.path.basename(p))
+
+
+def saved_disc(path):
+    """a saved disc link as a page takes it now: a .cue or an .iso as it is; another file: the .cue beside it that names it,
+    else ''"""
+    if not isinstance(path, str) or not path.strip(): return ''
+    if os.path.splitext(path.strip().strip('"'))[1].lower() in DISC_TYPES: return path
+    return cue_naming(absdir(path))
+
+
+def refuse_disc_types(body):
+    """a RuntimeError with the plain message for the first disc or linked image of BODY (an install's or an Update's) that is
+    not a .cue or an .iso (pcapp's Install and Update; setup's page refuses one at once)"""
+    for key in ('discs', 'linked'):
+        for _slot, p in sorted((body.get(key) or {}).items()):
+            why = disc_refusal(p)
+            if why: raise RuntimeError(why)
+
+
 def patch_folder(path):
     """the translation's Patches folder, as the builder's card reads it (SF3Sync discs.patch_folder): the folder itself or the
     one above it; its items are the folders holding a metadata.json. {state: ok|missing|wrong, path, items, found}"""
@@ -134,7 +199,10 @@ def existing(folder):
     tr = ((rec.get('sources') or {}).get('translation') or {}).get('path') or ''
     why = {k: (v or {}).get('why', '') for k, v in (rec.get('steps') or {}).items() if (v or {}).get('state') == 'failed'}
     return dict(found=True, readable=True, kind=shared.record_kind(rec), discs=discs, linked=linked, translation=tr, steps=steps,
-                unfinished=unfinished, why=why, missing=[s for s, f in {**discs, **{'link ' + s: f for s, f in linked.items() if f not in discs.values()}}.items() if not os.path.isfile(f)])
+                unfinished=unfinished, why=why, missing=[s for s, f in {**discs, **{'link ' + s: f for s, f in linked.items() if f not in discs.values()}}.items() if not os.path.isfile(f)],
+                # (26 Dec 2026) the links as the page takes them now (saved_disc): a .bin moved to its .cue; one without: dropped
+                page_discs={s: saved_disc(f) for s, f in discs.items()}, page_linked={s: saved_disc(f) for s, f in linked.items()},
+                dropped={s: os.path.basename(f) for s, f in discs.items() if isinstance(f, str) and f.strip() and not saved_disc(f)})
 
 
 def complete(folder):

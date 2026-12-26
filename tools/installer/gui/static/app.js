@@ -44,7 +44,7 @@ const size = b => b >= GB ? t('msg.gb', { n: (b / GB).toFixed(1) }) : t('msg.mb'
 const mkSlots = () => Object.fromEntries(['S1', 'S2', 'S3', 'PD'].map(s => [s, { path: '', link: '' }]));
 const S = {
   st: null, step: 0, maxStep: 0, started: false,
-  discsFolder: '', slot: mkSlots(), skip: {}, ident: new Map(), scanRes: null, patch: { path: '', info: null },      // (the paths the player linked, what each is, the folder search)
+  discsFolder: '', slot: mkSlots(), skip: {}, dropped: {}, ident: new Map(), scanRes: null, patch: { path: '', info: null },      // (the paths the player linked, what each is, the folder search)
   install: '', noDefault: false, free: null,
   kind: 'portable', shortcut: false, installTouched: false, saveTouched: false,      // (portable by default: the folder next to the setup; the saves follow the install)
   savePaths: [], saveFolder: '', plan: null, planning: false, planNote: '', choice: {},
@@ -70,9 +70,11 @@ const isUS = d => /^MK-/.test(d.product || '');
 function judge(slot, path, role) {
   path = clean(path);
   const out = (badge, extra) => ({ path, badge, ok: false, ...extra });
-  if (!path) return out(['', t('ui.discs.not_chosen')]);
+  // (a saved link to a .bin with no .cue beside it that names it was left out: carryOn, S.dropped)
+  if (!path) return out(['', t('ui.discs.not_chosen')], role === 'main' && S.dropped[slot] ? { msg: t('ui.discs.saved_dropped', { name: S.dropped[slot] }), note: true } : {});
   const info = S.ident.get(key(path));
   if (!info) return out(['', t('ui.discs.checking')], { busy: true });
+  if (info.refused) return out(['bad', t('ui.discs.wrong_type')], { msg: info.refused });
   if (info.missing) return out(['bad', t('ui.discs.not_found')], { msg: t('ui.discs.not_found_help') });
   if (info.error) return out(['bad', t('ui.discs.not_this_disc')], { msg: info.error });
   if (info.state !== 'ok' || !info.slot) return out(['bad', t('ui.discs.not_this_disc')], { info, msg: info.message || t('ui.discs.not_a_game_disc') });
@@ -140,6 +142,7 @@ function identify(path) {
     try {
       const r = await call('/api/scan', { file: path });
       if (r.started) info = (await watch()).discs[0] || { error: t('ui.discs.not_a_game_disc') };
+      else if (r.refused) info = { refused: r.refused };      // (26 Dec 2026, the owner: a .cue or an .iso only) refused at once
       else info = { missing: true };
     } catch (e) { info = { error: e.message }; }
     S.ident.set(key(path), info);
@@ -325,17 +328,22 @@ function resumeCallout() {
 }
 
 // fills the discs, the folder and the kind from the record, then goes to the saves page, where the button says "Carry on"
+// (the discs page when a saved link was left out: a .bin with no .cue beside it that names it)
 async function carryOn() {
   const e = S.existing;
   S.kind = e.kind; S.install = e.folder; S.installTouched = true; S.saveTouched = false; S.resume = true;
   for (const s of SLOTS) { S.slot[s] = { path: '', link: '' }; S.skip[s] = false; }
-  for (const [s, p] of Object.entries(e.discs || {})) S.slot[s].path = p;
-  for (const [s, p] of Object.entries(e.linked || {})) if (p !== (e.discs || {})[s]) S.slot[s].link = p;
+  // (26 Dec 2026, the owner: a .cue or an .iso only) the record's links as the page takes them now (setup_core.saved_disc): a
+  // .bin moved to the .cue beside it that names it; a .bin without one is left out and its slot asks for a new file
+  const pd = e.page_discs || e.discs || {}, pl = e.page_linked || e.linked || {};
+  S.dropped = { ...(e.dropped || {}) };
+  for (const [s, p] of Object.entries(pd)) if (p) S.slot[s].path = p;
+  for (const [s, p] of Object.entries(pl)) if (p && p !== pd[s]) S.slot[s].link = p;
   await Promise.all(SLOTS.flatMap(s => [S.slot[s].path, S.slot[s].link]).filter(Boolean).map(identify));
   await queue;
   if (e.translation) await setPatch(e.translation); else { S.patch = { path: '', info: null }; }
   S.onExisting = null;
-  goStep(2);
+  goStep(Object.keys(S.dropped).length ? 0 : 2);
 }
 
 function scanBox() {

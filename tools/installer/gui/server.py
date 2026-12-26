@@ -137,6 +137,8 @@ def api(path, body, query):
     if path == '/api/pick':
         return dict(paths=pick(body.get('kind', 'folder'), body.get('start', ''), body.get('title', '')))
     if path == '/api/scan':
+        why = setup_core.disc_refusal(body.get('file')) if body.get('file') else ''
+        if why: return dict(started=False, count=0, refused=why)       # (26 Dec 2026, the owner: a .cue or an .iso only)
         cues = setup_core.cues_of(body)
         if cues is None: return dict(started=False, count=0, missing=True)      # (a typed path that is not a file)
         if not cues: return dict(started=False, count=0)

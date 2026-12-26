@@ -915,6 +915,20 @@ space while the builder works, the first install about 20 to 35 minutes (measure
 about 0.45 GB, under a minute. The chosen paths live in the page's state (`S.slot`, `S.patch`), so going back to the page shows
 them as they were. Wording keys `ui.discs.*` and `ui.plan.*` (wording.xlsx and its mirror); `server.py check` is clean.
 
+**A .cue or an .iso only** (26 Dec 2026, the owner's request; the R9 hotfix): the disc file window (`pcapp/dialogs.py`
+`pick('disc')`, setup's page and the Builder's) lists `*.cue` and `*.iso`, with no all-files row. A typed or pasted path to
+another type (a track's `.bin`, an `.img`, a `.chd`) is refused at once with a plain message (`setup_core.disc_refusal`:
+`msg.disc_type`, or `msg.disc_type_cue` naming the `.cue` in the same folder whose FILE lines name that `.bin`; the card's
+badge `ui.discs.wrong_type`): setup's `/api/scan` and pcapp's `/api/pc/identify` answer `refused`, pcapp's Install and Update
+refuse one (`refuse_disc_types`), the Link step's PC detail says so (`disc_types`, `pcapp.disc.refused`) and no Update is
+offered for one. A saved link to a `.bin` moves to that `.cue` (`setup_core.saved_disc`): setup's Carry on takes the record's
+links that way (`existing`: `page_discs`, `page_linked`; one with no such `.cue` is left out, `dropped`: its slot asks for a
+new file, `ui.discs.saved_dropped`, and the page opens on the discs step), and the Builder's saved links move once a start
+(`pcapp.app.migrate_saved_discs` at attach, `pcapp.disc.moved`; one with no such `.cue` stays for the Saturn side and the PC's
+detail refuses it). The install's record is not changed: an install made from a `.bin` goes on working, and its moved link is
+the install's disc (`same_disc`: no Update). `sf3install.py`'s command line and the tests still take a `.bin`. The folder
+search ("Look for discs in a folder") finds `.cue` files as before, not `.iso` files. Finding 71.
+
 **Fixed cards (8 Dec 2026, the owner: "can it have fixed window sizes/positions for the discs as with the Saturn builder?
 The windows per disc currently move around after adding a disc").**
 - **Why the cards moved:**
