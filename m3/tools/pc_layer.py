@@ -10,9 +10,14 @@ needs (the bank files', the Campaign select's, the films') are -D flags of each 
   block): the build writes its own banks_map.h with them before the other units are compiled (ov_banks first);
 - the ids are the platform's variables (sf3_pc_id_<NAME>, the defaults the headers give), set at the start from the
   install's layout (p0/src/cdfile.cpp, `ID NAME VALUE` lines), so one program serves any install;
-- the directory table's place (BANK_DIR_HIGH: 0x0020B800, 1,536 entries, as the all-in-one's 1ST) and the all-in-one's
-  directory handling (BANK_ALL: a directory per bank) are the PC's own build choices: every install has a directory per
-  bank. Neither does anything while SCENARIO_BANKS is off (the original discs).
+- the directory table's place (BANK_DIR_ON_CART: the RAM cartridge's 0x22400000, which the PC always maps; BANK_DIR_HIGH
+  for its size, 1,536 entries, as the all-in-one's 1ST) and the all-in-one's directory handling (BANK_ALL: a directory per
+  bank) are the PC's own build choices: every install has a directory per bank. None does anything while SCENARIO_BANKS
+  is off (the original discs). (R9.1, 26 Dec 2026) Until R9 the table was in work RAM-L from 0x0020B800 (BANK_DIR_HIGH
+  alone): an install of the original Japanese S3 boots onto the game's CD error screen, as 1ST's boot load of its
+  X5SAMPLE.BIN (64,236 bytes, to 0x0020FAEC) writes over the table, and a Japanese S2's or S1's longer text banks do
+  the same at a scene's load. banks.h's rule (the original Japanese banks reach 0xFFD0: the cartridge) holds for every
+  install the one program runs, so the program takes the cartridge's place always.
 - SF3X's cartridge addresses the scenario files' original data still names (the loader thunks 0x02431200 + 8 x (8 x
   source + routine), S1's field functions at 0x02718000+) are aliases of the layer's functions (units_reg.cpp's
   pc_image_alias), as banks_build.py's link_scenes rewrites them in a Saturn image.
@@ -40,8 +45,10 @@ ID_HOMES = ['decomp/s3/banks.c', 'decomp/include/campsel.h', 'decomp/include/reg
             'decomp/include/sync_emblem.h']
 # the ids whose home came later: {NAME: (home, default)}, the default taken when an older SF3Sync checkout lacks the home
 ID_LATER = {'EMBLEM_FILE': ('decomp/include/sync_emblem.h', 0)}
-# the build's own choices for the generic program (the all-in-one's: a directory per bank, GFS's table from 0x0020B800)
-FIXED_DEFINES = ['-DBANK_ALL=1', '-DBANK_DIR_HIGH=1']
+# the build's own choices for the generic program: a directory per bank (the all-in-one's), GFS's table on the RAM
+# cartridge (0x22400000, p0/src/addrplan.h; the PC has no cartridge set-up, 1st.c's CART_BOOT_CALL is the Saturn's), its
+# size BANK_DIR_HIGH's (1,536 entries)
+FIXED_DEFINES = ['-DBANK_ALL=1', '-DBANK_DIR_HIGH=1', '-DBANK_DIR_ON_CART=1']
 # the layer's entry points' block in its unit's PC function range (ir_m3 numbers the unit's other PC functions from the
 # range's start)
 STUB_OFFSET = 0x8000

@@ -1513,8 +1513,10 @@ generic program runs it: no program per image any more for S1 and S2.
 - *Ids.* The builder's -D ids are the platform's variables (`sf3_pc_id_<NAME>`, the headers' defaults: the original
   discs' behaviour), set from the install's layout at the start (`ID` lines): BANK_FILE_S3/S1/S2/PD, CAMPSEL_FILE,
   SPEC_BLOCK_FILE, MON_BANK_FILE, FILM_OPEN_N/ID0-2, FILM_LOGO_N/ID0-2 (all in expressions only; banks.c's id array is a
-  compound literal on PC, `pc_layer.PREP`). The build's own choices: BANK_ALL=1 (a directory per bank), BANK_DIR_HIGH=1
-  (GFS's table from 0x0020B800, 1,536 entries, as the all-in-one's 1ST), BANK_BUFFER_BYTES (banks_build's). None of
+  compound literal on PC, `pc_layer.PREP`). The build's own choices: BANK_ALL=1 (a directory per bank), BANK_DIR_ON_CART=1
+  with BANK_DIR_HIGH=1 (GFS's table on the RAM cartridge at 0x22400000, 1,536 entries; R9.1: until R9 it was in work RAM-L
+  from 0x0020B800, and the original Japanese S3's X5SAMPLE.BIN, loaded by 1ST at the boot to 0x0020FAEC, wrote over it:
+  the game's CD error screen at frame 355), BANK_BUFFER_BYTES (banks_build's). None of
   them does anything while SCENARIO_BANKS is off. (BANK_SYNC was off here, compiled as 0; since `sync` it is a runtime
   switch that follows the install, §21.2.)
 - *Switches.* SCENARIO_BANKS and SPLIT_BATTLE are runtime switches now (rt_hand.json "fixed" kept BANK_BATTLES and
