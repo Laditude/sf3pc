@@ -52,6 +52,82 @@ CODE_NAME = re.compile(r'^(?:_S[12]|_PD)?(1ST|X\d{3})\.BIN$')     # an engine mo
 ITEM_REMAP = {**{0x1D0 + k: 0x12C + k for k in range(12)}, **{0x1E0 + k: 0x138 + k for k in range(6)}}   # banks_build.py
 SCENE_BASE = 0x0605E000
 MODULE_BASE = {'X007': 0x06054500, 'X013': 0x06080000}            # (the modules the bank step puts code in)
+X022_ROWS_AT = 0x06075EE0 - 0x06070000    # X022.BIN's 60 field rows: 28 bytes, s16 character, s16 file, 3 tiers x 2 x {sector, size / 16}
+
+
+def rows_only(orig, new, x022):
+    """(26 Dec 2026, SF3 Decomp O208, 483f8d50) whether NEW, a Scenario 3 scene file, differs from S3's own ORIG (the same size)
+    only in the sector halfwords of its own copy of X022's field rows (+4, +8, ... +24 of each row: the only words the pass
+    changes): runs of five or more 28-byte rows whose (character, file) pairs are X022's (X022 the S3 module's bytes; five, as the
+    pass's scene_copies counts a table). The headquarters scenes hold one (lib_town1.c sc_hq_sprites, read by sc_hq_members'
+    HQ_SHEET_LOAD from the file in Saturn memory); the combined editions' space pass moves its sectors with the sheets, as it
+    moves X022's own. Any other difference (a character, a file, a size, a byte outside the rows) is not one, so a later change of
+    the pass shows at install"""
+    if len(orig) != len(new) or orig == new or len(x022) < X022_ROWS_AT + 60 * 28: return False
+    ok = bytearray(len(orig))
+    for a, n in x022_tables(orig, x022):
+        for k in range(n):
+            for t in range(6): ok[a + 28 * k + 4 + 4 * t:a + 28 * k + 6 + 4 * t] = b'\x01\x01'
+    return all(ok[i] for i in range(len(orig)) if orig[i] != new[i])
+
+
+def x022_tables(b, x022):
+    """(O208) the copies of X022's field rows in B: (start, rows) of each run of five or more 28-byte rows whose (character, file)
+    pairs are X022's (X022 the S3 module's bytes; five, as the pass's scene_copies counts a table); none when X022 is too short"""
+    if len(x022) < X022_ROWS_AT + 60 * 28: return []
+    pairs = {bytes(x022[X022_ROWS_AT + 28 * i:X022_ROWS_AT + 28 * i + 4]) for i in range(60)}
+    paired = lambda a: 0 <= a <= len(b) - 28 and bytes(b[a:a + 4]) in pairs
+    out = []
+    for a in range(0, len(b) - 27, 2):
+        if not paired(a) or paired(a - 28): continue
+        n = 1
+        while paired(a + 28 * n): n += 1
+        if n >= 5: out.append((a, n))
+    return out
+
+
+def x022_rows_bytes(b, x022):
+    """(O208) the bytes of B's copies of X022's field rows, one after the other (x022_tables)"""
+    return b''.join(bytes(b[a:a + 28 * n]) for a, n in x022_tables(b, x022))
+
+
+def hq_rows_taken(orig, built, x022):
+    """(26 Dec 2026, SF3 Decomp O208) S3's own file ORIG with the sectors of its copy of X022's field rows taken from BUILT, the
+    image's file of the same name, which the builder compiled. For such a file the program keeps S3's own bytes and runs the
+    scene's C (compose's 'S3 file the builder compiled'); the space pass moves the sectors in the image's file with the sheets,
+    and the C reads them from the file in Saturn memory (lib_town1.c sc_hq_sprites). Only the sector halfwords (+4, +8, ... +24
+    of each row) are taken, and only when each file holds one such table, of the same rows (their count and (character, file)
+    pairs) and the same size halfwords; None otherwise, or when the sectors are the same. The result passes rows_only against
+    ORIG, so s3_scene_unit gives the scene its unit"""
+    ta, tb = x022_tables(orig, x022), x022_tables(built, x022)
+    if len(ta) != 1 or len(tb) != 1 or ta[0][1] != tb[0][1]: return None
+    (a, n), (b, _) = ta[0], tb[0]
+    out = bytearray(orig)
+    for k in range(n):
+        ra, rb = bytes(orig[a + 28 * k:a + 28 * k + 28]), bytes(built[b + 28 * k:b + 28 * k + 28])
+        if ra[:4] != rb[:4] or any(ra[6 + 4 * t:8 + 4 * t] != rb[6 + 4 * t:8 + 4 * t] for t in range(6)): return None
+        for t in range(6): out[a + 28 * k + 4 + 4 * t:a + 28 * k + 6 + 4 * t] = rb[4 + 4 * t:6 + 4 * t]
+    return bytes(out) if out != orig else None
+
+
+def s3_scene_unit(name, data, orig, x022):
+    """(O208) the scene unit of NAME, a root file of S3's names (an X1 file) laid out with DATA where S3's own is ORIG, when the
+    two differ only as rows_only allows (the unit's C reads the rows from the file); else None: the file's own bytes run"""
+    return 's3sc_' + name[:-4].lower() if name.upper().startswith('X1') and rows_only(orig, data, x022) else None
+
+
+def no_c_line(names):
+    """(O208) the setup log's line for the root X1 files of S3's names laid out with other bytes than S3's and no unit: those
+    scenes run as their own SH-2 bytes, without their C; None when there are none"""
+    return ('  Scenario 3 scenes that run without their C (the file is not S3\'s but for its field rows\' sectors, so its own '
+            'bytes run): ' + ', '.join(sorted(names))) if names else None
+
+
+def rows_kept_line(names):
+    """(O208) the setup log's line for the Scenario 3 scene files the builder compiled whose copy of X022's field rows in the
+    image differs from S3's in more than the sectors (hq_rows_taken took nothing): S3's own rows are kept for them; None when none"""
+    return ('  Scenario 3 scenes the builder compiled whose field rows in the image differ from S3\'s in more than their sectors '
+            '(S3\'s own rows kept): ' + ', '.join(sorted(names))) if names else None
 # the modules whose relinked maps the bank step links S1's transplanted code through (banks_build.py RELINKED_BATTLE + 1ST,
 # s1_transplant's remap): relink_back turns that code's words back with these maps only
 TRANSPLANT_MAPS = ('X001', 'X002', 'X003', 'X005', 'X006', 'X007', 'X011', 'X012', 'X013', 'X014', '1ST')
@@ -951,6 +1027,12 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
         return rel
 
     def count(k): stats[k] = stats.get(k, 0) + 1
+    x022, noc, hqx = [], [], []                 # (S3's X022.BIN, read at the first scene file that needs it: rows_only; no_c_line;
+    #                                              rows_kept_line)
+
+    def s3_x022():
+        if not x022: x022.append(open(os.path.join(s3_dir, 'X022.BIN'), 'rb').read())
+        return x022[0]
     for n_, lba in enumerate(sorted(ext, key=lambda k: (ext[k][1]['lba'], k))):
         if n_ % 100 == 0: progress('banks:files', n_, len(ext), 'laying the installed files out')
         dpath, rr, key = ext[lba]
@@ -1001,12 +1083,30 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
             count(f'{scen} scene file (its original, linked data)')
         elif e and (e['stage'].startswith(('new/S3', 'new_opt/S3sw')) or e['stage'].startswith('effect') or e['layout'] == 'driver'):
             if name not in s3: raise RuntimeError(f'{key}: the builder built it for S3, but S3 has no {name}')
-            src = '../S3/' + name; count('S3 file the builder compiled (its original)')
+            src = '../S3/' + name
+            if not dpath and name.upper().startswith('X1'):
+                # (26 Dec 2026, SF3 Decomp O208) a headquarters scene the builder compiled: the space pass moved its copy of
+                # X022's field rows with the sheets in the image's file; S3's own bytes with those sectors (hq_rows_taken), and
+                # the scene's unit, whose C reads the rows from the file: its UNIT row gets this file's CRC
+                mine, built = open(os.path.join(s3_dir, name), 'rb').read(), img.read(rr['lba'], rr['size'])
+                taken = hq_rows_taken(mine, built, s3_x022())
+                if taken and (unit := s3_scene_unit(name, taken, mine, s3_x022())): src = put(dpath, name, taken)
+                elif x022_rows_bytes(built, s3_x022()) != x022_rows_bytes(mine, s3_x022()): hqx.append(name)
+            count("S3 scene file the builder compiled: its original with the image's field-row sectors (its unit)" if unit
+                  else 'S3 file the builder compiled (its original)')
         else:
             data = img.read(rr['lba'], rr['size'])
             if not dpath and name in s3 and s3[name]['size'] == len(data) and s3[name]['sha1'] == sha1(data):
                 src = '../S3/' + name; count('S3 file')
+            elif (not dpath and name in s3 and name.upper().startswith('X1') and s3[name]['size'] == len(data)
+                  and (unit := s3_scene_unit(name, data, open(os.path.join(s3_dir, name), 'rb').read(), s3_x022()))):
+                # (26 Dec 2026, SF3 Decomp O208) a headquarters scene file whose copy of X022's field rows the space pass moved with
+                # the sheets: this file's bytes with its scene unit, whose C reads the rows from the file (sc_hq_sprites). Without the
+                # row the unit's CRC (S3's own bytes) would not fit and the scene would run as its SH-2 bytes, none of its C
+                src = put(dpath, name, data)
+                count("S3 scene file with the space pass's field rows (its unit)")
             else:
+                if not dpath and name in s3 and name.upper().startswith('X1'): noc.append(name)    # (no_c_line)
                 src = put(dpath, name, data); count('the bank tools\' file')
                 if e and e.get('map') and (e['stage'] == 'campsel' or ('bestiary' in e['stage'] and name.upper().endswith('X004.BIN'))):
                     # (an overlay linked normally at 0x06078000: the Campaign select, a Bestiary) its data block, which the
@@ -1025,6 +1125,8 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
         out[lba] = dict(src=src, unit=unit, key=key)
     if set(guide) - guided: raise RuntimeError(f'the Scenario 1 Town Guide: no scene file laid out for {sorted(set(guide) - guided)}')
     if guided: stats['S1 town file with the Town Guide\'s places'] = len(guided)
+    if no_c_line(noc): say(no_c_line(noc))
+    if rows_kept_line(hqx): say(rows_kept_line(hqx))
     # the new places: the system sectors (the image's before its first file, the directories, the path tables), then each
     # file once in the image's order
     first = min(min(v[1]['lba'] for v in ext.values()), min(d['lba'] for d in dirs.values()))

@@ -6053,6 +6053,75 @@ def t72_change_discs(inst):
           and "'/api/launcher', '/api/forget') + GET_API" in srv)
 
 
+def t73_hq_rows(inst):
+    """(26 Dec 2026, SF3 Decomp O208, 483f8d50) a Scenario 3 headquarters scene file whose own copy of X022's field rows the space
+    pass moved with the sheets keeps its scene unit (banks.rows_only): only the rows' entries may differ from S3's own bytes"""
+    m = load(inst)
+    import banks
+    # SYNTHETIC: an X022 whose 60 rows are (character k, file 0x200 + k) and entries k x 16 + t; a scene file with a counting
+    # pattern and a copy of 12 of the rows at 0x1A00 (the pass moves entries in place: the same size)
+    at = banks.X022_ROWS_AT
+    x022 = bytearray(at + 60 * 28 + 64)
+    for k in range(60):
+        struct.pack_into('>hH', x022, at + 28 * k, k, 0x200 + k)
+        for t in range(6): struct.pack_into('>HH', x022, at + 28 * k + 4 + 4 * t, k * 16 + t, 0x40 + t)
+    x022 = bytes(x022)
+    orig = bytearray((k * 5 + 1) & 0xFF for k in range(0x3000))
+    orig[0x1A00:0x1A00 + 12 * 28] = x022[at + 28 * 20:at + 28 * 32]
+    orig = bytes(orig)
+    moved = bytearray(orig)
+    for k in range(12): struct.pack_into('>H', moved, 0x1A00 + 28 * k + 4 + 16, 0x0D00 + k)      # (tier 2, variant 0: the sector)
+    moved = bytes(moved)
+    check(73, "the rows' sectors moved, nothing else: the scene keeps its unit", banks.rows_only(orig, moved, x022)
+          and banks.s3_scene_unit('X1FNKA6.BIN', moved, orig, x022) == 's3sc_x1fnka6')
+    size = bytearray(moved); struct.pack_into('>H', size, 0x1A00 + 28 * 2 + 6, 0x41)
+    one = bytearray(moved); one[0x0400] ^= 1
+    check(73, "a size halfword changed, or one more byte outside the rows: no unit, and the setup log's line names the scene",
+          not banks.rows_only(orig, bytes(size), x022) and banks.s3_scene_unit('X1FNKA6.BIN', bytes(one), orig, x022) is None
+          and banks.s3_scene_unit('X022.BIN', moved, orig, x022) is None and banks.no_c_line([]) is None
+          and 'X1FNKA6.BIN' in (banks.no_c_line(['X1FNKA6.BIN']) or '') and 'without their C' in banks.no_c_line(['X1FNKA6.BIN']))
+    other = bytearray(moved); other[0x0400] ^= 1
+    pair = bytearray(moved); struct.pack_into('>H', pair, 0x1A00 + 28 * 3 + 2, 0x2FF)
+    lone = bytearray(orig); lone[0x2800:0x2800 + 4 * 28] = x022[at + 28 * 5:at + 28 * 9]
+    lone2 = bytearray(lone); struct.pack_into('>H', lone2, 0x2800 + 28 * 3 + 20, 0x0E00)
+    check(73, "a change outside the rows, a row's pair changed, four rows (not a table), the same bytes, another size: not one",
+          not banks.rows_only(orig, bytes(other), x022) and not banks.rows_only(orig, bytes(pair), x022)
+          and not banks.rows_only(bytes(lone), bytes(lone2), x022) and not banks.rows_only(orig, orig, x022)
+          and not banks.rows_only(orig, moved + b'\0', x022) and not banks.rows_only(orig, moved, x022[:at]))
+    src = open(os.path.join(inst, 'banks.py'), encoding='utf-8').read()
+    check(73, "compose: a root S3 scene file (X1) of S3's size whose bytes pass rows_only against S3's X022.BIN is laid out with its "
+          "unit s3sc_<name>, so its UNIT row has this file's CRC",
+          "and (unit := s3_scene_unit(name, data, open(os.path.join(s3_dir, name), 'rb').read(), s3_x022()))):" in src
+          and "if not dpath and name in s3 and name.upper().startswith('X1'): noc.append(name)" in src
+          and "if no_c_line(noc): say(no_c_line(noc))" in src and "open(os.path.join(s3_dir, 'X022.BIN'), 'rb').read()" in src)
+    # SYNTHETIC: the builder's compile of the same scene: other bytes, its table at 0x2200 with the moved sectors (compose's
+    # 'new/S3' branch keeps S3's own bytes for such a file; hq_rows_taken puts the image's sectors into them)
+    built = bytearray((k * 7 + 3) & 0xFF for k in range(0x2C00))
+    built[0x2200:0x2200 + 12 * 28] = moved[0x1A00:0x1A00 + 12 * 28]
+    built = bytes(built)
+    got = banks.hq_rows_taken(orig, built, x022)
+    check(73, "a built file (other bytes, its table elsewhere, sectors moved): S3's own bytes with its sectors, and the unit",
+          got == moved and banks.s3_scene_unit('X1ASPI_H.BIN', got, orig, x022) == 's3sc_x1aspi_h'
+          and banks.x022_tables(orig, x022) == [(0x1A00, 12)] and banks.x022_tables(built, x022) == [(0x2200, 12)])
+    bsize = bytearray(built); struct.pack_into('>H', bsize, 0x2200 + 28 * 4 + 10, 0x77)
+    bpair = bytearray(built); struct.pack_into('>H', bpair, 0x2200 + 28 * 1 + 2, 0x2FF)
+    bshort = bytearray(built); bshort[0x2200 + 11 * 28:0x2200 + 12 * 28] = bytes(28)
+    btwo = bytearray(built); btwo[0x0400:0x0400 + 5 * 28] = x022[at + 28 * 40:at + 28 * 45]
+    bsame = bytearray(built); bsame[0x2200:0x2200 + 12 * 28] = orig[0x1A00:0x1A00 + 12 * 28]
+    check(73, "nothing taken from a built file whose table has another size halfword, another pair, fewer rows, a second table, "
+          "or the same sectors; such a file's rows differ, so the setup log's line names it",
+          all(banks.hq_rows_taken(orig, bytes(b), x022) is None for b in (bsize, bpair, bshort, btwo, bsame, b'', orig))
+          and banks.x022_rows_bytes(bytes(bsize), x022) != banks.x022_rows_bytes(orig, x022)
+          and banks.x022_rows_bytes(bytes(bsame), x022) == banks.x022_rows_bytes(orig, x022)
+          and banks.rows_kept_line([]) is None and 'X1ASPI_H.BIN' in (banks.rows_kept_line(['X1ASPI_H.BIN']) or ''))
+    check(73, "compose: an S3 scene file the builder compiled (X1, root) gets the image's sectors in S3's own bytes, its unit and "
+          "UNIT row; a built file whose rows differ more is named",
+          "taken = hq_rows_taken(mine, built, s3_x022())" in src
+          and "if taken and (unit := s3_scene_unit(name, taken, mine, s3_x022())): src = put(dpath, name, taken)" in src
+          and "elif x022_rows_bytes(built, s3_x022()) != x022_rows_bytes(mine, s3_x022()): hqx.append(name)" in src
+          and "if rows_kept_line(hqx): say(rows_kept_line(hqx))" in src)
+
+
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
@@ -6066,6 +6135,7 @@ TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped
          70: t70_no_audio,
          71: t71_disc_types,
          72: t72_change_discs,
+         73: t73_hq_rows,
          99: t25_leftovers}
 
 
