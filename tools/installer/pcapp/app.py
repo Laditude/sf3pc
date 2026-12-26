@@ -7,7 +7,7 @@ launcher's (core), the installer's words (words) and the dialogs (dialogs). One 
   lines into the log.
 - Every call runs in core.pc_scope: the builder's words and Rename readers are the PC's in that thread only (CONTRACT.md 6).
 """
-import os, re, sys, json, time, hmac, atexit, _thread, threading, subprocess, importlib
+import os, re, sys, json, time, hmac, atexit, _thread, threading, subprocess, importlib, inspect
 from . import CONTRACT_VERSION, KNOWN_VERSIONS, Refused, words, dialogs, setup_core, core
 from .words import t
 from .core import L, B
@@ -219,9 +219,19 @@ def page_discs(st=None):
     return {k: v for k, v in (s.get('discs') or {}).items() if isinstance(v, str) and v.strip()}
 
 
+def builder_refuses_types():
+    """(26 Dec 2026) the Builder refuses a chosen disc that is not a .cue or an .iso itself, with its message on the disc's card
+    (SF3 Decomp 3b439765 and later: discs.identify(path, chosen=...)); an older Builder takes a track's .bin"""
+    d = B.get('discs')
+    try: return d is not None and 'chosen' in inspect.signature(d.identify).parameters
+    except (TypeError, ValueError, AttributeError): return False
+
+
 def disc_types(st=None):
     """(26 Dec 2026, the owner: a .cue or an .iso only) {slot: the plain message} for the page's discs the PC does not take (the
-    Link step's disc detail says so at once; the Install refuses them; no Update is offered for them)"""
+    Link step's disc detail says so at once; the Install refuses them; no Update is offered for them). None when the Builder
+    refuses them on its own card (builder_refuses_types): one message there, not two"""
+    if builder_refuses_types(): return {}
     return {k: why for k, v in page_discs(st).items() for why in [setup_core.disc_refusal(v)] if why}
 
 

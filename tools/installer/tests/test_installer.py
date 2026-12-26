@@ -5952,6 +5952,18 @@ def t71_disc_types(inst):
     dt = app.disc_types(st)
     check(71, "disc_types: the page's discs the PC does not take, with the plain message (the Link step's PC detail)",
           list(dt) == ['S1'] and dt['S1'] == words.t('msg.disc_type', name='lone.bin'), dt)
+    import types as _types
+    had = app.B.get('discs', None)
+    try:
+        app.B['discs'] = _types.SimpleNamespace(identify=lambda path, chosen=False: None)    # (SF3 Decomp 3b439765's Builder)
+        dt_new = app.disc_types(st)
+        app.B['discs'] = _types.SimpleNamespace(identify=lambda path: None)                  # (an older Builder)
+        dt_old = app.disc_types(st)
+    finally:
+        if had is None: app.B.pop('discs', None)
+        else: app.B['discs'] = had
+    check(71, "disc_types: nothing when the Builder refuses the type on its own card (identify's CHOSEN: one message); "
+          "an older Builder's card gets the PC's", dt_new == {} and dt_old == dt, (dt_new, dt_old))
     import inspect
     rsrc = inspect.getsource(app.r_state)
     check(71, "/api/pc/state (the state the page's modules read, common.js refreshState) and the state hook both carry "
