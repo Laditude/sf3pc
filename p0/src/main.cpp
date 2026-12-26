@@ -494,6 +494,13 @@ int main(int argc, char **argv)
         int r = frontend_update_ini();
         if (r >= 0) return r;
     }
+    {   // (26 Dec 2026, the lead) the program's own line, before the graphics check: the launcher's Log pane then has it beside
+        // the card, the driver order and the check's result, even when the picture stays black (R9 printed none)
+        const char *v = SF3PC_VERSION;
+        if (!strncmp(v, "sf3pc ", 6)) v += 6;
+        printf("SF3PC %s, SF3 Decomp %.8s\n", v, SF3SYNC_COMMIT);
+        fflush(stdout);
+    }
     {   // (26 Dec 2026) --gpu-check: the graphics driver chosen and checked as a start does, then exit (no disc, no window)
         int r = frontend_gpu_check();
         if (r >= 0) return r;

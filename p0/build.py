@@ -53,7 +53,14 @@ def version_flags():
         except Exception:
             return ''
     me = git(REPO, 'describe', '--always', '--dirty') or 'unknown'
-    sync = git(ROOT, 'rev-parse', 'HEAD') or 'unknown'
+    # (26 Dec 2026) an export (no .git of its own: a setup's sf3sync_src, a package's) names its commit in tools/builder/COMMIT;
+    # git there would find no repository, or one around the export that is not its own
+    cf = os.path.join(ROOT, 'tools', 'builder', 'COMMIT')
+    sync = ''
+    if not os.path.exists(os.path.join(ROOT, '.git')) and os.path.isfile(cf):
+        sync = open(cf, encoding='ascii', errors='replace').read().strip()
+        if not (len(sync) == 40 and all(c in '0123456789abcdef' for c in sync)): sync = ''
+    sync = sync or git(ROOT, 'rev-parse', 'HEAD') or 'unknown'
     return [f'-DSF3PC_VERSION="sf3pc {me}"', f'-DSF3SYNC_COMMIT="{sync}"']
 
 
