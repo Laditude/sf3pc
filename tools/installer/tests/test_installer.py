@@ -5735,6 +5735,138 @@ def t68_record_replace(inst):
           and 'def write_json(path, obj)' in csrc and csrc.count('shared.replace_retry(tmp, path)') == 3, str(part_plain))
 
 
+def t70_no_audio(inst):
+    """(26 Dec 2026, a player's R9 install that stopped at the banks step: "directory root, entry CDDA2: an entry at 375713 names no
+    file the install keeps") Scenario 3 linked as its Track 1 .bin has no audio track: the audio track's entry (CDDA2) is empty at
+    the data track's end and the banks are made; the .cue linked later is a change (its audio tracks), so S3's files step, the
+    banks and the builder's image are made again, also for a record from before; a kept image without S3's audio track is built again"""
+    m = load(inst)
+    import discid, banks, hashlib
+    F = fresh('t70')
+    os.makedirs(F)
+    # (a) the audio tracks an image has: a .cue's AUDIO tracks with their file's SHA-1; a plain image none
+    t1, t2 = os.path.join(F, 'S3 (Track 1).bin'), os.path.join(F, 'S3 (Track 2).bin')
+    open(t1, 'wb').write(bytes(2352 * 4))
+    open(t2, 'wb').write(b'\x01' * 2352 * 3)
+    cue, one = os.path.join(F, 'S3.cue'), os.path.join(F, 'one.cue')
+    open(cue, 'w').write('FILE "S3 (Track 1).bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n'
+                         'FILE "S3 (Track 2).bin" BINARY\n  TRACK 02 AUDIO\n    INDEX 00 00:00:00\n    INDEX 01 00:02:00\n')
+    open(one, 'w').write('FILE "S3 (Track 1).bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n'
+                         '    INDEX 01 00:00:02\n')
+    sha = lambda p: hashlib.sha1(open(p, 'rb').read()).hexdigest()
+    tr = lambda c: [dict(n=n, mode=md, file=os.path.basename(f), sha1=sha(f)) for n, md, f in discid.tracks_of(c)]
+    got = (discid.cue_audio(cue, tr(cue)), discid.cue_audio(one, tr(one)), discid.cue_audio(t1, tr(t1)), discid.cue_audio(os.path.join(F, 'x.iso'), []))
+    check(70, "discid.cue_audio: a .cue's audio tracks with their file's SHA-1 (also one file with both tracks); a plain .bin or .iso none",
+          got == ([[2, sha(t2)]], [[2, sha(t1)]], [], []), got)
+    rec_new = dict(path=cue, audio=[[2, 'a']])
+    rec_bin = dict(path=t1, tracks=[dict(n=1, mode='MODE1', sha1='t')])
+    rec_cue = dict(path=cue, tracks=[dict(n=1, mode='MODE1/2352', sha1='t'), dict(n=2, mode='AUDIO', sha1='a')])
+    check(70, "audio_of: the recorded audio tracks; a record from before: none for a plain image, a .cue's AUDIO files",
+          m.audio_of(rec_new) == [[2, 'a']] and m.audio_of(rec_bin) == [] and m.audio_of(rec_cue) == [[2, 'a']] and m.audio_of(None) == [])
+    # (b) the new place of CDDA2
+    aud = [(2, 500, 650, '../S3/_disc/track02.bin', 0, 150)]
+    try: banks.audio_entry(375713, 1818096, None, aud, 500); stale = ''
+    except RuntimeError as ex: stale = str(ex)
+    check(70, "banks.audio_entry: CDDA2 in S3's audio track when the install has one; without: empty at the data track's end (with or "
+          "without the image's track 2); S3's audio track with an image that has none stops with a reason",
+          banks.audio_entry(375713, 1818096, 375713, aud, 500) == (650, 1818096) and banks.audio_entry(375713, 1818096, None, [], 500) == (500, 0)
+          and banks.audio_entry(375713, 1818096, 375713, [], 500) == (500, 0) and 'run the install again' in stale, stale)
+    # (c) a kept builder's image without the audio track S3's folder has: its stamp goes
+    G = os.path.join(F, 'inst')
+    out = os.path.join(G, 'pipeline', 'banks')
+    os.makedirs(out)
+    os.makedirs(os.path.join(G, 'S3'))
+    open(os.path.join(out, 'img.bin'), 'wb').write(bytes(2352 * 4))
+    open(os.path.join(out, 'img_a.bin'), 'wb').write(bytes(2352 * 2))
+    open(os.path.join(out, 'img.sf3sync.json'), 'w').write('{}')
+    one_t = 'FILE "img.bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n'
+    two_t = one_t + 'FILE "img_a.bin" BINARY\n  TRACK 02 AUDIO\n    INDEX 01 00:00:00\n'
+    lay = os.path.join(G, 'S3', 'layout.txt')
+    stamp = os.path.join(out, banks.STAMP)
+    res = []
+    for cue_text, s3_audio in ((one_t, True), (two_t, True), (one_t, False)):
+        open(os.path.join(out, 'img.cue'), 'w').write(cue_text)
+        open(lay, 'w').write('SF3PC-DISC 1\nDATA 1 MODE1/2352 0 4\n' + ('AUDIO 2 4 6 _disc/track02.bin\n' if s3_audio else '') + 'LEADOUT 6\n')
+        open(stamp, 'w').write('{}')
+        res.append((banks.kept_audio_stale(G, m.cue_tracks), os.path.isfile(stamp)))
+    check(70, "banks.kept_audio_stale: an image with one track and S3's folder with its audio track: the stamp goes (the builder runs "
+          "again); an image with the audio track, or S3 without one: kept", res == [(True, False), (False, True), (False, True)], res)
+    # (d) an install: S3 linked as its .bin, then its .cue at another place (the same content): S3's files step and the banks again
+    stub(m)
+    plain = discid.identify
+
+    def ident(path, cache=None, with_files=False):
+        r = plain(path, cache, with_files)
+        if os.path.basename(path).split('.')[0] == 'S3': r['audio'] = [[2, 'aS3']] if path.lower().endswith('.cue') else []
+        return r
+    discid.identify = ident
+    nb, step_banks = [], m.step_banks
+
+    def counted(folder, rec, discs):
+        nb.append(1)
+        return step_banks(folder, rec, discs)
+    m.step_banks = counted
+    H = fresh('t70i')
+
+    def go(s3):
+        return run_main(m, ['install', H, '--disc', f'S3={img(s3)}', '--disc', f'S1={img("S1.img")}', '--disc', f'S2={img("S2.img")}',
+                            '--per-user', '--pointer', 'none', '--pipeline'])
+    go('S3.bin')
+    f0, b0 = COUNT.get('files', 0), len(nb)
+    os.makedirs(os.path.join(H, 'pipeline', 'banks'), exist_ok=True)
+    hs = os.path.join(H, 'pipeline', 'banks', banks.STAMP)
+    open(hs, 'w').write('{}')
+    rc, said = go('S3.cue')
+    check(70, "S3's .cue after its .bin (the same content): its audio tracks are a change: S3's files step and the banks run again, the "
+          "builder's kept image is dropped; nothing else", COUNT.get('files', 0) == f0 + 1 and len(nb) == b0 + 1 and not os.path.isfile(hs)
+          and "audio tracks are not the record's (0 before, 1 now)" in said and 'nothing else is redone' in said,
+          f'files +{COUNT.get("files", 0) - f0}, banks +{len(nb) - b0}, stamp {os.path.isfile(hs)}; ' + said[-300:])
+    f1, b1 = COUNT.get('files', 0), len(nb)
+    go('S3.cue')
+    r = record(H)
+    check(70, "the same .cue again: nothing runs again; the record holds S3's audio tracks", COUNT.get('files', 0) == f1 and len(nb) == b1
+          and r['sources']['S3'].get('audio') == [[2, 'aS3']], f'files +{COUNT.get("files", 0) - f1}, banks +{len(nb) - b1}, {r["sources"]["S3"].get("audio")}')
+    # a record from before (R9's: no `audio`), made from the .bin: the .cue runs them again too
+    r['discs']['S3'] = r['sources']['S3']['path'] = img('S3.bin')
+    r['sources']['S3'].pop('audio', None)
+    json.dump(r, open(os.path.join(H, 'sf3pc_install.json'), 'w', encoding='utf-8'))
+    f2, b2 = COUNT.get('files', 0), len(nb)
+    go('S3.cue')
+    check(70, "a record from before (no audio tracks recorded) made from S3's .bin, then the .cue: S3's files step and the banks again",
+          COUNT.get('files', 0) == f2 + 1 and len(nb) == b2 + 1, f'files +{COUNT.get("files", 0) - f2}, banks +{len(nb) - b2}')
+    # (the player's own steps) R9 run again with the .cue redid nothing but recorded the .cue as S3's source (its tracks with the
+    # audio track); S3's folder stayed the .bin's (no AUDIO line in its layout): the folder counts
+    r = record(H)
+    r['sources']['S3'].pop('audio', None)
+    r['discs']['S3'] = r['sources']['S3']['path'] = img('S3.cue')
+    r['sources']['S3']['tracks'] = [dict(n=1, mode='MODE1/2352', sha1='tS3'), dict(n=2, mode='AUDIO', sha1='aS3')]
+    json.dump(r, open(os.path.join(H, 'sf3pc_install.json'), 'w', encoding='utf-8'))
+    lay = os.path.join(H, 'S3', 'layout.txt')
+    open(lay, 'w').write('SF3PC-DISC 1\nDATA 1 MODE1/2352 0 4\nSYSTEM 1 _disc/system.bin\nLEADOUT 4\n')
+    f3, b3 = COUNT.get('files', 0), len(nb)
+    rc, said = go('S3.cue')
+    check(70, "R9 run again with the .cue (the record's S3 source the .cue with its audio track, S3's folder the .bin's: no AUDIO "
+          "line in its layout), then the fix with the .cue: S3's files step and the banks again",
+          COUNT.get('files', 0) == f3 + 1 and len(nb) == b3 + 1 and "the install's S3 folder has 0" in said,
+          f'files +{COUNT.get("files", 0) - f3}, banks +{len(nb) - b3}; ' + said[-240:])
+    open(lay, 'w').write('SF3PC-DISC 1\nDATA 1 MODE1/2352 0 4\nSYSTEM 1 _disc/system.bin\nAUDIO 2 4 7 _disc/track02.bin\nLEADOUT 7\n')
+    r = record(H)                       # (as the files step records what it wrote: the folder's hash check keeps it)
+    if 'S3/layout.txt' in r.get('files', {}):
+        r['files']['S3/layout.txt'] = dict(r['files']['S3/layout.txt'], size=os.path.getsize(lay), sha1=hashlib.sha1(open(lay, 'rb').read()).hexdigest())
+    json.dump(r, open(os.path.join(H, 'sf3pc_install.json'), 'w', encoding='utf-8'))
+    f4, b4 = COUNT.get('files', 0), len(nb)
+    go('S3.cue')
+    check(70, "S3's folder with its audio track (an AUDIO line in its layout) and the .cue again: nothing runs again",
+          COUNT.get('files', 0) == f4 and len(nb) == b4, f'files +{COUNT.get("files", 0) - f4}, banks +{len(nb) - b4}')
+    bsrc = open(os.path.join(inst, 'banks.py'), encoding='utf-8').read()
+    ssrc = open(os.path.join(inst, 'sf3install.py'), encoding='utf-8').read()
+    dsrc = open(os.path.join(inst, 'discid.py'), encoding='utf-8').read()
+    check(70, "compose places CDDA2 by audio_entry; the banks step checks the kept image before the builder; identify records the audio tracks",
+          'if old_lba >= ndata: return audio_entry(old_lba, old_size, t2, audio, data_end)' in bsrc
+          and 0 < ssrc.find('banks.kept_audio_stale(folder, cue_tracks)') < ssrc.find('cue, recp, how = banks.run_builder(')
+          and "r['audio'] = cue_audio(path, r['tracks'])" in dsrc)
+
+
 TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped, 6: t6_upgrade, 7: t7_reidentify, 11: t11_stamp,
          13: t13_oserror, 15: t15_kind, 16: t16_program, 17: t17_unit_table,
          8: t8, 9: t9_lock, 12: t12_cue, 14: t14_long, 18: t18_upgrade_banks, 20: t20_relative, 21: t21_dialog_lock, 22: t22_same_disc,
@@ -5745,6 +5877,7 @@ TESTS = {1: t1_saves, 2: t2_folder, 3: t3_sectors, 4: t4_encoding, 5: t5_dropped
          57: t57_launch_editions, 58: t58_front_door, 59: t59_art, 60: t60_town_guide, 61: t61_font_pack, 62: t62_item_texts,
          63: t63_stopped_update, 64: t64_licence_files, 65: t65_saturn_images, 66: t66_toolchain_source,
          68: t68_record_replace,
+         70: t70_no_audio,
          99: t25_leftovers}
 
 

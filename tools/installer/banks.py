@@ -138,6 +138,39 @@ def built_image(out):
     return (cue, recp) if cue and os.path.isfile(recp) else (None, None)
 
 
+def drop_kept(folder):
+    """(26 Dec 2026, from R10) the kept image is not to be kept: its stamp goes, so run_builder builds it again"""
+    p = os.path.join(folder, 'pipeline', 'banks', STAMP)
+    if os.path.isfile(p): os.remove(p)
+
+
+def audio_entry(old_lba, old_size, t2, audio, data_end):
+    """(26 Dec 2026, a player's R9 install) the new place of the image's audio track entry (CDDA2, at OLD_LBA past the data
+    track): in S3's first audio track when the install has one (AUDIO: compose's list from S3's layout.txt; T2: the image's
+    track 2, its INDEX 01); without one (S3 linked as its Track 1 .bin or a cooked .iso: S3's layout has no AUDIO line) an
+    empty entry at the data track's end DATA_END, as the patcher's images have it (SF3Sync tools/disc/patch_view.py). S3's audio
+    track with an image that has none is an image from before the .cue was linked: kept_audio_stale has it built again first.
+    -> (lba, size)"""
+    if audio and t2 is not None: return audio[0][2] + (old_lba - t2), old_size
+    if not audio: return data_end, 0
+    raise RuntimeError("S3's folder has an audio track, the builder's image has none (made from S3's data track alone): "
+                       "run the install again")
+
+
+def kept_audio_stale(folder, cue_tracks):
+    """(26 Dec 2026) the kept builder's image has no audio track while S3's folder has one (the image made from S3's Track 1
+    .bin, the .cue linked since): its stamp goes (drop_kept), so run_builder builds it again. -> True when dropped"""
+    out = os.path.join(folder, 'pipeline', 'banks')
+    cue, _ = built_image(out)
+    lay = os.path.join(folder, 'S3', 'layout.txt')
+    if not cue or not os.path.isfile(lay) or not os.path.isfile(os.path.join(out, STAMP)): return False
+    with open(lay, encoding='ascii', errors='replace') as f:
+        if not any(ln.startswith('AUDIO ') for ln in f): return False
+    if len(cue_tracks(cue)) > 1: return False
+    drop_kept(folder)
+    return True
+
+
 # ---- data-only or normal: the layout record, the SH-2 compiler ----
 # the builder template the banks are built from: the Definitive, unless the install names another edition (sf3install install
 # --template, kept in the record's `template`: the Base, ED1 10 Dec 2026). The functions below take the template; a layout
@@ -1033,9 +1066,13 @@ def compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress=
         a_pos += n
     t2 = tracks[1]['index1'] if len(tracks) > 1 else None   # (the image's audio track: CDDA2, its own entry)
 
+    if not audio:
+        say("  the audio track: none (S3 installed from its data track alone: its Track 1 .bin or an .iso): the audio track's "
+            "entry (CDDA2) empty at the data track's end")
+
     def new_place(sk, old_lba, old_size):
         if sk in lba_new: return lba_new[sk]
-        if old_lba >= ndata and t2 is not None and audio: return audio[0][2] + (old_lba - t2), old_size
+        if old_lba >= ndata: return audio_entry(old_lba, old_size, t2, audio, data_end)
         raise RuntimeError(f'an entry at {old_lba} names no file the install keeps')
     newpl = {}                                       # (each directory's records' new places, in order: the bank files' tables)
     for path, d in dirs.items():

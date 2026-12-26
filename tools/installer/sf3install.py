@@ -237,7 +237,7 @@ def step_identify(rec, discs, translation, linked=None, pre=None):
                 f"runs the program's own C, none of this image's code (the translation patcher's code never runs)")
         if not r.get('known'):
             say(f'  {slot}: not in known_discs.json: installed by its header and file system (docs/INSTALL.md, the owner\'s question)')
-        out[slot] = {k: r[k] for k in ('path', 'stamp', 'header', 'tracks', 'content_sha1', 'known', 'known_name', 'how', 'file_count') if k in r}
+        out[slot] = {k: r[k] for k in ('path', 'stamp', 'header', 'tracks', 'audio', 'content_sha1', 'known', 'known_name', 'how', 'file_count') if k in r}
         if is_patched(r): out[slot]['translated_release'] = True
     for slot, path in (linked or {}).items():
         r = discid.identify(path, cache=cache)
@@ -246,7 +246,7 @@ def step_identify(rec, discs, translation, linked=None, pre=None):
         if h['state'] != 'ok' or h['slot'] != slot or not is_patched(r):
             raise SystemExit(f"{path}: --linked takes the translation's image for {slot} (its text for the pipeline); this is not one "
                              f"({h.get('state')}: {h.get('message') or h.get('slot')}); an original disc goes with --disc")
-        out['linked:' + slot] = {k: r[k] for k in ('path', 'stamp', 'header', 'tracks', 'content_sha1', 'known', 'known_name', 'how', 'file_count') if k in r}
+        out['linked:' + slot] = {k: r[k] for k in ('path', 'stamp', 'header', 'tracks', 'audio', 'content_sha1', 'known', 'known_name', 'how', 'file_count') if k in r}
     if translation:
         (discs_mod,) = discid.sf3sync_import('discs')
         t = discs_mod.patch_folder(translation)
@@ -1107,6 +1107,8 @@ def step_banks(folder, rec, discs):
     patch_folder_env(rec, folder)                      # (the builder's runs copy os.environ: banks.builder_env)
     with open(os.path.join(folder, 'logs', 'banks.log'), 'a', encoding='utf-8') as log:
         try:
+            if banks.kept_audio_stale(folder, cue_tracks):      # (26 Dec 2026: the image from before S3's .cue was linked)
+                say("  the builder's kept image has no audio track, S3's folder has one: the builder runs again")
             cue, recp, how = banks.run_builder(folder, discs, root, say, log, step_sig(rec, 'banks'), progress,
                                                rec.get('pipeline', {}).get('decomp_sha1'), LAYOUT_DIRS, edition(rec))
             rec['banks'] = banks.compose(folder, rec, cue, recp, root, cue_tracks, write_file, say, progress)
@@ -1421,6 +1423,58 @@ def locked(folder, fn, *args):
         raise SystemExit(shared.PROBLEM_TEXT['msg.running_here'].format(folder=folder, pid=ex.pid or '?'))
 
 
+def audio_of(e):
+    """(26 Dec 2026, a player's R9 install) an identified image's audio tracks: [[track, SHA-1 of its file]] (discid.cue_audio);
+    for a source a record holds from before (no `audio`): a plain image has none, a .cue those of its files whose track is
+    AUDIO (the tracks identify hashed: one per file)"""
+    if not e: return []
+    if 'audio' in e: return [list(x) for x in e['audio'] or []]
+    if not str(e.get('path') or '').lower().endswith('.cue'): return []
+    return [[t.get('n'), t.get('sha1')] for t in e.get('tracks') or [] if str(t.get('mode') or '').upper() == 'AUDIO']
+
+
+def folder_audio(folder, rec, slot):
+    """(26 Dec 2026) the audio tracks a slot's folder has as its files step wrote them: the AUDIO lines of its layout.txt
+    (folderdisc); None when the folder has no disc layout (not known)"""
+    sub = ((rec.get('scenarios') or {}).get(slot) or {}).get('folder') or slot
+    try:
+        with open(os.path.join(folder, sub, 'layout.txt'), encoding='ascii') as f: lines = f.read().split('\n')
+    except (OSError, UnicodeDecodeError): return None
+    if not lines or not lines[0].startswith('SF3PC-DISC'): return None
+    return sum(1 for l in lines if l.startswith('AUDIO '))
+
+
+def audio_changed(rec, discs, ident, folder, say):
+    """(26 Dec 2026, a player's R9 install) the audio tracks an original has count too: the content SHA-1 is the data track's
+    alone, so Scenario 3 linked as its Track 1 .bin and then as its .cue was the same disc and nothing was redone (files:S3 and
+    the builder's image stayed without the audio track). An original of this run whose audio tracks are not the record's runs
+    its files step again and, for S3, the banks with a new builder's image (compose takes S3's audio track and the image's
+    track 2). A slot's folder whose audio tracks (its layout's AUDIO lines) are not the image's counts as well: R9 run again
+    with the .cue after the .bin redid nothing but recorded the .cue as S3's source, so the record's tracks were the .cue's while
+    S3's folder was still the .bin's. -> the slots"""
+    import banks
+    out, src, steps = [], rec.get('sources') or {}, rec.get('steps') or {}
+    for s, p in discs.items():
+        was, now_ = src.get(s), ident.get(p)
+        if not (was and now_ and was.get('content_sha1') and was.get('content_sha1') == now_.get('content_sha1')): continue
+        a0, a1 = audio_of(was), audio_of(now_)
+        n_dir = folder_audio(folder, rec, s)
+        if a0 == a1 and (n_dir is None or n_dir == len(a1)): continue
+        out.append(s)
+        more = ", and the banks with the builder's image" if s == 'S3' else ''
+        if a0 != a1:
+            say(f"note: {s}: the image's audio tracks are not the record's ({len(a0)} before, {len(a1)} now): its files step runs again"
+                + more)
+        else:
+            say(f"note: {s}: the image has {len(a1)} audio track(s), the install's {s} folder has {n_dir} (made from another image of "
+                f"the disc): its files step runs again" + more)
+        steps.pop(f'files:{s}', None)
+        if s == 'S3':
+            steps.pop('banks', None)
+            banks.drop_kept(folder)
+    return out
+
+
 def same_discs(rec, discs_all, linked_all, ident):
     """the run's images are the record's: the same slots, and each image's content as recorded (the same disc at another place,
     another drive letter, is the same disc; an image that is not here keeps its recorded path and hashes). A record with no
@@ -1568,12 +1622,13 @@ def install_run(a):
     for s_ in set(rec.get('take_linked', [])) ^ set(take): (rec.get('steps') or {}).pop(f'files:{s_}', None)    # (installed the other way before)
     rec['take_linked'] = take
     UNITS['rows'], UNITS['sha1'], UNITS['src'] = unit_table.load(getattr(a, 'units', None), getattr(a, 'build', None))
+    redo_audio = audio_changed(rec, discs, ident, folder, say) if rec.get('discs') else []
     if rec.get('discs') and not same_discs(rec, discs_all, linked_all, ident):
         say(f'note: other discs than the record\'s ({rec["discs"]}): the steps run again for them')
         drop_unplanned(folder, rec, discs_all, pdiscs_all, a.pipeline)
         rec['steps'] = {}
     elif rec.get('discs') and (rec['discs'] != discs_all or (rec.get('linked') or {}) != linked_all):
-        say('note: the same discs at other places than the record\'s: nothing is redone for that')
+        say('note: the same discs at other places than the record\'s: nothing ' + ('else ' if redo_audio else '') + 'is redone for that')
     rec['discs'] = discs_all
     rec['linked'] = linked_all
     rec['installer'] = dict(sf3pc_commit=git_head(REPO), python=platform.python_version(), executable=sys.executable)

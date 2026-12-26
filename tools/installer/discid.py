@@ -84,6 +84,25 @@ def missing_in_cue(path):
             f'(and under the names it gives)')
 
 
+def cue_audio(path, tracks):
+    """(26 Dec 2026, a player's R9 install: Scenario 3 linked as its Track 1 .bin) the image's audio tracks: [[track number, the
+    SHA-1 of the file that holds it (TRACKS: identify's, by file name)]] for every AUDIO track of a .cue; a plain image (.bin,
+    .iso) has none. The content SHA-1 is the data track's alone: the same disc with and without its audio tracks is told apart
+    by this (sf3install.audio_of)"""
+    if not path.lower().endswith('.cue'): return []
+    sha = {t['file']: t['sha1'] for t in tracks}
+    out, cur = [], None
+    for ln in read_cue(path):
+        w = ln.strip().split()
+        if not w: continue
+        if w[0] == 'FILE':
+            q = ln.split('"')
+            cur = os.path.basename(q[1] if len(q) >= 3 else w[1])
+        elif w[0] == 'TRACK' and len(w) > 2 and w[2].upper() == 'AUDIO':
+            out.append([int(w[1]), sha.get(cur)])
+    return out
+
+
 def content(track1):
     """(content SHA-1, files): the system area (sectors 0-15) and every file of the data track's file system, each as
     'dirindex name size sha1'; the same for any dump format of the same disc. Files: [{name, lba, size, dirindex, sha1}]"""
@@ -136,6 +155,7 @@ def identify(path, cache=None, with_files=False):
     if h['state'] in ('missing', 'unreadable', 'unsupported', 'not-saturn') or None in stamp:
         return r
     r['tracks'] = [dict(n=n, mode=m, file=os.path.basename(f), size=os.path.getsize(f), sha1=sha1_file(f)) for n, m, f in tr]
+    r['audio'] = cue_audio(path, r['tracks'])
     r['content_sha1'], files = content(tr[0][2])
     r['file_count'] = len(files)
     if with_files: r['files'] = files

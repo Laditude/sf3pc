@@ -23,6 +23,13 @@ Two layers (`tools/installer/discid.py`):
    and every file of the data track as `id name size sha1`: the same for a 2,352-byte image and a 2,048-byte one of the
    same disc). `tools/installer/known_discs.json` lists the dumps the project has seen; an image is recognised by its
    track 1 (the same dump) or by its content (another dump format of the same disc). The table holds hashes only.
+   The **audio tracks** (26 Dec 2026): each AUDIO track of a `.cue` with the SHA-1 of its file (`discid.cue_audio`); a bare
+   image (a Track 1 `.bin`, a cooked `.iso`) has none. The content SHA-1 is the data track's alone, so an original linked
+   again with other audio tracks (its `.cue` after its Track 1 `.bin`) is the same disc with a change: its `files:<S>` step
+   runs again, for S3 the banks with a new builder's image too (`sf3install.audio_changed`; a record from before has its
+   audio tracks worked out from its path and tracks). The slot folder's own audio tracks count as well (the AUDIO lines of
+   its `layout.txt`, `sf3install.folder_audio`): R9 run again with the `.cue` after the `.bin` redid nothing but recorded
+   the `.cue` as the source, while the folder stayed the `.bin`'s.
 
 The owner's discs (all recognised by the same dump):
 
@@ -275,7 +282,10 @@ LEADOUT 217012
 Every other sector of the data track is the file whose directory entry (read from the system sectors) covers it,
 padded with zeros past its end, else zeros. So the tracks, the LBAs, the directory and every file id (GFS's: the place
 in the root directory) are the disc's. Entries outside the data track (CDDA2 on all four discs: the audio track's own
-directory entry) are directory entries only. The installer reads the cue's tracks whether each has its own file (the originals) or one file
+directory entry) are directory entries only. Without an audio track (S3 linked as its Track 1 `.bin` or a cooked
+`.iso`: no AUDIO line in S3's layout) the banks have no AUDIO line either and CDDA2 is an empty entry at the data track's
+end, as the patcher's images have it (`banks.audio_entry`; R9 stopped there: "an entry at 375713 names no file the install
+keeps"); a kept builder's image without the audio track S3's folder has is built again (`banks.kept_audio_stale`). The installer reads the cue's tracks whether each has its own file (the originals) or one file
 holds them all (the translation's images: the data track ends where track 2's INDEX 00 starts, and track 2's sectors are
 cut out of the file into `_disc/track02.bin`). A raw sector (the CD block's drive reads them) is made up from its user
 data: sync, header, EDC and ECC (ECMA-130 annexes A and B), checked equal to the images' own on 3,379 sectors of S3.
@@ -1097,7 +1107,8 @@ O179: the three ORIGINAL discs (US S1, JP S2 Rev A, JP S3) stop at the specials 
 - *Window details.* The install folder, the images, the translation and the saves paths are made absolute by the server before the engine
   (which runs in the installer's folder) sees them. The folder dialogs have their own lock, so a dialog left open does not stall the job's
   output or the page's polls. Images are identified once per run, the linked ones too; the same disc (the same content) at another path
-  (a new drive letter) keeps every step, only the recorded path changes.
+  (a new drive letter) keeps every step, only the recorded path changes; the same disc with other audio tracks (its `.cue`
+  after its Track 1 `.bin`) runs its files step again, for S3 the banks too.
 - *The pointer* is written by the install that made it; a run again (Try again) does not write it over a default the player chose since
   (`--set-default` asks for it).
 - *Saves import.* A scratch folder a killed import left in the save folder is removed at the next import (each scratch folder holds a lock
