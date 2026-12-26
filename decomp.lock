@@ -7,9 +7,12 @@
 # 0cdec33c (tag pc-pin-1, 4 Dec 2026).
 # R5: the reference replays ran on exe35 (SF3PC ffa3b1b, built on b146848f, whose game C 40f8398d keeps: 40f8398d changes
 # tools/builder only). R5's program, exe36, is built from checked-with: it differs from exe35 only in the Escape menu's quit row.
-commit 40f8398d0ac42a6c4838189159546ca05a8f052a
-release R5
-base 40f8398d0ac42a6c4838189159546ca05a8f052a
-checked-with 8432e98
-reference ref_r5.json ref_r5_us.json
-moved 2026-12-14
+# R5 (14 Dec 2026): 40f8398d, checked-with 8432e98, reference ref_r5.json ref_r5_us.json. R6-R8 were built from commits the
+# lead named without moving this file. R9 (24 Dec 2026): its setup was built from a899c294, whose decomp/ tree (56601496) is
+# 3289cd99's (a899c294 + R9 HOTFIX 1, tools/ only); the public R9 package's export is 3289cd99, its program SF3PC f14a985
+# (r9-release). This branch (the R9 hotfix) starts from it; the pin moves to the hotfix's SF3 Decomp commit on the lead's word.
+commit 3289cd996d8f9c838cc321d8a499a6f9839be62a
+release R9
+base 3289cd996d8f9c838cc321d8a499a6f9839be62a
+checked-with f14a985
+moved 2026-12-26
