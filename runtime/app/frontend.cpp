@@ -672,10 +672,22 @@ void save_settings(const std::string &path, SDL_Window *win)
     ini_update(path, v);
 }
 
+// (27 Dec 2026, a player's second-monitor report) windowed: SDL puts a window that leaves fullscreen back at its last windowed
+// place, on whichever monitor that was. A borderless or fullscreen window moved to another monitor (Win+Shift+arrow) therefore
+// came back windowed on the first one: with a borderless or fullscreen start, always the primary monitor (the SF3PC test runs
+// d12_bl, d12_fs, vk_bl, vk_fs of 27 Dec, both drivers). The window now stays on the monitor it was on: centred there when
+// its windowed place is on another one
 void apply_mode(SDL_Window *win, int mode)
 {
     if (mode == MODE_WINDOWED) {
+        const SDL_DisplayID on = SDL_GetDisplayForWindow(win);
+        const bool was_full = (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) != 0;
         SDL_SetWindowFullscreen(win, false);
+        if (was_full && on) {
+            SDL_SyncWindow(win);
+            if (SDL_GetDisplayForWindow(win) != on)
+                SDL_SetWindowPosition(win, (int)SDL_WINDOWPOS_CENTERED_DISPLAY(on), (int)SDL_WINDOWPOS_CENTERED_DISPLAY(on));
+        }
     } else if (mode == MODE_BORDERLESS) {
         SDL_SetWindowFullscreenMode(win, nullptr);
         SDL_SetWindowFullscreen(win, true);
