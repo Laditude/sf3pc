@@ -2,7 +2,7 @@
 # Build from it: export the commit (git archive) to a folder and set SF3SYNC_ROOT to that folder.
 # The pin moves only after the checks on the new commit pass (docs/DECISIONS.md, 3 Dec 2026, round 15, S8).
 # Since release R1 each release's pin is named by the lead, with no tag: docs/PC_NATIVE.md section 28, "The pins of the releases".
-# Earlier: 2ec84d52 (release R4, 13 Dec 2026), 51b8d468 (release R3, 12 Dec 2026), 982dcdc8 (release R2, 11 Dec 2026),
+# Earlier: 3289cd99 (release R9, 24 Dec 2026), 2ec84d52 (release R4, 13 Dec 2026), 51b8d468 (release R3, 12 Dec 2026), 982dcdc8 (release R2, 11 Dec 2026),
 # c4854df3 (release R1, 11 Dec 2026), 3ef8f4eb (tag pc-pin-3, 10 Dec 2026), 6697646e (tag pc-pin-2, 9 Dec 2026),
 # 0cdec33c (tag pc-pin-1, 4 Dec 2026).
 # R5: the reference replays ran on exe35 (SF3PC ffa3b1b, built on b146848f, whose game C 40f8398d keeps: 40f8398d changes
@@ -10,9 +10,14 @@
 # R5 (14 Dec 2026): 40f8398d, checked-with 8432e98, reference ref_r5.json ref_r5_us.json. R6-R8 were built from commits the
 # lead named without moving this file. R9 (24 Dec 2026): its setup was built from a899c294, whose decomp/ tree (56601496) is
 # 3289cd99's (a899c294 + R9 HOTFIX 1, tools/ only); the public R9 package's export is 3289cd99, its program SF3PC f14a985
-# (r9-release). This branch (the R9 hotfix) starts from it; the pin moves to the hotfix's SF3 Decomp commit on the lead's word.
-commit 3289cd996d8f9c838cc321d8a499a6f9839be62a
-release R9
+# (r9-release). The R9 hotfix starts from it.
+# R9.1 (27 Dec 2026, the lead's word): r9-hf-tavern 1ffff93f, R9's game C with the hotfix's fixes (dc02f1d5) and the space
+# pass's O208 fix: the 19 Scenario 3 headquarters scenes' own copies of X022's field rows move with the sheets (483f8d50 of
+# r10-int c3e1a26f). R9.1's first package (26 Dec 2026, not published) was built from dc02f1d5 without moving this file.
+# checked-with: the SF3PC code the checks ran on, 4c6b2f0's: this commit changes only this file, so the package's program,
+# built from this commit, has the same code.
+commit 1ffff93f69c3d2797a2c1bef11d24a3d68457c68
+release R9.1
 base 3289cd996d8f9c838cc321d8a499a6f9839be62a
-checked-with f14a985
-moved 2026-12-26
+checked-with 4c6b2f0
+moved 2026-12-27
