@@ -5454,6 +5454,11 @@ def t65_saturn_images(inst):
               os.path.isfile(os.path.join(o1, 'python', '_unused.pyd')) and r2.returncode == 0
               and not os.path.isfile(os.path.join(o2, 'python', '_unused.pyd')) and not os.path.isdir(os.path.join(o2, 'python', 'site-packages'))
               and pth2.splitlines() == ['python314.zip', '.', '..\\installer', 'import site'], (pth2, r2.stderr[-300:]))
+        import marshal
+        scb = open(os.path.join(o1, 'python', 'sitecustomize.pyc'), 'rb').read() if os.path.isfile(os.path.join(o1, 'python', 'sitecustomize.pyc')) else b''
+        scn = marshal.loads(scb[16:]).co_filename if len(scb) > 16 else None
+        check(65, "...python\\sitecustomize.pyc names no build folder: its code's file name is 'sitecustomize.py' (28 Dec 2026)",
+              scn == 'sitecustomize.py' and os.path.abspath(o1).encode() not in scb and b'sitecustomize.tmp' not in scb, scn)
         # (3) release.site_check: the wheel tag and every file against the RECORD (pip's ../Scripts rows skipped)
         import base64, hashlib
         def wheel(d, tag, files, bad=None):

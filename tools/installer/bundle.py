@@ -435,11 +435,12 @@ def build(a):
         with open(os.path.join(out, PIPE + 'sf3pc_bundle.json'), 'w', encoding='utf-8', newline='\n') as f:
             json.dump(dict(decomp_sha1=dsha, export=os.path.basename(export), note='decomp/ left out of the bundle; this is the export\'s'), f, indent=1)
     # the pipeline starts its steps with -I (environment ignored): the python folder's sitecustomize sets the flag in each.
-    # Shipped as bytecode (a .py would be compiled, and its cache written, by the first start, before it could say no)
+    # Shipped as bytecode (a .py would be compiled, and its cache written, by the first start, before it could say no).
+    # (28 Dec 2026) dfile: the bytecode's file name is 'sitecustomize.py', not the folder the package was built in
     import py_compile
     sc = os.path.join(out, 'sitecustomize.tmp.py')
     with open(sc, 'w', newline='\n') as f: f.write('import sys\nsys.dont_write_bytecode = True\n')
-    py_compile.compile(sc, cfile=os.path.join(out, 'python', 'sitecustomize.pyc'), doraise=True,
+    py_compile.compile(sc, cfile=os.path.join(out, 'python', 'sitecustomize.pyc'), dfile='sitecustomize.py', doraise=True,
                        invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
     os.remove(sc)
     def text(rel, s):
